@@ -7989,19 +7989,37 @@ details.faq summary {
   flex-direction: column;
   gap: 12px;
 }
-/* 主信息只有一行版本对比；没有元信息行（节点/检查时间/提交说明都不显示） */
-.rel-vers {
+/* 主信息：小标题 + 大版本号。空闲 / 更新中 / 已完成三种状态共用这一套，
+   所以状态切换时版面高度不跳。没有元信息行（节点/心跳/检查时间都不显示）。 */
+.rel-hero {
   display: flex;
-  align-items: center;
+  align-items: flex-end;
+  gap: 10px;
   flex-wrap: wrap;
-  gap: 8px;
-  font-size: 15px;
-  font-weight: 600;
+}
+.rel-vcol {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.rel-vk {
+  font-size: 11px;
+  line-height: 1.2;
+  color: var(--t3);
+}
+.rel-vv {
+  font-size: 19px;
+  line-height: 1.25;
+  font-weight: 650;
+  letter-spacing: 0.2px;
+  word-break: break-word;
 }
 .rel-arrow {
   color: var(--t3);
-  font-size: 13px;
+  font-size: 15px;
   flex: none;
+  padding-bottom: 3px;
 }
 /* 中性说明：比 .small.muted 少一层嵌套，用在同一块里要排好几行的地方 */
 .rel-note {
@@ -8009,18 +8027,11 @@ details.faq summary {
   line-height: 1.6;
   color: var(--t3);
 }
-/* 进行中：一行「正在更新到 X · 已用 mm:ss」+ 进度条 + 阶段胶囊 */
-.rel-run,
-.rel-result {
+/* 进行中：进度条 + 阶段胶囊（版本号已经在 .rel-hero 里，这里不重复） */
+.rel-run {
   display: flex;
   flex-direction: column;
   gap: 8px;
-}
-.rel-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
 }
 /* 计时贴右：宽屏时让右侧不空着，窄屏自然换行 */
 .rel-elapsed {
@@ -8061,31 +8072,53 @@ details.faq summary {
   line-height: 1.6;
   color: var(--t3);
 }
-/* 更新内容：管理员判断"要不要更新"的唯一依据，必须留。
-   限高 6 行，写太长就在块内滚动，不把弹窗撑高。 */
+/* 更新内容：管理员判断"要不要升"的唯一依据，所以独占一块（上方分隔线 + 带版本号的标题），
+   每条一行一个圆点。限高 40vh，写太长在块内滚动，不把弹窗撑出屏幕。 */
 .rel-notes {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 8px 10px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--card-2);
+  gap: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
 }
 .rel-notes-t {
   font-size: 12px;
   font-weight: 600;
   color: var(--t2);
 }
-.rel-notes p {
+.rel-notes ul {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
   margin: 0;
-  max-height: 8.4em;
+  padding: 0;
+  list-style: none;
+  max-height: 40vh;
   overflow: auto;
-  font-size: 12px;
-  line-height: 1.7;
-  color: var(--t3);
-  white-space: pre-wrap;
+}
+.rel-notes li {
+  position: relative;
+  padding-left: 12px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--t2);
   word-break: break-word;
+}
+.rel-notes li::before {
+  content: "";
+  position: absolute;
+  left: 2px;
+  top: 0.62em;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--t3);
+}
+/* 升级前的一句话风险提示：比更新内容更弱，不抢注意力 */
+.rel-hint {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--t3);
 }
 .rel-err {
   color: var(--danger);

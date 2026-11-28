@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"lingdong-api/internal/conf"
 )
@@ -216,5 +217,53 @@ func TestEmptyFallsBackToDefault(t *testing.T) {
 	setManifestURL(t, "https://example.com/r.json")
 	if got := ManifestURL(); got != "https://example.com/r.json" {
 		t.Fatalf("显式地址应原样生效，实际 %q", got)
+	}
+}
+
+// TestFailureKeepsLastGoodForDisplay 守"一次抓取失败不能把已知版本清空"。
+//
+// 线上症状：更新期间容器重建，恰好撞上一次出站失败，缓存被整条覆盖成
+// "不知道"；管理台于是从「当前 v2.3.4 → 最新 v2.3.5」退化成「v2.3.4 → —」，
+// 看起来像版本信息坏了。失败只该影响"能不能升"，不该抹掉"上次看到的是哪一版"。
+func TestFailureKeepsLastGoodForDisplay(t *testing.T) {
+	var fail atomic.Bool
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if fail.Load() {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		_, _ = w.Write([]byte(`{"schema":1,"latest":{"version":"v2.3.5","notes":"改版说明"}}`))
+	}))
+	defer srv.Close()
+	setManifestURL(t, srv.URL)
+	s := newTestService(srv)
+
+	// 绕开 15s 冷却：同包内直接清掉上次尝试时间。
+	recheck := func() Status {
+		s.mu.Lock()
+		s.lastAttempt = time.Time{}
+		s.mu.Unlock()
+		return s.Check(context.Background(), true)
+	}
+
+	if st := recheck(); !st.OK() {
+		t.Fatalf("首次应成功，实际 kind=%q", st.ErrorKind)
+	}
+
+	fail.Store(true)
+	st := recheck()
+	if st.OK() {
+		t.Fatal("抓取失败时不得判为可比较（否则会拿旧版本放行升级）")
+	}
+	if st.Latest != nil {
+		t.Fatalf("失败时 Latest 必须为 nil，实际 %+v", st.Latest)
+	}
+	if st.LastGood == nil || st.LastGood.Version != "v2.3.5" {
+		t.Fatalf("上次成功的结果应保留用于展示，实际 %+v", st.LastGood)
+	}
+
+	// 连续失败也不能把 LastGood 冲掉。
+	if st := recheck(); st.LastGood == nil || st.LastGood.Version != "v2.3.5" {
+		t.Fatalf("第二次失败后 LastGood 仍应存在，实际 %+v", st.LastGood)
 	}
 }

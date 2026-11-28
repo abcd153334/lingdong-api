@@ -34,13 +34,13 @@ const agentOnlineWindow = 60 * time.Second
 
 // 更新按钮被禁用的原因（前端只按它决定文案，不自己算规则）。
 const (
-	blockNone             = ""
-	blockAlreadyRunning   = "already_running"
-	blockNotConfigured    = "not_configured"
-	blockManifestError    = "manifest_error"
+	blockNone              = ""
+	blockAlreadyRunning    = "already_running"
+	blockNotConfigured     = "not_configured"
+	blockManifestError     = "manifest_error"
 	blockVersionUnparsable = "version_unparsable"
-	blockNoUpdate         = "no_update"
-	blockAgentOffline     = "agent_offline"
+	blockNoUpdate          = "no_update"
+	blockAgentOffline      = "agent_offline"
 )
 
 // AdminReleaseGet 处理 GET /api/admin/system/release。
@@ -265,13 +265,15 @@ func buildReleasePayload(ctx context.Context, check bool) (gin.H, error) {
 	newer, comparable := false, false
 	if st.Latest != nil {
 		newer, comparable = releasecheck.IsNewer(st.Latest.Version, Version)
-		manifest["latest"] = gin.H{
-			"version":      st.Latest.Version,
-			"tag":          st.Latest.Tag,
-			"published_at": st.Latest.PublishedAt,
-			"notes":        st.Latest.Notes,
-			"commit":       st.Latest.Commit,
-			"url":          st.Latest.URL,
+		manifest["latest"] = releaseView(st.Latest)
+	} else if st.LastGood != nil {
+		// 这次没抓到，但上次抓到过：版本行继续显示上次看到的版本，
+		// 否则会退化成「v2.3.4 → —」，管理员读不出任何信息。
+		// `latest_stale` 让界面能把它标注成"上次检查到的"，不冒充本次结论。
+		manifest["latest"] = releaseView(st.LastGood)
+		manifest["latest_stale"] = true
+		if !st.LastGoodAt.IsZero() {
+			manifest["latest_seen_at"] = st.LastGoodAt.Format(time.RFC3339)
 		}
 	}
 	manifest["update_available"] = st.OK() && newer
@@ -327,6 +329,19 @@ func buildReleasePayload(ctx context.Context, check bool) (gin.H, error) {
 		"update":        update,
 		"running_tasks": running,
 	}, nil
+}
+
+// releaseView 是清单条目的对外形状。本次结果与上次成功结果共用它，
+// 免得两处字段各写一份、以后加字段时只改了一边。
+func releaseView(r *releasecheck.Release) gin.H {
+	return gin.H{
+		"version":      r.Version,
+		"tag":          r.Tag,
+		"published_at": r.PublishedAt,
+		"notes":        r.Notes,
+		"commit":       r.Commit,
+		"url":          r.URL,
+	}
 }
 
 // jobView 是任务对外的形状。时间统一 RFC3339（前端负责本地化与"多久之前"）。

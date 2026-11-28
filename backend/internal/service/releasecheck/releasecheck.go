@@ -71,7 +71,17 @@ type Status struct {
 	ErrorKind  string
 	// HTTPStatus 只在 ErrorKind == http_status 时有意义。
 	HTTPStatus int
-	Latest     *Release
+	// Latest 是**本次**抓到的条目。失败时为 nil —— 它决定"能不能升"，
+	// 所以绝不能拿旧数据顶上。
+	Latest *Release
+	// LastGood 是最近一次成功抓到的条目，失败时继续保留。
+	//
+	// 为什么需要：更新期间容器重启，恰好撞上一次抓取失败，缓存就被清成
+	// "不知道"；界面随之从「v2.3.4 → v2.3.5」退化成「v2.3.4 → —」，
+	// 看起来像版本信息坏了。留一份上次的好结果只用于**展示**，
+	// 升级判定仍只看 Latest（见 OK）。
+	LastGood   *Release
+	LastGoodAt time.Time
 }
 
 // OK 报告这次检查是否拿到了可比较的结果。
@@ -205,6 +215,15 @@ func (s *Service) Check(ctx context.Context, allowCached bool) Status {
 	st := s.fetch(ctx, url)
 
 	s.mu.Lock()
+	// 本次失败就沿用上次成功的那份，只做展示兜底（Latest 保持 nil，OK() 仍为 false）。
+	if st.ErrorKind != KindNone && s.cachedURL == url {
+		prev := s.st
+		if prev.Latest != nil && prev.ErrorKind == KindNone {
+			st.LastGood, st.LastGoodAt = prev.Latest, prev.CheckedAt
+		} else if prev.LastGood != nil {
+			st.LastGood, st.LastGoodAt = prev.LastGood, prev.LastGoodAt
+		}
+	}
 	s.cachedURL = url
 	s.st = st
 	// 失败也刷新 lastAttempt：冷却的目的之一是"别把目标站点打成靶子"。

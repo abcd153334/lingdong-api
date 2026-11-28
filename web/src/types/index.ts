@@ -3167,6 +3167,15 @@ export interface ReleaseManifest {
   age_sec?: number;
   http_status?: number;
   latest?: ReleaseLatest;
+  /**
+   * `latest` 来自**上次成功**的检查（本次抓取失败）。
+   *
+   * 只用于展示：`update_available` 仍要求本次检查成功，所以这种条目不会
+   * 放出「立即更新」按钮。界面必须把它标注成"上次检查到"，不能冒充本次结论。
+   */
+  latest_stale?: boolean;
+  /** 上面那份 `latest` 是什么时候抓到的（RFC3339，仅 latest_stale 时有） */
+  latest_seen_at?: string;
   update_available: boolean;
   /** 当前版本是否是可比较的版本号（本地 dev 构建为 false） */
   comparable: boolean;

@@ -6,6 +6,7 @@ import {
   cleanNote,
   failedStageIndex,
   needReloadAfter,
+  noteLinesOf,
   stageIndex,
   terminalView,
 } from "@/components/admin/ReleaseDialog";
@@ -159,13 +160,71 @@ describe("ReleaseDialog", () => {
     expect(await screen.findByText(/检查更新失败/)).toBeTruthy();
     expect(screen.getByText(/连接超时/)).toBeTruthy();
     expect(screen.queryByText("已是最新")).toBeNull();
+    // 拿不到最新版本时不能画「当前 → —」：那个箭头右侧什么都没有，只会让人以为坏了
+    expect(document.querySelector(".rel-arrow")).toBeNull();
+    expect(screen.queryByText("—")).toBeNull();
   });
 
-  it("有更新时显示版本与说明", async () => {
-    renderDialog(base());
+  it("本次检查失败但上次成功过：继续显示那个版本，并注明是上次检查到的", async () => {
+    renderDialog(
+      base({
+        manifest: {
+          configured: true,
+          url: "https://example.com/r.json",
+          error_kind: "network",
+          checked_at: "2026-11-18T10:00:00Z",
+          latest: {
+            version: "v2.2.0",
+            tag: "v2.2.0",
+            published_at: "2026-11-18",
+            notes: "修复一处计费口径",
+            commit: "",
+            url: "",
+          },
+          latest_stale: true,
+          latest_seen_at: "2026-11-18T08:00:00Z",
+          update_available: false,
+          comparable: false,
+        },
+        update: { can_update: false, blocked_reason: "manifest_error", active_job: null, last_job: null },
+      }),
+    );
+    expect(await screen.findByText("上次检查到")).toBeTruthy();
+    expect(screen.getByText("v2.2.0")).toBeTruthy();
+    // 结论仍必须是"检查失败"，不能因为有个旧版本号就变成"有新版本"
+    expect(screen.getByText("检查失败")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "立即更新" })).toBeNull();
+  });
+
+  it("有更新时：版本对比 + 带版本号的更新内容清单", async () => {
+    renderDialog(
+      base({
+        manifest: {
+          configured: true,
+          url: "https://example.com/release.json",
+          error_kind: "",
+          checked_at: "2026-11-18T10:00:00Z",
+          latest: {
+            version: "v2.2.0",
+            tag: "v2.2.0",
+            published_at: "2026-11-18",
+            notes: "fix(update): 修复一处计费口径\nfeat: 新增批量导入",
+            commit: "",
+            url: "",
+          },
+          update_available: true,
+          comparable: true,
+        },
+      }),
+    );
     expect(await screen.findByText("有新版本")).toBeTruthy();
     expect(screen.getByText("v2.2.0")).toBeTruthy();
-    expect(screen.getByText(/修复一处计费口径/)).toBeTruthy();
+    // 标题必须写清"这是哪个版本的说明"，否则读完不知道看的是哪一版
+    expect(screen.getByText("v2.2.0 更新内容")).toBeTruthy();
+    // 内容一条一行，前缀已剥掉
+    expect(screen.getByText("修复一处计费口径")).toBeTruthy();
+    expect(screen.getByText("新增批量导入")).toBeTruthy();
+    expect(screen.queryByText(/fix\(update\)/)).toBeNull();
     // 能升的时候箭头必须在，否则"当前 → 最新"读不出来
     expect(document.querySelector(".rel-arrow")).toBeTruthy();
   });
@@ -243,6 +302,8 @@ describe("ReleaseDialog", () => {
     );
     expect(await screen.findByRole("button", { name: "刷新页面" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "检查更新" })).toBeTruthy();
+    // 关键：不是"让管理员自己找刷新按钮"，而是页面自己会载入新版本
+    expect(screen.getByText(/页面即将自动刷新/)).toBeTruthy();
   });
 
   // 数据迁移型终态是"完成"，不是"失败"：容器已经是新版本，只是不能只回退镜像。
@@ -458,6 +519,14 @@ describe("cleanNote", () => {
 
   it("多行逐行清洗，空行丢弃", () => {
     expect(cleanNote("fix: 第一条\n\nfix: 第二条")).toBe("第一条\n第二条");
+  });
+});
+
+describe("noteLinesOf", () => {
+  it("拆分成交付给列表的条目，空清单返回空数组（不渲染空块）", () => {
+    expect(noteLinesOf("")).toEqual([]);
+    expect(noteLinesOf("  \n\n ")).toEqual([]);
+    expect(noteLinesOf("fix(update): 甲\nfeat: 乙")).toEqual(["甲", "乙"]);
   });
 });
 

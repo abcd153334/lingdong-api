@@ -30,7 +30,11 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     steps:
+      # 需要完整 tag 与提交历史：默认 notes 要列出「上一版以来」的改动，
+      # 而 checkout 默认只拉 1 个 commit，`git describe` 找不到上一个 tag。
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       # arm64 用 QEMU 模拟。代价是 Go/前端构建慢一些，换来的是不需要维护
       # 两套 runner + manifest 合并（new-api 用的是原生 arm runner，那份复杂度我们不需要）。
@@ -79,7 +83,16 @@ jobs:
         run: |
           TAG="${{ steps.meta.outputs.tag }}"
           NOTES="${{ inputs.notes }}"
-          [ -n "$NOTES" ] || NOTES="$(git log -1 --pretty=%s)"
+          if [ -z "$NOTES" ]; then
+            # 默认说明必须是「这一版改了什么」，而不是最后一条提交标题 ——
+            # 一条标题（往往还是 fix(update): 这种）说明不了从上一版升上来得到什么。
+            PREV="$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || true)"
+            if [ -n "$PREV" ]; then
+              NOTES="$(git log --no-merges --pretty=%s "$PREV..HEAD" | head -15)"
+            else
+              NOTES="$(git log -1 --pretty=%s)"
+            fi
+          fi
           # 手写 JSON 时最容易出的事是引号/换行没转义，用 python 生成而不是拼字符串。
           TAG="$TAG" NOTES="$NOTES" COMMIT="$GITHUB_SHA" \
           REPO="${{ github.repository }}" python3 - <<'PY'

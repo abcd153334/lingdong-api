@@ -38,16 +38,19 @@ const STAGES: { label: string; steps: string[] }[] = [
 ];
 
 /**
- * 更新内容来自发布清单的 `notes`，CI 默认取 commit 标题，所以常常带着
- * `fix(update):` / `feat:` 这样的前缀 —— 那是写给版本库看的，不是写给管理员看的。
- * 只在这里剥掉前缀，不改数据源（清单仍保留原样，便于排查）。
+ * 更新内容来自发布清单的 `notes`，CI 会把它写成「上一版以来的提交标题」，
+ * 每行一条；也可能带着 `fix(update):` / `feat:` 这样的前缀 —— 那是写给版本库
+ * 看的，不是写给管理员看的。只在这里剥掉前缀，不改数据源（清单仍保留原样）。
  */
-export function cleanNote(raw: string): string {
-  const lines = raw
+export function noteLinesOf(raw: string): string[] {
+  return raw
     .split(/\r?\n/)
     .map((s) => s.replace(/^[（(【\[]?[a-z]{2,10}(\([^)]*\))?!?\s*[:：]\s*/i, "").trim())
     .filter(Boolean);
-  return lines.join("\n");
+}
+
+export function cleanNote(raw: string): string {
+  return noteLinesOf(raw).join("\n");
 }
 
 /** progress 是脚本估的粗粒度值，step 缺失时按它回落到位置（阈值取自 ld-updater.sh 的写入点）。 */
@@ -289,6 +292,14 @@ export function ReleaseDialog({ open, onClose }: { open: boolean; onClose: () =>
       : (info?.update.blocked_reason ?? "");
 
   const reloadNeeded = !active && needReloadAfter(last, PAGE_LOADED_AT);
+  // 更新完成后必须换掉这份 JS：新版本的 index.html 与 chunk 都变了，
+  // 继续跑旧代码只会把旧快照画在屏幕上 —— 「已完成却显示 v2.3.4 → —」正是这样来的。
+  // 留 2.5 秒让人看清结果再重载；「刷新页面」按钮作为兜底（自动重载被拦时还能手动点）。
+  useEffect(() => {
+    if (!reloadNeeded) return;
+    const id = window.setTimeout(() => window.location.reload(), 2500);
+    return () => window.clearTimeout(id);
+  }, [reloadNeeded]);
   const stage = active ? stageIndex(active.step, active.progress) : -1;
   const term = !active && last ? terminalView(last) : null;
   const failedAt =
@@ -319,15 +330,16 @@ export function ReleaseDialog({ open, onClose }: { open: boolean; onClose: () =>
             : { tone: "success", text: "已是最新" };
 
   const running = info?.running_tasks ?? 0;
-  // 版本已经一致时不要再画一个"v2.3.4 → v2.3.4"——箭头只在真的能升的时候才有意义。
+  // 版本已经一致时不要再画一个"v2.3.4 → v2.3.4"——箭头只在真的能比的时候才有意义。
+  // 同理，拿不到清单（`latest` 缺失）时也不画箭头，否则右边会是一个"→ —"。
   const curVer = info?.current.version ?? "";
   const latestVer = manifest?.latest?.version ?? "";
   const sameVer = Boolean(curVer) && Boolean(latestVer) && curVer === latestVer;
+  const showPair = Boolean(latestVer) && !sameVer;
   // 更新内容是判断"要不要更新"的唯一依据，必须显示。
   // 但只在真有新版本时显示：已是最新或正在更新时，它只会占地方。
-  const notes = !active && !reloadNeeded && manifest?.update_available
-    ? cleanNote(manifest.latest?.notes ?? "")
-    : "";
+  const showNotes = !active && !reloadNeeded && Boolean(manifest?.update_available);
+  const noteLines = showNotes ? noteLinesOf(manifest?.latest?.notes ?? "") : [];
 
   const onUpdate = async () => {
     if (!targetTag) return;
@@ -411,23 +423,55 @@ export function ReleaseDialog({ open, onClose }: { open: boolean; onClose: () =>
   return (
     <Dialog open={open} onClose={onClose} title="版本与更新" size="lg" actions={actions}>
       <div className="rel-body">
-        {/* 主信息只有一行：当前版本 → 最新版本 + 结论标签。
-            节点 ID、更新程序状态、检查时间、提交号都不显示 —— 它们回答的是
-            "系统怎么实现的"，不是管理员问的"要不要更新、能不能更新"。 */}
-        <div className="rel-vers">
-          {sameVer ? (
-            <span className="mono">{curVer}</span>
-          ) : (
-            <>
-              <span className="mono">{curVer || "—"}</span>
-              <span className="rel-arrow" aria-hidden>
-                →
+        {/* 一、版本。三种状态共用同一套版式（小标题 + 大版本号），
+            所以从"可更新"切到"更新中"再切到"已完成"时，版面不会跳。
+            不显示节点 ID / 心跳 / 检查时间 / 提交号：它们回答的是"系统怎么实现的"，
+            不是管理员问的"要不要更新、能不能更新"。 */}
+        {active ? (
+          <div className="rel-hero">
+            <div className="rel-vcol">
+              <span className="rel-vk">正在更新</span>
+              <span className="rel-vv mono">{active.target_tag}</span>
+            </div>
+            {elapsed ? (
+              <span className="num small muted rel-elapsed">
+                {active.status === "queued" ? "已等待" : "已用"} {elapsed}
               </span>
-              <span className="mono">{latestVer || "—"}</span>
-            </>
-          )}
-          {heroTag ? <Tag tone={heroTag.tone}>{heroTag.text}</Tag> : null}
-        </div>
+            ) : null}
+          </div>
+        ) : term ? (
+          <div className="rel-hero">
+            <div className="rel-vcol">
+              <Tag tone={term.tone}>{term.title}</Tag>
+              <span className="rel-vv mono">{last?.target_tag}</span>
+            </div>
+            <span className="small muted rel-elapsed">
+              {timeAgo(last?.finished_at ?? last?.requested_at ?? "")}
+            </span>
+          </div>
+        ) : (
+          <div className="rel-hero">
+            <div className="rel-vcol">
+              <span className="rel-vk">当前版本</span>
+              <span className="rel-vv mono">{curVer || "—"}</span>
+            </div>
+            {showPair ? (
+              <>
+                <span className="rel-arrow" aria-hidden>
+                  →
+                </span>
+                <div className="rel-vcol">
+                  {/* 本次没抓到清单时，右边那份来自上次成功的结果，必须说清楚 */}
+                  <span className="rel-vk">
+                    {manifest?.latest_stale ? "上次检查到" : "最新版本"}
+                  </span>
+                  <span className="rel-vv mono">{latestVer}</span>
+                </div>
+              </>
+            ) : null}
+            {heroTag ? <Tag tone={heroTag.tone}>{heroTag.text}</Tag> : null}
+          </div>
+        )}
 
         {connecting ? (
           <div className="rel-note">
@@ -446,17 +490,9 @@ export function ReleaseDialog({ open, onClose }: { open: boolean; onClose: () =>
           </div>
         ) : null}
 
+        {/* 二、进度。只有一行主信息 + 进度条 + 六格阶段，不再重复版本号 */}
         {active ? (
           <div className="rel-run">
-            <div className="rel-head">
-              <span className="small muted">正在更新到</span>
-              <span className="mono small">{active.target_tag}</span>
-              {elapsed ? (
-                <span className="num small muted rel-elapsed">
-                  {active.status === "queued" ? "已等待" : "已用"} {elapsed}
-                </span>
-              ) : null}
-            </div>
             <Progress value={active.progress} />
             <ol className="rel-steps" aria-label="更新步骤">
               {STAGES.map((s, i) => (
@@ -474,26 +510,37 @@ export function ReleaseDialog({ open, onClose }: { open: boolean; onClose: () =>
           </div>
         ) : null}
 
+        {/* 三、结果。三档语气由 terminalView 决定，这里只排版 */}
         {term ? (
-          <div className="rel-result">
-            <div className="rel-head">
-              <Tag tone={term.tone}>{term.title}</Tag>
-              <span className="mono small">{last?.target_tag}</span>
-              <span className="small muted">{timeAgo(last?.finished_at ?? last?.requested_at ?? "")}</span>
-            </div>
-            {term.note ? (
-              <div className={term.tone === "danger" ? "rel-err" : "rel-note"}>{term.note}</div>
-            ) : failedAt >= 0 ? (
-              <div className="rel-note">中断在「{STAGES[failedAt].label}」这一步</div>
-            ) : null}
-          </div>
+          term.note ? (
+            <div className={term.tone === "danger" ? "rel-err" : "rel-note"}>{term.note}</div>
+          ) : failedAt >= 0 ? (
+            <div className="rel-note">中断在「{STAGES[failedAt].label}」这一步</div>
+          ) : reloadNeeded ? (
+            <div className="rel-note">页面即将自动刷新，载入新版本…</div>
+          ) : null
         ) : null}
 
-        {notes ? (
-          <div className="rel-notes">
-            <div className="rel-notes-t">更新内容</div>
-            <p>{notes}</p>
-          </div>
+        {/* 四、更新内容。这是管理员判断"要不要升"的唯一依据，所以给它独立区块
+            和明确标题（带目标版本号），不跟状态提示挤成一段灰字。 */}
+        {showNotes ? (
+          <section className="rel-notes" aria-label="更新内容">
+            <div className="rel-notes-t">{latestVer ? `${latestVer} 更新内容` : "更新内容"}</div>
+            {noteLines.length ? (
+              <ul>
+                {noteLines.map((line, i) => (
+                  <li key={i}>{line}</li>
+                ))}
+              </ul>
+            ) : (
+              // 清单里没有 notes 时也要把这块画出来：否则"没有说明"和"没渲染"看起来一样。
+              <div className="rel-note">发布方没有提供这一版的更新说明。</div>
+            )}
+          </section>
+        ) : null}
+
+        {manifest?.update_available && !active && !reloadNeeded ? (
+          <div className="rel-hint">更新约需 1 分钟，期间服务会短暂中断；新版本启动失败会自动退回。</div>
         ) : null}
 
         {!active && !canUpdate && blocked && blocked !== "no_update" && BLOCKED_HINT[blocked] ? (
