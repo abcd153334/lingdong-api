@@ -166,6 +166,8 @@ describe("ReleaseDialog", () => {
     expect(await screen.findByText("有新版本")).toBeTruthy();
     expect(screen.getByText("v2.2.0")).toBeTruthy();
     expect(screen.getByText(/修复一处计费口径/)).toBeTruthy();
+    // 能升的时候箭头必须在，否则"当前 → 最新"读不出来
+    expect(document.querySelector(".rel-arrow")).toBeTruthy();
   });
 
   it("已是最新时不显示更新按钮", async () => {
@@ -185,6 +187,8 @@ describe("ReleaseDialog", () => {
     );
     expect(await screen.findByText("已是最新")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "立即更新" })).toBeNull();
+    // 版本已经一致，不再画一个 "v2.1.0 → v2.1.0" 的箭头
+    expect(document.querySelector(".rel-arrow")).toBeNull();
   });
 
   it("更新程序离线时按钮禁用并说明怎么装", async () => {

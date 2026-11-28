@@ -319,6 +319,10 @@ export function ReleaseDialog({ open, onClose }: { open: boolean; onClose: () =>
             : { tone: "success", text: "已是最新" };
 
   const running = info?.running_tasks ?? 0;
+  // 版本已经一致时不要再画一个"v2.3.4 → v2.3.4"——箭头只在真的能升的时候才有意义。
+  const curVer = info?.current.version ?? "";
+  const latestVer = manifest?.latest?.version ?? "";
+  const sameVer = Boolean(curVer) && Boolean(latestVer) && curVer === latestVer;
   // 更新内容是判断"要不要更新"的唯一依据，必须显示。
   // 但只在真有新版本时显示：已是最新或正在更新时，它只会占地方。
   const notes = !active && !reloadNeeded && manifest?.update_available
@@ -408,14 +412,20 @@ export function ReleaseDialog({ open, onClose }: { open: boolean; onClose: () =>
     <Dialog open={open} onClose={onClose} title="版本与更新" size="lg" actions={actions}>
       <div className="rel-body">
         {/* 主信息只有一行：当前版本 → 最新版本 + 结论标签。
-            节点 ID、更新程序状态、检查时间、提交说明都不显示 —— 它们回答的是
+            节点 ID、更新程序状态、检查时间、提交号都不显示 —— 它们回答的是
             "系统怎么实现的"，不是管理员问的"要不要更新、能不能更新"。 */}
         <div className="rel-vers">
-          <span className="mono">{info?.current.version ?? "—"}</span>
-          <span className="rel-arrow" aria-hidden>
-            →
-          </span>
-          <span className="mono">{manifest?.latest?.version ?? "—"}</span>
+          {sameVer ? (
+            <span className="mono">{curVer}</span>
+          ) : (
+            <>
+              <span className="mono">{curVer || "—"}</span>
+              <span className="rel-arrow" aria-hidden>
+                →
+              </span>
+              <span className="mono">{latestVer || "—"}</span>
+            </>
+          )}
           {heroTag ? <Tag tone={heroTag.tone}>{heroTag.text}</Tag> : null}
         </div>
 
