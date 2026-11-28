@@ -128,6 +128,9 @@ func TestReleasePayloadNotConfigured(t *testing.T) {
 	if w.Code != 200 {
 		t.Fatalf("应 200，实际 %d", w.Code)
 	}
+	if got := w.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("release 快照必须 no-store，实际 %q", got)
+	}
 	var resp struct {
 		Data ReleasePayload `json:"data"`
 	}
@@ -276,6 +279,10 @@ func TestReleaseUpdateInProgressThenCurrent(t *testing.T) {
 	}
 	if got := (*resp.Data.Active)["status"]; got != "queued" {
 		t.Fatalf("新任务应为 queued，实际 %v", got)
+	}
+	// 进度端点会被前端 2s 轮询：任何中间层缓存住一次响应，界面就会停在旧帧。
+	if got := w3.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("current 必须 no-store，实际 %q", got)
 	}
 
 	// 审计必须已经落库（提交那一刻，而不是更新完成之后）。

@@ -1,46 +1,74 @@
 import { useEffect, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Dialog, type DialogAction } from "@/components/common/Dialog";
 import { Tag } from "@/components/common/StatusTag";
 import { confirmDialog } from "@/components/common/ConfirmDialog";
 import { ApiError } from "@/lib/apiClient";
 import {
+  queryKeys,
   useAdminReleaseQuery,
   useReleaseCancelMutation,
   useReleaseCheckMutation,
   useReleaseCurrentQuery,
   useReleaseUpdateMutation,
 } from "@/lib/api";
-import { formatDateTime } from "@/lib/format";
 import { timeAgo } from "@/lib/device";
+import { cn } from "@/lib/utils";
 import type { ReleaseJob, ReleaseManifest } from "@/types";
 
-/** 步骤 → 人话（与 agent 写入的 message 同义，避免同一状态两种说法）。 */
-const STEP_LABEL: Record<string, string> = {
-  queued: "已提交，等待更新程序领取",
-  fetching: "拉取版本信息",
-  building: "准备镜像（优先拉预构建，几十秒；否则本地构建 3–8 分钟）",
-  backing_up: "备份数据库",
-  switching: "切换容器（服务将中断 30–60 秒）",
-  verifying: "校验版本与依赖",
-  rolling_back: "校验未通过，正在回滚",
-  cancelled: "已取消",
-  interrupted: "切换中断",
-};
+/* ---------------- 阶段 ---------------- */
 
-const STATUS_LABEL: Record<string, string> = {
-  queued: "排队中",
-  fetching: "拉取版本",
-  building: "构建中",
-  backing_up: "备份中",
-  switching: "切换中",
-  verifying: "校验中",
-  rolling_back: "回滚中",
-  success: "成功",
-  failed: "失败",
-  rolled_back: "已回滚",
-  manual_required: "需人工处理",
-};
+/**
+ * 阶段按 **step** 列排，不按 status。
+ *
+ * 这两列是两套命名，职责也不同：`status` 只管颜色（进行中 / 成功 / 失败），
+ * `step` 只管位置（走到第几步）。旧实现按 status 名建了一张阶段表，
+ * 而 agent 写进 step 的是另一套词（build / backup / switch / verify），
+ * 所以那张表几乎每次都 miss，最后只能显示 agent 写的中文 message。
+ */
+const STAGES: { label: string; steps: string[] }[] = [
+  { label: "拉取", steps: ["queued", "claim", "fetch", "fetching", "checkout"] },
+  { label: "体检", steps: ["preflight"] },
+  { label: "镜像", steps: ["build", "built", "building"] },
+  { label: "备份", steps: ["backup", "backing_up"] },
+  { label: "切换", steps: ["switch", "switching"] },
+  { label: "校验", steps: ["verify", "verifying", "rollback", "rolling_back"] },
+];
+
+/** progress 是脚本估的粗粒度值，step 缺失时按它回落到位置（阈值取自 ld-updater.sh 的写入点）。 */
+const PROGRESS_CUTS: [number, number][] = [
+  [90, 5],
+  [75, 4],
+  [65, 3],
+  [20, 2],
+  [15, 1],
+];
+
+export function stageIndex(step: string, progress: number): number {
+  const i = STAGES.findIndex((s) => s.steps.includes(step));
+  if (i >= 0) return i;
+  return PROGRESS_CUTS.find(([min]) => progress >= min)?.[1] ?? 0;
+}
+
+/**
+ * 失败停在哪一步。
+ *
+ * agent 的 `finish` 会把 `step` 覆盖成终态名（`step=:'st'`，见 ld-updater.sh），
+ * 于是失败位置只能从 `failure_code` 的前缀反推。未知码按进度回推。
+ */
+export function failedStageIndex(code: string, progress = 100): number {
+  if (/^(agent_offline|tag_|dirty_|fetch_|checkout_)/.test(code)) return 0;
+  if (/^(preflight_|disk_)/.test(code)) return 1;
+  if (/^build_/.test(code)) return 2;
+  if (/^backup_/.test(code)) return 3;
+  if (/^(switch_|interrupted_)/.test(code)) return 4;
+  return stageIndex("", progress);
+}
+
+/* ---------------- 终态分档 ---------------- */
+
+type Tone = "success" | "warning" | "danger" | "info";
 
 /** 失败码 → 下一步做什么。只给机器码等于让管理员自己去翻代码。 */
 const FAIL_HINT: Record<string, string> = {
@@ -85,17 +113,64 @@ const BLOCKED_HINT: Record<string, string> = {
 };
 
 /**
- * 打开弹窗时，缓存超过这个年龄就重抓一次。
+ * manual_required 不是一种东西。
  *
- * 「有刷新动作就应该看到最新」是产品要求：发版后管理员打开弹窗、切回这个页面、
- * 点重新检查，都必须立刻拿到新清单。60 秒只是防止「关掉立刻再开」连发出站；
- * 服务端还有 15 秒冷却兜底。
+ * 「数据迁移跑完」（其实已经成功，只是不能只回退镜像）、
+ * 「切换中断」（服务可能停在新旧之间）、「回滚也失败」（必须立刻人工）——
+ * 三种的正确动作完全不同，渲染成同一个红色块会让人做错决定。
  */
+export function terminalView(job: ReleaseJob): { tone: Tone; title: string; note?: string } {
+  const code = job.failure_code ?? "";
+  if (job.status === "success") return { tone: "success", title: "已完成" };
+  if (job.status === "manual_required") {
+    if (code === "data_epoch_changed") {
+      return {
+        tone: "success",
+        title: "已完成·待确认",
+        note: "数据迁移已执行：回退时必须连同备份一起恢复",
+      };
+    }
+    if (code === "interrupted_during_switch") {
+      return {
+        tone: "danger",
+        title: "切换中断",
+        note: "服务可能停在新旧版本之间，请立即确认后台是否可访问",
+      };
+    }
+    return { tone: "danger", title: "需人工介入", note: FAIL_HINT[code] ?? code };
+  }
+  if (job.status === "rolled_back") {
+    if (job.rollback_result === "ok") {
+      return { tone: "warning", title: "已回滚", note: "已自动回退到更新前的版本，服务正常" };
+    }
+    return { tone: "danger", title: "回滚未完成", note: "回退镜像不可用或回退也失败，请立即人工介入" };
+  }
+  return { tone: "danger", title: "失败", note: FAIL_HINT[code] ?? code };
+}
+
+/* ---------------- 其它 ---------------- */
+
+/** 打开弹窗时，缓存超过这个年龄就重抓一次清单。 */
 const FRESH_MS = 60_000;
 
-/** 更新结束后的「刚完成」窗口：这段时间内主按钮是「刷新页面」。 */
-const JUST_FINISHED_MS = 15 * 60_000;
+/**
+ * 这份前端 JS 出生的时刻。
+ *
+ * 用来判断"更新是不是发生在它之后"：是的话必须整页重载，因为新版本的
+ * chunk 与 index.html 都换了。用时间戳而不是比版本号 —— `info.current.version`
+ * 是 5 分钟缓存 + 旧容器内存值，永远追不上刚完成的任务；而时间戳单调，
+ * 刷新后新的 PAGE_LOADED_AT 会晚于 finished_at，按钮自己消失，不会永久粘住。
+ */
+const PAGE_LOADED_AT = Date.now();
 
+const TERMINAL = new Set(["success", "failed", "rolled_back", "manual_required"]);
+
+export function needReloadAfter(job: ReleaseJob | null, loadedAt: number): boolean {
+  if (!job?.finished_at) return false;
+  if (job.status !== "success" && job.status !== "manual_required") return false;
+  const t = Date.parse(job.finished_at);
+  return Number.isFinite(t) && t > loadedAt;
+}
 
 function newRequestID(): string {
   const c = globalThis.crypto;
@@ -116,38 +191,39 @@ function Progress({ value }: { value: number }) {
   );
 }
 
-function statusTone(status: string): "success" | "warning" | "danger" | "info" {
-  if (status === "success") return "success";
-  if (status === "failed" || status === "manual_required") return "danger";
-  if (status === "rolled_back") return "warning";
-  return "info";
+/** mm:ss；超过一小时给 h:mm:ss。 */
+function fmtElapsed(ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  const mm = h > 0 ? String(m).padStart(2, "0") : String(m);
+  return `${h > 0 ? `${h}:` : ""}${mm}:${String(s).padStart(2, "0")}`;
 }
 
-/**
- * data_epoch_changed 是「完成」而不是「失败」：数据迁移跑完，容器已经是新版本，
- * 只是不能再只回退镜像。把它渲染成红色失败会让人以为升级挂了，从而重复提交或手工回退。
- */
-function JobLine({ job }: { job: ReleaseJob }) {
-  const migrated = job.status === "manual_required" && job.failure_code === "data_epoch_changed";
-  return (
-    <div className="rel-line">
-      <Tag tone={migrated ? "success" : statusTone(job.status)}>
-        {migrated ? "已完成·待确认" : STATUS_LABEL[job.status] ?? job.status}
-      </Tag>
-      <span className="small muted mono">{job.target_tag}</span>
-      {job.finished_at ? <span className="small muted">· {timeAgo(job.finished_at)}</span> : null}
-    </div>
-  );
+/** 只在需要时每秒走一次；弹窗卸载即停。 */
+function useNow(tick: boolean): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!tick) return;
+    const id = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [tick]);
+  return now;
 }
 
 /**
  * 版本与更新弹窗。
  *
- * 状态只有一个来源：`GET /admin/system/release`（缓存）与 `GET .../update/current`（进度）。
- * 界面**不自己判断**"能不能更新"：那由后端的 `update.can_update` / `blocked_reason` 决定。
- * 前端重算规则的结果是"按钮能点但请求 409"，而且两边规则迟早会漂。
+ * 进度只有一个来源：`GET .../update/current`。它明确说 `active: null` 就是
+ * "没有进行中"，**绝不回落到 `info.update.active_job`** —— 那是提交那一刻的快照
+ * （progress 0 / queued），回落到它正是"更新完成后进度变 0、状态卡死"的根因。
+ *
+ * 能不能更新仍由后端 `update.can_update` / `blocked_reason` 决定，前端不重算规则；
+ * 这里只额外加一层"数据可不可信"（`snapshot`），避免用过期快照放行或误导。
  */
 export function ReleaseDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const qc = useQueryClient();
   const release = useAdminReleaseQuery();
   const current = useReleaseCurrentQuery(open);
   const check = useReleaseCheckMutation();
@@ -156,48 +232,97 @@ export function ReleaseDialog({ open, onClose }: { open: boolean; onClose: () =>
   const [force, setForce] = useState(false);
 
   const info = release.data;
-  const active = current.data?.active ?? info?.update.active_job ?? null;
-  const last = current.data?.last ?? info?.update.last_job ?? null;
   const manifest: ReleaseManifest | undefined = info?.manifest;
 
-  // 打开弹窗就是一次"刷新动作"：缓存超过 60 秒就重抓一次。
-  //
-  // 旧实现只在"从未检查过"时才查（`manifest.checked_at` 有值就 return），
-  // 于是发版后页面会一直停在旧版本，直到后台 6 小时节拍或人工点「重新检查」。
-  // 用 ref 保证每次打开只触发一次：检查失败时 checked_at 也不会变，靠依赖驱动
-  // 会变成对目标站点的连打（服务端还有 15s 冷却兜底）。
+  const cur = current.data;
+  const snapshot = cur != null; // 有过明确结论（null 也算"没拿到"，别把空响应当成"没有任务"）
+  const restarting = snapshot && current.isError; // 有旧数据、这次失败 = 切换容器中
+  const connecting = !snapshot; // 首屏在飞，或首屏就失败
+  const active = cur?.active ?? null;
+  const last = cur?.last ?? null;
+
+  // 打开弹窗就是一次"刷新动作"：缓存超过 60 秒就重抓一次清单。
+  // 组件按需挂载，所以不需要在关闭时复位 —— 卸载即复位。
   const autoTried = useRef(false);
   const checkedAtMs = manifest?.checked_at ? Date.parse(manifest.checked_at) : 0;
   useEffect(() => {
-    if (!open) {
-      autoTried.current = false;
-      setForce(false);
-      return;
-    }
     if (autoTried.current) return;
     if (!manifest?.configured) return;
     if (checkedAtMs && Date.now() - checkedAtMs < FRESH_MS) return;
     autoTried.current = true;
     check.mutate();
-  }, [open, manifest?.configured, checkedAtMs, check]);
+  }, [manifest?.configured, checkedAtMs, check]);
+
+  // 任务到了终态就让快照重取一次：`can_update` / `current.version` 都是
+  // 提交那一刻的值，不重取的话弹窗会永远停在旧版本与禁用按钮上。
+  const synced = useRef("");
+  useEffect(() => {
+    if (!cur) return;
+    const key = `${cur.active?.id ?? 0}|${cur.last?.id ?? 0}|${cur.last?.status ?? ""}`;
+    if (synced.current === key) return;
+    synced.current = key;
+    if (!cur.active && cur.last && TERMINAL.has(cur.last.status)) {
+      void qc.invalidateQueries({ queryKey: queryKeys.adminRelease });
+    }
+  }, [cur, qc]);
 
   const targetTag = manifest?.latest?.tag ?? "";
-  const blocked = info?.update.blocked_reason ?? "";
-  const canUpdate = Boolean(info?.update.can_update) && !active;
+  const canUpdate = Boolean(info?.update.can_update) && snapshot && !active;
+  // 快照里的 already_running 可能已经过期（任务刚结束），别把过时的话写给用户。
+  const blocked =
+    snapshot && !active && info?.update.blocked_reason === "already_running"
+      ? ""
+      : (info?.update.blocked_reason ?? "");
+
+  const reloadNeeded = !active && needReloadAfter(last, PAGE_LOADED_AT);
+  const stage = active ? stageIndex(active.step, active.progress) : -1;
+  const term = !active && last ? terminalView(last) : null;
+  const failedAt =
+    term && term.tone !== "success" && last
+      ? failedStageIndex(last.failure_code ?? "", last.progress)
+      : -1;
+
+  const now = useNow(Boolean(active));
+  // 客户机时钟可能偏；用服务端的 server_time 校正，避免"已用 -3:20"。
+  const skew = cur?.server_time ? Date.parse(cur.server_time) - Date.now() : 0;
+  const startedMs = active?.started_at
+    ? Date.parse(active.started_at)
+    : active?.requested_at
+      ? Date.parse(active.requested_at)
+      : 0;
+  const elapsed = active && startedMs ? fmtElapsed(now + skew - startedMs) : "";
+
+  const heroTag: { tone: Tone; text: string } | null = !manifest
+    ? null
+    : !manifest.configured
+      ? { tone: "info", text: "未配置清单" }
+      : manifest.error_kind
+        ? { tone: "danger", text: "检查失败" }
+        : manifest.update_available
+          ? { tone: "warning", text: "有新版本" }
+          : manifest.comparable === false
+            ? { tone: "info", text: "无法比较" }
+            : { tone: "success", text: "已是最新" };
+
+  const metaParts: string[] = [];
+  if (info?.current.node) metaParts.push(`节点 ${info.current.node}`);
+  if (info) metaParts.push(info.agent.online ? "更新程序在线" : "更新程序未运行");
+  if (manifest?.checked_at) metaParts.push(`${timeAgo(manifest.checked_at)}检查过`);
+  if ((manifest?.age_sec ?? 0) > 600) metaParts.push("可能已过期");
+
+  const running = info?.running_tasks ?? 0;
 
   const onUpdate = async () => {
     if (!targetTag) return;
-    const running = info?.running_tasks ?? 0;
     const ok = await confirmDialog({
       title: `更新到 ${targetTag}？`,
       body: (
         <div className="small">
-          <p>将依次执行：拉取代码 → 环境体检 → 准备镜像（优先拉预构建，几十秒）→ 备份数据库 → 切换容器。</p>
+          <p>将依次执行：拉取 → 环境体检 → 准备镜像 → 备份数据库 → 切换容器。</p>
           <p>
-            <b>切换瞬间管理台与 API 会中断约 30–60 秒</b>，正在进行的同步请求可能失败。
-            {running > 0 ? ` 当前有 ${running} 个任务在排队或运行，异步任务不会因此丢失。` : ""}
+            切换期间管理台与 API 会中断几十秒到 2 分钟；未开始的更新可取消，校验失败会自动回滚。
+            {running > 0 ? ` 当前有 ${running} 个任务在排队或运行，不会因此丢失。` : ""}
           </p>
-          <p>新版本未通过校验会自动回滚到当前版本。</p>
         </div>
       ),
       okText: "开始更新",
@@ -207,14 +332,17 @@ export function ReleaseDialog({ open, onClose }: { open: boolean; onClose: () =>
     update.mutate(
       { target_tag: targetTag, request_id: newRequestID(), force },
       {
-        onSuccess: () => toast.success("已提交，正在等待更新程序领取"),
+        onSuccess: () => toast.success("已提交，等待更新程序领取"),
         onError: (err) => {
           const e = err as ApiError;
           // 被"同版本刚失败过 / 同版本重装 / 降级"挡下时，给一次显式强制提交的机会：
           // 规则由后端给，人要有最终决定权，否则一条写错的清单就让人无路可走。
           // 「更新程序离线」不给这条路 —— force 只能绕过版本规则，强制一个不在线的
           // 程序等于强制失败，按钮变「强制更新」只会误导人再点一次。
-          if (e?.errorCode === "release_update_blocked" && !String(e.message ?? "").includes("更新程序")) {
+          if (
+            e?.errorCode === "release_update_blocked" &&
+            !String(e.message ?? "").includes("更新程序")
+          ) {
             setForce(true);
           }
           toast.error(e?.message || "提交失败");
@@ -238,88 +366,57 @@ export function ReleaseDialog({ open, onClose }: { open: boolean; onClose: () =>
     });
   };
 
-  // 「刚更新完」必须同时满足三件事：同一版本、最近 15 分钟、终态是成功或迁移完成。
-  //
-  // 旧实现只判 `last.status === "success"`，而 last 是"最近一条终态任务、没有时间窗口"：
-  // 一次成功更新会让这个分支永久为真，把「立即更新 / 重新检查」全部短路掉 ——
-  // 新版本出来了，按钮却永远不出现。这也正是线上只剩「关闭 / 刷新页面」的原因。
-  const finishedAtMs = last?.finished_at ? Date.parse(last.finished_at) : 0;
-  const finishedThisVersion = Boolean(last && last.target_tag === info?.current.version);
-  const justFinished =
-    !active &&
-    finishedThisVersion &&
-    finishedAtMs > 0 &&
-    Date.now() - finishedAtMs < JUST_FINISHED_MS &&
-    (last?.status === "success" || last?.status === "manual_required");
-
-  // 数据迁移型终态：更新**已经完成**，只是不能再只回退镜像。
-  // 单独渲染成一条说明，避免落进下面的红色失败块。
-  const completedWithMigration =
-    last?.status === "manual_required" && last?.failure_code === "data_epoch_changed";
-
-  // 按钮**并列**而不是互斥：任何状态下都保留「重新检查」，
-  // 否则界面会滑进"只有一个关闭按钮"的死角（旧实现就是这样）。
+  // 按钮**并列**而不是互斥：任何状态下都保留「关闭」与「重新检查」，
+  // 否则界面会滑进"只剩一个按钮"的死角（旧实现就是这样）。
+  // 最多 3 个：375px 下 `.dl-foot .btn{flex:1}`，四个会互相压字。
   const actions: DialogAction[] = [{ label: "关闭", onClick: onClose }];
   if (active) {
-    if (active.status === "queued") actions.push({ label: "取消更新", onClick: () => void onCancel(active) });
+    if (active.status === "queued") {
+      actions.push({ label: "取消更新", onClick: () => void onCancel(active) });
+    }
   } else {
-    if (manifest?.update_available) {
-      actions.push({
-        label: force ? "强制更新" : "立即更新",
-        variant: justFinished ? "default" : "primary",
-        disabled: !canUpdate || update.isPending,
-        onClick: () => void onUpdate(),
-      });
-    }
-    if (justFinished) {
-      // 新版本的前端 chunk 与 index.html 都变了：必须整页重载，否则会用到已删除的旧 chunk。
-      actions.push({ label: "刷新页面", variant: "primary", onClick: () => window.location.reload() });
-    }
     actions.push({
       label: check.isPending ? "检查中…" : "重新检查",
       disabled: check.isPending,
       onClick: () => check.mutate(),
     });
+    if (reloadNeeded) {
+      // 新版本的前端 chunk 与 index.html 都变了：必须整页重载，否则会用到已删除的旧 chunk。
+      actions.push({ label: "刷新页面", variant: "primary", onClick: () => window.location.reload() });
+    } else if (manifest?.update_available) {
+      actions.push({
+        label: force ? "强制更新" : "立即更新",
+        variant: "primary",
+        disabled: !canUpdate || update.isPending,
+        onClick: () => void onUpdate(),
+      });
+    }
   }
 
   return (
     <Dialog open={open} onClose={onClose} title="版本与更新" size="lg" actions={actions}>
       <div className="rel-body">
-        <div className="cd-kv">
-          <div className="cd-kv-row">
-            <span className="k">当前版本</span>
-            <span className="v mono">{info?.current.version ?? "—"}</span>
-          </div>
-          <div className="cd-kv-row">
-            <span className="k">更新程序</span>
-            <span className="v">
-              {info?.agent.online ? (
-                <>
-                  <Tag tone="success">在线</Tag>
-                  <span className="small muted" style={{ marginLeft: 8 }}>
-                    {info.agent.host}
-                    {info.agent.current_tag ? ` · ${info.agent.current_tag}` : ""}
-                  </span>
-                </>
-              ) : (
-                <Tag tone="warning">未运行</Tag>
-              )}
+        <div className="rel-hero">
+          <div className="rel-vers">
+            <span className="mono">{info?.current.version ?? "—"}</span>
+            <span className="rel-arrow" aria-hidden>
+              →
             </span>
+            <span className="mono">{manifest?.latest?.version ?? "—"}</span>
+            {heroTag ? <Tag tone={heroTag.tone}>{heroTag.text}</Tag> : null}
           </div>
-          {manifest?.checked_at ? (
-            <div className="cd-kv-row">
-              <span className="k">上次检查</span>
-              <span className="v small muted">
-                {formatDateTime(manifest.checked_at)}
-                {(manifest.age_sec ?? 0) > 600 ? "（可能已过期）" : ""}
-              </span>
-            </div>
-          ) : null}
+          {metaParts.length > 0 ? <div className="rel-meta">{metaParts.join(" · ")}</div> : null}
         </div>
 
+        {connecting ? (
+          <div className="rel-note">
+            {current.isError ? "连接中断，可能正在切换容器；正在自动重连…" : "正在获取更新进度…"}
+          </div>
+        ) : null}
+
         {manifest && !manifest.configured ? (
-          <div className="small muted">
-            还没有配置发布清单地址。到「系统配置 → 通用 → 版本与更新」填一个 https 地址，系统就能比对最新版本。
+          <div className="rel-note">
+            还没有配置发布清单地址：到「系统配置 → 版本与更新」填写 https 地址
           </div>
         ) : null}
 
@@ -330,88 +427,66 @@ export function ReleaseDialog({ open, onClose }: { open: boolean; onClose: () =>
           </div>
         ) : null}
 
-        {manifest?.configured && !manifest.error_kind && manifest.latest ? (
-          <div className="rel-sec">
-            {manifest.update_available ? (
-              <>
-                <div className="rel-line">
-                  <Tag tone="warning">有新版本</Tag>
-                  <span className="mono">{manifest.latest.version}</span>
-                  {manifest.latest.published_at ? (
-                    <span className="small muted">{manifest.latest.published_at}</span>
-                  ) : null}
-                </div>
-                {manifest.latest.notes ? <div className="small">{manifest.latest.notes}</div> : null}
-                {manifest.latest.commit ? (
-                  <div className="small muted mono">提交 {manifest.latest.commit.slice(0, 12)}</div>
-                ) : null}
-                {manifest.latest.url ? (
-                  <a className="small" href={manifest.latest.url} target="_blank" rel="noreferrer">
-                    查看发布说明
-                  </a>
-                ) : null}
-              </>
-            ) : (
-              <div className="rel-line">
-                <Tag tone="success">已是最新</Tag>
-                <span className="small muted mono">{manifest.latest.version}</span>
-                {!manifest.comparable ? (
-                  <span className="small muted">（当前版本不是版本号，无法比较：本地构建的镜像）</span>
-                ) : null}
-              </div>
-            )}
-          </div>
-        ) : null}
-
         {active ? (
-          <div className="rel-sec">
-            <JobLine job={active} />
-            <Progress value={active.progress} />
-            <div className="small muted">{STEP_LABEL[active.step] ?? active.message}</div>
-            {active.status === "switching" || active.status === "verifying" ? (
-              <div className="small muted">这段时间接口可能短暂不可用；页面会自动重连，不需要手动刷新。</div>
-            ) : null}
-          </div>
-        ) : null}
-
-        {!active && completedWithMigration && last ? (
-          <div className="rel-sec">
-            <JobLine job={last} />
-            <div className="small muted">
-              更新已完成，容器已经运行新版本。期间执行了数据迁移，所以如需回退必须连带恢复备份，
-              不能只回退镜像。确认无误后点下方「刷新页面」加载新界面。
+          <div className="rel-run">
+            <div className="rel-head">
+              <span className="small muted">正在更新到</span>
+              <span className="mono small">{active.target_tag}</span>
+              {elapsed ? (
+                <span className="num small muted rel-elapsed">
+                  {active.status === "queued" ? "已等待" : "已用"} {elapsed}
+                </span>
+              ) : null}
             </div>
+            <Progress value={active.progress} />
+            <ol className="rel-steps" aria-label="更新步骤">
+              {STAGES.map((s, i) => (
+                <li
+                  key={s.label}
+                  className={cn("rel-step", i < stage && "is-done", i === stage && "is-current")}
+                  aria-current={i === stage ? "step" : undefined}
+                >
+                  {s.label}
+                </li>
+              ))}
+            </ol>
+            {active.message ? <div className="rel-msg">{active.message}</div> : null}
+            {restarting ? <div className="rel-note">服务正在重启，恢复后自动继续刷新</div> : null}
           </div>
         ) : null}
 
-        {!active && last && !completedWithMigration ? (
-          <div className="rel-sec">
-            <JobLine job={last} />
-            <div className="small muted">{last.message}</div>
-            {last.failure_code ? (
-              <div className="rel-err">{FAIL_HINT[last.failure_code] ?? last.failure_code}</div>
+        {term ? (
+          <div className="rel-result">
+            <div className="rel-head">
+              <Tag tone={term.tone}>{term.title}</Tag>
+              <span className="mono small">{last?.target_tag}</span>
+              <span className="small muted">{timeAgo(last?.finished_at ?? last?.requested_at ?? "")}</span>
+            </div>
+            {term.note ? (
+              <div className={term.tone === "danger" ? "rel-err" : "rel-note"}>{term.note}</div>
             ) : null}
-            {last.rollback_result === "ok" ? (
-              <div className="small muted">已自动回滚，当前运行的仍是更新前的版本。</div>
+            {failedAt >= 0 ? (
+              <div className="rel-note">停在「{STAGES[failedAt].label}」阶段</div>
             ) : null}
           </div>
+        ) : null}
+
+        {!active && !reloadNeeded && manifest?.configured && !manifest.error_kind && manifest.latest?.notes ? (
+          manifest.latest.notes.length > 60 ? (
+            <details className="rel-notes">
+              <summary>发布说明 · {manifest.latest.version}</summary>
+              <p>{manifest.latest.notes}</p>
+            </details>
+          ) : (
+            <div className="rel-note">{manifest.latest.notes}</div>
+          )
         ) : null}
 
         {!active && !canUpdate && blocked && blocked !== "no_update" ? (
-          <div className="small muted">{BLOCKED_HINT[blocked] ?? ""}</div>
+          <div className="rel-note">{BLOCKED_HINT[blocked] ?? ""}</div>
         ) : null}
 
-        {force ? (
-          <div className="rel-warn">
-            上次提交被拒（可能是同一版本刚失败过、与当前版本相同，或目标版本低于当前版本）。
-            确认要继续时点「强制更新」。
-          </div>
-        ) : null}
-
-        <div className="small muted">
-          更新由部署机上的独立程序执行，后端不会获得 Docker 权限；任务与进度保存在数据库里，
-          关掉页面或服务重启都不会丢。
-        </div>
+        {force ? <div className="rel-warn">上次提交被拒；确认继续请点「强制更新」。</div> : null}
       </div>
     </Dialog>
   );

@@ -1,14 +1,23 @@
 import { render, screen, cleanup } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ReleaseDialog } from "@/components/admin/ReleaseDialog";
-import type { ReleaseInfo } from "@/types";
+import {
+  ReleaseDialog,
+  failedStageIndex,
+  needReloadAfter,
+  stageIndex,
+  terminalView,
+} from "@/components/admin/ReleaseDialog";
+import { releasePollDelay } from "@/lib/api";
+import type { ReleaseCurrent, ReleaseInfo, ReleaseJob } from "@/types";
 
 /**
- * 版本与更新弹窗的四类状态。
+ * 版本与更新弹窗。
  *
- * 守的是"失败绝不能显示成已是最新"：清单抓不到、地址没配、清单字段非法时，
- * 界面必须显示原因。这条如果退化，管理员会以为"已经最新"而错过一次必修的升级。
+ * 守两件事：
+ * 1. 失败绝不能显示成已是最新（清单抓不到、地址没配、字段非法都要给原因）；
+ * 2. **进度只信 `current`** —— 它说没有进行中就是没有，不许回落到 5 分钟前的
+ *    快照。那条回落正是线上"更新完成后进度变 0、状态卡死"的根因。
  */
 
 function envelope(data: unknown) {
@@ -16,6 +25,21 @@ function envelope(data: unknown) {
     status: 200,
     headers: { "Content-Type": "application/json" },
   });
+}
+
+function job(over: Partial<ReleaseJob> = {}): ReleaseJob {
+  return {
+    id: 1,
+    target_tag: "v2.2.0",
+    status: "success",
+    step: "success",
+    progress: 100,
+    message: "已更新到 v2.2.0",
+    attempt: 1,
+    requested_at: "2026-11-18T10:00:00Z",
+    finished_at: "2026-11-18T10:05:00Z",
+    ...over,
+  };
 }
 
 function base(over: Partial<ReleaseInfo> = {}): ReleaseInfo {
@@ -49,29 +73,48 @@ function base(over: Partial<ReleaseInfo> = {}): ReleaseInfo {
   };
 }
 
-function stub(info: ReleaseInfo) {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input);
-      if (url.includes("/admin/system/release/update/current")) {
-        return envelope({ active: null, last: null, server_time: "2026-11-18T10:00:00Z" });
+type Stub = {
+  current?: Partial<ReleaseCurrent>;
+  /** 让 `/update/current` 从第 N 次请求起返回 502，模拟切换容器。 */
+  currentFailsFrom?: number;
+};
+
+function stub(info: ReleaseInfo, opt: Stub = {}) {
+  const cur: ReleaseCurrent = {
+    active: null,
+    last: null,
+    server_time: "2026-11-18T10:00:00Z",
+    ...opt.current,
+  };
+  let hits = 0;
+  const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes("/admin/system/release/update/cancel")) return envelope({ canceled: true });
+    if (url.includes("/admin/system/release/update/current")) {
+      hits += 1;
+      if (opt.currentFailsFrom && hits >= opt.currentFailsFrom) {
+        return new Response("<html>502 Bad Gateway</html>", { status: 502 });
       }
-      return envelope(info);
-    }),
-  );
+      return envelope(cur);
+    }
+    if (url.includes("/admin/system/release/check")) return envelope(info);
+    return envelope(info);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
 }
 
 let client: QueryClient | null = null;
 
-function renderDialog(info: ReleaseInfo) {
-  stub(info);
+function renderDialog(info: ReleaseInfo, opt: Stub = {}) {
+  const fetchMock = stub(info, opt);
   client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
-  return render(
+  const view = render(
     <QueryClientProvider client={client}>
       <ReleaseDialog open onClose={() => {}} />
     </QueryClientProvider>,
   );
+  return { ...view, fetchMock };
 }
 
 afterEach(() => {
@@ -164,26 +207,20 @@ describe("ReleaseDialog", () => {
           can_update: true,
           blocked_reason: "",
           active_job: null,
-          last_job: {
-            id: 9,
-            target_tag: "v2.1.0",
-            status: "success",
-            step: "done",
-            progress: 100,
-            message: "已更新到 v2.1.0",
-            attempt: 1,
-            requested_at: "2026-11-10T10:00:00Z",
-            finished_at: "2026-11-10T10:05:00Z",
-          },
+          last_job: job({ id: 9, target_tag: "v2.1.0", finished_at: "2026-11-10T10:05:00Z" }),
         },
       }),
+      { current: { active: null, last: job({ id: 9, target_tag: "v2.1.0", finished_at: "2026-11-10T10:05:00Z" }) } },
     );
     expect(await screen.findByRole("button", { name: "立即更新" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "重新检查" })).toBeTruthy();
+    // 那次更新比这份 JS 老得多，不该再提示刷新页面
+    expect(screen.queryByRole("button", { name: "刷新页面" })).toBeNull();
   });
 
-  it("刚更新完成时主按钮是刷新页面，重新检查仍在", async () => {
+  it("刚更新完成时主按钮是刷新页面，且不再显示立即更新", async () => {
     const now = new Date().toISOString();
+    const done = job({ id: 10, target_tag: "v2.1.0", requested_at: now, started_at: now, finished_at: now });
     renderDialog(
       base({
         manifest: {
@@ -195,23 +232,9 @@ describe("ReleaseDialog", () => {
           update_available: false,
           comparable: true,
         },
-        update: {
-          can_update: false,
-          blocked_reason: "no_update",
-          active_job: null,
-          last_job: {
-            id: 10,
-            target_tag: "v2.1.0",
-            status: "success",
-            step: "done",
-            progress: 100,
-            message: "已更新到 v2.1.0",
-            attempt: 1,
-            requested_at: now,
-            finished_at: now,
-          },
-        },
+        update: { can_update: false, blocked_reason: "no_update", active_job: null, last_job: done },
       }),
+      { current: { active: null, last: done } },
     );
     expect(await screen.findByRole("button", { name: "刷新页面" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "重新检查" })).toBeTruthy();
@@ -220,35 +243,21 @@ describe("ReleaseDialog", () => {
   // 数据迁移型终态是"完成"，不是"失败"：容器已经是新版本，只是不能只回退镜像。
   it("数据迁移型终态显示为已完成，并给出刷新页面", async () => {
     const now = new Date().toISOString();
+    const done = job({
+      id: 11,
+      target_tag: "v2.1.0",
+      status: "manual_required",
+      failure_code: "data_epoch_changed",
+      message: "更新已完成，但期间执行了数据迁移",
+      requested_at: now,
+      started_at: now,
+      finished_at: now,
+    });
     renderDialog(
       base({
-        manifest: {
-          configured: true,
-          url: "https://example.com/r.json",
-          error_kind: "",
-          checked_at: now,
-          latest: { version: "v2.1.0", tag: "v2.1.0", published_at: "", notes: "", commit: "", url: "" },
-          update_available: false,
-          comparable: true,
-        },
-        update: {
-          can_update: false,
-          blocked_reason: "no_update",
-          active_job: null,
-          last_job: {
-            id: 11,
-            target_tag: "v2.1.0",
-            status: "manual_required",
-            step: "done",
-            progress: 100,
-            message: "更新已完成，但期间执行了数据迁移",
-            failure_code: "data_epoch_changed",
-            attempt: 1,
-            requested_at: now,
-            finished_at: now,
-          },
-        },
+        update: { can_update: false, blocked_reason: "no_update", active_job: null, last_job: done },
       }),
+      { current: { active: null, last: done } },
     );
     expect(await screen.findByText("已完成·待确认")).toBeTruthy();
     expect(screen.getByRole("button", { name: "刷新页面" })).toBeTruthy();
@@ -256,28 +265,189 @@ describe("ReleaseDialog", () => {
     expect(document.querySelector(".rel-err")).toBeNull();
   });
 
-  it("构建中显示步骤与进度，且不再显示更新按钮", async () => {
+  it("构建中显示阶段与进度，且不显示更新按钮", async () => {
+    const running = job({
+      id: 3,
+      status: "building",
+      step: "build",
+      progress: 35,
+      message: "构建镜像",
+      finished_at: undefined,
+    });
     renderDialog(
       base({
         update: {
           can_update: false,
           blocked_reason: "already_running",
-          active_job: {
-            id: 3,
-            target_tag: "v2.2.0",
-            status: "building",
-            step: "building",
-            progress: 35,
-            message: "构建镜像",
-            attempt: 1,
-            requested_at: "2026-11-18T10:00:00Z",
-          },
+          active_job: running,
           last_job: null,
         },
       }),
+      { current: { active: running, last: null } },
     );
-    expect(await screen.findByText("构建中")).toBeTruthy();
+    expect(await screen.findByText("镜像")).toBeTruthy();
     expect(screen.getByText("35%")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "立即更新" })).toBeNull();
+  });
+
+  // 核心回归：`??` 会把服务端明确的 active:null 当成"没数据"，
+  // 回落到快照里的 queued 任务 —— 进度 0%、状态"排队中"、还给出一个点了必 409 的取消按钮。
+  it("current 明确没有进行中时，不得回落到 info 里的过期任务", async () => {
+    const stale = job({ id: 4, status: "queued", step: "queued", progress: 0, message: "已提交，等待更新程序领取" });
+    renderDialog(
+      base({
+        update: {
+          can_update: false,
+          blocked_reason: "already_running",
+          active_job: stale,
+          last_job: null,
+        },
+      }),
+      { current: { active: null, last: job({ id: 5, status: "success" }) } },
+    );
+    expect(await screen.findByText("已完成")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "取消更新" })).toBeNull();
+    expect(screen.queryByText("0%")).toBeNull();
+    // 过期快照里的 already_running 也不该再写给用户看
+    expect(screen.queryByText(/已有更新正在进行中/)).toBeNull();
+  });
+
+  it("切换容器期间（502）保留最后进度并显示服务正在重启", async () => {
+    const running = job({
+      id: 6,
+      status: "switching",
+      step: "switch",
+      progress: 75,
+      message: "切换容器",
+      finished_at: undefined,
+    });
+    const { fetchMock } = renderDialog(
+      base({
+        update: { can_update: false, blocked_reason: "already_running", active_job: running, last_job: null },
+      }),
+      { current: { active: running, last: null }, currentFailsFrom: 2 },
+    );
+    expect(await screen.findByText("75%")).toBeTruthy();
+    // 手动触发第二次请求：模拟轮询撞上容器重建
+    await client!.refetchQueries({ queryKey: ["admin", "system", "release", "current"] });
+    expect(await screen.findByText(/服务正在重启/)).toBeTruthy();
+    // 进度不被清空
+    expect(screen.getByText("75%")).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalled();
+  });
+
+  it("任务到终态后会重新取一次版本快照", async () => {
+    const done = job({ id: 7, status: "success" });
+    const { fetchMock } = renderDialog(base({ update: { can_update: false, blocked_reason: "no_update", active_job: null, last_job: done } }), {
+      current: { active: null, last: done },
+    });
+    expect(await screen.findByText("已完成")).toBeTruthy();
+    const releaseCalls = () =>
+      fetchMock.mock.calls.filter((c) => {
+        const u = String(c[0]);
+        return u.endsWith("/admin/system/release") || u.endsWith("/admin/system/release/");
+      }).length;
+    // 首次加载 1 次 + 终态后 invalidate 至少 1 次
+    await vi.waitFor(() => expect(releaseCalls()).toBeGreaterThanOrEqual(2));
+  });
+
+  it("切换中断按危险档展示，而不是当成普通完成", async () => {
+    const interrupted = job({
+      id: 12,
+      status: "manual_required",
+      failure_code: "interrupted_during_switch",
+      message: "切换期间失去联系",
+    });
+    renderDialog(
+      base({
+        update: { can_update: false, blocked_reason: "no_update", active_job: null, last_job: interrupted },
+      }),
+      { current: { active: null, last: interrupted } },
+    );
+    expect(await screen.findByText("切换中断")).toBeTruthy();
+    expect(screen.getByText(/服务可能停在新旧版本之间/)).toBeTruthy();
+  });
+});
+
+describe("releasePollDelay", () => {
+  const running = { active: job({ status: "switching" }), last: null, server_time: "" };
+  const idle = { active: null, last: job(), server_time: "" };
+
+  it("任务在跑时 2s 一问", () => {
+    expect(releasePollDelay(running, "success")).toBe(2000);
+  });
+
+  it("首屏没拿到数据时继续问（切换容器期间 502 就属于这种）", () => {
+    expect(releasePollDelay(undefined, "pending")).toBe(2000);
+    expect(releasePollDelay(undefined, "error")).toBe(2000);
+  });
+
+  it("有旧数据但这次失败时继续问，直到恢复", () => {
+    expect(releasePollDelay(idle, "error")).toBe(2000);
+  });
+
+  it("明确没有进行中且请求成功时停止", () => {
+    expect(releasePollDelay(idle, "success")).toBe(false);
+  });
+});
+
+describe("needReloadAfter", () => {
+  it("完成时间晚于这份 JS 加载时间 ⇒ 需要刷新", () => {
+    const t = Date.now();
+    const j = job({ finished_at: new Date(t + 1000).toISOString() });
+    expect(needReloadAfter(j, t)).toBe(true);
+  });
+
+  it("完成时间早于加载时间 ⇒ 已经是新界面，不必刷新", () => {
+    const t = Date.now();
+    const j = job({ finished_at: new Date(t - 1000).toISOString() });
+    expect(needReloadAfter(j, t)).toBe(false);
+  });
+
+  it("失败与回滚不算完成，不给刷新按钮", () => {
+    const t = Date.now();
+    const at = new Date(t + 1000).toISOString();
+    expect(needReloadAfter(job({ status: "failed", finished_at: at }), t)).toBe(false);
+    expect(needReloadAfter(job({ status: "rolled_back", finished_at: at }), t)).toBe(false);
+    expect(needReloadAfter(null, t)).toBe(false);
+  });
+});
+
+describe("stageIndex / failedStageIndex", () => {
+  it("按 step 定位阶段", () => {
+    expect(stageIndex("build", 20)).toBe(2);
+    expect(stageIndex("switch", 75)).toBe(4);
+    expect(stageIndex("verify", 90)).toBe(5);
+    expect(stageIndex("queued", 0)).toBe(0);
+  });
+
+  it("step 缺失时按 progress 回落", () => {
+    expect(stageIndex("failed", 100)).toBe(5);
+    expect(stageIndex("failed", 60)).toBe(2);
+    expect(stageIndex("failed", 0)).toBe(0);
+  });
+
+  it("终态 step 被覆盖后，用 failure_code 反推失败位置", () => {
+    expect(failedStageIndex("tag_not_found", 100)).toBe(0);
+    expect(failedStageIndex("dirty_worktree", 100)).toBe(0);
+    expect(failedStageIndex("preflight_failed", 100)).toBe(1);
+    expect(failedStageIndex("build_failed", 100)).toBe(2);
+    expect(failedStageIndex("backup_failed", 100)).toBe(3);
+    expect(failedStageIndex("switch_failed", 100)).toBe(4);
+    expect(failedStageIndex("verify_failed", 100)).toBe(5);
+    // 未知码按进度回推，而不是永远指到最后一步
+    expect(failedStageIndex("agent_lost", 60)).toBe(2);
+  });
+});
+
+describe("terminalView", () => {
+  it("成功 / 迁移完成 / 切换中断 / 回滚成功 四档语义不同", () => {
+    expect(terminalView(job({ status: "success" })).tone).toBe("success");
+    const migrated = terminalView(job({ status: "manual_required", failure_code: "data_epoch_changed" }));
+    expect(migrated.tone).toBe("success");
+    expect(migrated.title).toBe("已完成·待确认");
+    expect(terminalView(job({ status: "manual_required", failure_code: "interrupted_during_switch" })).tone).toBe("danger");
+    expect(terminalView(job({ status: "rolled_back", rollback_result: "ok" })).tone).toBe("warning");
+    expect(terminalView(job({ status: "rolled_back", rollback_result: "failed" })).tone).toBe("danger");
   });
 });

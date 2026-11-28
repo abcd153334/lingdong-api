@@ -613,9 +613,10 @@ h3 {
   color: var(--t1);
   flex-shrink: 0;
 }
-/* 关掉按钮后 logo 要让出宽度：flex:1 + min-width:0 才会收缩到可用空间 */
+/* logo 只占内容宽度：版本 chip 紧跟站名，剩余空间全给 margin-left:auto 的关闭按钮。
+   min-width:0 必须保留 —— 站名过长时靠它触发 ellipsis，而不是把 chip 与关闭按钮挤出去。 */
 .a-side-head .logo {
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   min-width: 0;
 }
 /* 站名过长时省略，而不是把关闭按钮挤出侧栏 */
@@ -628,6 +629,7 @@ h3 {
    常驻侧栏没有「关闭」这回事，留着会是个点了没反应的按钮。 */
 .a-side-close {
   display: none;
+  margin-left: auto;
   margin-right: 10px;
 }
 .a-side .logo .dot {
@@ -759,31 +761,39 @@ h3 {
   outline: 2px solid var(--primary);
   outline-offset: -2px;
 }
+/* 版本号 = 「版本与更新」的入口，紧跟站名。只有这一种形态（chip）。
+   拉不到版本时显示「更新」且仍可点 —— 那正是服务刚重启、最需要点进去看的时刻。 */
 .a-side-ver {
-  display: block;
-  padding: 4px 12px 0;
-  color: var(--t3);
-  font-size: 11px;
-  font-family: var(--mono);
-}
-/* 版本号现在是入口（点击打开"版本与更新"）：保留原来的排版观感，
-   只补可点/可聚焦的表现。用 button 而不是给 span 挂 onClick —— 键盘可达。 */
-.a-side-ver--btn {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  border: 0;
+  flex: 0 0 auto;
+  max-width: 104px;
+  margin-left: 4px;
+  padding: 1px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
   background: none;
+  color: var(--t3);
+  font-size: 11px;
+  line-height: 18px;
+  font-family: var(--mono);
+  white-space: nowrap;
   cursor: pointer;
   text-align: left;
 }
-.a-side-ver--btn:hover {
-  color: var(--t1);
+/* 版本号本身可以省略，红点不能 —— 红点是"有更新"的唯一提示。 */
+.a-side-ver__text {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-.a-side-ver--btn:focus-visible {
+.a-side-ver:hover {
+  color: var(--t1);
+  background: var(--card-2);
+}
+.a-side-ver:focus-visible {
   outline: 2px solid var(--primary);
   outline-offset: 2px;
-  border-radius: 4px;
 }
 /* 有新版时的红点：只做视觉提示，文案在弹窗里（不占侧栏宽度）。 */
 .a-side-dot {
@@ -7979,16 +7989,101 @@ details.faq summary {
   flex-direction: column;
   gap: 12px;
 }
-.rel-sec {
+/* 主信息：一行版本对比 + 一行元信息，替代原来的三行键值对 */
+.rel-hero {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.rel-vers {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.rel-arrow {
+  color: var(--t3);
+  font-size: 13px;
+  flex: none;
+}
+.rel-meta {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--t3);
+  word-break: break-word;
+}
+/* 中性说明：比 .small.muted 少一层嵌套，用在同一块里要排好几行的地方 */
+.rel-note {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--t3);
+}
+/* 进行中：一行「正在更新到 X · 已用 mm:ss」+ 进度条 + 阶段胶囊 */
+.rel-run,
+.rel-result {
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
-.rel-line {
+.rel-head {
   display: flex;
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+}
+/* 计时贴右：宽屏时让右侧不空着，窄屏自然换行 */
+.rel-elapsed {
+  margin-left: auto;
+}
+/* 阶段胶囊。六格用 flex-wrap，375px 下折成两行而不是压成竖条。 */
+.rel-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.rel-step {
+  padding: 0 7px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 11px;
+  line-height: 18px;
+  color: var(--t3);
+}
+.rel-step.is-done {
+  color: var(--t2);
+  background: var(--card-2);
+}
+.rel-step.is-current {
+  color: var(--primary);
+  border-color: var(--primary);
+}
+/* agent 写的中文 message：两行封顶，不占据整屏 */
+.rel-msg {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--t3);
+}
+/* 发布说明超过 60 字才折叠；折叠标题本身就是一行小字 */
+.rel-notes summary {
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--t3);
+}
+.rel-notes p {
+  margin: 6px 0 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--t2);
+  white-space: pre-wrap;
 }
 .rel-err {
   color: var(--danger);

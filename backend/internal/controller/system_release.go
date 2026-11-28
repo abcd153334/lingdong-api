@@ -49,6 +49,10 @@ const (
 // 弹窗需要它们同时出现（少一个就会出现"按钮灰着但不知道为什么"）。
 // **不发起任何网络请求** —— 只读缓存；要刷新请调 POST .../check。
 func AdminReleaseGet(c *gin.Context) {
+	// 逐请求组装的实时状态，响应里没有 ETag / Last-Modified。不显式声明时，
+	// 中间层可以对 200 GET 施加启发式新鲜度，把"排队中"多留一段时间 ——
+	// 那正是这次要修的观感（更新完成了、界面还停在旧帧）。
+	c.Header("Cache-Control", "no-store")
 	payload, err := buildReleasePayload(c.Request.Context(), false)
 	if err != nil {
 		response.FailDef(c, errs.Internal)
@@ -166,6 +170,8 @@ func AdminReleaseUpdate(c *gin.Context) {
 // 前端用它 2s 轮询。**带惰性判死**：agent 挂了不会有人来写"失败"，
 // 只能由读路径按心跳兜底（没有常驻循环，也没有定时任务）。
 func AdminReleaseCurrent(c *gin.Context) {
+	// 2s 轮询的进度端点，绝不能任何一层缓存：一次缓存命中就等于界面停在旧帧。
+	c.Header("Cache-Control", "no-store")
 	svc := releaseupdate.New(db.DB)
 	active, last, err := svc.Current(c.Request.Context())
 	if err != nil {

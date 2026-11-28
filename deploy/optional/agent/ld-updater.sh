@@ -406,7 +406,7 @@ do_job() {
   fi
 
   # 10) 切换（只动应用容器：不带 --app-only 会重新评估 pg/redis）
-  note switching switch 75 "切换容器（服务将中断 30–60 秒）"
+  note switching switch 75 "切换容器（接口短暂不可用，通常几十秒，最长约 2 分钟）"
   if ! run bash "$REPO_PATH/deploy/scripts/upgrade.sh" "$TARGET_TAG" \
         --app-only --no-backup --no-preflight; then
     rollback "switch_failed" "新版本启动失败"

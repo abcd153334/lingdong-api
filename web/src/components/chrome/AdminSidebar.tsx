@@ -57,7 +57,7 @@ export function AdminSidebar({ open, onClose }: AdminSidebarProps) {
   const ref = useRef<HTMLElement>(null);
   useOverlayBehavior(overlay, onClose, ref);
 
-  /** 版本与更新弹窗（入口是底栏的版本号）。 */
+  /** 版本与更新弹窗（入口是顶栏站名右侧的版本号）。 */
   const [releaseOpen, setReleaseOpen] = useState(false);
   const release = useAdminReleaseQuery();
   const version = release.data?.current.version ?? "";
@@ -108,6 +108,25 @@ export function AdminSidebar({ open, onClose }: AdminSidebarProps) {
             <SiteLogo />
             <span className="a-side-name">{site.name}</span>
           </Link>
+          {/* 版本号紧贴站名，就是"版本与更新"的入口 —— 后台里唯一与
+              "这台机器跑的是哪一版"直接相关的信息，放在最显眼的位置。
+              必须是 Link 的**兄弟节点**：HTML 不允许 <a> 里嵌 <button>。
+              拉不到版本时仍渲染（显示"更新"），那正是服务刚重启、
+              最需要点进去看的时刻。 */}
+          <button
+            type="button"
+            className="a-side-ver"
+            onClick={() => {
+              setReleaseOpen(true);
+              onClose();
+            }}
+            aria-label={verLabel}
+            title={verLabel}
+            aria-haspopup="dialog"
+          >
+            <span className="a-side-ver__text">{version || "更新"}</span>
+            {updateAvailable ? <i className="a-side-dot" aria-hidden /> : null}
+          </button>
           {/* 抽屉态必须有可聚焦的关闭入口：焦点被圈在抽屉里，顶栏那个汉堡按钮
               在遮罩下面，键盘与读屏用户除 Esc 之外无路可退。 */}
           <button type="button" className="icon-btn a-side-close" aria-label="关闭导航" onClick={onClose}>
@@ -185,23 +204,6 @@ export function AdminSidebar({ open, onClose }: AdminSidebarProps) {
             <Icon name="book" size={16} />
             API 文档
           </Link>
-          {/* 版本号就是"版本与更新"的入口：后台里唯一与"这台机器跑的是哪一版"
-              直接相关的信息。放在底栏而不是新开一个后台页 —— 否则导航分区与
-              全站的 nav 计数断言都要跟着变。
-              数据来自 /admin/system/release（只读缓存，不出站）；拉不到时只显示站名。 */}
-          <button
-            type="button"
-            className="a-side-ver a-side-ver--btn"
-            onClick={() => {
-              setReleaseOpen(true);
-              onClose();
-            }}
-            aria-label={verLabel}
-            title={verLabel}
-          >
-            灵动人{version ? ` ${version}` : ""}
-            {updateAvailable ? <i className="a-side-dot" aria-hidden /> : null}
-          </button>
         </div>
       </aside>
       {/* 只在打开时挂载：Dialog 关闭态仍会渲染一个 .mask（隐藏），
