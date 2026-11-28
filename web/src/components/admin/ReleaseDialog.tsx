@@ -28,13 +28,27 @@ import type { ReleaseJob, ReleaseManifest } from "@/types";
  * 所以那张表几乎每次都 miss，最后只能显示 agent 写的中文 message。
  */
 const STAGES: { label: string; steps: string[] }[] = [
-  { label: "拉取", steps: ["queued", "claim", "fetch", "fetching", "checkout"] },
-  { label: "体检", steps: ["preflight"] },
-  { label: "镜像", steps: ["build", "built", "building"] },
+  // 用管理员看得懂的词，不用工程术语（拉取 / 体检 / 镜像 / 切换 / 校验）。
+  { label: "准备", steps: ["queued", "claim", "fetch", "fetching", "checkout"] },
+  { label: "检查", steps: ["preflight"] },
+  { label: "下载", steps: ["build", "built", "building"] },
   { label: "备份", steps: ["backup", "backing_up"] },
-  { label: "切换", steps: ["switch", "switching"] },
-  { label: "校验", steps: ["verify", "verifying", "rollback", "rolling_back"] },
+  { label: "重启", steps: ["switch", "switching"] },
+  { label: "验证", steps: ["verify", "verifying", "rollback", "rolling_back"] },
 ];
+
+/**
+ * 更新内容来自发布清单的 `notes`，CI 默认取 commit 标题，所以常常带着
+ * `fix(update):` / `feat:` 这样的前缀 —— 那是写给版本库看的，不是写给管理员看的。
+ * 只在这里剥掉前缀，不改数据源（清单仍保留原样，便于排查）。
+ */
+export function cleanNote(raw: string): string {
+  const lines = raw
+    .split(/\r?\n/)
+    .map((s) => s.replace(/^[（(【\[]?[a-z]{2,10}(\([^)]*\))?!?\s*[:：]\s*/i, "").trim())
+    .filter(Boolean);
+  return lines.join("\n");
+}
 
 /** progress 是脚本估的粗粒度值，step 缺失时按它回落到位置（阈值取自 ld-updater.sh 的写入点）。 */
 const PROGRESS_CUTS: [number, number][] = [
@@ -70,46 +84,46 @@ export function failedStageIndex(code: string, progress = 100): number {
 
 type Tone = "success" | "warning" | "danger" | "info";
 
-/** 失败码 → 下一步做什么。只给机器码等于让管理员自己去翻代码。 */
+/** 失败码 → 一句话说清"出了什么事、要不要动手"。技术细节留给服务器日志。 */
 const FAIL_HINT: Record<string, string> = {
-  tag_invalid: "目标版本格式不合法",
-  tag_not_found: "远端没有这个 tag，先推 tag 再试",
-  commit_mismatch: "tag 指向的提交与清单不一致（tag 可能被移动过）",
-  dirty_worktree: "生产目录有未提交改动，先查明来源再更新",
-  fetch_failed: "拉取代码失败：检查部署机的仓库凭证与网络",
-  checkout_failed: "检出失败，查看 journalctl -u ld-updater",
-  preflight_failed: "环境体检未通过，按提示修 .env 或端口",
-  build_failed: "构建失败，日志见 journalctl -u ld-updater",
-  backup_failed: "备份失败，已中止（无备份不升级）",
-  disk_low: "Docker 数据盘空间不足 12GB，先清理旧镜像",
-  switch_failed: "新版本启动失败，已回滚",
-  verify_failed: "新版本未通过校验，已回滚",
-  rollback_unavailable: "回退镜像已被清理，无法自动回滚",
-  rollback_failed: "回滚也失败，请立即人工介入",
-  agent_offline: "更新程序未运行（未安装或未启动）",
-  agent_lost: "更新程序失去联系，本次已中止",
-  interrupted_during_switch: "切换容器期间失去联系：服务可能停在新旧之间，请人工确认",
-  data_epoch_changed: "更新已完成，但期间执行了数据迁移；回退须连带恢复备份",
+  tag_invalid: "版本号格式不对",
+  tag_not_found: "服务器上找不到这个版本",
+  commit_mismatch: "版本与代码对不上，可能是版本号被改动过",
+  dirty_worktree: "服务器上的代码有未提交改动，先处理再更新",
+  fetch_failed: "拉取代码失败，检查服务器网络",
+  checkout_failed: "切换代码版本失败",
+  preflight_failed: "环境检查没通过，按提示处理后再试",
+  build_failed: "准备新版本文件失败",
+  backup_failed: "数据库备份失败，已中止（没有备份不升级）",
+  disk_low: "磁盘空间不足（需要 12GB 以上），先清理旧镜像",
+  switch_failed: "新版本启动失败，已自动回滚",
+  verify_failed: "新版本没通过检查，已自动回滚",
+  rollback_unavailable: "旧版本文件已被清理，无法自动回滚",
+  rollback_failed: "回滚也失败了，请立即人工处理",
+  agent_offline: "更新程序没在运行，本次已中止",
+  agent_lost: "与更新程序失去联系，本次已中止",
+  interrupted_during_switch: "重启过程中失去联系，请确认后台是否还能打开",
+  data_epoch_changed: "数据已迁移，回退时要连备份一起恢复",
 };
 
 const MANIFEST_ERROR: Record<string, string> = {
-  blocked: "地址被拒绝：必须是 https 公网地址",
-  timeout: "抓取超时（目标站点无响应）",
-  network: "连不上清单地址（DNS / 证书 / 网络）",
-  http_status: "清单地址返回了非 200",
-  too_large: "清单内容超过 64KB",
-  bad_json: "清单不是合法 JSON，或缺少 latest",
-  unsupported_schema: "清单 schema 不是 1",
-  invalid_version: "清单里的版本号或 tag 不合法",
-  invalid_field: "清单里的 commit 或链接不合法",
+  blocked: "地址必须是 https 公网地址",
+  timeout: "连接超时",
+  network: "连不上这个地址",
+  http_status: "地址返回了错误状态",
+  too_large: "内容太大（上限 64KB）",
+  bad_json: "内容格式不正确",
+  unsupported_schema: "清单格式不受支持",
+  invalid_version: "版本号不合法",
+  invalid_field: "清单里的字段不合法",
 };
 
 const BLOCKED_HINT: Record<string, string> = {
-  not_configured: "配置发布清单地址后才能更新",
-  agent_offline: "更新程序未运行：在部署机执行 sudo bash deploy/ld.sh updater",
-  already_running: "已有更新正在进行中",
-  manifest_error: "先让清单检查成功",
-  version_unparsable: "当前版本不是版本号（本地构建），无法判断先后",
+  not_configured: "先填写发布清单地址",
+  agent_offline: "更新程序没在运行：在服务器执行 sudo bash deploy/ld.sh updater",
+  already_running: "已有一次更新正在进行",
+  // manifest_error 不给话术：上面的错误块已经写清原因，再说一遍是噪音。
+  version_unparsable: "当前是内部构建版本，无法自动更新",
 };
 
 /**
@@ -126,26 +140,26 @@ export function terminalView(job: ReleaseJob): { tone: Tone; title: string; note
     if (code === "data_epoch_changed") {
       return {
         tone: "success",
-        title: "已完成·待确认",
-        note: "数据迁移已执行：回退时必须连同备份一起恢复",
+        title: "已完成",
+        note: "数据已迁移，回退时要连备份一起恢复",
       };
     }
     if (code === "interrupted_during_switch") {
       return {
         tone: "danger",
-        title: "切换中断",
-        note: "服务可能停在新旧版本之间，请立即确认后台是否可访问",
+        title: "更新中断",
+        note: "请先确认后台是否还能打开，打不开请联系运维",
       };
     }
-    return { tone: "danger", title: "需人工介入", note: FAIL_HINT[code] ?? code };
+    return { tone: "danger", title: "需人工处理", note: FAIL_HINT[code] ?? "请查看服务器日志" };
   }
   if (job.status === "rolled_back") {
     if (job.rollback_result === "ok") {
-      return { tone: "warning", title: "已回滚", note: "已自动回退到更新前的版本，服务正常" };
+      return { tone: "warning", title: "已回滚", note: "已退回原版本，服务正常" };
     }
-    return { tone: "danger", title: "回滚未完成", note: "回退镜像不可用或回退也失败，请立即人工介入" };
+    return { tone: "danger", title: "回滚未完成", note: "旧版本文件不可用，请立即人工处理" };
   }
-  return { tone: "danger", title: "失败", note: FAIL_HINT[code] ?? code };
+  return { tone: "danger", title: "更新失败", note: FAIL_HINT[code] ?? "请查看服务器日志" };
 }
 
 /* ---------------- 其它 ---------------- */
@@ -295,22 +309,21 @@ export function ReleaseDialog({ open, onClose }: { open: boolean; onClose: () =>
   const heroTag: { tone: Tone; text: string } | null = !manifest
     ? null
     : !manifest.configured
-      ? { tone: "info", text: "未配置清单" }
+      ? { tone: "info", text: "未配置" }
       : manifest.error_kind
         ? { tone: "danger", text: "检查失败" }
         : manifest.update_available
           ? { tone: "warning", text: "有新版本" }
           : manifest.comparable === false
-            ? { tone: "info", text: "无法比较" }
+            ? { tone: "info", text: "内部构建" }
             : { tone: "success", text: "已是最新" };
 
-  const metaParts: string[] = [];
-  if (info?.current.node) metaParts.push(`节点 ${info.current.node}`);
-  if (info) metaParts.push(info.agent.online ? "更新程序在线" : "更新程序未运行");
-  if (manifest?.checked_at) metaParts.push(`${timeAgo(manifest.checked_at)}检查过`);
-  if ((manifest?.age_sec ?? 0) > 600) metaParts.push("可能已过期");
-
   const running = info?.running_tasks ?? 0;
+  // 更新内容是判断"要不要更新"的唯一依据，必须显示。
+  // 但只在真有新版本时显示：已是最新或正在更新时，它只会占地方。
+  const notes = !active && !reloadNeeded && manifest?.update_available
+    ? cleanNote(manifest.latest?.notes ?? "")
+    : "";
 
   const onUpdate = async () => {
     if (!targetTag) return;
@@ -318,11 +331,9 @@ export function ReleaseDialog({ open, onClose }: { open: boolean; onClose: () =>
       title: `更新到 ${targetTag}？`,
       body: (
         <div className="small">
-          <p>将依次执行：拉取 → 环境体检 → 准备镜像 → 备份数据库 → 切换容器。</p>
-          <p>
-            切换期间管理台与 API 会中断几十秒到 2 分钟；未开始的更新可取消，校验失败会自动回滚。
-            {running > 0 ? ` 当前有 ${running} 个任务在排队或运行，不会因此丢失。` : ""}
-          </p>
+          <p>更新期间服务会中断约 1 分钟，页面可能断连，恢复后自动继续。</p>
+          <p>更新前会自动备份数据库；新版本启动失败会自动退回原版本。</p>
+          {running > 0 ? <p>当前有 {running} 个任务在运行，不受影响。</p> : null}
         </div>
       ),
       okText: "开始更新",
@@ -332,7 +343,7 @@ export function ReleaseDialog({ open, onClose }: { open: boolean; onClose: () =>
     update.mutate(
       { target_tag: targetTag, request_id: newRequestID(), force },
       {
-        onSuccess: () => toast.success("已提交，等待更新程序领取"),
+        onSuccess: () => toast.success("已提交，马上开始"),
         onError: (err) => {
           const e = err as ApiError;
           // 被"同版本刚失败过 / 同版本重装 / 降级"挡下时，给一次显式强制提交的机会：
@@ -376,7 +387,7 @@ export function ReleaseDialog({ open, onClose }: { open: boolean; onClose: () =>
     }
   } else {
     actions.push({
-      label: check.isPending ? "检查中…" : "重新检查",
+      label: check.isPending ? "检查中…" : "检查更新",
       disabled: check.isPending,
       onClick: () => check.mutate(),
     });
@@ -396,33 +407,31 @@ export function ReleaseDialog({ open, onClose }: { open: boolean; onClose: () =>
   return (
     <Dialog open={open} onClose={onClose} title="版本与更新" size="lg" actions={actions}>
       <div className="rel-body">
-        <div className="rel-hero">
-          <div className="rel-vers">
-            <span className="mono">{info?.current.version ?? "—"}</span>
-            <span className="rel-arrow" aria-hidden>
-              →
-            </span>
-            <span className="mono">{manifest?.latest?.version ?? "—"}</span>
-            {heroTag ? <Tag tone={heroTag.tone}>{heroTag.text}</Tag> : null}
-          </div>
-          {metaParts.length > 0 ? <div className="rel-meta">{metaParts.join(" · ")}</div> : null}
+        {/* 主信息只有一行：当前版本 → 最新版本 + 结论标签。
+            节点 ID、更新程序状态、检查时间、提交说明都不显示 —— 它们回答的是
+            "系统怎么实现的"，不是管理员问的"要不要更新、能不能更新"。 */}
+        <div className="rel-vers">
+          <span className="mono">{info?.current.version ?? "—"}</span>
+          <span className="rel-arrow" aria-hidden>
+            →
+          </span>
+          <span className="mono">{manifest?.latest?.version ?? "—"}</span>
+          {heroTag ? <Tag tone={heroTag.tone}>{heroTag.text}</Tag> : null}
         </div>
 
         {connecting ? (
           <div className="rel-note">
-            {current.isError ? "连接中断，可能正在切换容器；正在自动重连…" : "正在获取更新进度…"}
+            {current.isError ? "连接中断，正在重试…" : "正在读取版本信息…"}
           </div>
         ) : null}
 
         {manifest && !manifest.configured ? (
-          <div className="rel-note">
-            还没有配置发布清单地址：到「系统配置 → 版本与更新」填写 https 地址
-          </div>
+          <div className="rel-note">还没有填写发布清单地址，去「系统配置 → 版本与更新」填上就能检查更新。</div>
         ) : null}
 
         {manifest?.configured && manifest.error_kind && !active ? (
           <div className="rel-err">
-            无法确认最新版本：{MANIFEST_ERROR[manifest.error_kind] ?? manifest.error_kind}
+            检查更新失败：{MANIFEST_ERROR[manifest.error_kind] ?? "未知原因"}
             {manifest.http_status ? `（HTTP ${manifest.http_status}）` : ""}
           </div>
         ) : null}
@@ -451,7 +460,7 @@ export function ReleaseDialog({ open, onClose }: { open: boolean; onClose: () =>
               ))}
             </ol>
             {active.message ? <div className="rel-msg">{active.message}</div> : null}
-            {restarting ? <div className="rel-note">服务正在重启，恢复后自动继续刷新</div> : null}
+            {restarting ? <div className="rel-note">服务重启中，恢复后自动继续</div> : null}
           </div>
         ) : null}
 
@@ -464,29 +473,24 @@ export function ReleaseDialog({ open, onClose }: { open: boolean; onClose: () =>
             </div>
             {term.note ? (
               <div className={term.tone === "danger" ? "rel-err" : "rel-note"}>{term.note}</div>
-            ) : null}
-            {failedAt >= 0 ? (
-              <div className="rel-note">停在「{STAGES[failedAt].label}」阶段</div>
+            ) : failedAt >= 0 ? (
+              <div className="rel-note">中断在「{STAGES[failedAt].label}」这一步</div>
             ) : null}
           </div>
         ) : null}
 
-        {!active && !reloadNeeded && manifest?.configured && !manifest.error_kind && manifest.latest?.notes ? (
-          manifest.latest.notes.length > 60 ? (
-            <details className="rel-notes">
-              <summary>发布说明 · {manifest.latest.version}</summary>
-              <p>{manifest.latest.notes}</p>
-            </details>
-          ) : (
-            <div className="rel-note">{manifest.latest.notes}</div>
-          )
+        {notes ? (
+          <div className="rel-notes">
+            <div className="rel-notes-t">更新内容</div>
+            <p>{notes}</p>
+          </div>
         ) : null}
 
-        {!active && !canUpdate && blocked && blocked !== "no_update" ? (
-          <div className="rel-note">{BLOCKED_HINT[blocked] ?? ""}</div>
+        {!active && !canUpdate && blocked && blocked !== "no_update" && BLOCKED_HINT[blocked] ? (
+          <div className="rel-note">{BLOCKED_HINT[blocked]}</div>
         ) : null}
 
-        {force ? <div className="rel-warn">上次提交被拒；确认继续请点「强制更新」。</div> : null}
+        {force ? <div className="rel-warn">上次提交被拒绝了，确认要继续请点「强制更新」。</div> : null}
       </div>
     </Dialog>
   );

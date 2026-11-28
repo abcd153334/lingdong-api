@@ -63,8 +63,8 @@ export function AdminSidebar({ open, onClose }: AdminSidebarProps) {
   const version = release.data?.current.version ?? "";
   const updateAvailable = Boolean(release.data?.manifest.update_available);
   const verLabel = updateAvailable
-    ? `当前版本 ${version || "未知"}，有新版本可用`
-    : `当前版本 ${version || "未知"}`;
+    ? `当前 ${version || "未知版本"}，有新版本，点击查看`
+    : `当前 ${version || "未知版本"}，点击查看更新`;
 
   /** 已收起的分区 id；空数组 = 全展开（默认）。 */
   const [collapsed, setCollapsed] = useState<string[]>(readCollapsedSections);

@@ -594,7 +594,7 @@ export function AdminConfigPage() {
                 >
                   <Field
                     label="发布清单地址"
-                    tip="一个 https 公网地址，返回 { schema:1, latest:{ version, tag, published_at, notes } }。保存后即时生效；一键更新在侧栏顶部、站名右侧的版本号里。"
+                    tip="发布清单的 https 地址，保存后立即生效。检查更新在侧栏顶部、站名右侧的版本号里。"
                   >
                     <Input
                       value={form.release_manifest_url ?? ""}

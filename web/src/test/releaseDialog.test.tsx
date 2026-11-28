@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ReleaseDialog,
+  cleanNote,
   failedStageIndex,
   needReloadAfter,
   stageIndex,
@@ -137,7 +138,7 @@ describe("ReleaseDialog", () => {
         },
       }),
     );
-    expect(await screen.findByText(/还没有配置发布清单地址/)).toBeTruthy();
+    expect(await screen.findByText(/还没有填写发布清单地址/)).toBeTruthy();
     expect(screen.queryByText("已是最新")).toBeNull();
   });
 
@@ -155,8 +156,8 @@ describe("ReleaseDialog", () => {
         update: { can_update: false, blocked_reason: "manifest_error", active_job: null, last_job: null },
       }),
     );
-    expect(await screen.findByText(/无法确认最新版本/)).toBeTruthy();
-    expect(screen.getByText(/抓取超时/)).toBeTruthy();
+    expect(await screen.findByText(/检查更新失败/)).toBeTruthy();
+    expect(screen.getByText(/连接超时/)).toBeTruthy();
     expect(screen.queryByText("已是最新")).toBeNull();
   });
 
@@ -213,7 +214,7 @@ describe("ReleaseDialog", () => {
       { current: { active: null, last: job({ id: 9, target_tag: "v2.1.0", finished_at: "2026-11-10T10:05:00Z" }) } },
     );
     expect(await screen.findByRole("button", { name: "立即更新" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "重新检查" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "检查更新" })).toBeTruthy();
     // 那次更新比这份 JS 老得多，不该再提示刷新页面
     expect(screen.queryByRole("button", { name: "刷新页面" })).toBeNull();
   });
@@ -237,7 +238,7 @@ describe("ReleaseDialog", () => {
       { current: { active: null, last: done } },
     );
     expect(await screen.findByRole("button", { name: "刷新页面" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "重新检查" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "检查更新" })).toBeTruthy();
   });
 
   // 数据迁移型终态是"完成"，不是"失败"：容器已经是新版本，只是不能只回退镜像。
@@ -259,7 +260,7 @@ describe("ReleaseDialog", () => {
       }),
       { current: { active: null, last: done } },
     );
-    expect(await screen.findByText("已完成·待确认")).toBeTruthy();
+    expect(await screen.findByText("已完成")).toBeTruthy();
     expect(screen.getByRole("button", { name: "刷新页面" })).toBeTruthy();
     // 不能再出现红色失败块
     expect(document.querySelector(".rel-err")).toBeNull();
@@ -285,7 +286,7 @@ describe("ReleaseDialog", () => {
       }),
       { current: { active: running, last: null } },
     );
-    expect(await screen.findByText("镜像")).toBeTruthy();
+    expect(await screen.findByText("下载")).toBeTruthy();
     expect(screen.getByText("35%")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "立即更新" })).toBeNull();
   });
@@ -330,7 +331,7 @@ describe("ReleaseDialog", () => {
     expect(await screen.findByText("75%")).toBeTruthy();
     // 手动触发第二次请求：模拟轮询撞上容器重建
     await client!.refetchQueries({ queryKey: ["admin", "system", "release", "current"] });
-    expect(await screen.findByText(/服务正在重启/)).toBeTruthy();
+    expect(await screen.findByText(/服务重启中/)).toBeTruthy();
     // 进度不被清空
     expect(screen.getByText("75%")).toBeTruthy();
     expect(fetchMock).toHaveBeenCalled();
@@ -364,8 +365,8 @@ describe("ReleaseDialog", () => {
       }),
       { current: { active: null, last: interrupted } },
     );
-    expect(await screen.findByText("切换中断")).toBeTruthy();
-    expect(screen.getByText(/服务可能停在新旧版本之间/)).toBeTruthy();
+    expect(await screen.findByText("更新中断")).toBeTruthy();
+    expect(screen.getByText(/确认后台是否还能打开/)).toBeTruthy();
   });
 });
 
@@ -440,12 +441,28 @@ describe("stageIndex / failedStageIndex", () => {
   });
 });
 
+describe("cleanNote", () => {
+  it("剥掉 commit 前缀，只留人能读的那句", () => {
+    expect(cleanNote("fix(update): 更新入口移到站名右侧")).toBe("更新入口移到站名右侧");
+    expect(cleanNote("feat: 支持多行说明")).toBe("支持多行说明");
+    expect(cleanNote("chore: 升级依赖")).toBe("升级依赖");
+  });
+
+  it("没有前缀的说明原样保留", () => {
+    expect(cleanNote("修好更新完成后进度归零")).toBe("修好更新完成后进度归零");
+  });
+
+  it("多行逐行清洗，空行丢弃", () => {
+    expect(cleanNote("fix: 第一条\n\nfix: 第二条")).toBe("第一条\n第二条");
+  });
+});
+
 describe("terminalView", () => {
   it("成功 / 迁移完成 / 切换中断 / 回滚成功 四档语义不同", () => {
     expect(terminalView(job({ status: "success" })).tone).toBe("success");
     const migrated = terminalView(job({ status: "manual_required", failure_code: "data_epoch_changed" }));
     expect(migrated.tone).toBe("success");
-    expect(migrated.title).toBe("已完成·待确认");
+    expect(migrated.title).toBe("已完成");
     expect(terminalView(job({ status: "manual_required", failure_code: "interrupted_during_switch" })).tone).toBe("danger");
     expect(terminalView(job({ status: "rolled_back", rollback_result: "ok" })).tone).toBe("warning");
     expect(terminalView(job({ status: "rolled_back", rollback_result: "failed" })).tone).toBe("danger");
