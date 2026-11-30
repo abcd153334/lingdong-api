@@ -63,6 +63,16 @@ type Release struct {
 	URL         string `json:"url"`
 }
 
+// Attempt 是一次源尝试的结果。
+//
+// 为什么要逐源记录：默认源不止一个（见 DefaultManifestURLs），失败时管理员必须能
+// 看出"是全网都不可达，还是只有某一个源挂了"。只给最后一个状态码会把这种区分抹平。
+type Attempt struct {
+	URL        string
+	ErrorKind  string
+	HTTPStatus int
+}
+
 // Status 是一次检查的结果。
 type Status struct {
 	// Configured 为 false 表示根本没配清单地址（不是"检查失败"）。
@@ -71,6 +81,13 @@ type Status struct {
 	ErrorKind  string
 	// HTTPStatus 只在 ErrorKind == http_status 时有意义。
 	HTTPStatus int
+	// Source 是**本次实际使用的地址**：成功时是命中的那个源，全失败时是最后一个尝试的源。
+	//
+	// 没有它，多源回落就没法解释：管理员看到「HTTP 503」却不知道自己配的地址
+	// 是否已被成功源的兜底救过，也不知道该去修哪一个。
+	Source string
+	// Attempts 是本次按顺序尝试过的全部源（含成功的那一个）。
+	Attempts []Attempt
 	// Latest 是**本次**抓到的条目。失败时为 nil —— 它决定"能不能升"，
 	// 所以绝不能拿旧数据顶上。
 	Latest *Release
@@ -105,7 +122,9 @@ func (s Status) Age() time.Duration {
 // 不同结果 —— 对"要不要更新"这个决策没有任何实际影响，而引入分布式缓存要
 // 多加一次 Redis 往返和一个失效通道。这里刻意选择更简单的那一侧。
 type Service struct {
-	mu          sync.Mutex
+	mu sync.Mutex
+	// cachedURL 是**候选链的键**（多个 URL 用空格连起来），不是单个地址。
+	// 改动任何一个候选都会让缓存与冷却失效 —— 这正是"换了地址还回显旧结果"要防的。
 	cachedURL   string
 	st          Status
 	lastAttempt time.Time
@@ -127,17 +146,32 @@ func New() *Service {
 	}
 }
 
-// DefaultManifestURL 是出厂清单地址（官方发布清单，由 .github/workflows/docker.yml
-// 在每次推 v* tag 时更新到 release-manifest 分支）。
+// DefaultManifestURLs 是出厂候选清单地址，**按优先级排列**。
 //
-// 为什么需要默认值：配置项出厂是空串。如果"空 = 不检查"，那么每个克隆部署的实例
-// 都必须先去管理台填一个地址才可能收到更新通知 —— 也就是"自动获取更新"出厂是关的，
-// 而绝大多数自部署用户不会想到去填。默认指向官方清单；fork 后想跟自己的发布，
-// 在管理台覆盖这个值即可，填 off 则彻底关闭。
+// 为什么是列表而不是单个地址：清单托管在 GitHub 的静态分支上，而
+// raw.githubusercontent.com 在部分网络（尤其国内机房）会被中间设备直接返回
+// 5xx —— 那不是超时，是对方明确回了一个错误状态。单源设计下这一条就足以让
+// "检查更新"永久失败，且没有任何自救手段。
 //
-// 必须是不重定向的直出地址：抓取用 netguard.DenyRedirect，而
-// github.com/.../releases/latest/download/... 是 302，会被判成 http_status。
-const DefaultManifestURL = "https://raw.githubusercontent.com/abcd153334/lingdong-api/release-manifest/release.json"
+// 顺序与取舍：
+//  1. raw 放在第一位：它是发布流水线直写的源，内容最新、无缓存延迟；
+//  2. jsDelivr 两个边缘域名兜底：独立 CDN、国内可达性明显更好，代价是
+//     `@branch` 形式最多有十几分钟到小时的缓存延迟 —— 作为兜底完全可以接受
+//     （晚一点发现新版本，好过永远发现不了）。
+//
+// 必须都是**不重定向的直出地址**：抓取用 netguard 的禁重定向策略，
+// `github.com/.../releases/latest/download/...` 是 302，会被判成 http_status。
+var DefaultManifestURLs = []string{
+	"https://raw.githubusercontent.com/abcd153334/lingdong-api/release-manifest/release.json",
+	"https://fastly.jsdelivr.net/gh/abcd153334/lingdong-api@release-manifest/release.json",
+	"https://gcore.jsdelivr.net/gh/abcd153334/lingdong-api@release-manifest/release.json",
+}
+
+// DefaultManifestURL 是候选列表的第一项。
+//
+// 保留它是因为两处外部语义仍需要"一个地址"：管理台展示"生效地址"、以及
+// 文档/部署说明里给出的那个 URL。真正的抓取请走 manifestURLs()。
+var DefaultManifestURL = DefaultManifestURLs[0]
 
 // OffValue 是"显式关闭检查"的取值。空串表示"用出厂默认"，两者必须能区分 ——
 // 否则管理员没有任何办法关掉这个出站请求。
@@ -152,16 +186,34 @@ func Shared() *Service { return shared }
 
 var shared = New()
 
-// ManifestURL 返回生效的清单地址（未配置走出厂默认，off 返回空串）。
+// ManifestURL 返回生效的**首个**清单地址（未配置走出厂默认，off 返回空串）。
+//
+// 只用于展示与兼容旧调用方。真正抓取必须用 manifestURLs()：它带候选链。
 func ManifestURL() string {
+	urls := manifestURLs()
+	if len(urls) == 0 {
+		return ""
+	}
+	return urls[0]
+}
+
+// manifestURLs 返回本次生效的候选地址链。
+//
+// 规则刻意分成两种，不能合并：
+//   - 运营显式配置了地址 ⇒ **只试它**。绝不能自动回落官方源：自建 fork 的人
+//     配自己的清单，就是要跟自己的发布；悄悄切到官方会给他推出不属于他的版本。
+//   - 没配置 ⇒ 用出厂候选链，逐个试。
+func manifestURLs() []string {
 	v := strings.TrimSpace(conf.System().String(ConfigKey, ""))
 	switch v {
 	case "":
-		return DefaultManifestURL
+		out := make([]string, len(DefaultManifestURLs))
+		copy(out, DefaultManifestURLs)
+		return out
 	case OffValue:
-		return ""
+		return nil
 	}
-	return v
+	return []string{v}
 }
 
 // Status 只读缓存，**绝不发起网络请求**。
@@ -169,14 +221,15 @@ func ManifestURL() string {
 // GET 接口必须走它：管理台每 5 分钟拉一次状态，若 GET 会触发抓取，
 // 就等于让"打开页面"变成对第三方站点的周期性请求。
 func (s *Service) Status() Status {
-	url := ManifestURL()
-	if url == "" {
+	urls := manifestURLs()
+	if len(urls) == 0 {
 		return Status{Configured: false, ErrorKind: KindNotConfigured}
 	}
+	key := strings.Join(urls, " ")
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	// 地址换了 ⇒ 旧结果对新地址没有意义。返回"已配置但未检查"。
-	if s.cachedURL != url {
+	if s.cachedURL != key {
 		return Status{Configured: true, ErrorKind: KindNone}
 	}
 	st := s.st
@@ -186,13 +239,15 @@ func (s *Service) Status() Status {
 
 // Check 抓一次清单。allowCached=false 时忽略"结果新鲜"这一条（但仍遵守冷却）。
 func (s *Service) Check(ctx context.Context, allowCached bool) Status {
-	url := ManifestURL()
-	if url == "" {
+	urls := manifestURLs()
+	if len(urls) == 0 {
 		return Status{Configured: false, ErrorKind: KindNotConfigured}
 	}
+	// 缓存键是整条候选链：只配了一个地址时它退化成那个地址，行为与单源版本一致。
+	key := strings.Join(urls, " ")
 
 	s.mu.Lock()
-	if s.cachedURL == url && allowCached && time.Since(s.lastAttempt) < cooldown {
+	if s.cachedURL == key && allowCached && time.Since(s.lastAttempt) < cooldown {
 		st := s.st
 		s.mu.Unlock()
 		st.Configured = true
@@ -204,7 +259,7 @@ func (s *Service) Check(ctx context.Context, allowCached bool) Status {
 	defer s.fetchMu.Unlock()
 	// 排队期间别人已经抓过：直接复用，避免"连点 5 次 = 5 次出站"。
 	s.mu.Lock()
-	if s.cachedURL == url && time.Since(s.lastAttempt) < cooldown {
+	if s.cachedURL == key && time.Since(s.lastAttempt) < cooldown {
 		st := s.st
 		s.mu.Unlock()
 		st.Configured = true
@@ -212,11 +267,11 @@ func (s *Service) Check(ctx context.Context, allowCached bool) Status {
 	}
 	s.mu.Unlock()
 
-	st := s.fetch(ctx, url)
+	st := s.fetchAny(ctx, urls)
 
 	s.mu.Lock()
 	// 本次失败就沿用上次成功的那份，只做展示兜底（Latest 保持 nil，OK() 仍为 false）。
-	if st.ErrorKind != KindNone && s.cachedURL == url {
+	if st.ErrorKind != KindNone && s.cachedURL == key {
 		prev := s.st
 		if prev.Latest != nil && prev.ErrorKind == KindNone {
 			st.LastGood, st.LastGoodAt = prev.Latest, prev.CheckedAt
@@ -224,7 +279,7 @@ func (s *Service) Check(ctx context.Context, allowCached bool) Status {
 			st.LastGood, st.LastGoodAt = prev.LastGood, prev.LastGoodAt
 		}
 	}
-	s.cachedURL = url
+	s.cachedURL = key
 	s.st = st
 	// 失败也刷新 lastAttempt：冷却的目的之一是"别把目标站点打成靶子"。
 	s.lastAttempt = time.Now()
@@ -232,6 +287,30 @@ func (s *Service) Check(ctx context.Context, allowCached bool) Status {
 
 	st.Configured = true
 	return st
+}
+
+// fetchAny 依次尝试候选源，命中即止。
+//
+// 为什么"任何失败都换下一个"而不是只对 5xx 换：404 说明这个源上根本没有文件
+// （分支名改了、仓库改名了），超时说明链路不通 —— 它们在"该换源了"这件事上
+// 是同一种结论。真正的区别留给 Attempts 记录，由界面展示给运维。
+func (s *Service) fetchAny(ctx context.Context, urls []string) Status {
+	attempts := make([]Attempt, 0, len(urls))
+	var last Status
+	for _, u := range urls {
+		st := s.fetch(ctx, u)
+		attempts = append(attempts, Attempt{URL: u, ErrorKind: st.ErrorKind, HTTPStatus: st.HTTPStatus})
+		st.Source = u
+		if st.ErrorKind == KindNone {
+			st.Attempts = attempts
+			return st
+		}
+		last = st
+	}
+	// 全部失败：保留最后一个源的错误码，但把整条尝试记录带上，
+	// 让界面能说清"三个源分别怎么失败的"。
+	last.Attempts = attempts
+	return last
 }
 
 // fetch 是唯一出站点。所有失败都收敛成 ErrorKind，不上抛 ——

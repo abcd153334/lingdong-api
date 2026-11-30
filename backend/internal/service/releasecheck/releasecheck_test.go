@@ -267,3 +267,111 @@ func TestFailureKeepsLastGoodForDisplay(t *testing.T) {
 		t.Fatalf("第二次失败后 LastGood 仍应存在，实际 %+v", st.LastGood)
 	}
 }
+
+// setDefaultChain 临时替换出厂候选链，用例结束恢复。
+//
+// 为什么需要：出厂候选是真实公网域名，测试不能依赖外网；这里换成 httptest 的路径，
+// 才能验证"第一个源 503 → 自动换下一个"。
+func setDefaultChain(t *testing.T, urls ...string) {
+	t.Helper()
+	prevList := DefaultManifestURLs
+	prevOne := DefaultManifestURL
+	DefaultManifestURLs = urls
+	DefaultManifestURL = urls[0]
+	t.Cleanup(func() {
+		DefaultManifestURLs = prevList
+		DefaultManifestURL = prevOne
+	})
+}
+
+// chainServer 用同一个 httptest 服务模拟多个源：/bad 返回 503，/good 返回合法清单。
+func chainServer(t *testing.T) (*httptest.Server, *int32) {
+	t.Helper()
+	var goodHits int32
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/bad":
+			w.WriteHeader(http.StatusServiceUnavailable)
+		case "/good":
+			atomic.AddInt32(&goodHits, 1)
+			_, _ = w.Write([]byte(`{"schema":1,"latest":{"version":"v2.3.10"}}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv, &goodHits
+}
+
+// TestDefaultChainFallsBack 守住这次事故的核心：主源 503 时必须自动换下一个源，
+// 而不是把"检查更新失败（HTTP 503）"直接甩给管理员。
+func TestDefaultChainFallsBack(t *testing.T) {
+	srv, goodHits := chainServer(t)
+	setManifestURL(t, "") // 空 = 用出厂候选链
+	setDefaultChain(t, srv.URL+"/bad", srv.URL+"/good")
+
+	s := newTestService(srv)
+	st := s.Check(context.Background(), true)
+	if !st.OK() {
+		t.Fatalf("主源 503 后应回落成功，实际 kind=%q status=%d", st.ErrorKind, st.HTTPStatus)
+	}
+	if st.Source != srv.URL+"/good" {
+		t.Fatalf("Source 应指向命中的备用源，实际 %q", st.Source)
+	}
+	if len(st.Attempts) != 2 {
+		t.Fatalf("应记录两次尝试，实际 %d", len(st.Attempts))
+	}
+	if st.Attempts[0].HTTPStatus != http.StatusServiceUnavailable {
+		t.Fatalf("第一次尝试应记 503，实际 %+v", st.Attempts[0])
+	}
+	if st.Attempts[1].ErrorKind != KindNone {
+		t.Fatalf("第二次尝试应成功，实际 %+v", st.Attempts[1])
+	}
+	if n := atomic.LoadInt32(goodHits); n != 1 {
+		t.Fatalf("备用源应只被请求一次，实际 %d", n)
+	}
+}
+
+// TestAllSourcesFail 守住"全挂了也要说清每个源怎么挂的"。
+func TestAllSourcesFail(t *testing.T) {
+	srv, _ := chainServer(t)
+	setManifestURL(t, "")
+	setDefaultChain(t, srv.URL+"/bad", srv.URL+"/missing")
+
+	s := newTestService(srv)
+	st := s.Check(context.Background(), true)
+	if st.OK() {
+		t.Fatal("全部失败时不应 OK")
+	}
+	// 保留最后一个源的错误：404 在这里比 503 更接近"该换配置了"。
+	if st.ErrorKind != KindHTTPStatus || st.HTTPStatus != http.StatusNotFound {
+		t.Fatalf("应保留最后一个源的错误，实际 kind=%q status=%d", st.ErrorKind, st.HTTPStatus)
+	}
+	if len(st.Attempts) != 2 {
+		t.Fatalf("应记录两次尝试，实际 %d", len(st.Attempts))
+	}
+	if st.Source != srv.URL+"/missing" {
+		t.Fatalf("Source 应为最后一个尝试的源，实际 %q", st.Source)
+	}
+}
+
+// TestCustomURLDoesNotFallBack 守住"配了自己的清单就只认它"。
+//
+// 自动回落官方源会给自建 fork 推出不属于它的版本 —— 比"检查失败"危险得多。
+func TestCustomURLDoesNotFallBack(t *testing.T) {
+	srv, goodHits := chainServer(t)
+	setManifestURL(t, srv.URL+"/bad")   // 运营显式配置
+	setDefaultChain(t, srv.URL+"/good") // 官方候选可用
+
+	s := newTestService(srv)
+	st := s.Check(context.Background(), true)
+	if st.ErrorKind != KindHTTPStatus || st.HTTPStatus != http.StatusServiceUnavailable {
+		t.Fatalf("自定义地址失败应直接报错，实际 kind=%q status=%d", st.ErrorKind, st.HTTPStatus)
+	}
+	if len(st.Attempts) != 1 {
+		t.Fatalf("自定义地址不应触发备用源，实际尝试 %d 次", len(st.Attempts))
+	}
+	if n := atomic.LoadInt32(goodHits); n != 0 {
+		t.Fatalf("备用源不该被访问，实际 %d 次", n)
+	}
+}

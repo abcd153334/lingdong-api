@@ -121,6 +121,18 @@ const MANIFEST_ERROR: Record<string, string> = {
   invalid_field: "清单里的字段不合法",
 };
 
+/**
+ * 把清单地址压成 host：错误块要逐源列出行，完整 URL（含分支名）只是噪音，
+ * 而"哪个域名失败了"才是运维要的判据。
+ */
+function sourceHost(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
+}
+
 const BLOCKED_HINT: Record<string, string> = {
   not_configured: "先填写发布清单地址",
   agent_offline: "更新程序没在运行：在服务器执行 sudo bash deploy/ld.sh updater",
@@ -485,8 +497,50 @@ export function ReleaseDialog({ open, onClose }: { open: boolean; onClose: () =>
 
         {manifest?.configured && manifest.error_kind && !active ? (
           <div className="rel-err">
-            检查更新失败：{MANIFEST_ERROR[manifest.error_kind] ?? "未知原因"}
-            {manifest.http_status ? `（HTTP ${manifest.http_status}）` : ""}
+            <div>
+              检查更新失败：{MANIFEST_ERROR[manifest.error_kind] ?? "未知原因"}
+              {manifest.http_status ? `（HTTP ${manifest.http_status}）` : ""}
+            </div>
+            {/*
+              为什么要把每个源都列出来：默认清单地址是一条候选链（raw → jsDelivr），
+              只显示最后一个状态码时，运维无法区分"这台机器出不了网"和
+              "只有某个源被中间设备挡成 5xx" —— 而这两种情况的处置完全不同。
+            */}
+            {manifest.attempts && manifest.attempts.length > 1 ? (
+              <div className="rel-note">
+                {manifest.attempts.map((a) => (
+                  <div key={a.url}>
+                    <span className="mono">{sourceHost(a.url)}</span>
+                    {" · "}
+                    {a.error_kind ? (MANIFEST_ERROR[a.error_kind] ?? a.error_kind) : "成功"}
+                    {a.http_status ? `（HTTP ${a.http_status}）` : ""}
+                  </div>
+                ))}
+              </div>
+            ) : null}
+            {manifest.http_status && manifest.http_status >= 500 ? (
+              <div className="rel-note">
+                上游暂时不可用（不是配置错误）。备用源已自动尝试过，可稍后重试；
+                长期如此请检查服务器的出站网络。
+              </div>
+            ) : null}
+            {/*
+              只有一个源被尝试过 ⇒ 这是运营自己填的地址（出厂默认是候选链）。
+              这句话必须给：自定义地址挂掉时若不提示，管理员只会反复点"重试"。
+            */}
+            {manifest.attempts?.length === 1 && manifest.url ? (
+              <div className="rel-note">
+                当前用的是自定义地址（{sourceHost(manifest.url)}）。若它已废弃，
+                到「系统配置 → 版本与更新」清空该项即可回到官方默认源。
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+
+        {/* 主源失败、备用源顶上时必须说出来：否则"版本号没变"会被误读成"没有新版本" */}
+        {manifest?.configured && !manifest.error_kind && (manifest.attempts?.length ?? 0) > 1 ? (
+          <div className="rel-note">
+            主源不可用，本次版本信息由备用源（{sourceHost(manifest.source ?? "")}）返回，可能有延迟。
           </div>
         ) : null}
 

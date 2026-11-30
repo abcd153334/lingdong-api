@@ -165,6 +165,80 @@ describe("ReleaseDialog", () => {
     expect(screen.queryByText("—")).toBeNull();
   });
 
+  it("多个源都失败时逐源列出域名，区分「本机出不了网」与「某个源被挡」", async () => {
+    renderDialog(
+      base({
+        manifest: {
+          configured: true,
+          url: "https://raw.githubusercontent.com/o/r/release-manifest/release.json",
+          error_kind: "http_status",
+          http_status: 503,
+          checked_at: "2026-11-18T10:00:00Z",
+          source: "https://fastly.jsdelivr.net/gh/o/r@release-manifest/release.json",
+          attempts: [
+            {
+              url: "https://raw.githubusercontent.com/o/r/release-manifest/release.json",
+              error_kind: "http_status",
+              http_status: 503,
+            },
+            {
+              url: "https://fastly.jsdelivr.net/gh/o/r@release-manifest/release.json",
+              error_kind: "http_status",
+              http_status: 503,
+            },
+          ],
+          update_available: false,
+          comparable: true,
+        },
+        update: { can_update: false, blocked_reason: "manifest_error", active_job: null, last_job: null },
+      }),
+    );
+    expect(await screen.findByText(/检查更新失败/)).toBeTruthy();
+    // 两个域名都要出现：这是"该去修哪个源"的唯一线索
+    expect(screen.getByText("raw.githubusercontent.com")).toBeTruthy();
+    expect(screen.getByText("fastly.jsdelivr.net")).toBeTruthy();
+    // 5xx 要明确说成"上游暂时不可用"，否则会被当成地址填错
+    expect(screen.getByText(/上游暂时不可用/)).toBeTruthy();
+  });
+
+  it("主源失败、备用源顶上时说明来源，避免被读成「没有新版本」", async () => {
+    renderDialog(
+      base({
+        manifest: {
+          configured: true,
+          url: "https://raw.githubusercontent.com/o/r/release-manifest/release.json",
+          error_kind: "",
+          checked_at: "2026-11-18T10:00:00Z",
+          source: "https://fastly.jsdelivr.net/gh/o/r@release-manifest/release.json",
+          attempts: [
+            {
+              url: "https://raw.githubusercontent.com/o/r/release-manifest/release.json",
+              error_kind: "http_status",
+              http_status: 503,
+            },
+            {
+              url: "https://fastly.jsdelivr.net/gh/o/r@release-manifest/release.json",
+              error_kind: "",
+            },
+          ],
+          latest: {
+            version: "v2.3.10",
+            tag: "v2.3.10",
+            published_at: "2026-11-30",
+            notes: "",
+            commit: "",
+            url: "",
+          },
+          update_available: true,
+          comparable: true,
+        },
+      }),
+    );
+    expect(await screen.findByText(/由备用源/)).toBeTruthy();
+    // 备用源是 jsDelivr，提示里必须写出它的域名，否则运维不知道数据从哪来
+    expect(screen.getByText(/fastly\.jsdelivr\.net/)).toBeTruthy();
+  });
+
   it("本次检查失败但上次成功过：继续显示那个版本，并注明是上次检查到的", async () => {
     renderDialog(
       base({

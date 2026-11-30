@@ -252,6 +252,22 @@ func buildReleasePayload(ctx context.Context, check bool) (gin.H, error) {
 		"url":        maskURL(releasecheck.ManifestURL()),
 		"error_kind": st.ErrorKind,
 	}
+	// 多源兜底必须可解释：管理员要能看出"这次到底是哪个源答的"。
+	// 成功时它是命中的源；全失败时它是最后一个尝试的源（配合下面的 attempts 才完整）。
+	if st.Source != "" {
+		manifest["source"] = maskURL(st.Source)
+	}
+	if len(st.Attempts) > 0 {
+		attempts := make([]gin.H, 0, len(st.Attempts))
+		for _, a := range st.Attempts {
+			item := gin.H{"url": maskURL(a.URL), "error_kind": a.ErrorKind}
+			if a.HTTPStatus != 0 {
+				item["http_status"] = a.HTTPStatus
+			}
+			attempts = append(attempts, item)
+		}
+		manifest["attempts"] = attempts
+	}
 	if !st.CheckedAt.IsZero() {
 		manifest["checked_at"] = st.CheckedAt.Format(time.RFC3339)
 		// age_sec 让界面能说"这是 5 小时前的结论"。缓存刻意不过期，

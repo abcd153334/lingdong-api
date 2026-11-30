@@ -3187,10 +3187,29 @@ export interface ReleaseLatest {
 }
 
 /** GET /api/admin/system/release 的 manifest 段 */
+/** 清单候选源的一次尝试结果（对应后端 releasecheck.Attempt）。 */
+export interface ReleaseManifestAttempt {
+  /** 打码后的地址（去掉 query） */
+  url: string;
+  /** 空串 = 这个源成功 */
+  error_kind: string;
+  http_status?: number;
+}
+
 export interface ReleaseManifest {
   configured: boolean;
   /** 已打码的地址（去掉 query） */
   url: string;
+  /**
+   * 本次实际使用的地址（打码后）：成功时是命中的源，全失败时是最后一个尝试的源。
+   * 默认源是候选链（raw → jsDelivr），没有它就看不出兜底有没有生效。
+   */
+  source?: string;
+  /**
+   * 本次按顺序尝试过的全部源。多于一个时界面必须逐条列出各自的失败原因，
+   * 否则"HTTP 503"会被误读成"这台机器连不上网"。
+   */
+  attempts?: ReleaseManifestAttempt[];
   /**
    * 非空表示"没检查成功"，必须显示原因而不是"已是最新"。
    * 取值见后端 releasecheck.Kind*：not_configured / blocked / timeout / network /
