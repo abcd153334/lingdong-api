@@ -29,6 +29,13 @@ type ReleaseUpdateJob struct {
 	Status   string `gorm:"size:24;not null"`
 	Step     string `gorm:"size:32"`
 	Progress int16
+	// Mode 决定 agent 执行哪一段：
+	//   prepare —— 只下载/构建镜像并校验，结束时 status=staged（不备份、不切容器）；
+	//   apply   —— 备份 + 切换 + 体检，使用 staged 行记录的镜像；
+	//   oneshot —— 兼容旧前端的 /update：agent 内部依次调用 prepare 与 apply。
+	// 之所以要落库而不是靠 status 推断：staged 行本身既可能是 prepare 的产物，
+	// 也可能是 oneshot 的中间态，只有 mode 能区分"接下来该做什么"。
+	Mode string `gorm:"size:16;not null;default:oneshot"`
 	// Message 是给人看的一句话（≤200 字符，写入前去换行）。
 	Message string `gorm:"size:512"`
 	// FailureCode 是机器可判的原因码（见 releaseupdate 的常量）。
@@ -39,6 +46,14 @@ type ReleaseUpdateJob struct {
 	RollbackKind   string `gorm:"size:16"` // image | tag
 	RollbackResult string `gorm:"size:16"` // ok | failed | skipped
 	BackupPath     string `gorm:"size:512"`
+
+	// StagedAt/StagedImage 只在 status=staged 的行上有意义。
+	//
+	// 为什么不复用 RollbackRef：那个字段的语义是"回滚到哪"，由 apply 阶段写；
+	// staged_image 的语义是"这次要装哪个镜像"，由 prepare 阶段写。两者方向相反，
+	// 混用会让回滚时拿错镜像。
+	StagedAt    *time.Time `gorm:"type:timestamptz"`
+	StagedImage string     `gorm:"size:128"`
 
 	// DataEpochBefore/After 由 agent **直接查库**取，不读 deploy/.release：
 	// 那个文件在切换前就被写成新版本，用它比前后会永远得出"没变"。

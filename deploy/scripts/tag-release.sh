@@ -20,6 +20,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib/compose.sh"
 TAG_ARG=""
 PULL=0
 RECORD_ONLY=0
+STAGE=0
 while [ $# -gt 0 ]; do
   case "$1" in
     # --pull：优先用发布镜像（几十秒），拉不到再本地构建（3–8 分钟）。
@@ -29,6 +30,12 @@ while [ $# -gt 0 ]; do
     # `ld.sh up` 用它：那条路是"构建后直接起"，不走本脚本，于是 .release 缺失，
     # 而 agent 与 upgrade.sh 都靠它回答"上一版是谁"。
     --record-only) RECORD_ONLY=1; shift ;;
+    # --stage：只准备、不记账。产物写 deploy/.release.staged，**不碰** .release。
+    #
+    # 为什么必须分开：.release 的语义是"这台机器现在跑的是哪一版"。下载阶段还没切换，
+    # 提前写它会让回滚点、data_epoch 比较、界面版本全部提前跳到新版本 —— 那正是
+    # 旧 agent 需要"备份 .release 再还原"的原因。两段式把这件事从根上去掉。
+    --stage) STAGE=1; shift ;;
     -*) die "未知参数：$1" ;;
     *)
       [ -z "$TAG_ARG" ] || die "只能给一个 TAG（多余参数：$1）"
@@ -106,6 +113,24 @@ fi
 # 构建对应的提交：回答"这一版到底是哪份代码"。镜像 ID 只说"同一个镜像"，不说"哪个提交"。
 # 没有 .git（离线包解压的目录）时留空，不阻断发布。
 commit="$(git -C "$ROOT_DIR" rev-parse HEAD 2>/dev/null || true)"
+
+if [ "$STAGE" = "1" ]; then
+  # 暂存：只写 .release.staged。.release 与 .release.history 一动不动 ——
+  # 它们描述的是"现在跑的是哪一版"，而此刻还没有切换。
+  {
+    echo "version=$TAG_ARG"
+    echo "commit=$commit"
+    echo "built_at=$(date '+%Y-%m-%d %H:%M:%S %z')"
+    echo "image=$IMG"
+    echo "image_id=$backend_id"
+    echo "data_epoch=$epoch"
+    echo "previous=$previous"
+    echo "staged_at=$(date '+%Y-%m-%d %H:%M:%S %z')"
+  } > "$DEPLOY_DIR/.release.staged"
+  ok "已暂存 deploy/.release.staged（未切换，.release 未改动）"
+  cat "$DEPLOY_DIR/.release.staged"
+  exit 0
+fi
 
 {
   echo "version=$TAG_ARG"

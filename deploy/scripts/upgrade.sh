@@ -15,6 +15,7 @@ shift 2>/dev/null || true
 DO_BACKUP=1
 DO_PREFLIGHT=1
 APP_ONLY=0
+FROM_STAGED=0
 # 期望版本号默认等于 TAG。回滚时必须能分开：回退镜像的 tag 是 revert-<job>，
 # 而它跑出来的 /api/health.version 是 PREV_TAG（v2.2.6）。以前两者绑死，
 # 结果是"回滚切换成功、健康校验必失败"——回滚成了必然报错的一条路。
@@ -23,6 +24,10 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --no-backup) DO_BACKUP=0; shift ;;
     --no-preflight) DO_PREFLIGHT=0; shift ;;
+    # --from-staged：应用 tag-release --stage 预先下载好的包。
+    # 要求 .release.staged 的版本与 TAG 一致、镜像仍在本地；**不联网**、不重新构建。
+    # 备份仍然照做（默认 DO_BACKUP=1）：回滚必须恢复到"刚刚"，不是几小时前的下载时刻。
+    --from-staged) FROM_STAGED=1; shift ;;
     --expect-version) EXPECT_VER="${2-}"; shift 2 ;;
     # 只切应用容器：`up -d` 不带服务名会重新评估 postgres/redis。
     # 新 tag 一旦改动了这两个服务的编排段落（加环境变量、换镜像），
@@ -67,7 +72,17 @@ fi
 # 以前这里直接 die，用户得先手动 `TAG=… docker compose pull` 才能升级 —— README
 # 里也只能写成两步。拉不到（离线 / 私有仓库 / 该 tag 从未发布）再报错并给本地构建的出路。
 IMG="$(app_image "$TAG_ARG")"
-if ! docker image inspect "$IMG" >/dev/null 2>&1; then
+if [ "$FROM_STAGED" = "1" ]; then
+  # 暂存应用：只认本机已有的镜像。任何"再去拉一次"的兜底都会让"下载已完成"
+  # 这个承诺失效（断网时变成下载失败），也会把 apply 拖成分钟级。
+  STAGED_FILE="$DEPLOY_DIR/.release.staged"
+  [ -f "$STAGED_FILE" ] || die "没有 $STAGED_FILE：请先在管理台下载更新（或 tag-release --stage $TAG_ARG）"
+  staged_ver="$(grep -E '^version=' "$STAGED_FILE" | cut -d= -f2- || true)"
+  [ "$staged_ver" = "$TAG_ARG" ] || die "暂存版本（${staged_ver:-空}）与目标 $TAG_ARG 不一致：请重新下载"
+  docker image inspect "$IMG" >/dev/null 2>&1 \
+    || die "暂存镜像 $IMG 已不在本地（被清理或磁盘重置）：请重新下载后再试"
+  log "应用暂存：$IMG"
+elif ! docker image inspect "$IMG" >/dev/null 2>&1; then
   log "本地没有 $IMG，尝试从镜像仓库拉取"
   if ( cd "$DEPLOY_DIR" && TAG="$TAG_ARG" docker compose -f "$COMPOSE_FILE" pull backend ); then
     docker image inspect "$IMG" >/dev/null 2>&1 \
@@ -133,6 +148,12 @@ if [ "$recorded" != "$TAG_ARG" ]; then
   else
     warn "写 deploy/.release 失败（不影响运行，但回退点会不准）；可手动补：bash deploy/scripts/tag-release.sh $TAG_ARG --record-only"
   fi
+fi
+
+# 暂存标记只在"切成功"之后删：失败时保留它，管理员可以原地点重试。
+if [ "$FROM_STAGED" = "1" ]; then
+  rm -f "$DEPLOY_DIR/.release.staged"
+  ok "已清理暂存标记（.release.staged）"
 fi
 
 echo

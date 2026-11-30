@@ -32,7 +32,8 @@ LOCK_FILE="${LOCK_FILE:-/var/lock/ld-updater.lock}"
 # nginx 配置写错、上游指错服务，在 8080 上完全看不出来。
 # 换端口不必改这里 —— 默认读编排的 APP_PORT，读不到就退回 8088。
 HEALTH_URL="${HEALTH_URL:-}"
-AGENT_VERSION="1"
+# 2 = 支持 prepare/apply 两段式（后端按这个值判断能不能只下载不重启）。
+AGENT_VERSION="2"
 
 DRY=0
 DRY_TAG=""
@@ -173,6 +174,7 @@ finish() {
     *) status="$kind" ;;
   esac
   local prog=100
+  [ "$status" = "success" ] || JOB_FAILED=1
   db "UPDATE release_update_jobs
          SET status=:'st', step=:'st', progress=:'pr', message=:'msg',
              failure_code=NULLIF(:'code',''), rollback_result=NULLIF(:'rb',''),
@@ -281,7 +283,7 @@ claim() {
           LIMIT 1
           FOR UPDATE SKIP LOCKED
        )
-       RETURNING id, target_tag, coalesce(target_commit,''), coalesce(request_id,'')" \
+       RETURNING id, target_tag, coalesce(target_commit,''), coalesce(request_id,''), coalesce(mode,'oneshot')" \
      -v host="$(hostname)" 2>/dev/null | tr -d '\r'
 }
 
@@ -305,11 +307,36 @@ fail_pre_switch() { # code message
   finish FAIL "$1" "$2"
 }
 
+JOB_MODE="oneshot"
+JOB_FAILED=0
+
+# 两段式入口：prepare 只下载并校验，apply 备份并切换。
+# oneshot（旧 /update）就是"连着跑两段"，不复制第三套流程 —— 流程只写一遍。
 do_job() {
+  case "$JOB_MODE" in
+    apply)
+      do_apply
+      ;;
+    prepare)
+      do_prepare
+      [ "$JOB_FAILED" = "1" ] && return 0
+      mark_staged
+      ;;
+    *)
+      do_prepare
+      [ "$JOB_FAILED" = "1" ] && return 0
+      do_apply
+      ;;
+  esac
+}
+
+# ---- 阶段一：准备（下载并校验镜像，不动容器、不写 .release） ----
+do_prepare() {
   PREV_COMMIT=""
   PREV_TAG=""
   RELEASE_BAK=""
   RELEASE_WRITTEN=0
+  epoch_before=""
 
   # 1) tag 形状（与后端同一套正则：它会被拼进 git / docker 参数）
   if ! [[ "$TARGET_TAG" =~ ^v?[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}([-+][0-9A-Za-z.]+)?$ ]]; then
@@ -350,7 +377,7 @@ do_job() {
     PREV_COMMIT="$(git -C "$REPO_PATH" rev-parse -q --verify "refs/tags/$PREV_TAG^{commit}" 2>/dev/null || true)"
   fi
   [ -n "$PREV_COMMIT" ] || PREV_COMMIT="$(git -C "$REPO_PATH" rev-parse HEAD)"
-  local prev_backend epoch_before
+  local prev_backend
   prev_backend="$(docker image inspect -f '{{.Id}}' "$(app_image "${PREV_TAG:-none}")" 2>/dev/null || true)"
   epoch_before="$(data_epoch)"
   if [ -z "$prev_backend" ] || [ -z "$epoch_before" ]; then
@@ -385,35 +412,77 @@ do_job() {
     return
   fi
 
-  # 8) 准备镜像：**优先拉预构建镜像**（几十秒），拉不到才本地构建（3–8 分钟）。
-  #    只走 tag-release.sh 一个入口 —— 它同时负责写 .release（version/commit/
-  #    image_id/data_epoch/previous）。在这里另写一份记账 = 两套真相。
-  note building build 20 "准备镜像（优先拉预构建，几十秒；否则本地构建 3–8 分钟）"
-  RELEASE_BAK="$(mktemp)"
-  [ -f "$REPO_PATH/deploy/.release" ] && cp -f "$REPO_PATH/deploy/.release" "$RELEASE_BAK" || true
-  RELEASE_WRITTEN=1
-  if ! run bash "$REPO_PATH/deploy/scripts/tag-release.sh" "$TARGET_TAG" --pull; then
-    fail_pre_switch build_failed "镜像准备失败（拉取与本地构建都失败），已恢复原检出"
+  # 8) 准备镜像：只写 deploy/.release.staged。
+  #
+  # 与旧流程的差别就在这一个参数：--stage 不碰 .release，所以"下载完成"不会让
+  # 版本号、回滚点、data_epoch 提前跳到新版本；也不再需要备份/还原 .release。
+  note building build 20 "下载并校验更新包（优先预构建镜像，否则本地构建 3–8 分钟）"
+  if ! run bash "$REPO_PATH/deploy/scripts/tag-release.sh" "$TARGET_TAG" --pull --stage; then
+    fail_pre_switch build_failed "更新包准备失败（拉取与本地构建都失败），已恢复原检出"
     return
   fi
-  note building built 60 "镜像已就绪"
+  note building built 60 "更新包已下载并校验"
+  epoch_before="$(data_epoch)"
 
-  # 9) 备份（放在构建之后：先备份会让备份比切换早 8 分钟，这段时间账还在动）
+  # 暂存期间把检出还原到"正在运行的版本"：让"工作区 = 运行版本"这条不变式
+  # 在几个小时的等待里也成立。apply 时会重新 checkout 到目标 tag。
+  if [ "$JOB_MODE" = "prepare" ]; then
+    restore_checkout
+  fi
+  return 0
+}
+
+# mark_staged：prepare 的终点。不写 finished_at —— 它不是终态，
+# "最近一次结果"（Current 的 last）不该被一条未应用的暂存顶掉。
+mark_staged() {
+  local img
+  img="$(app_image "$TARGET_TAG")"
+  db "UPDATE release_update_jobs
+         SET status='staged', step='staged', progress=100,
+             message='更新包已就绪，等待重启', staged_at=now(), staged_image=:'img',
+             failure_code=NULL, last_heartbeat_at=now()
+       WHERE id=:'id'" \
+     -v img="$img" -v id="$JOB_ID" >/dev/null
+}
+
+# ---- 阶段二：应用（备份 → 切换 → 体检） ----
+do_apply() {
+  # apply-only 任务：进程是新起的，prepare 的变量不在内存里，从库里补回回退点。
+  if [ -z "${PREV_TAG:-}" ]; then
+    PREV_TAG="$(current_tag)"
+    if [ -n "$PREV_TAG" ]; then
+      PREV_COMMIT="$(git -C "$REPO_PATH" rev-parse -q --verify "refs/tags/$PREV_TAG^{commit}" 2>/dev/null || true)"
+    fi
+    [ -n "${PREV_COMMIT:-}" ] || PREV_COMMIT="$(git -C "$REPO_PATH" rev-parse HEAD)"
+    epoch_before="$(db "select coalesce(data_epoch_before,'') from release_update_jobs where id=:'id'" -v id="$JOB_ID" | tr -d '\r')"
+    [ -n "$epoch_before" ] || epoch_before="$(data_epoch)"
+  fi
+
+  # 9) 检出到目标 tag：暂存阶段结束时已还原到运行版本，这里再切回来。
+  note backing_up checkout 62 "检出 $TARGET_TAG"
+  if ! run git -C "$REPO_PATH" checkout --detach "refs/tags/$TARGET_TAG"; then
+    restore_checkout
+    finish FAIL checkout_failed "检出失败，未做任何切换"
+    return
+  fi
+
+  # 10) 备份（切换前，保证回滚数据是"刚刚"的，而不是几小时前下载时的）
   note backing_up backup 65 "备份数据库"
   if ! run bash "$REPO_PATH/deploy/scripts/backup.sh" --out "$REPO_PATH/deploy/backups"; then
-    fail_pre_switch backup_failed "备份失败，已中止（无备份不升级）"
+    restore_checkout
+    finish FAIL backup_failed "备份失败，已中止（无备份不升级）；暂存包仍保留，可稍后重试"
     return
   fi
 
-  # 10) 切换（只动应用容器：不带 --app-only 会重新评估 pg/redis）
+  # 11) 切换：只认暂存镜像，不联网、不重建
   note switching switch 75 "切换容器（接口短暂不可用，通常几十秒，最长约 2 分钟）"
   if ! run bash "$REPO_PATH/deploy/scripts/upgrade.sh" "$TARGET_TAG" \
-        --app-only --no-backup --no-preflight; then
+        --from-staged --app-only --no-preflight; then
     rollback "switch_failed" "新版本启动失败"
     return
   fi
 
-  # 11) 校验：必须"版本对 + DB 可用"，浅探 200 不算成功（旧进程也会 200）
+  # 12) 校验：必须"版本对 + DB 可用"
   note verifying verify 90 "校验版本与依赖"
   if ! run bash "$REPO_PATH/deploy/scripts/healthcheck.sh" \
         --wait 120 --expect-version "$TARGET_TAG" --require-db; then
@@ -421,7 +490,7 @@ do_job() {
     return
   fi
 
-  # 12) 数据纪元：变了说明跑过数据迁移，回退镜像会得到"旧代码 + 已改过的数据"
+  # 13) 数据纪元：变了说明跑过数据迁移，回退镜像会得到"旧代码 + 已改过的数据"
   local epoch_after
   epoch_after="$(data_epoch)"
   db "UPDATE release_update_jobs SET data_epoch_after=:'ep' WHERE id=:'id'" \
@@ -601,16 +670,16 @@ main() {
       continue
     fi
 
-    JOB_ID=""; TARGET_TAG=""; TARGET_COMMIT=""; REQUEST_ID=""
+    JOB_ID=""; TARGET_TAG=""; TARGET_COMMIT=""; REQUEST_ID=""; JOB_MODE="oneshot"
     # IFS 必须是 '|'（与 db 的 --field-separator 一致）。用 tab 会因为
     # "空白分隔符合并空字段" 把 TARGET_COMMIT 读成 request_id —— 见 db() 上的注释。
-    IFS='|' read -r JOB_ID TARGET_TAG TARGET_COMMIT REQUEST_ID <<< "$row"
+    IFS='|' read -r JOB_ID TARGET_TAG TARGET_COMMIT REQUEST_ID JOB_MODE <<< "$row"
     if [ -z "$JOB_ID" ] || [ -z "$TARGET_TAG" ]; then
-      warn "任务行格式异常（字段不足 4 列）：$row"
+      warn "任务行格式异常（字段不足 5 列）：$row"
       sleep "$INTERVAL"
       continue
     fi
-    log "领取任务 #$JOB_ID → $TARGET_TAG"
+    log "领取任务 #$JOB_ID → $TARGET_TAG（mode=$JOB_MODE）"
     start_heartbeat
     # 刻意**不**写成 `if ! do_job`：那会让 do_job 内部的所有命令失去 set -e
     # （bash 对 if 条件里的函数关闭 errexit），中途失败会带着错状态继续往下执行。

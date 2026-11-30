@@ -1,0 +1,205 @@
+/*
+ * 「版本更新」弹窗。
+ *
+ * 这些类在本文件出现之前**一个定义都没有**（组件里写着 .rel-* 却没有任何样式），
+ * 所以旧弹窗实际是浏览器默认排版 —— 这也是它"怎么看都不对"的直接原因。
+ *
+ * 版式对齐参考图：图标 + 标题/副标题 → 进度（可选）→ 版本卡（当前 → 最新 + 更新说明）
+ * → 底部两个按钮。所有颜色走 tokens，不写死色值，深浅色自动跟随。
+ */
+
+.rel-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+/* ---------- 顶部：图标 + 标题 + 一句话 ---------- */
+.rel-hero {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.rel-icon {
+  flex: 0 0 auto;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  background: var(--primary-bg);
+  color: var(--primary);
+}
+.rel-icon--success {
+  background: var(--success-bg);
+  color: var(--success);
+}
+.rel-icon--danger {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+.rel-icon--warning {
+  background: var(--warning-bg);
+  color: var(--warning);
+}
+.rel-copy {
+  min-width: 0;
+}
+.rel-h1 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 650;
+  color: var(--t1);
+  line-height: 1.3;
+}
+.rel-sub {
+  margin: 4px 0 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--t2);
+}
+
+/* ---------- 进度 ---------- */
+.rel-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.rel-prow {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+  color: var(--t2);
+}
+.rel-bar {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--bg-2);
+  overflow: hidden;
+}
+.rel-bar > i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--primary);
+  transition: width 0.3s ease;
+}
+.rel-bar--done > i {
+  background: var(--success);
+}
+
+/* ---------- 版本卡 ---------- */
+.rel-card {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--card-2);
+  padding: 16px;
+}
+.rel-vrow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.rel-vcol {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.rel-vk {
+  font-size: 12px;
+  color: var(--t3);
+}
+.rel-vv {
+  font-size: 20px;
+  font-weight: 650;
+  color: var(--t1);
+  letter-spacing: -0.01em;
+}
+.rel-arrow {
+  color: var(--t3);
+  font-size: 15px;
+}
+.rel-sep {
+  height: 1px;
+  background: var(--border);
+  margin: 14px 0 12px;
+}
+.rel-notes-t {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--t3);
+  margin-bottom: 6px;
+}
+.rel-notes-body {
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--t2);
+  white-space: pre-wrap;
+  overflow: auto;
+  max-height: 108px;
+}
+.rel-notes-body ul {
+  margin: 0;
+  padding-left: 18px;
+}
+.rel-notes-body li + li {
+  margin-top: 2px;
+}
+
+/* ---------- 提示 / 错误 ---------- */
+.rel-note {
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--t2);
+}
+.rel-hint {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--t3);
+}
+.rel-err {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--danger-bg);
+  color: var(--t1);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+.rel-warn {
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--warning-bg);
+  color: var(--t1);
+  font-size: 12.5px;
+}
+.rel-src {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  color: var(--t2);
+}
+
+/* ---------- 窄屏：只压字号与间距，不换结构 ---------- */
+@media (max-width: 767px) {
+  .rel-icon {
+    width: 38px;
+    height: 38px;
+    border-radius: 10px;
+  }
+  .rel-h1 {
+    font-size: 16px;
+  }
+  .rel-vv {
+    font-size: 18px;
+  }
+  .rel-card {
+    padding: 14px;
+  }
+}

@@ -37,6 +37,11 @@ COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile
 
 COPY web/ ./
+
+# 版本号必须传进前端构建：管理台用 __APP_VERSION__ 判断"页面是不是旧 chunk"，
+# 从而只刷新一次。ARG 要在本阶段重新声明 —— 上一阶段的 ARG 不会跨 FROM 继承。
+ARG VERSION=dev
+ENV LD_VERSION=$VERSION
 RUN pnpm build
 
 # ---------- 阶段 2：后端二进制（内嵌前端） ----------

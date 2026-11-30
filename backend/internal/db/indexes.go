@@ -656,11 +656,14 @@ var indexes = []struct {
 		// 而先查再插在并发下会两条都通过，然后两个 agent 抢同一台机器。
 		//
 		// 表达式索引 `((true))` 的作用：唯一键是常量，所以最多只允许一行满足谓词。
-		name:     "uq_release_update_active",
+		//
+		// v2 加 'staged'（已下载待重启也占位）：谓词变了，`CREATE ... IF NOT EXISTS`
+		// 不会改已有索引，所以换新名字建、旧名字进 obsoleteIndexes 删掉。
+		name:     "uq_release_update_active_v2",
 		required: true,
-		sql: `CREATE UNIQUE INDEX IF NOT EXISTS uq_release_update_active
+		sql: `CREATE UNIQUE INDEX IF NOT EXISTS uq_release_update_active_v2
 		      ON release_update_jobs ((true))
-		      WHERE status IN ('queued','fetching','building','backing_up','switching','verifying','rolling_back')`,
+		      WHERE status IN ('queued','fetching','building','backing_up','switching','verifying','rolling_back','staged')`,
 	},
 	{
 		// 幂等：网络重试 / 连点带同一个 request_id，靠唯一索引收敛到同一行。
@@ -708,6 +711,9 @@ var nameUniqueTargets = []struct {
 //
 // 表已经整张删掉时（如文档站 v6 的 doc_group*），索引随表消失，这里不必再列。
 var obsoleteIndexes = []string{
+	// 一键更新的旧 active 索引：谓词里没有 'staged'，且同名无法改定义
+	// （IF NOT EXISTS 会跳过）。新索引叫 uq_release_update_active_v2，这里删旧名。
+	"uq_release_update_active",
 	// 预设恢复入口已移除（preset_group 现在只做归属标记与增量收敛），
 	// 不再有按 preset_group 扫全表的读路径；这条部分索引只会拖慢 models 写入。
 	// 与一键更新索引分开登记：恢复更新体系不应顺手复活一条无关索引。

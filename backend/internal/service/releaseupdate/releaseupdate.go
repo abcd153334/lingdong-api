@@ -36,6 +36,21 @@ const (
 	StatusRollingBack  = "rolling_back"
 	StatusRolledBack   = "rolled_back"
 	StatusManualNeeded = "manual_required"
+	// StatusStaged 是"包已就绪、等人点重启"。它不是终态，也不算完成：
+	// 占着唯一更新位，所以同一时刻只可能有一个暂存版本。
+	StatusStaged = "staged"
+	// StatusCancelled 是用户主动撤回（queued）或丢弃暂存（staged）。
+	//
+	// 为什么不复用 failed：取消不是故障，把它统计成失败会让"最近一次结果"变红，
+	// 也会触发同版本 10 分钟防抖 —— 用户丢掉一个暂存包后立刻重下会被自己拦住。
+	StatusCancelled = "cancelled"
+)
+
+// 任务模式。与 model.ReleaseUpdateJob.Mode 一一对应。
+const (
+	ModePrepare = "prepare"
+	ModeApply   = "apply"
+	ModeOneshot = "oneshot"
 )
 
 // ActiveStatuses 是"占用全局更新位"的状态集合。
@@ -47,7 +62,7 @@ const (
 // 改一处不改另一处，症状是"库里能插两条 active"或"应用认为没在跑但插不进去"。
 var ActiveStatuses = []string{
 	StatusQueued, StatusFetching, StatusBuilding, StatusBackingUp,
-	StatusSwitching, StatusVerifying, StatusRollingBack,
+	StatusSwitching, StatusVerifying, StatusRollingBack, StatusStaged,
 }
 
 // 终态：不再变化，也不再占位。
@@ -56,6 +71,7 @@ var terminalStatuses = map[string]bool{
 	StatusFailed:       true,
 	StatusRolledBack:   true,
 	StatusManualNeeded: true,
+	StatusCancelled:    true,
 }
 
 // 超时与窗口。数值都有具体理由，不要当成"经验值"随手改。
@@ -74,6 +90,9 @@ const (
 	recentFailureWindow = 10 * time.Minute
 	// retention：任务表只留最近 200 条（每次提交时顺手清理）。
 	retention = 200
+	// stagedTTL：暂存包最多占位 7 天。它占着唯一更新位，不回收的话，
+	// "下载完忘了重启"会让这台机器再也提交不了新版本（只能改库）。
+	stagedTTL = 7 * 24 * time.Hour
 )
 
 // IsActive 报告状态是否占用全局更新位。
@@ -106,6 +125,8 @@ type SubmitInput struct {
 	AdminID      uint64
 	// Force 跳过"同版本 10 分钟内失败过"的防抖。降级判断在 controller 用同一个开关。
 	Force bool
+	// Mode 为空时按 oneshot 处理（旧调用方不传也不会变语义）。
+	Mode string
 }
 
 // Service 是这张表的唯一读写点。
@@ -144,11 +165,21 @@ func (s *Service) Submit(ctx context.Context, in SubmitInput) (*model.ReleaseUpd
 		}
 	}
 
+	mode := in.Mode
+	switch mode {
+	case ModePrepare, ModeApply, ModeOneshot:
+	case "":
+		mode = ModeOneshot
+	default:
+		return nil, errors.New("releaseupdate: 未知的任务模式")
+	}
+
 	job := &model.ReleaseUpdateJob{
 		RequestID:    in.RequestID,
 		TargetTag:    in.TargetTag,
 		TargetCommit: in.TargetCommit,
 		FromVersion:  in.FromVersion,
+		Mode:         mode,
 		Status:       StatusQueued,
 		Step:         "queued",
 		Progress:     0,
@@ -209,7 +240,7 @@ func (s *Service) Sweep(ctx context.Context) error {
 		return err
 	}
 
-	return db.Model(&model.ReleaseUpdateJob{}).
+	if err := db.Model(&model.ReleaseUpdateJob{}).
 		Where("status = ? AND COALESCE(last_heartbeat_at, started_at, requested_at) < ?",
 			StatusSwitching, now.Add(-switchTimeout)).
 		Updates(map[string]any{
@@ -218,6 +249,25 @@ func (s *Service) Sweep(ctx context.Context) error {
 			"progress":     100,
 			"failure_code": "interrupted_during_switch",
 			"message":      "在切换容器期间失去联系：服务可能停在新旧之间，请按 runbook 人工确认",
+			"finished_at":  now,
+		}).Error; err != nil {
+		return err
+	}
+	return s.sweepStaged(ctx, now)
+}
+
+// sweepStaged 回收过期暂存。单独一个函数是为了让"回收"与"判死"两条规则
+// 在代码上分开读：它们改的状态不同（cancelled vs failed/manual_required）。
+func (s *Service) sweepStaged(ctx context.Context, now time.Time) error {
+	return s.gdb.WithContext(ctx).Model(&model.ReleaseUpdateJob{}).
+		Where("status = ? AND COALESCE(staged_at, requested_at) < ?",
+			StatusStaged, now.Add(-stagedTTL)).
+		Updates(map[string]any{
+			"status":       StatusCancelled,
+			"step":         "expired",
+			"progress":     100,
+			"failure_code": "staged_expired",
+			"message":      "暂存的更新包已过期（超过 7 天未重启），需要重新下载",
 			"finished_at":  now,
 		}).Error
 }
@@ -256,8 +306,81 @@ func (s *Service) Get(ctx context.Context, id uint64) (*model.ReleaseUpdateJob, 
 	return &job, nil
 }
 
+// ErrNotStaged 表示"没有可应用的暂存包"（已被丢弃、已应用，或从未下载完）。
+var ErrNotStaged = errors.New("releaseupdate: 没有可应用的暂存包")
+
+// BeginApply 把一条 staged 任务**原地**推进到 apply。
+//
+// 为什么不新建一行：唯一索引只允许一个 active，而 staged 自己就占着这一位。
+// 新建行要么先释放 staged（历史被切成两段、还要多一个状态），要么改索引语义
+// （两条 active 并存）—— 都不如直接复用：一次更新就是一行，prepare 与 apply
+// 是同一行的两个阶段，`mode` 决定 agent 接下来做什么。
+//
+// 幂等：已经在 queued+apply 时直接返回原行（管理员重复点"重启并更新"不会 409）。
+func (s *Service) BeginApply(ctx context.Context, id uint64) (*model.ReleaseUpdateJob, error) {
+	if err := s.Sweep(ctx); err != nil {
+		return nil, err
+	}
+	job, err := s.Get(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if job.Status == StatusQueued && job.Mode == ModeApply {
+		return job, nil
+	}
+	if job.Status != StatusStaged {
+		return nil, ErrNotStaged
+	}
+	res := s.gdb.WithContext(ctx).Model(&model.ReleaseUpdateJob{}).
+		Where("id = ? AND status = ?", id, StatusStaged).
+		Updates(map[string]any{
+			"mode":         ModeApply,
+			"status":       StatusQueued,
+			"step":         "queued",
+			"progress":     0,
+			"message":      "已确认重启，等待更新程序执行",
+			"requested_at": time.Now(),
+			"started_at":   nil,
+			"finished_at":  nil,
+			// 清掉上一次 prepare 的心跳：不清的话，apply 排队期间会被
+			// 判定为"心跳超时"直接判死（时间戳还是几小时前的）。
+			"last_heartbeat_at": nil,
+			"failure_code":      "",
+			"rollback_result":   "",
+		})
+	if res.Error != nil {
+		return nil, res.Error
+	}
+	if res.RowsAffected == 0 {
+		return nil, ErrNotStaged
+	}
+	return s.Get(ctx, id)
+}
+
+// Discard 丢弃暂存（只允许 staged）。落 cancelled 而不是 failed：
+// 取消不是故障，复用 failed 会触发"同版本 10 分钟内失败过"的防抖。
+func (s *Service) Discard(ctx context.Context, id uint64) error {
+	res := s.gdb.WithContext(ctx).Model(&model.ReleaseUpdateJob{}).
+		Where("id = ? AND status = ?", id, StatusStaged).
+		Updates(map[string]any{
+			"status":       StatusCancelled,
+			"step":         "discarded",
+			"progress":     100,
+			"message":      "已丢弃暂存的更新包",
+			"finished_at":  time.Now(),
+			"failure_code": "",
+		})
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return ErrNotStaged
+	}
+	return nil
+}
+
 // Cancel 只能取消 queued：进入执行之后"取消"意味着要杀掉正在构建/切换的进程，
-// 那是另一种事故，留给运维按 runbook 处理。
+// 那是另一种事故，留给运维按 runbook 处理。暂存态用 Discard，不是 Cancel。
 func (s *Service) Cancel(ctx context.Context, id uint64) error {
 	res := s.gdb.WithContext(ctx).Model(&model.ReleaseUpdateJob{}).
 		Where("id = ? AND status = ?", id, StatusQueued).

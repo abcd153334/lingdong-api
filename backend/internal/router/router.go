@@ -659,6 +659,11 @@ func New() *gin.Engine {
 	// 放在 GET 上等于让"刷新页面"变成对第三方站点的周期性请求。
 	admin.GET("/system/release", controller.AdminReleaseGet)
 	admin.POST("/system/release/check", controller.AdminReleaseCheck)
+	// 两段式：先 prepare（下载+校验，结束在 staged），再 apply（备份+切换+体检）。
+	// /update 是 oneshot 兼容入口，v2.4.0 删除。
+	admin.POST("/system/release/prepare", controller.AdminReleasePrepare)
+	admin.POST("/system/release/apply", controller.AdminReleaseApply)
+	admin.POST("/system/release/discard", controller.AdminReleaseDiscard)
 	admin.POST("/system/release/update", controller.AdminReleaseUpdate)
 	admin.GET("/system/release/update/current", controller.AdminReleaseCurrent)
 	admin.POST("/system/release/update/cancel", controller.AdminReleaseCancel)

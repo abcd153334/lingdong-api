@@ -3250,7 +3250,9 @@ export interface ReleaseJob {
     | "failed"
     | "rolling_back"
     | "rolled_back"
-    | "manual_required";
+    | "manual_required"
+    | "staged"
+    | "cancelled";
   step: string;
   progress: number;
   message: string;
@@ -3271,11 +3273,61 @@ export type ReleaseBlockedReason =
   | "manifest_error"
   | "version_unparsable"
   | "no_update"
-  | "agent_offline";
+  | "agent_offline"
+  | "agent_outdated";
+
+/**
+ * 更新阶段。**唯一状态源**：后端 releaseupdate.Evaluate 给出，前端只做渲染。
+ *
+ * 为什么不再由前端从 job.status 推导：那需要前端维护一份 status→阶段的表，
+ * 后端加状态时旧页面会静默落到"未知"。进度条同理（percent 已按阶段归一化）。
+ */
+export type ReleasePhase =
+  | "off"
+  | "blocked"
+  | "idle"
+  | "available"
+  | "preparing"
+  | "ready"
+  | "applying"
+  | "failed"
+  | "rolled_back"
+  | "manual_required";
+
+/** 进度条的阶段（只影响旁边那句文案，不参与任何判断）。 */
+export type ReleaseStage = "prepare" | "backup" | "restart" | "verify";
+
+export interface ReleaseProgress {
+  stage: ReleaseStage;
+  /** 已按当前阶段归一化到 0-100 */
+  percent: number;
+}
+
+/** 已下载待重启的包（phase=ready 时才有） */
+export interface ReleaseStaged {
+  tag: string;
+  stale: boolean;
+  job_id: number;
+  staged_at?: string;
+}
 
 export interface ReleaseInfo {
   current: { version: string; node: string; mode: string };
-  agent: { online: boolean; host?: string; current_tag?: string; seen_ago_sec?: number };
+  /** 唯一状态源（见 ReleasePhase） */
+  phase: ReleasePhase;
+  /** 仅 preparing/applying 时有 */
+  progress?: ReleaseProgress;
+  /** 仅 phase=ready 时有 */
+  staged?: ReleaseStaged;
+  agent: {
+    online: boolean;
+    host?: string;
+    current_tag?: string;
+    seen_ago_sec?: number;
+    version?: string;
+    /** true = 更新程序太旧，不认识"下载/重启"两段式 */
+    outdated?: boolean;
+  };
   manifest: ReleaseManifest;
   update: {
     can_update: boolean;
@@ -3292,6 +3344,8 @@ export interface ReleaseCurrent {
   active: ReleaseJob | null;
   last: ReleaseJob | null;
   server_time: string;
+  /** 仅 active 存在时下发；已按当前阶段归一化 */
+  progress?: ReleaseProgress;
 }
 
 /* --------------------------- 内置预设（恢复出厂） --------------------------- */

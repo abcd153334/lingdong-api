@@ -11,8 +11,16 @@ import { defineConfig } from "vitest/config";
 // 不把默认值改成 8088：那会让「不启容器、直接跑后端」的日常开发全部 502。
 const devApi = process.env.LD_DEV_API ?? "http://127.0.0.1:8080";
 
+// 构建期版本号。镜像构建时由 Dockerfile 把 ARG VERSION 传成 LD_VERSION；
+// 本地 `pnpm build/dev` 没有它，落回 "dev"（此时前端不做"版本不一致→自动刷新"，
+// 因为本地后端和前端本来就不同步）。
+const appVersion = process.env.LD_VERSION ?? "dev";
+
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  define: {
+    __APP_VERSION__: JSON.stringify(appVersion),
+  },
   resolve: {
     alias: {
       "@": fileURLToPath(new URL("./src", import.meta.url)),

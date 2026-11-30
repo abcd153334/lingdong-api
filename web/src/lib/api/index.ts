@@ -3121,15 +3121,19 @@ export function downloadPluginDevDoc(): Promise<void> {
  *    没人轮询 `current`，`switching` 超 180 秒的任务只能靠它转「需人工处理」。
  *
  * 首次拿不到数据时 15 秒重试一次：容器刚起或首屏 502 时，
- * 不该让版本区空白 5 分钟（那正好是"看不到更新"的观感）。
+ * 不该让版本区空白（那正好是"看不到更新"的观感）。
+ *
+ * 有数据后按 **60 秒** 轮询，不再用 5 分钟：更新完成后侧栏要在一分钟内
+ * 跟上版本号与"已就绪/下载中"状态，否则用户会以为更新没生效。
+ * 页面隐藏时 react-query 默认暂停轮询，切回来自动补一帧。
  */
 export function useAdminReleaseQuery() {
   return useQuery({
     queryKey: queryKeys.adminRelease,
     queryFn: () => apiClient.get<ReleaseInfo>("/admin/system/release"),
-    staleTime: 5 * 60_000,
+    staleTime: 30_000,
     retry: 0,
-    refetchInterval: (query) => (query.state.data ? 5 * 60_000 : 15_000),
+    refetchInterval: (query) => (query.state.data ? 60_000 : 15_000),
     meta: { silent: true },
   });
 }
@@ -3145,24 +3149,55 @@ export function useReleaseCheckMutation() {
   });
 }
 
-/** 提交一次一键更新。`force` 用于"同版本刚失败过"或"降级"的显式确认。 */
-export function useReleaseUpdateMutation() {
+/**
+ * 提交「下载更新」（prepare）。
+ *
+ * 与旧的一键更新分开是这次重构的核心：下载可以关掉弹窗慢慢跑，重启由人决定。
+ * `force` 用于"同版本刚失败过"或"降级"的显式确认。
+ */
+export function useReleasePrepareMutation() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (body: { target_tag: string; request_id: string; force?: boolean }) =>
-      apiClient.post<ReleaseJob>("/admin/system/release/update", body),
+      apiClient.post<ReleaseJob>("/admin/system/release/prepare", body),
     onSuccess: (job) => {
-      // 直接播种「排队中」，而不是 invalidate 后再等一次往返：
-      // 播种之后 `data.active` 立刻为真，轮询判据才会启动；
-      // 否则提交完的头两秒界面会先闪一下"没有进行中"。
+      // 播种「排队中」，让轮询立刻启动（否则提交后的头两秒界面会闪"没有进行中"）。
       qc.setQueryData<ReleaseCurrent>(queryKeys.adminReleaseCurrent, (prev) => ({
         active: job,
         last: prev?.last ?? null,
         server_time: new Date().toISOString(),
       }));
-      // 快照仍要重取（can_update / 版本号都变了），但它已经不是进度的来源，
-      // 所以这次重取慢一点不影响进度条。
       void qc.invalidateQueries({ queryKey: queryKeys.adminRelease });
+    },
+  });
+}
+
+/** 应用已下载的包（重启并更新）。job_id 就是 staged 那一行。 */
+export function useReleaseApplyMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (jobId: number) =>
+      apiClient.post<ReleaseJob>("/admin/system/release/apply", { job_id: jobId }),
+    onSuccess: (job) => {
+      qc.setQueryData<ReleaseCurrent>(queryKeys.adminReleaseCurrent, (prev) => ({
+        active: job,
+        last: prev?.last ?? null,
+        server_time: new Date().toISOString(),
+      }));
+      void qc.invalidateQueries({ queryKey: queryKeys.adminRelease });
+    },
+  });
+}
+
+/** 丢弃已下载的包（不涉及回滚：容器从未切换）。 */
+export function useReleaseDiscardMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (jobId: number) =>
+      apiClient.post<{ job_id: number }>("/admin/system/release/discard", { job_id: jobId }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: queryKeys.adminRelease });
+      void qc.invalidateQueries({ queryKey: queryKeys.adminReleaseCurrent });
     },
   });
 }
@@ -3191,7 +3226,9 @@ export function releasePollDelay(
   data: ReleaseCurrent | undefined,
   status: string,
 ): number | false {
-  if (data?.active) return 2000; // 任务在跑
+  // staged 是"已就绪、等人点重启"：它是 active（占位），但不会自己变，
+  // 继续 2 秒轮询只是白打接口。等用户点 apply 后才重新进入轮询。
+  if (data?.active && data.active.status !== "staged") return 2000; // 任务在跑
   if (!data) return 2000; // 还没成功过：切换窗口 / 容器刚起
   if (status === "error") return 2000; // 有过结论但这次失败：继续试到恢复
   return false; // 明确「没有进行中」→ 停

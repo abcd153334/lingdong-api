@@ -15,6 +15,7 @@ import { SiteLogo } from "@/components/common/SiteLogo";
 import { useOverlayBehavior } from "@/components/common/useOverlayBehavior";
 import { ReleaseDialog } from "@/components/admin/ReleaseDialog";
 import { useAdminReleaseQuery } from "@/lib/api";
+import { APP_VERSION } from "@/lib/version";
 
 export interface AdminSidebarProps {
   /** ≤767px 抽屉展开态（≥768px 恒为常驻侧栏，本值被忽略） */
@@ -60,11 +61,21 @@ export function AdminSidebar({ open, onClose }: AdminSidebarProps) {
   /** 版本与更新弹窗（入口是顶栏站名右侧的版本号）。 */
   const [releaseOpen, setReleaseOpen] = useState(false);
   const release = useAdminReleaseQuery();
-  const version = release.data?.current.version ?? "";
-  const updateAvailable = Boolean(release.data?.manifest.update_available);
-  const verLabel = updateAvailable
-    ? `当前 ${version || "未知版本"}，有新版本，点击查看`
-    : `当前 ${version || "未知版本"}，点击查看更新`;
+  // 首帧就用构建期版本，**绝不显示"更新"**：那两个字是旧实现的占位文案，
+  // 每次刷新都会闪一下，看起来像坏了。接口回来后若与构建版本不同（说明页面是旧
+  // chunk），以服务端为准 —— 真正的刷新由 lib/version.ts 的守卫决定。
+  const version = release.data?.current.version ?? APP_VERSION;
+  const phase = release.data?.phase;
+  /** 需要引起注意的状态：可更新 / 下载中 / 已就绪 / 正在重启 */
+  const attention = phase === "available" || phase === "preparing" || phase === "ready" || phase === "applying";
+  const verLabel =
+    phase === "available"
+      ? `当前 ${version}，有新版本，点击查看`
+      : phase === "ready"
+        ? `当前 ${version}，更新已就绪，点击重启`
+        : phase === "preparing"
+          ? `当前 ${version}，正在下载更新`
+          : `当前 ${version}，点击查看更新`;
 
   /** 已收起的分区 id；空数组 = 全展开（默认）。 */
   const [collapsed, setCollapsed] = useState<string[]>(readCollapsedSections);
@@ -124,8 +135,8 @@ export function AdminSidebar({ open, onClose }: AdminSidebarProps) {
             title={verLabel}
             aria-haspopup="dialog"
           >
-            <span className="a-side-ver__text">{version || "更新"}</span>
-            {updateAvailable ? <i className="a-side-dot" aria-hidden /> : null}
+            <span className="a-side-ver__text">{version}</span>
+            {attention ? <i className="a-side-dot" aria-hidden /> : null}
           </button>
           {/* 抽屉态必须有可聚焦的关闭入口：焦点被圈在抽屉里，顶栏那个汉堡按钮
               在遮罩下面，键盘与读屏用户除 Esc 之外无路可退。 */}

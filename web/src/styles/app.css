@@ -5,6 +5,7 @@
 @import "./model-service.css";
 @import "./admin-docs.css";
 @import "./plugin.css";
+@import "./release.css";
 
 html,
 body {
