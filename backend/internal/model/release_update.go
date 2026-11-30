@@ -47,8 +47,8 @@ type ReleaseUpdateJob struct {
 
 	AgentHost string `gorm:"size:128"`
 
-	RequestedBy uint64    `gorm:"not null"`
-	RequestedAt time.Time `gorm:"type:timestamptz;not null"`
+	RequestedBy uint64     `gorm:"not null"`
+	RequestedAt time.Time  `gorm:"type:timestamptz;not null"`
 	StartedAt   *time.Time `gorm:"type:timestamptz"`
 	// LastHeartbeatAt 由 agent 的**后台子进程**每 10s 刷新。
 	// 必须是独立进程：构建要 3–8 分钟且是阻塞调用，主循环刷新不了。
@@ -69,11 +69,11 @@ func (ReleaseUpdateJob) TableName() string { return "release_update_jobs" }
 // 比"点了报错"难排查得多。放 Redis 不行：Redis 挂了就答不出来，而
 // "要不要允许提交更新"不该依赖一个可降级组件。
 type ReleaseAgentState struct {
-	ID         int16  `gorm:"primaryKey"`
-	Host       string `gorm:"size:128"`
-	Version    string `gorm:"size:64"`
-	RepoPath   string `gorm:"size:512"`
-	CurrentTag string `gorm:"size:64"`
+	ID         int16     `gorm:"primaryKey"`
+	Host       string    `gorm:"size:128"`
+	Version    string    `gorm:"size:64"`
+	RepoPath   string    `gorm:"size:512"`
+	CurrentTag string    `gorm:"size:64"`
 	SeenAt     time.Time `gorm:"type:timestamptz;not null"`
 }
 
