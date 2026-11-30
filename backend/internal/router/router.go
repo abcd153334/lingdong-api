@@ -657,11 +657,6 @@ func New() *gin.Engine {
 	admin.GET("/system/health", controller.AdminHealth)
 	// 版本与一键更新。check 是 POST：它会真的出站抓一次清单，
 	// 放在 GET 上等于让"刷新页面"变成对第三方站点的周期性请求。
-	admin.GET("/system/release", controller.AdminReleaseGet)
-	admin.POST("/system/release/check", controller.AdminReleaseCheck)
-	admin.POST("/system/release/update", controller.AdminReleaseUpdate)
-	admin.GET("/system/release/update/current", controller.AdminReleaseCurrent)
-	admin.POST("/system/release/update/cancel", controller.AdminReleaseCancel)
 	admin.GET("/users", controller.AdminListUsers)
 	admin.POST("/users/:id/quota", controller.AdminAdjustQuota)
 	admin.PATCH("/users/:id", controller.AdminUpdateUser)
@@ -760,8 +755,9 @@ func New() *gin.Engine {
 	admin.PUT("/models/:id", controller.UpdateAdminModel)
 	admin.PATCH("/models/:id", controller.ToggleAdminModel)
 	admin.DELETE("/models/:id", controller.DeleteAdminModel)
-	admin.PUT("/models/:id/bindings/:channelId", controller.UpsertModelBinding)
-	admin.DELETE("/models/:id/bindings/:channelId", controller.DeleteModelBinding)
+	// 绑定面板：整组读 + 整组写（唯一写入口）。单条路由已随 BindDialog 删除收敛。
+	admin.GET("/models/:id/bindings", controller.GetModelBindings)
+	admin.PUT("/models/:id/bindings", controller.ApplyModelBindings)
 	admin.GET("/vendors", controller.ListAdminVendors)
 	admin.POST("/vendors", controller.CreateAdminVendor)
 	admin.PUT("/vendors/:id", controller.UpdateAdminVendor)
@@ -824,9 +820,6 @@ func New() *gin.Engine {
 	admin.PUT("/channel/status", controller.SetChannelStatus)
 	admin.POST("/channel/test", controller.TestChannel)
 	admin.GET("/adapters", controller.ListAdminAdapters)
-	// 出厂预设：恢复内置渠道/模型（dry_run 预览 → confirm=RESTORE 执行）。
-	// 与渠道写接口分开命名，避免被当成"批量改渠道"的通用入口。
-	admin.POST("/presets/restore", controller.RestorePresets)
 
 	// 平台形状目录（单一真相源）：模态 / 计费方式矩阵 / 可声明端点 / 计价格字段 /
 	// 档位白名单 / 内置适配器能力 / 限额。前端下拉与 AI 编排提示词都读它。

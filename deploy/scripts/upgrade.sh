@@ -27,7 +27,7 @@ while [ $# -gt 0 ]; do
     # 只切应用容器：`up -d` 不带服务名会重新评估 postgres/redis。
     # 新 tag 一旦改动了这两个服务的编排段落（加环境变量、换镜像），
     # docker 就会**重建数据库容器** —— 在有连接的情况下重建 PG 是纯风险，
-    # 且停机时间远超"切换应用"的几十秒。一键更新走这个开关。
+    # 且停机时间远超"切换应用"的几十秒。日常升级都用这个开关。
     --app-only) APP_ONLY=1; shift ;;
     *) die "未知参数：$1" ;;
   esac
@@ -122,9 +122,9 @@ EOF
   exit 1
 fi
 
-# 记账：upgrade 以前只切镜像、不写 .release，于是**窗口期最长的两条路**（手工升级与
-# 一键更新）走完之后，.release 仍停在上一版：agent 记的"回退点"指向更早的版本，
-# 界面上的版本信息是错的，data_epoch 保护也对着一份过期基准在比。
+# 记账：upgrade 以前只切镜像、不写 .release，于是升级走完之后 .release 仍停在上一版：
+# 之后 `upgrade --app-only` 记的"回退点"指向更早的版本，data_epoch 保护也对着一份
+# 过期基准在比（表现是"明明没跑迁移却要求恢复备份"）。
 # 复用 tag-release.sh 的写法，不在这里重算一遍（data_epoch 的算法只该有一处）。
 recorded="$(grep -E '^version=' "$DEPLOY_DIR/.release" 2>/dev/null | cut -d= -f2- || true)"
 if [ "$recorded" != "$TAG_ARG" ]; then

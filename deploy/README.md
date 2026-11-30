@@ -159,7 +159,7 @@ bash deploy/scripts/restore.sh deploy/backups/<时间戳>/xxx.dump \
 镜像标签即版本。`/api/health` 的 `version` 必须等于标签（构建时用 `-X` 注入），
 否则「回滚后跑的是哪一版」又变成靠猜。
 
-### A. 命令行（适合脚本与无人值守）
+### A. 命令行（唯一方式，适合脚本与无人值守）
 
 ```bash
 # 用发布镜像升级 / 回滚（推荐）：本地没有该 tag 会自动拉，拉不到会明确报错且不做任何变更
@@ -176,36 +176,7 @@ bash deploy/scripts/upgrade.sh <TAG> --app-only
 回滚：`bash deploy/scripts/upgrade.sh <上一版> --app-only`。
 若这一步提示 `data_epoch` 变了（跑过数据迁移），只回退镜像不够，必须连带恢复备份。
 
-### B. 管理台一键更新（先装一次执行器）
-
-装一次就够了，之后在管理台点按钮：
-
-```bash
-sudo bash deploy/ld.sh updater              # 装（自动带上当前部署目录，不用记路径）
-sudo bash deploy/ld.sh updater uninstall    # 卸（任务表与备份不受影响）
-```
-
-**升级应用会连带升级执行器**：运行副本在 `/opt/lingdong/updater`（故意放在仓库之外，
-否则更新过程的 `checkout` 会改写正在执行的脚本），而仓库里的那份随升级一起变。两者
-哈希不一致时，agent 会在**启动时**或**一趟更新跑完之后**同步自己，然后退出让
-systemd 拉起新的一份 —— 正常情况不需要人工干预。语法检查没过会保留旧版本并打 WARN。
-
-侧栏顶部站名右侧点版本号 → 「版本与更新」。「立即更新」能不能点由后端判定，
-灰着时弹窗会直接写原因：清单没配 / 执行器离线 / 已是最新 / 有任务在跑 / 版本号不可比。
-
-执行器的执行序列（失败自动回滚）：
-
-```
-fetch → 校验 tag → 查脏工作区 → 记回退镜像 → 磁盘检查
-→ checkout → 体检 → 准备镜像（优先拉预构建，拉不到才本地构建）
-→ 备份 → 只切应用容器 → 核对版本 + 深探 DB → 比对 data_epoch
-```
-
-**发布清单**是"有没有新版本"的唯一来源。出厂默认指向官方清单，所以克隆部署的实例
-开箱即可检查更新；fork 后想跟自己的发布，在「系统配置 → 版本与更新」里换地址，
-填 `off` 则彻底关闭（连自动检查也不出站）。
-
-### C. 用自己的镜像
+### B. 用自己的镜像
 
 `ld.sh up` 与 `upgrade.sh` 默认拉 `ghcr.io/abcd153334/lingdong-api:<TAG>` 预构建镜像。
 想换成自己构建的，两种做法：
@@ -221,9 +192,6 @@ LD_IMAGE=registry.example.com/you/lingdong-api
 镜像由 `deploy/Dockerfile` 单文件多阶段构建，前端静态资源 `go:embed` 进二进制，
 所以产出只有一个应用镜像（没有独立的 web 容器，也没有 nginx）。
 
-清单地址同样可以指向你自己的：管理台「系统配置 → 版本与更新」改地址，
-或填 `off` 关闭检查。判据只有一条 —— 清单里的 `commit` 必须与被拉取镜像的
-`VERSION` 同源，否则会出现"说有新版但装上去版本号没变"。
 
 ---
 
@@ -257,28 +225,6 @@ curl -sS http://127.0.0.1:8088/api/health?deep=1
 口令存的是 bcrypt，从库里读不出原文。库还在就新建一个管理员重置（或从上一次备份恢复）；
 `down -v` 重建过库的话，下个启动会重新建 admin，又是 `admin123`。
 
-**「立即更新」按钮灰着？**
-按钮能不能点由后端判定，弹窗会写原因，按原因处理：
-
-| `blocked_reason` | 怎么办 |
-|---|---|
-| `not_configured` | 清单地址被设成了 `off`（留空即用官方清单） |
-| `agent_offline` | 执行器没装或没起：`sudo bash deploy/ld.sh updater`，再 `systemctl status ld-updater` |
-| `no_update` | 真的是最新版（`update_available=false`） |
-| `manifest_error` | 抓不到清单：看 `error_kind`（`blocked` = 非 https/内网、`http_status` = 404 或重定向、`timeout` = 出站被拦） |
-| `already_running` | 有一个任务在跑；排队中的可以取消，执行中的不行 |
-
-**点了「立即更新」之后什么都没发生？**
-先确认执行器还活着：`systemctl status ld-updater`。它停了任务会一直 `queued`，
-60 秒后被后端判 `agent_offline`（弹窗里能看到这个失败码）。
-另一种情况是执行器版本比仓库旧：它会自己同步并重启（`journalctl -u ld-updater | grep 同步`
-能看到），若日志里是"语法不通过，保留当前版本"，就说明仓库里那份有语法错，需要人工看。
-
-**一键更新中途失败，站点是好的吗？**
-是。更新只在最后一步切容器，之前任何一步失败都会把检出恢复原样、容器与库都没动。
-切换后校验不过会自动回滚到上一版镜像；若期间跑过数据迁移（`data_epoch` 变了）则不自动回滚，
-而是转 `manual_required` 并提示必须连带恢复备份 —— 因为那是"旧代码配新数据"。
-
 **能不能多机部署？**
 可以，但那是可选组件：[`deploy/optional/cluster/`](optional/cluster/docker-compose.node.yml)
 （多节点共用一个库与一个 Redis，见 §3 关于 `APP_ENCRYPTION_KEY` 必须同值的说明）。
@@ -300,11 +246,11 @@ deploy/
     upgrade.sh             体检 → 备份 → 切版本 → 核对
     tag-release.sh         准备镜像（--pull 优先拉）+ 记账到 .release
     preflight.sh           部署前体检（可选）
-    gen-release-manifest.sh  手工生成发布清单（只在离线 / 自建发布渠道时需要）
   edge/                    两种正式入口的模板（宝塔 / 独立 nginx）
-  optional/                agent（管理台一键更新）、cluster（多机）—— 单机不需要
+  optional/                cluster（多机）—— 单机不需要
 ```
 
 发布镜像由 GitHub Actions 在打 tag 时构建并推送到
-`ghcr.io/abcd153334/lingdong-api`（amd64 + arm64），**同一次构建还会把发布清单
-推到 `release-manifest` 分支**，见 [`.github/workflows/docker.yml`](../.github/workflows/docker.yml)。
+`ghcr.io/abcd153334/lingdong-api`（amd64 + arm64），见
+[`.github/workflows/docker.yml`](../.github/workflows/docker.yml)。
+升级用 `bash deploy/scripts/upgrade.sh <TAG>`（或 `ld.sh upgrade <TAG>`）。

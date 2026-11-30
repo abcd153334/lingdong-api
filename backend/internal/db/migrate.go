@@ -321,6 +321,14 @@ func RunMigrations(gdb *gorm.DB) error {
 	if err := MigrateUsagesIdemKey(gdb); err != nil {
 		return err
 	}
+
+	// M67：删除「一键更新」的两张表（后台不再提供替换生产的入口）。
+	// 排在 AutoMigrate 之后：模型已从建表清单里移除，删表不会与建表来回拉锯。
+	relApplied, relErr := MigrateReleaseRemove(gdb)
+	if relErr != nil {
+		return fmt.Errorf("M67 清理一键更新表: %w", relErr)
+	}
+	LogReleaseRemove(relApplied)
 	return nil
 }
 
@@ -409,10 +417,5 @@ func models() []any {
 		&model.AgentSetting{}, &model.AgentAsk{},
 		// 连通性探测的持久凭据（跨轮复用）：早前只在 run 内存里，跨轮即丢。
 		&model.AgentDryRun{},
-		// 一键更新：指令/进度（jobs）与宿主机更新程序的单行心跳。
-		// 状态必须在这里而不是 Redis —— 更新会替换 backend 自己，新容器起来后
-		// 要用同一行回答"上次更新到哪一步了"。
-		&model.ReleaseUpdateJob{},
-		&model.ReleaseAgentState{},
 	}
 }
