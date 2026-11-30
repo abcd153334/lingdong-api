@@ -9,7 +9,7 @@ import (
 	"lingdong-api/internal/conf"
 	"lingdong-api/internal/pkg/errs"
 	"lingdong-api/internal/pkg/response"
-	"lingdong-api/internal/pkg/siteurl"
+	"lingdong-api/internal/service/iconref"
 	"lingdong-api/internal/service/pricing"
 )
 
@@ -17,7 +17,7 @@ import (
 // 与 /api/pricing 的 vendors 段**同一个真相源**（pricing.PublicVendors），
 // 不另建第二份查询 —— 两份各自查库必然随时间漂移（一份滤空分组、另一份不滤）。
 func PortalVendors(c *gin.Context) {
-	out, err := pricing.PublicVendors(siteurl.Base(c))
+	out, err := pricing.PublicVendors(iconref.BrowserBase)
 	if err != nil {
 		response.FailDef(c, errs.Internal)
 		return

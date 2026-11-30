@@ -17,7 +17,6 @@ import (
 	"lingdong-api/internal/pkg/logger"
 	"lingdong-api/internal/pkg/pagination"
 	"lingdong-api/internal/pkg/response"
-	"lingdong-api/internal/pkg/siteurl"
 	"lingdong-api/internal/service/agent"
 	"lingdong-api/internal/service/audit"
 	"lingdong-api/internal/service/iconref"
@@ -479,7 +478,7 @@ func GetAdminAgentSettings(c *gin.Context) {
 		view.Hint = "请先在模型管理配置一个对话模型并绑定到可用渠道"
 	}
 	defaultModel := view.ModelID
-	base := siteurl.Base(c)
+	base := iconref.BrowserBase
 	view.ChatModels = make([]agentChatModelView, 0, 8)
 	for _, m := range agent.ChatModelCandidates() {
 		view.ChatModels = append(view.ChatModels, agentChatModelView{

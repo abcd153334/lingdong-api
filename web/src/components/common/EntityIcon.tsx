@@ -6,9 +6,11 @@ export type EntityIconSize = "xs" | "sm" | "md" | "lg";
 
 export interface EntityIconProps {
   /**
-   * 图标的**绝对地址**（后端下发的 `icon_url` / 图库项 `url`）。
+   * 图标的**可渲染地址**（后端下发的 `icon_url` / 图库项 `url`）。
    *
    * 它不是 token：地址形态由后端 `service/iconref` 唯一决定，前端只负责渲染。
+   * 浏览器面是同源相对路径（`/api/icons/...`），机器面（/v1 等）可以是绝对地址；
+   * 两种都由浏览器直接放进 `<img src>`，前端不做任何拼装。
    * 空 → 首字占位（未配图标，或该图标指向的对象已不存在）。
    */
   url?: string;

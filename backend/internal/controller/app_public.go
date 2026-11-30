@@ -30,6 +30,7 @@ import (
 	"lingdong-api/internal/model"
 	"lingdong-api/internal/pkg/errs"
 	"lingdong-api/internal/pkg/response"
+	"lingdong-api/internal/pkg/siteurl"
 	appsvc "lingdong-api/internal/service/app"
 )
 
@@ -47,7 +48,7 @@ func AppProfilePublic(c *gin.Context) {
 	msg, blocked := appsvc.MaintenanceOf(c.Request.Context(), a.ID)
 	respondCached(
 		c,
-		appsvc.ProfileOf(a, logoURLOf(c, a), msg, blocked),
+		appsvc.ProfileOf(a, logoURLOf(c, a, siteurl.Base(c)), msg, blocked),
 		apicontract.MustPublicPolicy("apps.profile").MaxAge,
 	)
 }

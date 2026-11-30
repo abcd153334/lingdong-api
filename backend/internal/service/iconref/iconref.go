@@ -19,6 +19,14 @@ import (
 const (
 	builtinPrefix = "/api/icons/b/"
 	uploadPrefix  = "/api/icons/u/"
+
+	// BrowserBase 表示「图标地址由浏览器按当前页面 origin 解析」。
+	//
+	// 浏览器渲染面（管理台 / 门户 / 应用工作台）必须传它：这些页面与 API 同源，
+	// 相对路径不会被站点配置的对外 API 域名改写。配置的 api_base_urls 一坏，
+	// 绝对地址会让整片图标静默回退首字母，而相对路径不受影响。
+	// 机器消费面（/v1 网关、回调、产物直链、文档示例）仍传 siteurl.Base(c)。
+	BrowserBase = ""
 )
 
 // Path 返回令牌对应的站内地址（内置图标带 `?v=`）；空/非法/失效令牌返回 ""。
@@ -54,11 +62,11 @@ func Path(token string) string {
 	return ""
 }
 
-// URL 在 Path 之上补对外基址（base 由 siteurl.Base(c) 提供）。
+// URL 在 Path 之上补基址：机器面传 siteurl.Base(c)，浏览器面传 BrowserBase。
 //
 // base 为空或不是 http(s) 时**回落 Path** 而不是返回空：相对地址在同源场景仍然可用，
 // 而返回空等于把图标整个丢掉。更关键的是不能把配置里的任意 scheme 拼进 <img src> ——
-// site.api_base_url 是运营可填字段，不是代码常量。
+// site.api_base_url 是运营可填字段，不是代码常量。BrowserBase 正是利用这条回落。
 //
 // base 带路径前缀（如 https://x.com/api）不在这里纠正：那是 site 配置的既有契约，
 // /v1 示例、/f/ 直链用的都是同一个推导，纠正一处只会制造新的不一致。

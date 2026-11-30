@@ -12,8 +12,8 @@ import (
 	"lingdong-api/internal/pkg/errs"
 	"lingdong-api/internal/pkg/pagination"
 	"lingdong-api/internal/pkg/response"
-	"lingdong-api/internal/pkg/siteurl"
 	"lingdong-api/internal/service/audit"
+	"lingdong-api/internal/service/iconref"
 	"lingdong-api/internal/service/task"
 	"lingdong-api/internal/service/taskview"
 )
@@ -56,7 +56,7 @@ func AdminTaskList(c *gin.Context) {
 		items = append(items, task.AdminViewOf(&rows[i], taskview.ContentBaseFor(c.FullPath()), nil))
 	}
 	// 图标与应用名在 handler 层补（View 不查库）：各一次 IN 覆盖整页。
-	task.FillModelIcons(c.Request.Context(), items, siteurl.Base(c))
+	task.FillModelIcons(c.Request.Context(), items, iconref.BrowserBase)
 	task.FillApp(c.Request.Context(), items)
 	response.OK(c, pagination.New(items, total, p))
 }
@@ -107,7 +107,7 @@ func adminTaskView(c *gin.Context, t *model.Task) (task.AdminView, error) {
 		return task.AdminView{}, err
 	}
 	views := []task.AdminView{task.AdminViewOf(t, taskview.ContentBaseFor(c.FullPath()), arts)}
-	task.FillModelIcons(c.Request.Context(), views, siteurl.Base(c))
+	task.FillModelIcons(c.Request.Context(), views, iconref.BrowserBase)
 	// 详情同样补应用：列表有、点进去没有，是这类批量补名最常见的缺口。
 	task.FillApp(c.Request.Context(), views)
 	return views[0], nil

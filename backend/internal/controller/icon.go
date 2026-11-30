@@ -13,7 +13,6 @@ import (
 	"lingdong-api/internal/db"
 	"lingdong-api/internal/pkg/errs"
 	"lingdong-api/internal/pkg/response"
-	"lingdong-api/internal/pkg/siteurl"
 	"lingdong-api/internal/pkg/uploadcfg"
 	"lingdong-api/internal/service/audit"
 	iconsvc "lingdong-api/internal/service/icon"
@@ -162,14 +161,14 @@ type adminIconListResp struct {
 // adminIconBuiltin 是一条内置图标（选择器用）。
 //
 // 必须返回 url：本项目的图片地址**只有一个拼接点**（service/iconref），
-// 前端不再自己拼前缀。旧注释说"后端拼的 url 在跨域部署时会错"—— 那句话在
-// 前端自己拼 `/icons/b/<key>` 的前提下才成立：前端拼的是"站内相对路径"，
-// 而后端给的是**绝对地址**（由 siteurl.Base 推导，跨域部署下正是正确的那一个）。
+// 前端不再自己拼前缀。这里是浏览器渲染面，url 是同源相对路径
+// （`/api/icons/b/<key>?v=…`）：站点配置的对外 API 域名只给机器面用，
+// 否则那个域名一坏，选择器里 72 张图会一起静默回退成首字母，而接口仍是 200。
 type adminIconBuiltin struct {
 	Key   string `json:"key"`
 	Name  string `json:"name"`
 	Group string `json:"group"`
-	// URL 是这张图的绝对地址（已带 per-key 版本参数，见 iconref）。
+	// URL 是这张图的同源相对地址（已带 per-key 版本参数，见 iconref）。
 	URL string `json:"url"`
 	// Aliases 用于搜索（中文别名），保证是 [] 而非 null。
 	Aliases []string `json:"aliases"`
@@ -179,7 +178,7 @@ type adminIconBuiltin struct {
 type adminIconUploaded struct {
 	ID   string `json:"id"`
 	Icon string `json:"icon"` // upload:<id>：写回实体 icon 列用的令牌
-	// URL 是这张图的绝对地址（前端直接 <img src>）。
+	// URL 是这张图的同源相对地址（前端直接 <img src>）。
 	URL  string `json:"url"`
 	Size int64  `json:"size"`
 	// CreatedAt 是 unix 秒（与项目其余时间字段一致）。
@@ -193,7 +192,8 @@ func ListAdminIcons(c *gin.Context) {
 		response.FailDef(c, errs.Internal)
 		return
 	}
-	base := siteurl.Base(c)
+	// 图库只给本站浏览器渲染：用 BrowserBase 拿同源相对路径，不跟随站点对外域名。
+	base := iconref.BrowserBase
 	items := brandicon.List()
 	resp := adminIconListResp{
 		// 两个数组都必须预分配非 nil：nil 会序列化成 null，前端 .length 抛错 → 选择器白屏。
@@ -259,7 +259,7 @@ func UploadAdminIcon(c *gin.Context) {
 		"id": rec.ID, "icon": token,
 		// url 与 icon 成对返回：表单里"刚上传完还没保存"这一帧要立刻显示预览，
 		// 而该 token 还没经过任何实体的读投影。前端拿它填预览，不自己拼路径。
-		"url":  iconref.URL(siteurl.Base(c), token),
+		"url":  iconref.URL(iconref.BrowserBase, token),
 		"mime": rec.MIME, "size": rec.Size,
 		// created_at 是给前端「前插进已上传分组」用的：图库接口有 200 条上限，
 		// 只 invalidate 再重拉的话，新图可能排在 200 名之外 —— 用户会以为上传失败。

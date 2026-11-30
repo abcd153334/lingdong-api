@@ -16,7 +16,6 @@ import (
 	"lingdong-api/internal/model"
 	"lingdong-api/internal/pkg/errs"
 	"lingdong-api/internal/pkg/response"
-	"lingdong-api/internal/pkg/siteurl"
 	appsvc "lingdong-api/internal/service/app"
 	"lingdong-api/internal/service/iconref"
 )
@@ -42,12 +41,13 @@ func appOf(c *gin.Context) (*model.App, bool) {
 	return a, true
 }
 
-// logoURLOf 把图标令牌派生成可直接渲染的绝对地址。
+// logoURLOf 把图标令牌派生成可渲染地址，base 由调用方按消费面选择。
 //
-// 存令牌而不是 URL：换存储后端/换域名时令牌不变，URL 由 iconref 按当前站点
-// 基址现算（与模型/渠道图标同一套）。
-func logoURLOf(c *gin.Context, a *model.App) string {
-	return iconref.URL(siteurl.Base(c), a.LogoIcon)
+// 存令牌而不是 URL：换存储后端/换域名时令牌不变，URL 由 iconref 现算。
+// 管理台传 iconref.BrowserBase（同源相对路径）；/api/apps/*/profile 是免凭证的
+// 终端接口，传 siteurl.Base(c) 给原生客户端一个可直接取图的绝对地址。
+func logoURLOf(c *gin.Context, a *model.App, base string) string {
+	return iconref.URL(base, a.LogoIcon)
 }
 
 // failAppErr 把 app 服务的领域错误映射成对外错误码，未识别的兜底 500。

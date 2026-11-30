@@ -5,7 +5,12 @@ import { envelope, isAdminPageRequest, seedAuth } from "./helpers";
 /** S20 去假覆盖：/admin/models（契约级 stub —— 全部 /api/admin/** 打桩，断言真实区块/行/请求契约） */
 
 const ICON_OPENAI = "https://cdn.test/api/icons/b/openai-gpt?v=abc";
-/** 夹具图标所在域名（假域名，需要单独接管，否则 <img> 必然 onError 回落首字） */
+/**
+ * 夹具图标所在域名（假域名，单独接管只为让 stub 用例能断言「渲染了 img」）。
+ *
+ * 边界：这里的接管**不验证图标可渲染性** —— 假 CDN 必然失败，正是因此才 stub。
+ * 真实后端下的 URL 形态与图片加载由 real-backend.spec.ts 的图标用例负责。
+ */
 const ICON_HOST = "https://cdn.test/**";
 
 const VENDORS = [

@@ -20,6 +20,7 @@ import (
 	"lingdong-api/internal/conf"
 	"lingdong-api/internal/db"
 	"lingdong-api/internal/model"
+	"lingdong-api/internal/pkg/siteurl"
 )
 
 // 本文件是「图标库永远加载失败」那次事故的唯一真护栏：
@@ -173,11 +174,13 @@ func TestListAdminIconsReturnsEnvelope(t *testing.T) {
 			Key     string   `json:"key"`
 			Name    string   `json:"name"`
 			Group   string   `json:"group"`
+			URL     string   `json:"url"`
 			Aliases []string `json:"aliases"`
 		} `json:"builtin"`
 		Uploaded []struct {
 			ID        string `json:"id"`
 			Icon      string `json:"icon"`
+			URL       string `json:"url"`
 			Size      int64  `json:"size"`
 			CreatedAt int64  `json:"created_at"`
 		} `json:"uploaded"`
@@ -194,6 +197,9 @@ func TestListAdminIconsReturnsEnvelope(t *testing.T) {
 		}
 		if it.Aliases == nil {
 			t.Fatalf("内置图标 %s 的 aliases 是 null（前端 .length 会抛错）", it.Key)
+		}
+		if !strings.HasPrefix(it.URL, "/api/icons/b/") {
+			t.Fatalf("内置图标 %s 的 url = %q，期望浏览器面同源相对路径", it.Key, it.URL)
 		}
 	}
 	// uploaded 必须是 [] 而不是 null：库里还没有上传记录时最容易被写成 nil。
@@ -220,6 +226,7 @@ func TestUploadAdminIconReturnsEnvelopeAndIsIdempotent(t *testing.T) {
 	var up struct {
 		ID        string `json:"id"`
 		Icon      string `json:"icon"`
+		URL       string `json:"url"`
 		Mime      string `json:"mime"`
 		Size      int64  `json:"size"`
 		CreatedAt int64  `json:"created_at"`
@@ -229,6 +236,9 @@ func TestUploadAdminIconReturnsEnvelopeAndIsIdempotent(t *testing.T) {
 	}
 	if up.Icon != "upload:"+up.ID {
 		t.Fatalf("icon = %q，期望 upload:%s（前端靠它直接落库）", up.Icon, up.ID)
+	}
+	if up.URL != "/api/icons/u/"+up.ID {
+		t.Fatalf("url = %q，期望浏览器面同源相对路径 /api/icons/u/%s", up.URL, up.ID)
 	}
 	if len(up.ID) != 26 || up.ID != strings.ToLower(up.ID) {
 		t.Fatalf("id = %q，期望 26 位小写 ULID（token 正则只认小写）", up.ID)
@@ -279,5 +289,56 @@ func TestUploadAdminIconRejectsNonImage(t *testing.T) {
 	}
 	if !strings.Contains(env.Message, "PNG") {
 		t.Fatalf("message = %q，期望点名支持格式（运营要能照做）", env.Message)
+	}
+}
+
+// TestAdminIconURLIgnoresConfiguredAPIBase 守住这次事故的根因：
+// 站点配置里填了一个不可达的 API 域名时，管理台图库仍必须下发同源相对路径。
+//
+// 先断言 siteurl.Base 确实返回那个坏域名，否则「相对路径」可能只是因为
+// 测试里没配域名而假绿。机器面（/v1、回调、文档）仍应拿到绝对地址，
+// 那是另一条契约（gateway_catalog_icon_test.go），这里不越界。
+func TestAdminIconURLIgnoresConfiguredAPIBase(t *testing.T) {
+	withIconAdminEnv(t)
+	prev, had := conf.System().Get("site")
+	conf.System().Set("site", []byte(`{"api_base_urls":["https://broken.invalid"]}`))
+	t.Cleanup(func() {
+		if had {
+			conf.System().Set("site", prev)
+		}
+	})
+
+	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	ctx.Request = httptest.NewRequest(http.MethodGet, "/", nil)
+	if got := siteurl.Base(ctx); got != "https://broken.invalid" {
+		t.Fatalf("siteurl.Base = %q，期望配置里的坏域名（用例前提不成立）", got)
+	}
+
+	eng := iconAdminEngine()
+	w := httptest.NewRecorder()
+	eng.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/admin/icons", nil))
+	env := decodeEnvelope(t, w.Body.Bytes())
+	if env.Code != 0 {
+		t.Fatalf("图库 code = %d，期望 0\n%s", env.Code, w.Body.Bytes())
+	}
+	var data struct {
+		Builtin []struct {
+			URL string `json:"url"`
+		} `json:"builtin"`
+	}
+	if err := json.Unmarshal(env.Data, &data); err != nil {
+		t.Fatalf("data 解析失败: %v", err)
+	}
+	for _, it := range data.Builtin {
+		if strings.Contains(it.URL, "broken.invalid") || !strings.HasPrefix(it.URL, "/api/icons/b/") {
+			t.Fatalf("坏域名下图库 url = %q，期望同源相对路径", it.URL)
+		}
+	}
+
+	w2 := httptest.NewRecorder()
+	eng.ServeHTTP(w2, uploadRequest(t, pngHeader(32, 32), "logo.png"))
+	env2 := decodeEnvelope(t, w2.Body.Bytes())
+	if raw := string(env2.Data); strings.Contains(raw, "broken.invalid") || !strings.Contains(raw, `"url":"/api/icons/u/`) {
+		t.Fatalf("坏域名下上传回包 url 不是同源相对路径: %s", raw)
 	}
 }

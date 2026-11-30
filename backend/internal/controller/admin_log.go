@@ -11,7 +11,7 @@ import (
 	"lingdong-api/internal/pkg/errs"
 	"lingdong-api/internal/pkg/pagination"
 	"lingdong-api/internal/pkg/response"
-	"lingdong-api/internal/pkg/siteurl"
+	"lingdong-api/internal/service/iconref"
 	"lingdong-api/internal/service/logs"
 	"lingdong-api/internal/service/taskview"
 )
@@ -73,7 +73,7 @@ func AdminLogList(c *gin.Context) {
 		response.FailDef(c, errs.InvalidParam)
 		return
 	}
-	items, total, err := logs.List(c.Request.Context(), f, p.Page, p.PageSize, siteurl.Base(c))
+	items, total, err := logs.List(c.Request.Context(), f, p.Page, p.PageSize, iconref.BrowserBase)
 	if err != nil {
 		response.FailDef(c, errs.Internal)
 		return
@@ -97,7 +97,7 @@ func AdminLogDetail(c *gin.Context) {
 	}
 	// contentBase 用管理台自己的任务路由组：调用详情里的产物链接要在本路由组内可点，
 	// 给门户前缀会得到一个必然 401 的死链。
-	d, derr := logs.DetailByID(c.Request.Context(), scope, id, siteurl.Base(c), taskview.ContentBaseFor(c.FullPath()))
+	d, derr := logs.DetailByID(c.Request.Context(), scope, id, iconref.BrowserBase, taskview.ContentBaseFor(c.FullPath()))
 	if derr != nil {
 		response.FailDef(c, errs.Internal)
 		return
@@ -131,7 +131,7 @@ func AdminLogExport(c *gin.Context) {
 		response.FailDef(c, errs.InvalidParam)
 		return
 	}
-	items, err := logs.Export(c.Request.Context(), f, logExportLimit, siteurl.Base(c))
+	items, err := logs.Export(c.Request.Context(), f, logExportLimit, iconref.BrowserBase)
 	if err != nil {
 		response.FailDef(c, errs.Internal)
 		return

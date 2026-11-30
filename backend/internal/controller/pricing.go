@@ -5,7 +5,7 @@ import (
 
 	"lingdong-api/internal/pkg/errs"
 	"lingdong-api/internal/pkg/response"
-	"lingdong-api/internal/pkg/siteurl"
+	"lingdong-api/internal/service/iconref"
 	"lingdong-api/internal/service/pricing"
 )
 
@@ -19,7 +19,7 @@ import (
 //
 // 内部 Snapshot 仍在 relay.groupRatio / 管理台使用，白名单只作用于本端点。
 func Pricing(c *gin.Context) {
-	snap, err := pricing.Public(siteurl.Base(c))
+	snap, err := pricing.Public(iconref.BrowserBase)
 	if err != nil {
 		response.FailDef(c, errs.Internal)
 		return

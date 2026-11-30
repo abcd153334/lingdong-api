@@ -219,9 +219,11 @@ func TestPortalVendors(t *testing.T) {
 	if !strings.Contains(iconURL, "/api/icons/b/openai-gpt?v=") {
 		t.Fatalf("供应商图标地址必须由后端下发（含内容指纹）: %q", iconURL)
 	}
-	// 有请求域名时必须给绝对地址：门户是独立前端，相对路径会拼到门户自己的域名上。
-	if !strings.HasPrefix(iconURL, "http://example.com/") {
-		t.Fatalf("图标地址必须是基于请求域名的绝对地址: %q", iconURL)
+	// 门户与 API 同源，是浏览器渲染面：必须是相对路径，不能跟随站点配置的对外域名。
+	// 旧断言要求 http://example.com/ 绝对地址 —— 那个域名一旦不可达，
+	// 图库接口仍 200、<img> 却全部 onError 回落首字母，正是本次事故的形态。
+	if !strings.HasPrefix(iconURL, "/api/icons/b/openai-gpt?v=") || strings.Contains(iconURL, "://") {
+		t.Fatalf("门户图标必须是同源相对地址: %q", iconURL)
 	}
 	for _, banned := range []string{"priority", "sort", "builtin", "model_count"} {
 		if _, ok := first[banned]; ok {

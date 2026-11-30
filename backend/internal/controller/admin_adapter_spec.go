@@ -12,9 +12,9 @@ import (
 	"lingdong-api/internal/db"
 	"lingdong-api/internal/pkg/errs"
 	"lingdong-api/internal/pkg/response"
-	"lingdong-api/internal/pkg/siteurl"
 	specdsl "lingdong-api/internal/relay/spec"
 	"lingdong-api/internal/service/audit"
+	"lingdong-api/internal/service/iconref"
 	"lingdong-api/internal/service/spec"
 )
 
@@ -182,7 +182,7 @@ func GetAdapterSpecImpact(c *gin.Context) {
 	if !ok {
 		return
 	}
-	imp, err := spec.ImpactOf(c.Request.Context(), id, siteurl.Base(c))
+	imp, err := spec.ImpactOf(c.Request.Context(), id, iconref.BrowserBase)
 	if err != nil {
 		respondSpecErr(c, err)
 		return

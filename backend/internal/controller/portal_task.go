@@ -10,8 +10,8 @@ import (
 	"lingdong-api/internal/pkg/errs"
 	"lingdong-api/internal/pkg/pagination"
 	"lingdong-api/internal/pkg/response"
-	"lingdong-api/internal/pkg/siteurl"
 	"lingdong-api/internal/pkg/sorting"
+	"lingdong-api/internal/service/iconref"
 	"lingdong-api/internal/service/task"
 	"lingdong-api/internal/service/taskview"
 )
@@ -72,7 +72,7 @@ func PortalTaskList(c *gin.Context) {
 	for i := range rows {
 		items = append(items, task.PortalView(&rows[i], base, arts[rows[i].ID]))
 	}
-	task.FillModelIcons(c.Request.Context(), items, siteurl.Base(c))
+	task.FillModelIcons(c.Request.Context(), items, iconref.BrowserBase)
 	response.OK(c, pagination.New(items, total, p))
 }
 
@@ -120,7 +120,7 @@ func portalTaskView(c *gin.Context, t *model.Task) (task.PortalItem, error) {
 		return task.PortalItem{}, err
 	}
 	views := []task.PortalItem{task.PortalView(t, taskContentBase(c), arts)}
-	task.FillModelIcons(c.Request.Context(), views, siteurl.Base(c))
+	task.FillModelIcons(c.Request.Context(), views, iconref.BrowserBase)
 	return views[0], nil
 }
 

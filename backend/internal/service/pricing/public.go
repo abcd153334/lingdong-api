@@ -23,11 +23,12 @@ type PublicVendor struct {
 	ID    string `json:"id"`
 	Name  string `json:"name"`
 	Color string `json:"color"`
-	// IconURL 是可直接放进 <img src> 的**绝对地址**（空 = 该分组没有图标）。
+	// IconURL 是可直接放进 <img src> 的地址（空 = 该分组没有图标）。
 	//
 	// 下发地址而不是令牌：令牌是本系统的存储表示，第三方拿到 `upload:01j…`
 	// 除了本仓库的前端以外没有任何人能解释它。地址由 iconref.URL 单点派生，
-	// base 取 siteurl.Base(c)，所以多域名部署下不会把某个 Host 烤进缓存。
+	// base 由调用方按消费面传入（门户传 BrowserBase，机器面传站点基址），
+	// 且只在投影时拼，所以多域名部署下不会把某个 Host 烤进缓存。
 	IconURL string `json:"icon_url"`
 }
 
@@ -72,7 +73,8 @@ type PublicSnapshot struct {
 // 只读 pricing.Get() 的浅拷贝：每次**新建**切片，绝不写回缓存里的 Models/Vendors。
 // vendors 只保留「本次快照里真的有模型引用」的分组 —— 空分组自动消失。
 //
-// base 是站点对外基址（siteurl.Base(c)），只用来拼 icon_url。
+// base 只用来拼 icon_url：浏览器面传 iconref.BrowserBase（同源相对路径），
+// 机器面传 siteurl.Base(c)（对外绝对地址）。service 不猜消费面，由调用方选。
 // **不能把地址写进缓存**：pricing.Get() 是 10s 全局单例，一旦烤进第一个请求的
 // Host，多域名部署下所有客户端都会拿到别人的域名。
 func Public(base string) (*PublicSnapshot, error) {

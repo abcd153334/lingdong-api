@@ -143,6 +143,27 @@ test.describe("S20 真实后端联调", () => {
     // 「有真实行」已足够区分真假：同页的桩件用例返回空载荷，这张表恒为空态。
     // 左栏至少列出内置适配器（随进程发布，不依赖库里的渠道）
     await expect(page.locator(".ms-adp").first()).toBeVisible(REAL_TIMEOUT);
+
+    // 图标可渲染性：stub 用例的假 CDN 只验交互，这里必须验真实链路。
+    // 浏览器面若下发站点配置里的外部 API 域名，那个域名一坏，图库接口仍是 200、
+    // <img> 却全部 onError 回落首字母 —— 只有断言形态 + 真实像素才能守住。
+    const iconsRes = await page.request.get("/api/admin/icons");
+    expect(iconsRes.ok()).toBeTruthy();
+    const icons = (await iconsRes.json()) as { data?: { builtin?: { url: string }[] } };
+    const iconURL = icons.data?.builtin?.[0]?.url ?? "";
+    expect(iconURL).toMatch(/^\/api\/icons\/b\/[a-z0-9-]+\?v=/);
+    const loaded = await page.evaluate(
+      (src) =>
+        new Promise<boolean>((resolve) => {
+          const img = new Image();
+          img.onload = () => resolve(img.naturalWidth > 0);
+          img.onerror = () => resolve(false);
+          setTimeout(() => resolve(false), 10_000);
+          img.src = src;
+        }),
+      iconURL,
+    );
+    expect(loaded).toBe(true);
   });
 
   /**

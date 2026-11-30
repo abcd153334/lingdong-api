@@ -25,7 +25,6 @@ import (
 	"lingdong-api/internal/pkg/pagination"
 	"lingdong-api/internal/pkg/pgerr"
 	"lingdong-api/internal/pkg/response"
-	"lingdong-api/internal/pkg/siteurl"
 	"lingdong-api/internal/service/apikey"
 	appsvc "lingdong-api/internal/service/app"
 	"lingdong-api/internal/service/audit"
@@ -170,7 +169,7 @@ func AdminAppList(c *gin.Context) {
 		response.FailDef(c, errs.Internal)
 		return
 	}
-	base := siteurl.Base(c)
+	base := iconref.BrowserBase
 
 	items := make([]adminAppItem, 0, len(apps))
 	for i := range apps {

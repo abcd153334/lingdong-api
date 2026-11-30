@@ -13,7 +13,7 @@ import (
 	"lingdong-api/internal/pkg/errs"
 	"lingdong-api/internal/pkg/netguard"
 	"lingdong-api/internal/pkg/response"
-	"lingdong-api/internal/pkg/siteurl"
+	"lingdong-api/internal/service/iconref"
 	"lingdong-api/internal/service/logs"
 )
 
@@ -67,7 +67,7 @@ func PortalUsageMedia(c *gin.Context) {
 	// 作用域写进 SQL（DetailByIDForUser），不是查完再判 user_id。
 	// 本处理函数只读 call_io.media，任务对象用不到；contentBase 仍按本入口传，
 	// 免得将来有人复用这行代码时拿到空链接。
-	d, derr := logs.DetailByIDForUser(c.Request.Context(), id, userID, siteurl.Base(c), taskContentBase(c))
+	d, derr := logs.DetailByIDForUser(c.Request.Context(), id, userID, iconref.BrowserBase, taskContentBase(c))
 	if derr != nil {
 		response.FailDef(c, errs.Internal)
 		return

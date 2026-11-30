@@ -13,9 +13,10 @@ import (
 	"lingdong-api/internal/pkg/response"
 	appsvc "lingdong-api/internal/service/app"
 	"lingdong-api/internal/service/audit"
+	"lingdong-api/internal/service/iconref"
 )
 
-// adminAppBrandReq 是品牌全量提交体（不含 logo 的绝对 URL，只收令牌）。
+// adminAppBrandReq 是品牌全量提交体（不含 logo 的可渲染地址，只收令牌）。
 type adminAppBrandReq struct {
 	DisplayName  string `json:"display_name"`
 	Tagline      string `json:"tagline"`
@@ -37,7 +38,7 @@ func AdminAppBrandGet(c *gin.Context) {
 	if !ok {
 		return
 	}
-	response.OK(c, appsvc.AdminBrandOf(a, logoURLOf(c, a)))
+	response.OK(c, appsvc.AdminBrandOf(a, logoURLOf(c, a, iconref.BrowserBase)))
 }
 
 // AdminAppBrandUpdate 处理 PUT /api/admin/apps/{id}/brand。
@@ -73,5 +74,5 @@ func AdminAppBrandUpdate(c *gin.Context) {
 	a.DisplayName, a.Tagline, a.Intro, a.LogoIcon = in.DisplayName, in.Tagline, in.Intro, in.LogoIcon
 	a.ContactName, a.ContactEmail = in.ContactName, in.ContactEmail
 	a.SupportURL, a.PrivacyURL, a.TermsURL = in.SupportURL, in.PrivacyURL, in.TermsURL
-	response.OK(c, appsvc.AdminBrandOf(a, logoURLOf(c, a)))
+	response.OK(c, appsvc.AdminBrandOf(a, logoURLOf(c, a, iconref.BrowserBase)))
 }

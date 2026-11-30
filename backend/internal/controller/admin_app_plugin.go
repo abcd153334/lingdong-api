@@ -17,7 +17,6 @@ import (
 	"lingdong-api/internal/pkg/errs"
 	"lingdong-api/internal/pkg/pagination"
 	"lingdong-api/internal/pkg/response"
-	"lingdong-api/internal/pkg/siteurl"
 	"lingdong-api/internal/service/appplugins"
 	"lingdong-api/internal/service/appplugins/devdoc"
 	"lingdong-api/internal/service/audit"
@@ -44,7 +43,7 @@ func AdminAppPluginList(c *gin.Context) {
 		response.FailDef(c, errs.Internal)
 		return
 	}
-	base := siteurl.Base(c)
+	base := iconref.BrowserBase
 	for i := range items {
 		items[i].IconURL = iconref.URL(base, items[i].Icon)
 	}
@@ -87,7 +86,7 @@ func AdminAppPluginGet(c *gin.Context) {
 		return
 	}
 	d := m.Describe()
-	d.IconURL = iconref.URL(siteurl.Base(c), m.Icon)
+	d.IconURL = iconref.URL(iconref.BrowserBase, m.Icon)
 	var installs int64
 	db.DB.Model(&model.AppPluginInstall{}).
 		Where("plugin_key = ? AND status <> ?", key, model.AppPluginInstallRemoved).
@@ -186,10 +185,9 @@ func AdminAppPluginInstalls(c *gin.Context) {
 		response.FailDef(c, errs.Internal)
 		return
 	}
-	base := siteurl.Base(c)
-	for i := range items {
-		items[i].Icon = iconref.URL(base, items[i].Icon)
-	}
+	// Icon 是写回用的令牌，不是渲染地址：此前这里把 URL 塞进令牌字段，
+	// 而页面实际只读 plugin.IconURL。两种语义混在一个字段里，迟早会被
+	// 下一次"校验令牌形状"的改动打断，所以清单只保留原样令牌。
 	response.OK(c, gin.H{"items": items})
 }
 
@@ -239,8 +237,8 @@ func AdminAppPluginDetail(c *gin.Context) {
 		respondPluginErr(c, err)
 		return
 	}
-	d.Plugin.IconURL = iconref.URL(siteurl.Base(c), d.Plugin.Icon)
-	d.Install.Icon = d.Plugin.IconURL
+	d.Plugin.IconURL = iconref.URL(iconref.BrowserBase, d.Plugin.Icon)
+	// Install.Icon 保持令牌语义，渲染只认 Plugin.IconURL（见清单处的说明）。
 	// 页面标题要写清"哪个应用的哪个插件"：只给 id 会让人靠面包屑猜。
 	name := app.DisplayName
 	if name == "" {

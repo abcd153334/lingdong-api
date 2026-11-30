@@ -400,7 +400,7 @@ export interface PricingModel {
   vendor_name: string;
   vendor_color: string;
   /**
-   * 图标地址（绝对地址，后端 `iconref` 拼好）。
+   * 图标地址（后端 `iconref` 拼好：浏览器面同源相对路径，机器面绝对地址）。
    *
    * 已经是**派生后的最终值**（模型自己的，否则回落到所属供应商的），前端直接
    * `<img src>`。空串 = 这家没有配图标，按首字占位 —— 不要自己再拼回落链，
@@ -495,7 +495,7 @@ export interface BrandIconItem {
   group: "llm" | "media" | "platform";
   /** 中文/其它别名，供搜索（如「通义」「千问」） */
   aliases: string[];
-  /** 绝对地址（含 per-key 版本参数，换图后不会命中旧缓存） */
+  /** 可渲染地址（管理台为同源相对路径；含 per-key 版本参数避免旧缓存） */
   url: string;
 }
 
@@ -504,7 +504,7 @@ export interface UploadedIconItem {
   id: string;
   /** 可直接写进实体 icon 列的 token（`upload:<id>`）：**写回**用，不用于渲染 */
   icon: string;
-  /** 可渲染的绝对地址（渲染只认它） */
+  /** 可渲染地址（管理台为同源相对路径；渲染只认它） */
   url: string;
   size: number;
   created_at: number;
@@ -2982,6 +2982,7 @@ export interface AdminAppPluginInstall {
   name: string;
   version: string;
   plugin_version: string;
+  /** 存储令牌（写回用），不是渲染地址；渲染只认 plugin.icon_url */
   icon: string;
   /** 1 启用 / 2 停用 / 3 已卸载 */
   status: number;

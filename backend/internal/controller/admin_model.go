@@ -24,7 +24,6 @@ import (
 	"lingdong-api/internal/pkg/pagination"
 	"lingdong-api/internal/pkg/pgerr"
 	"lingdong-api/internal/pkg/response"
-	"lingdong-api/internal/pkg/siteurl"
 	"lingdong-api/internal/pkg/textx"
 	"lingdong-api/internal/service/audit"
 	iconsvc "lingdong-api/internal/service/icon"
@@ -313,8 +312,9 @@ func ListAdminModels(c *gin.Context) {
 		response.FailDef(c, errs.Internal)
 		return
 	}
-	// siteBase 只在这里取一次：多域名部署下它跟着请求走，快照里不带任何地址。
-	siteBase := siteurl.Base(c)
+	// 管理台是浏览器渲染面：图标统一用同源相对地址，不跟随站点配置的对外域名。
+	// 只取一次常量而非每处硬编码，是为了让这一面只有一个口径。
+	siteBase := iconref.BrowserBase
 	// 指定渠道时一次查出这批模型在该渠道上的绑定 —— 右栏每行要显示上游名/权重/启停。
 	// 逐行查会变成 N+1（20 行 = 20 次往返）。
 	onChannel := map[string]adminModelBindingView{}
@@ -515,7 +515,7 @@ func CreateAdminModel(c *gin.Context) {
 	// 绑定数用与列表同一个口径（`bindingCounts` = 启用绑定 ∩ 启用渠道）：
 	// 新建时带了 `initial_binding` 却回 0，前端刚建的模型立刻显示"未绑定"。
 	response.OK(c, gin.H{
-		"item":     toAdminModelItem(created, vendorOf(snap, created.Vendor), bindingStatOf(created.ID), siteurl.Base(c)),
+		"item":     toAdminModelItem(created, vendorOf(snap, created.Vendor), bindingStatOf(created.ID), iconref.BrowserBase),
 		"warnings": specPriceWarnings(created),
 	})
 }
@@ -586,7 +586,7 @@ func UpdateAdminModel(c *gin.Context) {
 			gin.H{"before": before, "after": after})
 	}
 	reconcileDocs("model.update", id)
-	response.OK(c, gin.H{"item": toAdminModelItem(next, vendorOf2(next.Vendor), bindingStatOf(id), siteurl.Base(c)), "warnings": specPriceWarnings(next)})
+	response.OK(c, gin.H{"item": toAdminModelItem(next, vendorOf2(next.Vendor), bindingStatOf(id), iconref.BrowserBase), "warnings": specPriceWarnings(next)})
 }
 
 // ToggleAdminModel 处理 PATCH /api/admin/models/{id}（仅切换启用态）。
@@ -859,7 +859,7 @@ func ListAdminVendors(c *gin.Context) {
 	// palette 随列表下发：取色盘是**后端的业务常量**（新建时未传 color 就从这里随机取），
 	// 前端再抄一份徽标色就出现两个真相源 —— 抄错一位的表现是"色盘选中了 A、落库成了 B"。
 	// 必须非 nil（对外数组铁律）。
-	response.OK(c, gin.H{"items": vendorViews(vendors, siteurl.Base(c)), "palette": vendorPalette})
+	response.OK(c, gin.H{"items": vendorViews(vendors, iconref.BrowserBase), "palette": vendorPalette})
 }
 
 // CreateAdminVendor 处理 POST /api/admin/vendors（自定义分组）。
@@ -925,7 +925,7 @@ func CreateAdminVendor(c *gin.Context) {
 	}
 	pricing.InvalidatePricingCache()
 	audit.RecordOrWarn(db.DB, c.GetUint64("user_id"), "vendor.create", "vendor", v.ID, gin.H{"name": v.Name, "color": v.Color})
-	response.OK(c, gin.H{"item": vendorView(vendorItemOf(v, 0), siteurl.Base(c))})
+	response.OK(c, gin.H{"item": vendorView(vendorItemOf(v, 0), iconref.BrowserBase)})
 }
 
 // UpdateAdminVendor 处理 PUT /api/admin/vendors/{id}。
@@ -1020,7 +1020,7 @@ func UpdateAdminVendor(c *gin.Context) {
 		response.FailDef(c, errs.Internal)
 		return
 	}
-	response.OK(c, gin.H{"item": vendorView(vendorItemOf(fresh, modelCount), siteurl.Base(c))})
+	response.OK(c, gin.H{"item": vendorView(vendorItemOf(fresh, modelCount), iconref.BrowserBase)})
 }
 
 // DeleteAdminVendor 处理 DELETE /api/admin/vendors/{id}（内置/在用保护）。

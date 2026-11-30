@@ -117,3 +117,19 @@ func TestURLEmptyToken(t *testing.T) {
 		t.Fatalf("URL = %q, want empty", got)
 	}
 }
+
+// TestBrowserBaseYieldsRelativePath 钉死浏览器面的唯一口径：
+// BrowserBase 必须为空常量，URL(BrowserBase, token) 必须等于 Path(token)。
+// 一旦有人把它改成站点域名，"配置域名坏 → 整片图标首字母"就会回归。
+func TestBrowserBaseYieldsRelativePath(t *testing.T) {
+	if iconref.BrowserBase != "" {
+		t.Fatalf("BrowserBase = %q，期望空串（浏览器按当前页面 origin 解析）", iconref.BrowserBase)
+	}
+	for _, token := range []string{"builtin:deepseek", "upload:" + uploadID} {
+		got := iconref.URL(iconref.BrowserBase, token)
+		want := iconref.Path(token)
+		if got != want || strings.Contains(got, "://") {
+			t.Errorf("URL(BrowserBase, %q) = %q，期望相对路径 %q", token, got, want)
+		}
+	}
+}

@@ -15,7 +15,6 @@ import (
 	"lingdong-api/internal/pkg/logger"
 	"lingdong-api/internal/pkg/pagination"
 	"lingdong-api/internal/pkg/response"
-	"lingdong-api/internal/pkg/siteurl"
 	"lingdong-api/internal/relay"
 	"lingdong-api/internal/relay/adapters"
 	"lingdong-api/internal/service/audit"
@@ -173,7 +172,7 @@ func ListAdminChannels(c *gin.Context) {
 		Size:    p.PageSize,
 		Sort:    c.Query("sort"),
 		Order:   c.Query("order"),
-	}, siteurl.Base(c))
+	}, iconref.BrowserBase)
 	if err != nil {
 		if errors.Is(err, channel.ErrInvalidSort) {
 			response.FailDefMsg(c, errs.InvalidParam, "不支持的排序字段")
@@ -184,7 +183,7 @@ func ListAdminChannels(c *gin.Context) {
 	}
 	resp := gin.H{
 		"items":    items,
-		"adapters": adaptersView(siteurl.Base(c)),
+		"adapters": adaptersView(iconref.BrowserBase),
 		"groups":   channel.Groups(),
 		"total":    total,
 		// P2-22：熔断策略随列表下发。渠道的 health 列只显示「测试累计」，
@@ -205,7 +204,7 @@ func CreateAdminChannel(c *gin.Context) {
 	if !ok {
 		return
 	}
-	item, err := channel.Create(req, siteurl.Base(c))
+	item, err := channel.Create(req, iconref.BrowserBase)
 	if err != nil {
 		respondChannelErr(c, err)
 		return
@@ -231,7 +230,7 @@ func UpdateAdminChannel(c *gin.Context) {
 	if !ok {
 		return
 	}
-	item, err := channel.Update(id, req, siteurl.Base(c))
+	item, err := channel.Update(id, req, iconref.BrowserBase)
 	if err != nil {
 		respondChannelErr(c, err)
 		return
@@ -269,7 +268,7 @@ func SetChannelStatus(c *gin.Context) {
 		response.FailDef(c, errs.InvalidParam)
 		return
 	}
-	item, err := channel.SetStatus(req.ID, *req.Status, siteurl.Base(c))
+	item, err := channel.SetStatus(req.ID, *req.Status, iconref.BrowserBase)
 	if err != nil {
 		respondChannelErr(c, err)
 		return
@@ -302,7 +301,7 @@ func TestChannel(c *gin.Context) {
 
 // ListAdminAdapters 处理 GET /api/admin/adapters（内置适配器与能力矩阵，只读）。
 func ListAdminAdapters(c *gin.Context) {
-	response.OK(c, gin.H{"items": adaptersView(siteurl.Base(c))})
+	response.OK(c, gin.H{"items": adaptersView(iconref.BrowserBase)})
 }
 
 // parseChannelReq 解析并组装渠道入参（缺省值对齐原型 admin-channels.html）。

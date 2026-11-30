@@ -1040,12 +1040,17 @@ export function useDeleteAdminVendorMutation() {
  * `staleTime: Infinity`：内置图库编译在二进制里，跟随发版变化；上传列表只在
  * 本会话里由 `useUploadIconMutation` 主动失效。选择器每次打开都重拉一遍
  * 72 条元数据没有意义，而多拉一次就多一次首屏延迟。
+ *
+ * 但图标 url 的形态随站点配置变（浏览器面是同源相对路径），保存配置会失效
+ * 本查询；`refetchOnWindowFocus` 保证已打开的选择器切回窗口时也能拿到新地址，
+ * 不必硬刷新整页。
  */
 export function useAdminIconsQuery() {
   return useQuery({
     queryKey: queryKeys.adminIcons,
     queryFn: () => apiClient.get<AdminIconsResult>("/admin/icons"),
     staleTime: Infinity,
+    refetchOnWindowFocus: true,
   });
 }
 
@@ -1059,7 +1064,7 @@ export function useUploadIconMutation() {
       return upload<{
         id: string;
         icon: string;
-        /** 可渲染的绝对地址（服务端拼好；前端不参与路径规则） */
+        /** 可渲染地址（服务端拼好；管理台为同源相对路径，前端不参与路径规则） */
         url: string;
         mime: string;
         size: number;
@@ -1866,6 +1871,9 @@ export function useSaveAdminConfigMutation() {
       // 支付渠道就在这份配置里：不失效收银台选项的话，改完渠道方式
       // 切到门户看到的还是旧选项（同一 SPA 内 query 不会自己重取）。
       void queryClient.invalidateQueries({ queryKey: queryKeys.portalPackages });
+      // 图标 url 由站点配置决定形态：旧会话里缓存的绝对地址会继续指向旧域名，
+      // 不失效的话保存后仍然整片图库回退首字母，用户只能靠硬刷新自救。
+      void queryClient.invalidateQueries({ queryKey: queryKeys.adminIcons });
       // 运营模式可能刚被切换：守卫读的是模块缓存，必须一起失效，
       // 否则保存完还要等 30 秒才按新模式走。
       invalidatePortalMode();
