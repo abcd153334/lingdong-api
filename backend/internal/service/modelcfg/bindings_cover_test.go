@@ -9,9 +9,9 @@ import (
 	_ "lingdong-api/internal/relay/adapters"
 )
 
-// coverOf 是「替换绑定」语义下的端点覆盖（未知端点跳过，见 checkCoverageOf 的 strictUnknown）。
+// coverOf 是「替换绑定」语义下的端点覆盖（未知端点跳过，见 checkCoverageOf）。
 func coverOf(byID map[uint64]channelRow, items []Binding, endpoints []string) error {
-	return checkCoverageOf(nil, byID, items, endpoints, false)
+	return checkCoverageOf(nil, byID, items, endpoints)
 }
 
 // 端点覆盖是「模型声明的每个端点都要有启用绑定能承接」的唯一实现
@@ -44,12 +44,15 @@ func TestCheckCoverageOf(t *testing.T) {
 		t.Fatalf("全停用时不做端点校验，实际：%v", err)
 	}
 
-	// 未声明端点 → 直接拒绝：没有端点的模型没有任何接口，
-	// 文档给不出一节、/v1/models 说不出接入路径，却会被挂上渠道。
-	if err := coverOf(byID, []Binding{{ChannelID: 1, Enabled: true}}, nil); err == nil {
-		t.Fatal("未声明端点应被拒绝")
-	} else if !strings.Contains(err.Error(), "必须声明") {
-		t.Fatalf("文案应说明必须声明端点，实际：%v", err)
+	// 未声明端点 → 通过：endpoints 是**增量声明**，空 = 按模态兜底（见 checkCoverageOf）。
+	// 这里钉住的是「绑定保存不该被模型的事实字段挡住」：管理台没有端点编辑器，
+	// 运营建的模型端点恒为空，判死等于永远存不了绑定。
+	if err := coverOf(byID, []Binding{{ChannelID: 1, Enabled: true}}, nil); err != nil {
+		t.Fatalf("未声明端点不应阻塞绑定，实际：%v", err)
+	}
+	// 显式空数组与 NULL 同义。
+	if err := coverOf(byID, []Binding{{ChannelID: 1, Enabled: true}}, []string{}); err != nil {
+		t.Fatalf("空端点数组不应阻塞绑定，实际：%v", err)
 	}
 
 	// 未知端点写法不参与校验（存量别名不该锁死保存）。
@@ -116,6 +119,45 @@ func TestCoverageRejectsAsyncEndpointOnWrongAdapter(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s：应通过，实际 %v", c.name, err)
 		}
+	}
+}
+
+// TestCoverageIgnoresDisabledChannel 守 D3 口径修正：停用渠道不参与端点承接。
+//
+// 改造前只看 b.Enabled 不看 ch.Status：模型在售、渠道 A 承接 generations、
+// 渠道 B 已停用但承接 edits，规则⑦ 会把 edits 算成"有承接" → 文档把模型列进
+// "图像编辑"，用户调 edits 却全候选失败（文档说谎）。
+func TestCoverageIgnoresDisabledChannel(t *testing.T) {
+	byID := map[uint64]channelRow{
+		1: {ID: 1, Name: "启用渠道", AdapterID: "autodl", Status: 1}, // 无任何同步端点
+		2: {ID: 2, Name: "停用渠道", AdapterID: "openai", Status: 2}, // 全端点支持，但已停用
+	}
+	endpoints := []string{"embeddings"}
+
+	// 启用渠道（autodl，不承接 embeddings）+ 停用渠道（openai，承接但停用）→
+	// 停用渠道不应被算作承接，embeddings 无启用渠道承接 → 报错。
+	err := coverOf(byID, []Binding{
+		{ChannelID: 1, Enabled: true}, {ChannelID: 2, Enabled: true},
+	}, endpoints)
+	if err == nil {
+		t.Fatal("停用渠道不应被算作端点承接，应报错")
+	}
+	if !strings.Contains(err.Error(), "embeddings") {
+		t.Fatalf("错误应点名缺失的端点，实际：%v", err)
+	}
+
+	// 换成启用渠道承接（openai 作为启用渠道）→ 通过。
+	byID[2] = channelRow{ID: 2, Name: "启用渠道", AdapterID: "openai", Status: 1}
+	if err := coverOf(byID, []Binding{{ChannelID: 2, Enabled: true}}, endpoints); err != nil {
+		t.Fatalf("启用渠道承接应通过，实际：%v", err)
+	}
+
+	// 只有停用渠道启用绑定时，覆盖校验整体跳过（那是"零可用"问题，由另一条规则接管）。
+	byIDDisabled := map[uint64]channelRow{
+		2: {ID: 2, Name: "停用渠道", AdapterID: "openai", Status: 2},
+	}
+	if err := coverOf(byIDDisabled, []Binding{{ChannelID: 2, Enabled: true}}, endpoints); err != nil {
+		t.Fatalf("全停用时应跳过覆盖校验（零可用由其他规则接管），实际：%v", err)
 	}
 }
 

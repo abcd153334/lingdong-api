@@ -1,7 +1,7 @@
 [
   {
     "marker_key": "builtin_presets.duomiapi",
-    "version": 1,
+    "version": 2,
     "vendor": {
       "id": "duomi",
       "name": "多米API",
@@ -739,7 +739,7 @@
   },
   {
     "marker_key": "builtin_presets.autodl",
-    "version": 1,
+    "version": 2,
     "vendor": {
       "id": "minimax",
       "name": "MiniMax",
@@ -881,6 +881,360 @@
           "chat/completions"
         ],
         "caps": [],
+        "context_window": 0,
+        "max_output_tokens": 0,
+        "binding_weight": 10,
+        "binding_priority": 1
+      }
+    ]
+  },
+  {
+    "marker_key": "builtin_presets.grsai",
+    "version": 1,
+    "vendor": {
+      "id": "grsai",
+      "name": "Grsai",
+      "color": "#6366F1",
+      "icon": "",
+      "priority": 0,
+      "sort": 100,
+      "builtin": true
+    },
+    "vendors": [
+      {
+        "id": "grsai",
+        "name": "Grsai",
+        "color": "#6366F1",
+        "icon": "",
+        "priority": 0,
+        "sort": 100,
+        "builtin": true
+      },
+      {
+        "id": "alibaba",
+        "name": "阿里通义",
+        "color": "#FF7A45",
+        "icon": "builtin:alibaba-qwen",
+        "priority": 0,
+        "sort": 5,
+        "builtin": true
+      },
+      {
+        "id": "openai",
+        "name": "OpenAI",
+        "color": "#10A37F",
+        "icon": "builtin:openai-gpt",
+        "priority": 0,
+        "sort": 1,
+        "builtin": true
+      },
+      {
+        "id": "minimax",
+        "name": "MiniMax",
+        "color": "#F23F5D",
+        "icon": "builtin:minimax",
+        "priority": 0,
+        "sort": 9,
+        "builtin": true
+      }
+    ],
+    "channel": {
+      "adapter_id": "grsai",
+      "name": "Grsai",
+      "base_url": "https://grsaiapi.com",
+      "website": "https://grsai.ai",
+      "icon": "",
+      "weight": 10,
+      "priority": 1,
+      "max_concurrency": 0,
+      "rpm_limit": 0
+    },
+    "models": [
+      {
+        "id": "wan-3.0",
+        "display_name": "通义万相 3.0",
+        "description": "文生视频 / 图生视频：参考图最多 10 张、参考音频最多 5 段（单段 ≤15 秒）、参考视频最多 5 段（总时长 ≤15 秒），2–30 秒，480p / 720p / 1080p。首尾帧与参考图 / 参考音频互斥（二选一）；参考视频按输入秒数叠加计费。",
+        "vendor": "alibaba",
+        "icon": "",
+        "modality": "video",
+        "billing_mode": "spec",
+        "prices": {},
+        "spec": {
+          "kind": "per_video",
+          "second_price": {
+            "480p": 300000,
+            "720p": 600000,
+            "1080p": 1200000
+          },
+          "max_seconds": 30,
+          "ref_video_second_price": {
+            "480p": 300000,
+            "720p": 600000,
+            "1080p": 1200000
+          }
+        },
+        "endpoints": [
+          "video/generations"
+        ],
+        "caps": [
+          "t2v",
+          "i2v",
+          "ref_audio",
+          "ref_video",
+          "first_last"
+        ],
+        "context_window": 0,
+        "max_output_tokens": 0,
+        "binding_weight": 10,
+        "binding_priority": 1
+      },
+      {
+        "id": "agnes-video-2.5",
+        "display_name": "Agnes Video 2.5",
+        "description": "文生视频 / 图生视频：参考图最多 5 张、参考音频最多 3 段、参考视频最多 5 段（可要求必须带音轨），4–12 秒，720p / 1080p / 2k。首尾帧与参考图 / 参考音频互斥（二选一）；参考视频按输入秒数叠加计费。",
+        "vendor": "grsai",
+        "icon": "",
+        "modality": "video",
+        "billing_mode": "spec",
+        "prices": {},
+        "spec": {
+          "kind": "per_video",
+          "second_price": {
+            "720p": 600000,
+            "1080p": 1200000,
+            "2k": 2000000
+          },
+          "max_seconds": 12,
+          "ref_video_second_price": {
+            "720p": 600000,
+            "1080p": 1200000,
+            "2k": 2000000
+          }
+        },
+        "endpoints": [
+          "video/generations"
+        ],
+        "caps": [
+          "t2v",
+          "i2v",
+          "ref_audio",
+          "ref_video",
+          "first_last"
+        ],
+        "context_window": 0,
+        "max_output_tokens": 0,
+        "binding_weight": 10,
+        "binding_priority": 1
+      },
+      {
+        "id": "minimax-h3",
+        "display_name": "MiniMax H3",
+        "description": "文生 / 图生 / 多图参考 / 首尾帧 / 配音：1–15 秒（1080p 最长 10 秒），480p / 720p / 1080p。画幅只有横屏（16:9）与竖屏（9:16）；首尾帧必须成对；不支持参考视频。",
+        "vendor": "minimax",
+        "icon": "",
+        "modality": "video",
+        "billing_mode": "spec",
+        "prices": {},
+        "spec": {
+          "kind": "per_video",
+          "second_price": {
+            "480p": 300000,
+            "720p": 700000,
+            "1080p": 1200000
+          },
+          "max_seconds": 15
+        },
+        "endpoints": [
+          "video/generations"
+        ],
+        "caps": [
+          "t2v",
+          "i2v",
+          "ref_audio",
+          "first_last"
+        ],
+        "context_window": 0,
+        "max_output_tokens": 0,
+        "binding_weight": 10,
+        "binding_priority": 1
+      },
+      {
+        "id": "gpt-image-2.5",
+        "display_name": "GPT Image 2.5",
+        "description": "文生图 / 参考图出图：只出 1K，画幅可写比例或 1K 像素；支持质量档与 transparent 背景。一次调用 1 张。",
+        "vendor": "openai",
+        "icon": "",
+        "modality": "image",
+        "billing_mode": "spec",
+        "prices": {},
+        "spec": {
+          "kind": "per_image",
+          "tier_price": {
+            "1K": 60000
+          },
+          "max_n": 1,
+          "resolution_fixed": "1K"
+        },
+        "endpoints": [
+          "images/generations"
+        ],
+        "caps": [
+          "t2i",
+          "i2i"
+        ],
+        "context_window": 0,
+        "max_output_tokens": 0,
+        "binding_weight": 10,
+        "binding_priority": 1
+      },
+      {
+        "id": "gpt-image-2.5-flare",
+        "display_name": "GPT Image 2.5 Flare",
+        "description": "文生图 / 参考图出图：1K / 2K / 4K 像素尺寸（只收像素写法），支持质量档与 transparent 背景。一次调用 1 张。",
+        "vendor": "openai",
+        "icon": "",
+        "modality": "image",
+        "billing_mode": "spec",
+        "prices": {},
+        "spec": {
+          "kind": "per_image",
+          "tier_price": {
+            "1K": 70000,
+            "2K": 80000,
+            "4K": 100000
+          },
+          "max_n": 1,
+          "resolution_fixed": "2K"
+        },
+        "endpoints": [
+          "images/generations"
+        ],
+        "caps": [
+          "t2i",
+          "i2i"
+        ],
+        "context_window": 0,
+        "max_output_tokens": 0,
+        "binding_weight": 10,
+        "binding_priority": 1
+      },
+      {
+        "id": "gpt-image-2.5-sunburst",
+        "display_name": "GPT Image 2.5 Sunburst",
+        "description": "文生图 / 参考图出图：1K / 2K / 4K 像素尺寸（只收像素写法），质量档可到 xhigh / max。一次调用 1 张。",
+        "vendor": "openai",
+        "icon": "",
+        "modality": "image",
+        "billing_mode": "spec",
+        "prices": {},
+        "spec": {
+          "kind": "per_image",
+          "tier_price": {
+            "1K": 80000,
+            "2K": 90000,
+            "4K": 110000
+          },
+          "max_n": 1,
+          "resolution_fixed": "2K"
+        },
+        "endpoints": [
+          "images/generations"
+        ],
+        "caps": [
+          "t2i",
+          "i2i"
+        ],
+        "context_window": 0,
+        "max_output_tokens": 0,
+        "binding_weight": 10,
+        "binding_priority": 1
+      },
+      {
+        "id": "gpt-image-2.6",
+        "display_name": "GPT Image 2.6",
+        "description": "文生图 / 参考图出图：只出 1K，画幅可写比例或 1K 像素；支持 png / gif / svg 输出格式与 transparent 背景。一次调用 1 张。",
+        "vendor": "openai",
+        "icon": "",
+        "modality": "image",
+        "billing_mode": "spec",
+        "prices": {},
+        "spec": {
+          "kind": "per_image",
+          "tier_price": {
+            "1K": 80000
+          },
+          "max_n": 1,
+          "resolution_fixed": "1K"
+        },
+        "endpoints": [
+          "images/generations"
+        ],
+        "caps": [
+          "t2i",
+          "i2i"
+        ],
+        "context_window": 0,
+        "max_output_tokens": 0,
+        "binding_weight": 10,
+        "binding_priority": 1
+      },
+      {
+        "id": "gpt-image-2.6-flare",
+        "display_name": "GPT Image 2.6 Flare",
+        "description": "文生图 / 参考图出图：1K / 2K / 4K 像素尺寸（只收像素写法），支持 png / gif 输出与质量档。一次调用 1 张。",
+        "vendor": "openai",
+        "icon": "",
+        "modality": "image",
+        "billing_mode": "spec",
+        "prices": {},
+        "spec": {
+          "kind": "per_image",
+          "tier_price": {
+            "1K": 70000,
+            "2K": 80000,
+            "4K": 100000
+          },
+          "max_n": 1,
+          "resolution_fixed": "2K"
+        },
+        "endpoints": [
+          "images/generations"
+        ],
+        "caps": [
+          "t2i",
+          "i2i"
+        ],
+        "context_window": 0,
+        "max_output_tokens": 0,
+        "binding_weight": 10,
+        "binding_priority": 1
+      },
+      {
+        "id": "gpt-image-2.6-sunburst",
+        "display_name": "GPT Image 2.6 Sunburst",
+        "description": "文生图 / 参考图出图：1K / 2K / 4K 像素尺寸（只收像素写法），支持 png / gif 输出，质量档可到 xhigh / max。一次调用 1 张。",
+        "vendor": "openai",
+        "icon": "",
+        "modality": "image",
+        "billing_mode": "spec",
+        "prices": {},
+        "spec": {
+          "kind": "per_image",
+          "tier_price": {
+            "1K": 90000,
+            "2K": 100000,
+            "4K": 120000
+          },
+          "max_n": 1,
+          "resolution_fixed": "2K"
+        },
+        "endpoints": [
+          "images/generations"
+        ],
+        "caps": [
+          "t2i",
+          "i2i"
+        ],
         "context_window": 0,
         "max_output_tokens": 0,
         "binding_weight": 10,

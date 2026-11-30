@@ -48,7 +48,7 @@ const defaultBootstrapPassword = "admin123"
 // 默认接入应用、供应商参考数据、套餐档位、modality_defaults 回填。
 //
 // **渠道 / 模型 / 绑定不在这里**，它们的出厂内容由 `service/presets` 负责
-// （`LD_BUILTIN_PRESETS` 开关 + 每实例一次 + 带内置标记 + 可恢复出厂）。
+// （`LD_BUILTIN_PRESETS` 开关 + 每实例一次 + 带内置标记）。
 // 历史上这一层还写过一套演示上游（`sk-demo-openai-key` 的渠道 + 9 个模型 + 绑定），
 // 它有三个无法修复的问题，已整体删除：
 //   - 渠道带一把假密钥且**是启用态**，模型看起来可用、调用必然失败；

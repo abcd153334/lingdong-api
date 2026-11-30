@@ -301,10 +301,19 @@ async function stub(page: Page, captures: { url: string; body: unknown }[] = [])
         captures.push({ url: u.pathname, body: req.postDataJSON() });
         return route.fulfill({ json: envelope({ item: GPT4O }) });
       }
-      // 绑定只有**单条**写入口：PUT/DELETE /models/:id/bindings/:channelId
-      if (/^\/api\/admin\/models\/gpt-4o\/bindings\/\d+$/.test(u.pathname)) {
+      // 绑定是**整组**写入口：PUT /models/:id/bindings（带 version CAS）；GET 供面板读。
+      if (u.pathname === "/api/admin/models/gpt-4o/bindings" && req.method() === "PUT") {
         captures.push({ url: u.pathname, body: req.postDataJSON() });
-        return route.fulfill({ json: envelope({ bindings: 1, warnings: [] }) });
+        return route.fulfill({ json: envelope({ version: 2, bindings: [], notes: [] }) });
+      }
+      if (u.pathname === "/api/admin/models/gpt-4o/bindings" && req.method() === "GET") {
+        return route.fulfill({
+          json: envelope({
+            model: { id: "gpt-4o", enabled: true, modality: "chat", endpoints: ["chat/completions"], version: 1 },
+            bindings: [],
+            fit: { openai: { modality_ok: true, missing_endpoints: [] } },
+          }),
+        });
       }
       // 上游参考价：只读查询。**站点币种是 USD**（helpers 注入 currency:"USD"），
       // 所以 *_micro 必须与美元同值（$2.5 → 2_500_000 微）；写死成人民币折算值
@@ -368,17 +377,24 @@ test.describe("S20 模型管理 · 管理台（契约级）", () => {
 
     // 没有页头标题行（页面四边贴边）：h1 只给读屏，视觉上是左栏 + 右栏
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("模型服务");
-    // 渠道条：当前渠道的身份 + 四个渠道动作
+    // 渠道条：当前渠道的身份 + 启停开关 + 三个动作
     const bar = page.locator(".ms-chanbar");
     await expect(bar).toContainText("OpenAI 官方");
     await expect(bar).toContainText("https://api.openai.com");
-    for (const name of ["编辑渠道", "测试连通", "停用渠道", "删除渠道"]) {
-      await expect(bar.getByRole("button", { name })).toBeVisible();
-    }
+    // 启停是**实体开关**（不再是文字按钮），开关本身就是状态指示器
+    const toggle = bar.getByRole("checkbox", { name: "停用渠道" });
+    await expect(toggle).toBeVisible();
+    await expect(toggle).toBeChecked();
+    // 编辑带文字 + 图标；测试与删除收成纯图标按钮（可访问名不变，仍按 name 命中）
+    await expect(bar.getByRole("button", { name: "编辑渠道" })).toBeVisible();
+    await expect(bar.getByRole("button", { name: "测试连通" })).toBeVisible();
+    await expect(bar.getByRole("button", { name: "删除渠道" })).toBeVisible();
+    // 渠道启用时**不该**有状态徽标：开关已经表达了同一件事
+    await expect(bar).not.toContainText("已停用");
     // 工具条只有右栏有搜索与筛选（左栏刻意不做）
     await expect(page.locator(".pbar-fields input")).toHaveCount(1);
     await expect(page.locator(".pbar-fields .esel")).toHaveCount(1);
-    for (const name of ["新建模型", "绑定已有模型", "供应商"]) {
+    for (const name of ["新建模型", "供应商"]) {
       await expect(page.locator(".pbar .acts").getByRole("button", { name })).toBeVisible();
     }
     // 旧的「上游同步」入口已删除：上游参考价现在只从模型编辑弹窗底栏进入，
@@ -389,8 +405,8 @@ test.describe("S20 模型管理 · 管理台（契约级）", () => {
     await expect(gptRow).toContainText("GPT-4o");
     await expect(gptRow).toContainText("OpenAI");
     await expect(gptRow).toContainText("入 $3 · 出 $15");
-    // 本渠道列：未绑定 → 「—」；绑定后显示上游名与权重
-    await expect(gptRow).toContainText("—");
+    // 本渠道列：未绑定 → 「未绑定 ›」；绑定后显示上游名与权重
+    await expect(gptRow).toContainText("未绑定 ›");
 
     const fluxRow = page.locator(".tbl tbody tr", { hasText: "flux-img" });
     await expect(fluxRow).toContainText("图片按张");
@@ -402,7 +418,8 @@ test.describe("S20 模型管理 · 管理台（契约级）", () => {
     await stub(page, captures);
     await openModels(page);
 
-    await page.locator(".tbl tbody tr", { hasText: "gpt-4o" }).getByRole("button", { name: "停用模型" }).click();
+    // 状态列本身就是开关（不再是「启用/停用」徽标 + 行尾按钮两个入口）
+    await page.locator(".tbl tbody tr", { hasText: "gpt-4o" }).getByTestId("model-toggle-gpt-4o").click();
     // 渠道视图里的停用是**全局**的：先确认"所有渠道一起下线"，
     // 否则它会被理解成"只关本渠道"（关本渠道要用「绑定设置」里的绑定启停）。
     const scope = page.getByRole("dialog", { name: "停用模型（全部渠道）" });
@@ -415,36 +432,37 @@ test.describe("S20 模型管理 · 管理台（契约级）", () => {
     await expect(page.getByText("已禁用 gpt-4o")).toBeVisible();
   });
 
-  test("绑定：在渠道内给模型配置上游名与权重 → 单条 PUT 契约", async ({ page }) => {
+  test("绑定：在渠道内打开绑定面板 → 整组 PUT 契约", async ({ page }) => {
     await seedAuth(page, { role: 0 });
     const captures: { url: string; body: unknown }[] = [];
     await stub(page, captures);
     await openModels(page);
 
     const row = page.locator(".tbl tbody tr", { hasText: "gpt-4o" });
-    await row.getByRole("button", { name: "绑定到本渠道" }).click();
-    const dialog = page.getByRole("dialog", { name: "绑定 · gpt-4o" });
+    // 行内操作收敛为「渠道」一个入口（旧「绑定到本渠道 / 绑定设置 / 解除绑定」已合并）。
+    // exact 必需：可路由/本渠道列的按钮可访问名也含「渠道」二字。
+    await row.getByRole("button", { name: "渠道", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "渠道绑定 · gpt-4o" });
     await expect(dialog).toBeVisible();
 
-    await dialog.locator("#bd-upstream").fill("gpt-4o-2024");
-    await dialog.locator("#bd-weight").fill("3");
-    await dialog.getByRole("button", { name: "绑定" }).click();
+    // 面板列出候选渠道（stub 只回一条 openai 渠道绑定摘要，这里按 channels 列表渲染候选）。
+    // 勾选一条渠道 → 填上游名与权重 → 保存。
+    await dialog.getByTestId("bind-1").click();
+    await dialog.locator("input[placeholder='gpt-4o']").fill("gpt-4o-2024");
+    await dialog.getByRole("button", { name: "保存" }).click();
 
     await expect
-      .poll(() => captures.some((c) => c.url === "/api/admin/models/gpt-4o/bindings/1"))
+      .poll(() => captures.some((c) => c.url === "/api/admin/models/gpt-4o/bindings"))
       .toBe(true);
-    const body = captures.find((c) => c.url === "/api/admin/models/gpt-4o/bindings/1")?.body as {
-      upstream_model: string;
-      weight: number;
-      priority: number;
-      enabled: boolean;
+    const body = captures.find((c) => c.url === "/api/admin/models/gpt-4o/bindings")?.body as {
+      version: number;
+      bindings: Array<{ channel_id: number; upstream_model: string; weight: number; priority: number; enabled: boolean }>;
     };
-    // 单条绑定：只写这一条渠道，其他渠道的行不受影响（整组替换会压平它们的权重/分层）
-    expect(body.upstream_model).toBe("gpt-4o-2024");
-    expect(body.weight).toBe(3);
-    expect(body.priority).toBe(1);
-    expect(body.enabled).toBe(true);
-    await expect(page.getByText("已绑定到本渠道")).toBeVisible();
+    // 整组绑定：提交的是完整 bindings 集合 + version CAS。
+    expect(body.version).toBe(1);
+    expect(body.bindings).toHaveLength(1);
+    expect(body.bindings[0].upstream_model).toBe("gpt-4o-2024");
+    expect(body.bindings[0].enabled).toBe(true);
   });
 
   test("新建模型：在渠道里建 → 同一请求带上 initial_binding（建完就在右栏）", async ({ page }) => {
@@ -471,10 +489,11 @@ test.describe("S20 模型管理 · 管理台（契约级）", () => {
       initial_binding?: { channel_id: number; upstream_model: string; weight: number; enabled: boolean };
     };
     expect(body.id).toBe("m-new");
-    // 上游名留空 ⇒ 前端补成模型 ID（后端不猜，空值直接 400）
+    // 上游名留空 = 与模型 ID 同名（后端接受空值，运行期回落到模型 ID）。
+    // 前端**不**在这里补 `|| id`：补了库里就没有"未配置"这个状态了。
     expect(body.initial_binding).toEqual({
       channel_id: 1,
-      upstream_model: "m-new",
+      upstream_model: "",
       weight: 2,
       enabled: true,
     });

@@ -79,10 +79,12 @@ func normalizeBindings(tx *gorm.DB, modality string, m *model.Model, items []Bin
 	out := make([]Binding, 0, len(items))
 	for i := range items {
 		b := items[i]
+		// 空 = 与模型 ID 同名（唯一回落点是 relay/router.go 的 selectCandidates）。
+		//
+		// 这里**不再拒绝空**：同名是绝大多数情况（出厂预设里 24 个模型有 19 个同名），
+		// 强制每个渠道都填一遍既啰嗦又必然被前端用"留空补成 ID"绕开 —— 那会让库里
+		// 再也分不清"运营显式写了这个名字"与"没配"。空值本身是信息，保留它。
 		b.UpstreamModel = strings.TrimSpace(b.UpstreamModel)
-		if b.UpstreamModel == "" {
-			return nil, nil, fe(fmt.Sprintf("bindings[%d].upstream_model", i), "必须填写上游模型名")
-		}
 		if b.ChannelID == 0 {
 			return nil, nil, fe(fmt.Sprintf("bindings[%d].channel_id", i), "必须指定渠道")
 		}
@@ -118,7 +120,8 @@ func normalizeBindings(tx *gorm.DB, modality string, m *model.Model, items []Bin
 				return nil, nil, err
 			}
 			if before > 0 {
-				return nil, nil, fe("bindings", "该模型目前在售：至少保留一条「启用绑定 + 启用渠道」，或先停用该模型再调整")
+				return nil, nil, fe("bindings", "该模型目前在售：至少保留一条「启用绑定 + 启用渠道」，或先停用该模型再调整。"+
+					"要换渠道请先启用新渠道的绑定、再停用旧渠道的（反过来会先变成零可用而被拒）")
 			}
 		}
 		return out, []BindingNote{}, nil
@@ -206,13 +209,14 @@ func normalizeBindings(tx *gorm.DB, modality string, m *model.Model, items []Bin
 			return nil, nil, err
 		}
 		if before > 0 {
-			return nil, nil, fe("bindings", "该模型目前在售：至少保留一条「启用绑定 + 启用渠道」，或先停用该模型再调整")
+			return nil, nil, fe("bindings", "该模型目前在售：至少保留一条「启用绑定 + 启用渠道」，或先停用该模型再调整。"+
+				"要换渠道请先启用新渠道的绑定、再停用旧渠道的（反过来会先变成零可用而被拒）")
 		}
 	}
 
 	// ⑦ 端点覆盖：声明的每个端点都要有启用绑定能承接。
 	if m != nil {
-		if err := checkCoverageOf(tx, byID, out, decodeStrings(m.Endpoints), false); err != nil {
+		if err := checkCoverageOf(tx, byID, out, decodeStrings(m.Endpoints)); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -223,12 +227,6 @@ func normalizeBindings(tx *gorm.DB, modality string, m *model.Model, items []Bin
 //
 // 这是唯一实现：提案期的覆盖校验也走这里（试跑），不再另写一份规则。
 func CheckCoverage(tx *gorm.DB, items []Binding, endpoints []string) error {
-	if len(endpoints) == 0 {
-		// 模型进入"有绑定"状态就是它要被放到线上：此时端点为空意味着
-		// 文档里给不出任何一节、/v1/models 也说不出接入路径，而模型广场
-		// 上它照样可点。必须当场拦住，否则就是"列得出来、调不通"。
-		return fe("endpoints", "必须声明该模型支持的端点（可用端点见 schema_get）")
-	}
 	ids := make([]uint64, 0, len(items))
 	for _, b := range items {
 		if b.Enabled {
@@ -247,30 +245,48 @@ func CheckCoverage(tx *gorm.DB, items []Binding, endpoints []string) error {
 	for _, ch := range chans {
 		byID[ch.ID] = ch
 	}
-	return checkCoverageOf(tx, byID, items, endpoints, true)
+	return checkCoverageOf(tx, byID, items, endpoints)
 }
 
 // checkCoverageOf 用已查出的渠道快照做端点覆盖判定（避免逐条回表）。
 //
-// strictUnknown 决定「无法识别的端点写法」是报错还是跳过：
-//   - 新建模型（strict=true）：端点是这次提交的一部分，写错就该当场改 ——
-//     AI 尤其需要一个明确的报错，否则它会反复复制同一个错别名；
-//   - 替换绑定（strict=false）：端点是**模型已有的**配置，历史别名/运营备注很常见，
-//     硬拒会让「只改个权重」都保存不了。真正不支持的端点会在运行期被模态/端点闸门拦住。
-func checkCoverageOf(tx *gorm.DB, byID map[uint64]channelRow, items []Binding, endpoints []string, strictUnknown bool) error {
+// 未知端点写法一律**跳过**（不报错）：新增键已在 validateEndpointKeys 拦掉
+// （CreateTx/UpdateTx 都走它），能走到这里的未知键只可能是**历史脏值**
+// （老库里的别名/运营备注），硬拒会让"只改个权重"都保存不了。真正不支持的
+// 端点会在运行期被模态/端点闸门拦住。
+func checkCoverageOf(tx *gorm.DB, byID map[uint64]channelRow, items []Binding, endpoints []string) error {
+	// 没声明端点 = 没有额外承诺，没什么可校验的。
+	//
+	// `models.endpoints` 是**增量声明**（在模态默认之外还支持哪些端点），不是白名单：
+	// 运行期 relay/modality.go 的 modalityAllows 先看显式声明、再按「模态相等」兜底；
+	// 提案层的 schema 也写着「留空则按模态派生」。三处口径必须一致。
+	//
+	// 这里曾经把「空」判成硬错误（文案：必须声明该模型支持的端点）。它挡住了两件
+	// 本来能成的事，且都无解：
+	//   1. 管理台的模型表单没有端点项 —— 运营建的模型端点恒为空，
+	//      于是**任何一次绑定保存都 400**，而报错指向一个界面上改不了的字段；
+	//   2. 老库里的出厂模型（duomi 组按 2026-11-11 的定义写入）端点列还是 NULL，
+	//      同理再也存不了绑定。
+	// 「出厂模型必须声明端点」由 presets 管：出厂定义校验 + 版本升版时收敛结构字段。
 	if len(endpoints) == 0 {
-		// 空端点 = 这个模型没有任何接口，却即将挂上渠道。文档里给不出一节、
-		// /v1/models 说不出接入路径，而模型广场照样可点 —— 必须当场拦住。
-		return fe("endpoints", "必须声明该模型支持的端点（可用端点见 schema_get）")
+		return nil
 	}
 	adapters := make([]string, 0, len(items))
 	for _, b := range items {
 		if !b.Enabled {
 			continue
 		}
-		if ch, ok := byID[b.ChannelID]; ok {
-			adapters = append(adapters, ch.AdapterID)
+		ch, ok := byID[b.ChannelID]
+		if !ok {
+			continue
 		}
+		// D3：覆盖判定的"承接"必须与"可路由"同口径 —— 停用渠道不参与承接。
+		// 之前只看 b.Enabled，不看 ch.Status，会造出「渠道 B 已停用但承接 images/edits」
+		// 的假覆盖：文档把模型列进"图像编辑"，用户调 edits 却全候选失败。
+		if ch.Status != model.ChannelStatusEnabled {
+			continue
+		}
+		adapters = append(adapters, ch.AdapterID)
 	}
 	// 一条启用绑定都没有 → 端点覆盖无从谈起（那是「模型整体不可路由」，
 	// 由「在售模型不能改成零可用」那条规则负责），这里不能重复报同一个问题：
@@ -280,9 +296,7 @@ func checkCoverageOf(tx *gorm.DB, byID map[uint64]channelRow, items []Binding, e
 	}
 	for _, key := range endpoints {
 		if _, ok := apidoc.KindOfEndpointKey(key); !ok {
-			if strictUnknown {
-				return fe("endpoints", "未知端点 %q（可用端点见 schema_get）", key)
-			}
+			// 未知端点：新增键已被 validateEndpointKeys 拦，这里只可能是历史脏值，跳过。
 			continue
 		}
 		covered := false
@@ -344,12 +358,145 @@ func adapterCovers(tx *gorm.DB, adapterID, key string) bool {
 	return relay.AdapterSatisfiesProbe(adapterID, pr)
 }
 
-// ReplaceBindingsTx 用给定集合整体替换模型的绑定。
+// AdapterSatisfiesModality 判断某适配器能否服务该模态（绑定面板 fit.modality_ok 的数据源）。
+//
+// 只按 adapter_id 聚合，与渠道实例无关：能力只跟适配器有关。
+func AdapterSatisfiesModality(tx *gorm.DB, adapterID, modality string) bool {
+	return adapterSatisfiesModality(tx, adapterID, modality)
+}
+
+// AdapterCoversEndpoint 判断某适配器能否承接端点（绑定面板 fit.missing_endpoints 的数据源）。
+//
+// 只按 adapter_id 聚合，与渠道实例无关。
+func AdapterCoversEndpoint(tx *gorm.DB, adapterID, key string) bool {
+	return adapterCovers(tx, adapterID, key)
+}
+
+// ApplyBindingsTx 是「整组替换模型绑定」的**唯一**写入口（面板与 AI apply 共用）。
+//
+// 与旧 ReplaceBindingsTx 的关键差别：**差量落库**。同一事务内比对当前集合，
+// 缺的插、多的硬删、改的 UPDATE，未变化的行一个字节都不动 —— created_at 与
+// 自增 id 在未变化的行上保持不变，任何基于行身份的 CAS（AI 提案的乐观锁）不失效。
+//
+// 流程（顺序刻意固定）：
+//  1. CAS 即版本推进：一条 UPDATE ... WHERE version=?，RowsAffected=0 即 409。
+//     用不着 SELECT ... FOR UPDATE，与 UpdateTx / SetEnabledTx 同一手法。
+//  2. 读当前集合，交给 NormalizeReplace（七条判据全在里面，不复制）。
+//  3. 差量落库。
+//
+// 返回归一后的最终集合（含归一后的 weight/priority）与新版本号。
+func ApplyBindingsTx(tx *gorm.DB, m *model.Model, expectVersion int, items []Binding) ([]Binding, []BindingNote, error) {
+	if m == nil {
+		return nil, nil, fe("bindings", "模型不存在")
+	}
+	// ① CAS 即版本推进。
+	res := tx.Model(&model.Model{}).
+		Where("id = ? AND version = ?", m.ID, expectVersion).
+		Updates(map[string]any{"version": gorm.Expr("version + 1"), "updated_at": time.Now()})
+	if res.Error != nil {
+		return nil, nil, res.Error
+	}
+	if res.RowsAffected == 0 {
+		return nil, nil, ErrVersionConflict
+	}
+
+	// ② 读当前集合 + 归一校验（判据只在 NormalizeReplace 一份）。
+	out, notes, err := NormalizeReplace(tx, m, items)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	// ③ 差量落库。
+	if err := DiffBindingsTx(tx, m.ID, out); err != nil {
+		return nil, nil, err
+	}
+	return out, notes, nil
+}
+
+// bindingEqual 判断两条绑定在业务字段上是否等价（不含 created_at / 自增 id）。
+func bindingEqual(a, b Binding) bool {
+	return a.ChannelID == b.ChannelID && a.UpstreamModel == b.UpstreamModel &&
+		a.Weight == b.Weight && a.Priority == b.Priority && a.Enabled == b.Enabled
+}
+
+// DiffBindingsTx 把归一后的集合差量落库：多的硬删、缺的插、改的 UPDATE，未变化行不动。
+//
+// 这是「差量落库」的唯一实现：面板 ApplyBindingsTx 与 AI apply（先 NormalizeReplace
+// 再落库）共用它。校验（NormalizeReplace）与落库分离，是因为 AI apply 需要在
+// 落库前先做快照（回滚用），且它的版本推进走 bumpModelVersion 而非 CAS。
+//
+// 硬删（Unscoped）的原因同 InsertBindingsTx：`idx_model_channel` 是普通唯一索引，
+// 不含 deleted_at，软删行会占键导致随后插入 23505。
+func DiffBindingsTx(tx *gorm.DB, modelID string, want []Binding) error {
+	cur, err := Bindings(tx, modelID)
+	if err != nil {
+		return err
+	}
+	wantByCh := make(map[uint64]Binding, len(want))
+	for _, b := range want {
+		wantByCh[b.ChannelID] = b
+	}
+	curByCh := make(map[uint64]Binding, len(cur))
+	for _, b := range cur {
+		curByCh[b.ChannelID] = b
+	}
+	now := time.Now()
+
+	// 删除：当前有、目标没有。
+	for _, b := range cur {
+		if _, ok := wantByCh[b.ChannelID]; ok {
+			continue
+		}
+		if err := tx.Unscoped().Where("model_id = ? AND channel_id = ?", modelID, b.ChannelID).
+			Delete(&model.ModelBinding{}).Error; err != nil {
+			return err
+		}
+	}
+	// 插入 / 更新：目标有。
+	for _, b := range want {
+		old, existed := curByCh[b.ChannelID]
+		switch {
+		case !existed:
+			// 用 map 落库：GORM 对带 default 的列会丢 false/0。
+			row := map[string]any{
+				"model_id":       modelID,
+				"channel_id":     b.ChannelID,
+				"upstream_model": b.UpstreamModel,
+				"weight":         b.Weight,
+				"priority":       b.Priority,
+				"enabled":        b.Enabled,
+				"created_at":     now,
+				"updated_at":     now,
+			}
+			if err := tx.Table("model_bindings").Create(row).Error; err != nil {
+				return err
+			}
+		case !bindingEqual(old, b):
+			if err := tx.Model(&model.ModelBinding{}).
+				Where("model_id = ? AND channel_id = ?", modelID, b.ChannelID).
+				Updates(map[string]any{
+					"upstream_model": b.UpstreamModel,
+					"weight":         b.Weight,
+					"priority":       b.Priority,
+					"enabled":        b.Enabled,
+					"updated_at":     now,
+				}).Error; err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// InsertBindingsTx 仅用于**创建期**插入模型绑定（CreateTx 唯一调用方）。
 //
 // **必须硬删**（Unscoped）：`idx_model_channel` 是 (model_id, channel_id) 上的
 // 普通唯一索引，不含 deleted_at 条件 —— 软删的行仍然占着键，随后插入同一对
 // 必然 23505。历史上这条让"替换绑定"与"回滚提案"100% 失败。
-func ReplaceBindingsTx(tx *gorm.DB, modelID string, items []Binding) error {
+//
+// 已有模型上的"整组替换"**禁止**用本函数（它会硬删重建，行身份全变），
+// 必须走 ApplyBindingsTx 的差量落库。
+func InsertBindingsTx(tx *gorm.DB, modelID string, items []Binding) error {
 	if err := tx.Unscoped().Where("model_id = ?", modelID).
 		Delete(&model.ModelBinding{}).Error; err != nil {
 		return err
@@ -386,17 +533,80 @@ func ReplaceBindingsTx(tx *gorm.DB, modelID string, items []Binding) error {
 //     这个 JOIN 会把它算成"可用渠道"——模型显示可路由、实际永远选不中。
 //     只有被硬删的渠道才靠 JOIN 自然消失。
 func CountUsableBindings(tx *gorm.DB, modelID string) (int64, error) {
-	var n int64
+	// 走与列表同一个计数实现：判据（启用绑定 ∩ 启用渠道 ∩ 两个 deleted_at）
+	// 只写一次。两份 SQL 各自演进时，"列表说 1 条可用、启用闸门说 0"迟早发生。
+	st, err := bindingStatsTx(tx, []string{modelID})
+	if err != nil {
+		return 0, err
+	}
+	return st[modelID].Usable, nil
+}
+
+// BindingStat 是一个模型的绑定计数（两个数回答两个不同的问题）。
+type BindingStat struct {
+	// Usable 是**可路由**的条数（启用绑定 ∩ 启用渠道 ∩ 两个 deleted_at）。
+	// 目录、启用闸门、绑定保存后的回显都用它。
+	Usable int64
+	// Total 是绑定行数（含停用渠道、含停用绑定）。
+	//
+	// 为什么必须单独给：出厂预设的绑定是停用的，Usable 恒 0；只看 Usable
+	// 时"从来没绑过"与"绑了但没启用"都是 0，列表只能显示同一个词，运营无法判断
+	// 该去建绑定还是去启用绑定。
+	Total int64
+}
+
+// bindingStatsTx 是「绑定计数」的唯一 SQL 实现（单模型与批量共用）。
+//
+// JOIN 不带 status 条件、只靠 FILTER 区分：Total 必须包含停用渠道上的绑定，
+// 否则"绑了没启用"仍然看不见。
+func bindingStatsTx(tx *gorm.DB, modelIDs []string) (map[string]BindingStat, error) {
+	out := map[string]BindingStat{}
+	if len(modelIDs) == 0 {
+		return out, nil
+	}
+	var rows []struct {
+		ModelID string
+		Usable  int64
+		Total   int64
+	}
 	err := tx.Table("model_bindings AS b").
+		Select("b.model_id AS model_id, "+
+			"COUNT(*) FILTER (WHERE b.enabled AND c.status = ?) AS usable, COUNT(*) AS total",
+			model.ChannelStatusEnabled).
 		Joins("JOIN channels AS c ON c.id = b.channel_id AND c.deleted_at IS NULL").
-		Where("b.model_id = ? AND b.enabled = ? AND b.deleted_at IS NULL AND c.status = ?",
-			modelID, true, model.ChannelStatusEnabled).
-		Count(&n).Error
-	return n, err
+		Where("b.deleted_at IS NULL AND b.model_id IN ?", modelIDs).
+		Group("b.model_id").
+		Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range rows {
+		out[r.ModelID] = BindingStat{Usable: r.Usable, Total: r.Total}
+	}
+	return out, nil
+}
+
+// BindingStats 是管理台列表用的批量入口（一次查一批，判据同上）。
+func BindingStats(tx *gorm.DB, modelIDs []string) (map[string]BindingStat, error) {
+	return bindingStatsTx(tx, modelIDs)
 }
 
 // SetBindingEnabledTx 启停单条绑定。
+//
+// **停用前必须按 NormalizeReplace 的同一套规则判一次**：这条函数是 AI 提案
+// OpDisable 的唯一落点，以前它只做 UPDATE，于是 AI 可以把一个在售模型的
+// 最后一条启用绑定停掉 —— 模型 enabled 仍为 true、目录消失、管理台显示"已启用"。
+// 人工路径（绑定面板的 ApplyBindingsTx）一直有这个保护，两条入口不能给不同答案。
+//
+// 不复制判据（比如自己写 CountUsableBindings > 1）：那条在"目标绑定本来就停用"
+// 时会算错（幂等重复停用会被误拒）。构造 remaining 交给 NormalizeReplace，
+// 判据只有一份。
 func SetBindingEnabledTx(tx *gorm.DB, modelID string, channelID uint64, enabled bool) error {
+	if !enabled {
+		if err := ensureNotLastUsableBinding(tx, modelID, channelID); err != nil {
+			return err
+		}
+	}
 	res := tx.Model(&model.ModelBinding{}).
 		Where("model_id = ? AND channel_id = ?", modelID, channelID).
 		Updates(map[string]any{"enabled": enabled, "updated_at": time.Now()})
@@ -407,6 +617,34 @@ func SetBindingEnabledTx(tx *gorm.DB, modelID string, channelID uint64, enabled 
 		return fe("bindings", "模型 %s 没有绑定到渠道 #%d", modelID, channelID)
 	}
 	return nil
+}
+
+// ensureNotLastUsableBinding 阻止"把在售模型改成零可用"，判据与人工路径同源。
+//
+// 模型已停用（enabled=false）时直接放行：那时"零可用"是合法状态
+// （NormalizeReplace 的规则 ⑥ 也只在 m.Enabled 时拦）。
+func ensureNotLastUsableBinding(tx *gorm.DB, modelID string, channelID uint64) error {
+	m, err := GetTx(tx, modelID)
+	if err != nil {
+		return err
+	}
+	if !m.Enabled {
+		return nil
+	}
+	cur, err := Bindings(tx, modelID)
+	if err != nil {
+		return err
+	}
+	remaining := make([]Binding, 0, len(cur))
+	for _, b := range cur {
+		if b.ChannelID == channelID {
+			b.Enabled = false
+		}
+		remaining = append(remaining, b)
+	}
+	// 只取错误：告警（BindingNote）属于"能保存但可能跑不通"，与这里的拦截无关。
+	_, _, err = NormalizeReplace(tx, m, remaining)
+	return err
 }
 
 // Bindings 读取模型的当前绑定（按渠道路径稳定排序）。

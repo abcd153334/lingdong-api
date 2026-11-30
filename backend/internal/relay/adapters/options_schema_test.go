@@ -9,27 +9,53 @@ import (
 	"testing"
 )
 
-// TestDuomiOverrideKeysMatchStruct 锁住「结构体字段 ↔ 允许子键」的一致性。
+// TestOverrideKeysMatchStruct 锁住「结构体字段 ↔ 允许子键」的一致性。
 //
-// 只冻结结构体没用：真正会让运营保存失败的是 duomiOverrideKeyOrder 与 json tag
+// 只冻结结构体没用：真正会让运营保存失败的是 *OverrideKeyOrder 与 json tag
 // 不同步（例如给结构体加了字段，却忘了加进 order，前端就永远写不出这个键）。
-func TestDuomiOverrideKeysMatchStruct(t *testing.T) {
-	typ := reflect.TypeOf(duomiOverride{})
-	tags := make([]string, 0, typ.NumField())
-	for i := 0; i < typ.NumField(); i++ {
-		name := strings.Split(typ.Field(i).Tag.Get("json"), ",")[0]
-		if name == "" || name == "-" {
-			continue
-		}
-		tags = append(tags, name)
+//
+// 两个方向都要判：
+//   - 枚举里的键必须在结构体里存在（否则前端提示一个解码必炸的键）；
+//   - 结构体的键必须要么在枚举里、要么显式登记为**废弃**（否则新增字段
+//     悄悄对运营不可见，而它明明被解析）。
+//
+// 废弃键（upstream_model）是唯一豁免：保留字段只为让历史配置通过
+// DisallowUnknownFields 严格解码，不暴露、也不参与解析。
+func TestOverrideKeysMatchStruct(t *testing.T) {
+	cases := []struct {
+		name  string
+		typ   reflect.Type
+		order []string
+	}{
+		{"duomi", reflect.TypeOf(duomiOverride{}), duomiOverrideKeyOrder},
+		{"grsai", reflect.TypeOf(grsaiOverride{}), grsaiOverrideKeyOrder},
 	}
-	if len(tags) != len(duomiOverrideKeyOrder) {
-		t.Fatalf("允许子键数量与结构体不一致：order=%v struct=%v", duomiOverrideKeyOrder, tags)
-	}
-	for i, name := range tags {
-		if duomiOverrideKeyOrder[i] != name {
-			t.Fatalf("第 %d 个子键不一致：order=%q struct=%q（顺序也参与生成物）", i, duomiOverrideKeyOrder[i], name)
-		}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			tags := make([]string, 0, c.typ.NumField())
+			tagSet := map[string]bool{}
+			for i := 0; i < c.typ.NumField(); i++ {
+				name := strings.Split(c.typ.Field(i).Tag.Get("json"), ",")[0]
+				if name == "" || name == "-" {
+					continue
+				}
+				tags = append(tags, name)
+				tagSet[name] = true
+			}
+			allowed := map[string]bool{}
+			for _, k := range c.order {
+				allowed[k] = true
+				if !tagSet[k] {
+					t.Fatalf("允许子键 %q 在结构体里不存在（前端会写一个解码必炸的键）", k)
+				}
+			}
+			for _, name := range tags {
+				if allowed[name] || deprecatedOverrideKeys[name] {
+					continue
+				}
+				t.Fatalf("结构体字段 %q 既不在允许子键里、也未登记为废弃：运营永远写不出它（all=%v）", name, c.order)
+			}
+		})
 	}
 }
 

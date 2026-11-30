@@ -97,21 +97,30 @@ func TestDuomiUnsupportedFamilyZeroEgress(t *testing.T) {
 }
 
 // 渠道 override 的显式协议必须赢过族推断：运营声明优先于任何猜测。
+//
+// 同时钉住 upstream_model 的**废弃语义**：配置里即使写着它，出站 model 也只能取
+// 平台给的上游名（= 模型绑定，空则回落模型 ID）。这条用例以前断言 override 的
+// upstream 生效，但那只在"绕过路由直接调适配器"时成立 —— 线上永远不走那条路，
+// 留着它等于把一个从未生效的行为当成契约。
 func TestDuomiOverrideWinsOverFamily(t *testing.T) {
 	srv, rec := startDuomi(t, func(w http.ResponseWriter, _ *http.Request) {
 		duomiJSON(w, 200, `{"code":0,"message":"SUCCEED","data":{"task_id":"t-1"}}`)
 	})
 	// kling-v4-pro 本应推断成 kling，这里显式改成 nano（等价于「厂商换了信封」）。
 	opts := []byte(`{"model_overrides":{"kling-v4-pro":{"protocol":"nano","upstream_model":"gemini-3-pro-image-preview"}}}`)
-	_, req, err := submitDuomi(t, duomiCfg(srv.URL, opts), "kling-v4-pro", `{"prompt":"p"}`)
+	req := &relay.TaskSubmitRequest{
+		ModelID: "kling-v4-pro", UpstreamModel: "alias-from-binding",
+		Body: []byte(`{"prompt":"p"}`),
+	}
+	_, err := DuoMi{}.SubmitTask(context.Background(), duomiCfg(srv.URL, opts), req)
 	if err != nil {
-		t.Fatalf("override 应生效：%v", err)
+		t.Fatalf("协议 override 应生效：%v", err)
 	}
 	if req.SubKind != duomiProtoNano {
 		t.Fatalf("SubKind 应为 %q（override 优先），实际 %q", duomiProtoNano, req.SubKind)
 	}
-	if got, _ := rec.body["model"].(string); got != "gemini-3-pro-image-preview" {
-		t.Fatalf("出站 model 应取 override 的上游名，实际 %q", got)
+	if got, _ := rec.body["model"].(string); got != "alias-from-binding" {
+		t.Fatalf("出站 model 必须取平台给的上游名，实际 %q（override.upstream_model 已废弃）", got)
 	}
 }
 

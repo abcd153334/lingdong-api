@@ -23,6 +23,30 @@ export interface SchemaCatalog {
   limits?: {
     pricing?: { max_seconds?: number };
   };
+  /** 端点闭集（真源在 apidoc，这里是它的投影）。编辑器据此渲染可勾选项。 */
+  endpoints?: SchemaEndpoint[];
+  /** 能力清单（只读展示：该端点被哪些能力引用）。 */
+  capabilities?: SchemaCapability[];
+}
+
+export interface SchemaEndpoint {
+  kind: string;
+  key: string;
+  method: string;
+  path: string;
+  modality: string;
+  async: boolean;
+  bridge_allowed: boolean;
+  binary: boolean;
+  spec_supported: boolean;
+  reason?: string;
+}
+
+export interface SchemaCapability {
+  key: string;
+  label: string;
+  modalities: string[];
+  endpoint?: string;
 }
 
 export const schemaKeys = {

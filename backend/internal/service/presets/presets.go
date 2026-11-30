@@ -80,7 +80,7 @@ type presetGroup struct {
 // RowGroup 返回渠道/模型行上的内置标记（"builtin.<slug>"）。
 //
 // 与 marker 键同源：marker 是 "builtin_presets.<slug>"（兼容火山方舟的历史键），
-// 行标记是 "builtin.<slug>"。不要在别处手写这两个前缀 —— 恢复出厂与徽标都按它筛行。
+// 行标记是 "builtin.<slug>"。不要在别处手写这两个前缀 —— Seed 的三态判断按它筛行。
 func (g presetGroup) RowGroup() string {
 	return "builtin." + strings.TrimPrefix(g.MarkerKey, "builtin_presets.")
 }
@@ -175,13 +175,17 @@ func Seed(gdb *gorm.DB) error {
 // seedGroup 写入/补齐一组预设。
 //
 // 版本语义：marker 里的 version 落后时走「只补不改」——只插入缺失的模型与绑定，
-// 绝不 UPDATE 运营已改过的行。要回到出厂值走管理台的「恢复出厂」（显式动作）。
+// 绝不 UPDATE 运营已改过的行（出厂骨架是参考，不是每次启动都覆盖一遍的模板）。
+//
+// 唯一例外是**结构事实的空值**：`endpoints` / `capabilities` 为 NULL 时用出厂定义补齐
+// （见 convergeIdentity）。那不是覆盖运营的决定，而是补上旧版本写入时还不存在的列 ——
+// 补完这一行才既能进文档、又能存绑定。
 func seedGroup(gdb *gorm.DB, g presetGroup) error {
-	cur, found, err := markerVersion(gdb, g.MarkerKey)
+	mk, found, err := readMarker(gdb, g.MarkerKey)
 	if err != nil {
 		return err
 	}
-	if found && cur >= g.Version {
+	if found && mk.Version >= g.Version {
 		return nil
 	}
 
@@ -191,7 +195,7 @@ func seedGroup(gdb *gorm.DB, g presetGroup) error {
 		//    占位版本写 0（不是目标版本）：事务失败回滚后不会留下"标记在、行不在"。
 		claim := model.SystemConfig{
 			Key:   g.MarkerKey,
-			Value: model.MustJSON(map[string]any{"version": 0}),
+			Value: model.MustJSON(presetMarker{Version: 0}),
 		}
 		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&claim).Error; err != nil {
 			return fmt.Errorf("db: 内置预设标记写入失败(%s): %w", g.MarkerKey, err)
@@ -202,11 +206,9 @@ func seedGroup(gdb *gorm.DB, g presetGroup) error {
 			Where("key = ?", g.MarkerKey).First(&row).Error; err != nil {
 			return fmt.Errorf("db: 读取内置预设标记(%s)失败: %w", g.MarkerKey, err)
 		}
-		var cur struct {
-			Version int `json:"version"`
-		}
-		_ = json.Unmarshal(row.Value, &cur)
-		if cur.Version >= g.Version {
+		var mk presetMarker
+		_ = json.Unmarshal(row.Value, &mk)
+		if mk.Version >= g.Version {
 			return nil
 		}
 
@@ -218,7 +220,7 @@ func seedGroup(gdb *gorm.DB, g presetGroup) error {
 
 		// ④ 渠道（八态匹配，见 resolveGroupChannel）必须在模型之前：
 		//    模型与绑定要同事务创建，绑定需要 channel_id。
-		ch, adopted, err := resolveGroupChannel(tx, g, siblings)
+		ch, adopted, skipReason, err := resolveGroupChannel(tx, g, siblings)
 		if err != nil {
 			return err
 		}
@@ -236,44 +238,116 @@ func seedGroup(gdb *gorm.DB, g presetGroup) error {
 			return err
 		}
 
-		// ⑥ 标记升版：只在这里写目标版本，前五步任一失败都会整体回滚。
-		val := model.MustJSON(map[string]any{
-			"version": g.Version, "at": time.Now().UTC().Format(time.RFC3339),
-		})
-		if err := tx.Model(&model.SystemConfig{}).Where("key = ?", g.MarkerKey).
-			Update("value", val).Error; err != nil {
-			return fmt.Errorf("db: 更新内置预设标记(%s)失败: %w", g.MarkerKey, err)
+		// ⑥ 收尾：渠道没匹配上时**不升版**（否则这次失败会被记成"已完成"，
+		//    补好渠道后重启也不会再补绑定）。模型行已经建好，下次只补绑定。
+		if ch == nil {
+			return finishWithoutChannel(tx, g, mk, skipReason)
 		}
 
-		chDesc := "(跳过：同名冲突或匹配歧义)"
-		if ch != nil {
-			chDesc = ch.BaseURL
+		// ⑦ 标记升版：成功路径才写目标版本（前六步任一失败都会整体回滚）。
+		if err := writeMarker(tx, g.MarkerKey, presetMarker{
+			Version: g.Version,
+			At:      time.Now().UTC().Format(time.RFC3339),
+		}); err != nil {
+			return err
 		}
+
 		logger.L().Warn("已写入内置预设（全部停用）",
 			zap.String("group", g.MarkerKey),
 			zap.String("adapter", g.Channel.AdapterID),
 			zap.Int("models_new", len(models)),
-			zap.String("channel", chDesc),
+			zap.String("channel", ch.BaseURL),
 			zap.String("note", "价目为参考值：启用前请在管理台逐档核定"))
 		return nil
 	})
 }
 
-// markerVersion 读取组标记里的内容版本（不存在 = 0/false）。
-func markerVersion(gdb *gorm.DB, key string) (int, bool, error) {
+// nextMarkerOnSkip 决定「渠道没匹配上」时标记该怎么写（纯函数，可单测）。
+//
+// 返回 giveUp=true 表示已到重试上限：此时才把版本推到目标值（停止自动重试）。
+// 未到上限时**保持原版本**——这正是"这次失败不会被记成已完成"的关键。
+func nextMarkerOnSkip(prev presetMarker, targetVersion int, reason string) (next presetMarker, giveUp bool) {
+	attempts := prev.Attempts + 1
+	if attempts >= presetRetryLimit {
+		return presetMarker{Version: targetVersion, Attempts: attempts, Pending: reason}, true
+	}
+	return presetMarker{Version: prev.Version, Attempts: attempts, Pending: reason}, false
+}
+
+// finishWithoutChannel 处理「渠道没匹配上」的收尾：累计失败次数、留下原因，不升版。
+//
+// 必须 **return nil（提交事务）**：模型行要留下（下次只补绑定），而且匹配失败是
+// 运营配置问题，不该让整个服务启动失败（Seed 的错误会让进程退出）。
+func finishWithoutChannel(tx *gorm.DB, g presetGroup, prev presetMarker, reason string) error {
+	next, giveUp := nextMarkerOnSkip(prev, g.Version, reason)
+	if err := writeMarker(tx, g.MarkerKey, next); err != nil {
+		return err
+	}
+	if giveUp {
+		// 到顶：写目标版本，停止自动重试，把原因留在标记里等人工处理。
+		// 不写目标版本会每次启动重跑一遍匹配 —— 像"渠道名被别的适配器占用"
+		// 这种原因不会自己变好，重跑只是刷日志。
+		logger.L().Warn("内置预设放弃自动绑定渠道（已重试到上限），请手工处理",
+			zap.String("group", g.MarkerKey),
+			zap.String("adapter", g.Channel.AdapterID),
+			zap.String("reason", reason),
+			zap.Int("attempts", next.Attempts),
+			zap.String("action", "在渠道页手工建/认领渠道，再到模型页绑定；或改渠道名后重启"))
+		return nil
+	}
+	logger.L().Warn("内置预设本次未绑定渠道，下次启动重试",
+		zap.String("group", g.MarkerKey),
+		zap.String("adapter", g.Channel.AdapterID),
+		zap.String("reason", reason),
+		zap.Int("attempts", next.Attempts),
+		zap.Int("limit", presetRetryLimit))
+	return nil
+}
+
+// presetMarker 是 system_config 里「一个预设组一行」的进度标记。
+//
+// Version 是内容版本（落后才补）；Attempts/Pending 记录**渠道没匹配上**时的失败次数与原因。
+//
+// 为什么需要后两个：以前渠道匹配失败只写一行日志，标记仍然升到目标版本 ——
+// 于是"这次没绑上"被记成"已完成"，之后重启永远跳过，运营补好渠道也不会自愈。
+// 现在失败的组不升版（最多重试 presetRetryLimit 次），把原因留在库里可查。
+type presetMarker struct {
+	Version  int    `json:"version"`
+	Attempts int    `json:"attempts,omitempty"`
+	Pending  string `json:"pending,omitempty"`
+	// At 是最后一次**成功**写入的时间（排障用：回答"这台实例什么时候补齐过"）。
+	At string `json:"at,omitempty"`
+}
+
+// presetRetryLimit 是"渠道匹配失败"的最大重试次数。
+//
+// 上限的意义：像"渠道名被另一个适配器占用"这类原因不会自己变好，无限重试会让
+// 每次启动都白跑一遍匹配 + 刷一条日志。到顶后写目标版本并留下 Pending，等人工处理。
+const presetRetryLimit = 3
+
+// readMarker 读取组标记（不存在 = 零值/false）。
+func readMarker(gdb *gorm.DB, key string) (presetMarker, bool, error) {
 	var row model.SystemConfig
 	err := gdb.Where("key = ?", key).First(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return 0, false, nil
+		return presetMarker{}, false, nil
 	}
 	if err != nil {
-		return 0, false, fmt.Errorf("db: 读取内置预设标记(%s)失败: %w", key, err)
+		return presetMarker{}, false, fmt.Errorf("db: 读取内置预设标记(%s)失败: %w", key, err)
 	}
-	var v struct {
-		Version int `json:"version"`
-	}
+	var v presetMarker
 	_ = json.Unmarshal(row.Value, &v)
-	return v.Version, true, nil
+	return v, true, nil
+}
+
+// writeMarker 覆盖写组标记（只写这三个字段，不碰其它键）。
+func writeMarker(tx *gorm.DB, key string, mk presetMarker) error {
+	val := model.MustJSON(mk)
+	if err := tx.Model(&model.SystemConfig{}).Where("key = ?", key).
+		Update("value", val).Error; err != nil {
+		return fmt.Errorf("db: 更新内置预设标记(%s)失败: %w", key, err)
+	}
+	return nil
 }
 
 // siblingGroupCount 返回与本组「同 adapter + 同归一化 base」的种子组数量。
@@ -402,6 +476,53 @@ func upsertPresetVendors(tx *gorm.DB, g presetGroup) (map[string]string, error) 
 	return out, nil
 }
 
+// convergeIdentity 用出厂定义补齐「本组出厂行」的结构事实（只填空值）。
+//
+// 为什么需要：`models.endpoints` / `capabilities` 是后加的列。老库（例如 duomi 组
+// 按 2026-11-11 的定义写入）里这两列还是 NULL，而组的版本标记早已到目标值 ——
+// Seed 只会「缺行就创建」，从不回头改已存在的行。后果是两处死结：
+//   - 文档投影只认显式声明，这些模型在任何端点页里都不出现；
+//   - 绑定保存被判成「模型必须声明端点」，而管理台的模型表单根本没有端点项。
+//
+// 边界必须守住，否则它就是"代码替运营改数据"：
+//   - 只碰 `preset_group = 本组` 的行：共享 ID（minimax-h3 属于 metaso 组）的
+//     出厂定义是**惰性**的，拿它改另一组的行等于两套价目互相覆盖；
+//   - 只填空值（NULL / `[]` / `null`）：运营显式设过的值一律不动；
+//   - 只补结构事实（端点 / 能力）：价格、启停、名称、描述是运营的业务决定。
+//
+// 触发时机是**组版本升版**（seedGroup 只在版本落后时跑），等价于
+// 「出厂定义变了 → 升 version → 存量行跟着收敛」，不会每次启动重刷。
+func convergeIdentity(tx *gorm.DB, g presetGroup, m presetModel) error {
+	if len(m.Endpoints) > 0 {
+		res := tx.Model(&model.Model{}).
+			Where("id = ? AND preset_group = ? AND (endpoints IS NULL"+
+				" OR endpoints = '[]'::jsonb OR endpoints = 'null'::jsonb)", m.ID, g.RowGroup()).
+			Update("endpoints", model.MustJSON(m.Endpoints))
+		if res.Error != nil {
+			return fmt.Errorf("db: 收敛内置模型 %s 的端点失败: %w", m.ID, res.Error)
+		}
+		if res.RowsAffected > 0 {
+			logger.L().Info("已用出厂定义补齐模型端点（运营可再改）",
+				zap.String("group", g.MarkerKey),
+				zap.String("model", m.ID),
+				zap.Strings("endpoints", m.Endpoints))
+		}
+	}
+	if len(m.Caps) > 0 {
+		res := tx.Model(&model.Model{}).
+			Where("id = ? AND preset_group = ? AND capabilities IS NULL", m.ID, g.RowGroup()).
+			Update("capabilities", model.MustJSON(apidoc.CapKeys(m.Caps)))
+		if res.Error != nil {
+			return fmt.Errorf("db: 收敛内置模型 %s 的能力失败: %w", m.ID, res.Error)
+		}
+		if res.RowsAffected > 0 {
+			logger.L().Info("已用出厂定义补齐模型能力（运营可再改）",
+				zap.String("group", g.MarkerKey), zap.String("model", m.ID))
+		}
+	}
+	return nil
+}
+
 // createPresetModels 写入本组**尚不存在**的模型行（含绑定），并标记为内置。
 //
 // 三条规则：
@@ -420,7 +541,7 @@ func createPresetModels(tx *gorm.DB, g presetGroup, ch *model.Channel, vendorIDs
 		Deleted     bool
 	}
 	if len(allIDs) > 0 {
-		// Unscoped：软删行仍占主键。命中即跳过（删除是明确意图，复活只能走恢复出厂）。
+		// Unscoped：软删行仍占主键。命中即跳过（删除是运营的明确意图，不自动复活）。
 		if err := tx.Unscoped().Model(&model.Model{}).
 			Select("id, preset_group, deleted_at IS NOT NULL AS deleted").
 			Where("id IN ?", allIDs).Scan(&existing).Error; err != nil {
@@ -444,10 +565,6 @@ func createPresetModels(tx *gorm.DB, g presetGroup, ch *model.Channel, vendorIDs
 
 	created := make([]model.Model, 0, len(g.Models))
 	for _, m := range g.Models {
-		if operatorOwned[m.ID] {
-			continue
-		}
-		enabled := false
 		bw, bp := m.BindingWeight, m.BindingPriority
 		if bw <= 0 {
 			bw = 1
@@ -455,14 +572,22 @@ func createPresetModels(tx *gorm.DB, g presetGroup, ch *model.Channel, vendorIDs
 		if bp <= 0 {
 			bp = 1
 		}
+		// 空 = 与模型 ID 同名。**不在这里补成 m.ID**：补了之后库里就再也没有
+		// "未配置"这个状态，运营分不清同名是默认还是显式写的；唯一回落点在
+		// relay/router.go 的 selectCandidates。
 		upstream := strings.TrimSpace(m.BindingUpstream)
-		if upstream == "" {
-			upstream = m.ID
-		}
 
-		// 另一个预设组已经建过同 ID 模型（如 ark 与 duomi 都提供 seedance）：
-		// 模型是全局的，这里只补一条本渠道的停用绑定，绝不改模型本身。
-		if presetOwned[m.ID] {
+		// 两条"模型已存在"的路径都只补一条本渠道的**停用**绑定，绝不改模型本身：
+		//   - presetOwned：另一个预设组建过同 ID（如 ark 与 duomi 都提供 seedance）；
+		//   - operatorOwned：运营自建。**过去这里直接 continue，于是新渠道组
+		//     一个模型都绑不上** —— 用户看到的就是"适配器下没有模型"。
+		//     补的是停用绑定，不进选路；运营可随时删掉。
+		if operatorOwned[m.ID] || presetOwned[m.ID] {
+			if presetOwned[m.ID] {
+				if err := convergeIdentity(tx, g, m); err != nil {
+					return nil, err
+				}
+			}
 			if ch != nil {
 				if err := addDisabledBinding(tx, m.ID, ch.ID, upstream, bw, bp); err != nil {
 					return nil, err
@@ -471,14 +596,15 @@ func createPresetModels(tx *gorm.DB, g presetGroup, ch *model.Channel, vendorIDs
 			continue
 		}
 
-		in := presetModelInput(m, vendorIDs, g.Vendor.ID, &enabled)
+		in := presetModelInput(m, vendorIDs, g.Vendor.ID)
 		// 绑定**不交给 modelcfg**：它的 NormalizeBindings 要求"至少一条启用绑定"，
 		// 而出厂预设的全部绑定必须是停用的（预置 ≠ 开通）。模型本身仍走唯一写入口，
 		// 绑定在这里按同一张表直接落库，并显式置停用（见下）。
 		if _, err := modelcfg.CreateTx(tx, in, nil); err != nil {
 			return nil, fmt.Errorf("db: 内置模型 %s 写入失败: %w", m.ID, err)
 		}
-		// 行标记与模型同事务写：恢复出厂按它筛行，丢了就等于该行永远不进工厂清单。
+		// 行标记与模型同事务写：Seed 靠它区分「本组建的」与「运营自建」——
+		// 丢了，同 ID 模型的跨组绑定就会永远缺一条（见上面的三态判断）。
 		if err := tx.Model(&model.Model{}).Where("id = ?", m.ID).
 			Update("preset_group", g.RowGroup()).Error; err != nil {
 			return nil, fmt.Errorf("db: 标记内置模型 %s 失败: %w", m.ID, err)
@@ -499,9 +625,8 @@ func createPresetModels(tx *gorm.DB, g presetGroup, ch *model.Channel, vendorIDs
 
 // presetModelInput 把预设声明翻成 modelcfg 的唯一写入口入参。
 //
-// create 与 restore 共用：两处各拼一份字段清单，迟早出现"新建的能写、恢复的漏一列"。
-// enabled 为 nil = 不改变启用态（恢复出厂默认保留启停）；非 nil = 显式写入。
-func presetModelInput(m presetModel, vendorIDs map[string]string, defaultVendor string, enabled *bool) modelcfg.Input {
+// 出厂行**恒停用**：预置 ≠ 开通，启用是运营填完密钥后的动作。
+func presetModelInput(m presetModel, vendorIDs map[string]string, defaultVendor string) modelcfg.Input {
 	vendorID := m.Vendor
 	if vendorID == "" {
 		vendorID = defaultVendor
@@ -515,10 +640,11 @@ func presetModelInput(m presetModel, vendorIDs map[string]string, defaultVendor 
 	}
 	display, desc, icon := m.DisplayName, m.Description, m.Icon
 	cw, mo := m.ContextWindow, m.MaxOutputTokens
+	enabled := false
 	return modelcfg.Input{
 		ID: m.ID, DisplayName: &display, Description: &desc, Icon: &icon,
 		Vendor: vendorID, Modality: m.Modality,
-		BillingMode: mode, BillingModeSet: true, Enabled: enabled,
+		BillingMode: mode, BillingModeSet: true, Enabled: &enabled,
 		Endpoints: m.Endpoints, EndpointsSet: true,
 		Capabilities: apidoc.CapKeys(m.Caps), CapabilitiesSet: true,
 		Tags: m.Tags, TagsSet: true,
@@ -554,7 +680,7 @@ func addDisabledBinding(tx *gorm.DB, modelID string, channelID uint64, upstream 
 	return nil
 }
 
-// channelReqOf 把预设声明翻成渠道写入口入参（create 与 restore 共用）。
+// channelReqOf 把预设声明翻成渠道写入口入参。
 func channelReqOf(c presetChannel) channelsvc.Req {
 	website, icon := c.Website, c.Icon
 	req := channelsvc.Req{
@@ -584,24 +710,24 @@ func channelReqOf(c presetChannel) channelsvc.Req {
 //
 // 任何一条复用/跳过路径都**不修改**运营渠道的名称/BaseURL/密钥/状态/并发/图标；
 // 认领只补 preset_group，由 seedGroup 负责。
-func resolveGroupChannel(tx *gorm.DB, g presetGroup, siblings int) (*model.Channel, bool, error) {
+func resolveGroupChannel(tx *gorm.DB, g presetGroup, siblings int) (ch *model.Channel, adopted bool, skipReason string, err error) {
 	c := g.Channel
 
 	// 1. 本组已认领的渠道（上一轮写过标记，或标记行丢了但行还在）。
 	var own model.Channel
-	err := tx.Where("preset_group = ?", g.RowGroup()).Order("id").First(&own).Error
+	err = tx.Where("preset_group = ?", g.RowGroup()).Order("id").First(&own).Error
 	if err == nil {
-		return &own, false, nil
+		return &own, false, "", nil
 	}
 	if !errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, false, fmt.Errorf("db: 查询已认领渠道失败: %w", err)
+		return nil, false, "", fmt.Errorf("db: 查询已认领渠道失败: %w", err)
 	}
 
 	// 2. 同 adapter 的运营行（preset_group=''）；再按归一化 base 过滤。
 	var rows []model.Channel
 	if err := tx.Where("adapter_id = ? AND preset_group = ?", c.AdapterID, "").
 		Order("id").Find(&rows).Error; err != nil {
-		return nil, false, fmt.Errorf("db: 查询既有预设渠道失败: %w", err)
+		return nil, false, "", fmt.Errorf("db: 查询既有预设渠道失败: %w", err)
 	}
 	base := channelsvc.NormalizeBaseURL(c.BaseURL)
 	sameBase := make([]model.Channel, 0, len(rows))
@@ -614,7 +740,7 @@ func resolveGroupChannel(tx *gorm.DB, g presetGroup, siblings int) (*model.Chann
 	// 2a. 名称精确匹配：同 base 的兄弟组也能安全复用（Metaso 标准/优先）。
 	for i := range sameBase {
 		if sameBase[i].Name == c.Name {
-			return &sameBase[i], true, nil
+			return &sameBase[i], true, "", nil
 		}
 	}
 	// 2b. 唯一候选 + 没有兄弟组 → 视为改名。兄弟组存在时不能猜：
@@ -625,7 +751,7 @@ func resolveGroupChannel(tx *gorm.DB, g presetGroup, siblings int) (*model.Chann
 			zap.Uint64("channel_id", sameBase[0].ID),
 			zap.String("want_name", c.Name),
 			zap.String("got_name", sameBase[0].Name))
-		return &sameBase[0], true, nil
+		return &sameBase[0], true, "", nil
 	}
 	if len(sameBase) > 0 {
 		logger.L().Warn("内置预设跳过渠道匹配：同上游存在多条候选或兄弟组",
@@ -634,7 +760,7 @@ func resolveGroupChannel(tx *gorm.DB, g presetGroup, siblings int) (*model.Chann
 			zap.String("base", c.BaseURL),
 			zap.Int("candidates", len(sameBase)),
 			zap.Int("siblings", siblings))
-		return nil, false, nil
+		return nil, false, "same_base_multi_candidates", nil
 	}
 
 	// 3. 名称已被别的 adapter/base 占用 → 只写模型行、不建绑定。
@@ -647,26 +773,26 @@ func resolveGroupChannel(tx *gorm.DB, g presetGroup, siblings int) (*model.Chann
 			zap.String("want_adapter", c.AdapterID),
 			zap.String("got_adapter", byName.AdapterID),
 			zap.String("got_base", byName.BaseURL))
-		return nil, false, nil
+		return nil, false, "channel_name_taken", nil
 	}
 	if !errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, false, fmt.Errorf("db: 查询同名渠道失败: %w", err)
+		return nil, false, "", fmt.Errorf("db: 查询同名渠道失败: %w", err)
 	}
 
 	// 4. 新建：走 CreateFactoryTx（校验复用 + 空密钥 + 停用）。
 	item, err := channelsvc.CreateFactoryTx(tx, channelReqOf(c))
 	if err != nil {
-		return nil, false, fmt.Errorf("db: 内置预设渠道写入失败: %w", err)
+		return nil, false, "", fmt.Errorf("db: 内置预设渠道写入失败: %w", err)
 	}
 	var created model.Channel
 	if err := tx.Where("id = ?", item.ID).First(&created).Error; err != nil {
-		return nil, false, fmt.Errorf("db: 回读内置预设渠道失败: %w", err)
+		return nil, false, "", fmt.Errorf("db: 回读内置预设渠道失败: %w", err)
 	}
 	if err := tx.Model(&model.Channel{}).Where("id = ?", created.ID).
 		Update("preset_group", g.RowGroup()).Error; err != nil {
-		return nil, false, fmt.Errorf("db: 标记内置渠道失败: %w", err)
+		return nil, false, "", fmt.Errorf("db: 标记内置渠道失败: %w", err)
 	}
-	return &created, false, nil
+	return &created, false, "", nil
 }
 
 // forceDisabled 把刚插入的行**在插入之后**显式置为停用。

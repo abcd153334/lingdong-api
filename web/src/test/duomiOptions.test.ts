@@ -160,7 +160,7 @@ describe("多米 私有配置表单", () => {
       expect("model_overrides" in r.value).toBe(false);
     });
 
-    it("合法覆盖按白名单重建（只保留 4 个子键）", () => {
+    it("合法覆盖按白名单重建（只保留 3 个子键，废弃键被剔除）", () => {
       const f = emptyDuomiForm();
       f.overridesText = JSON.stringify({
         "seedance-lite": {
@@ -172,11 +172,11 @@ describe("多米 私有配置表单", () => {
       });
       const r = buildDuomiOptions(f);
       expect(r.errors).toEqual({});
+      // upstream_model 已废弃（唯一来源是模型绑定），保存时顺手清掉。
       expect(r.value.model_overrides).toEqual({
         "seedance-lite": {
           protocol: "seedance",
           mode: "pro",
-          upstream_model: "doubao-seedance-lite",
           duration_as_string: true,
         },
       });
@@ -243,12 +243,14 @@ describe("多米 私有配置表单", () => {
       expect("model_overrides" in r.value).toBe(false);
     });
 
-    it("只改 upstream_model 是允许的（换型号不发版）", () => {
+    it("upstream_model 已废弃：不报未知字段，但保存后被剔除", () => {
       const f = emptyDuomiForm();
       f.overridesText = JSON.stringify({ "kling-v3-pro": { upstream_model: "kling-v3-1" } });
       const r = buildDuomiOptions(f);
+      // 老配置必须能打开并保存（判成未知字段会让运营必须手工删键）。
       expect(r.errors).toEqual({});
-      expect(r.value.model_overrides).toEqual({ "kling-v3-pro": { upstream_model: "kling-v3-1" } });
+      // 剔干净后没有剩下任何东西，就不该留下一个空对象。
+      expect("model_overrides" in r.value).toBe(false);
     });
 
     it("回填后原文稳定：不修改就保存，生成相同字节", () => {
@@ -263,8 +265,8 @@ describe("多米 私有配置表单", () => {
   it("体积上限：超长覆盖表被就地拦下（后端也会拒，但这里能说清原因）", () => {
     const f = emptyDuomiForm();
     const big: Record<string, unknown> = {};
-    for (let i = 0; i < 60; i++) {
-      big[`model-${i}-`.padEnd(40, "x")] = { upstream_model: "u".repeat(60) };
+    for (let i = 0; i < 100; i++) {
+      big[`model-${i}-`.padEnd(40, "x")] = { protocol: "kling", mode: "pro" };
     }
     f.overridesText = JSON.stringify(big);
     const r = buildDuomiOptions(f);

@@ -173,7 +173,7 @@ func TestBackfillWebsites(t *testing.T) {
 		return ch
 	}
 
-	// 软删行也要回填：恢复出厂会把它们拉回来。
+	// 软删行也要回填：删除是可逆的，不该留下「恢复了但没有官网」的半截数据。
 	soft := mk("待回填渠道", "duomiapi", "https://duomiapi.com", "")
 	if err := gdb.Delete(&model.Channel{}, soft.ID).Error; err != nil {
 		t.Fatalf("软删失败：%v", err)

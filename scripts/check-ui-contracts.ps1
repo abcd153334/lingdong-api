@@ -305,9 +305,21 @@ $TipBaseline = @{
   #     私有配置三套形状各自的坑、声明式配置四个字段）。搬文件不改文案。
   #   ModelDialog 3：上下文窗口/输出上限两项的「留空=跟随全局」、计费方式切换会清空另一套价目。
   #   BindDialog 1：上游名留空 = 与本模型同名。
-  'pages/admin/model-service/ChannelForm.tsx'     = 15
-  'pages/admin/model-service/ModelDialog.tsx'     = 3
-  'pages/admin/model-service/BindDialog.tsx'      = 1
+  # 2026-11-28 文案收敛（同类总量在降，明面占用在降）：
+  #   ChannelForm 15 → 18、ModelDialog 3 → 20、BindDialog 1 → 1。
+  # 数字上升来自**搬家而不是新写**：原先常驻在表单里的整段解释（AutoDL 四档工作流、
+  # Metaso 双通道、多米的鉴权/路径/透传/音乐四块、8 条 token 价目规则、视频与音频的
+  # 计费口径）全部收进问号，屏幕上从「一眼要读十几行」变成「默认一行都不占」。
+  # 分工回到 Field 的既有约定：tip = 规则解释（可收起），hint = 错误/实时反馈（必须明面）。
+  # 直观可推断的（适配器决定协议、官网留空用默认、密钥每行一个）已直接删除，不再占位。
+  'pages/admin/model-service/ChannelForm.tsx'     = 18
+  # 2026-11-29 端点编辑器落地：ModelDialog 加一条「端点」tip（留空按模态兜底、不进文档），
+  #   20 → 21。这是**新写**不是搬家：端点闭集与语义只有这一处解释，不写必误解。
+  'pages/admin/model-service/ModelDialog.tsx'     = 21
+  # 2026-11-29 绑定面板取代 BindDialog：单条「上游名留空=同名」那条 tip 随组件一起
+  # 搬走，总数不变（1 → 1）。新面板里这条 tip 落在「启用这条绑定」开关上
+  # （停用后该渠道不参与选路、绑定本身保留），同样是「不解释必误解」。
+  'pages/admin/model-service/BindingsDialog.tsx'  = 1
   # 2026-11-14 文档编辑页整体重写（两栏 + 编辑/预览）：旧的 DocWorkbench 与
   # docsv7/* 全部删除，基线随之换成新文件。全页只保留 6 条问号提示，都是
   # 「不解释必误解」：绑定端点是发布闸门、响应按状态码分别设封套、示例只写
@@ -334,7 +346,9 @@ $HintBaseline = @{
   # 只允许降：新增一条小字要在这里改大数字，评审时看得见。
   'pages/admin/model-service/ChannelForm.tsx' = 1
   'pages/admin/model-service/ModelDialog.tsx' = 2
-  'pages/admin/model-service/ModelPanel.tsx'  = 1
+  # 2026-11-28 渠道启停改成实体开关后，页内那个"停用原因"弹窗连同它的常驻小字一起删除，
+  # 基线跟着降到 0（只允许降的规则要求：改善过的数字必须锁住）。
+  'pages/admin/model-service/ModelPanel.tsx'  = 0
 }
 
 $m19 = New-Object System.Collections.ArrayList

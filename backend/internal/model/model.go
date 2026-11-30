@@ -80,7 +80,7 @@ type Model struct {
 	Version int `gorm:"column:version;not null;default:1"`
 	// PresetGroup 是「出厂预设组」标记（如 "builtin.duomi"）；"" = 非内置。
 	//
-	// 只有预设新建/精确认领的行才写。恢复出厂按它筛行，运营自建模型永远不受影响。
+	// 只有预设新建/精准确认领的行才写：Seed 据此区分「本组建的」与「运营自建」，后者永不被改动。
 	PresetGroup string         `gorm:"column:preset_group;size:64;not null;default:''"`
 	CreatedAt   time.Time      `gorm:"column:created_at;type:timestamptz"`
 	UpdatedAt   time.Time      `gorm:"column:updated_at;type:timestamptz"`

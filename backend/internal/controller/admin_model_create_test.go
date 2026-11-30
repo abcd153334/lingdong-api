@@ -77,19 +77,23 @@ func TestCreateModelWithInitialBinding(t *testing.T) {
 		t.Fatalf("绑定字段不符：upstream=%q weight=%d", b.UpstreamModel, b.Weight)
 	}
 
-	// ② 上游名留空：**后端拒绝**（不能猜上游叫什么），由前端补成模型 ID。
-	// 这条钉子很重要：任何"后端帮你想一个默认值"的改动都会让 AI 提案里漏写的
-	// 上游名静默变成模型 ID —— 那是一次看不见的错误路由。
+	// ② 上游名留空：**允许**，语义是「与模型 ID 同名」（运行期由 relay 的
+	// selectCandidates 回落）。空值本身是信息——"运营没配过"——所以必须原样落库，
+	// 不能被补成模型 ID：补了就再也分不清"显式同名"与"没配"。
 	code, raw = post(`{
 		"id":"m-same","display_name":"同名","vendor":"openai","modality":"chat",
 		"billing_mode":"tokens","input_price":1000000,"endpoints":["chat/completions"],
 		"initial_binding":{"channel_id":` + strconv.FormatUint(ch.ID, 10) + `,"upstream_model":"","weight":1,"enabled":true}
 	}`)
-	if code != http.StatusBadRequest {
-		t.Fatalf("上游名为空应 400，实际 %d：%s", code, raw)
+	if code != http.StatusOK {
+		t.Fatalf("上游名留空应 200（空 = 与模型 ID 同名），实际 %d：%s", code, raw)
 	}
-	if !strings.Contains(raw, "上游模型名") {
-		t.Fatalf("400 必须点名缺的是上游模型名，实际：%s", raw)
+	var same model.ModelBinding
+	if err := gdb.Where("model_id = ? AND channel_id = ?", "m-same", ch.ID).Take(&same).Error; err != nil {
+		t.Fatalf("应写入一条绑定: %v", err)
+	}
+	if same.UpstreamModel != "" {
+		t.Fatalf("空上游名必须原样落库（不能补成模型 ID），实际 %q", same.UpstreamModel)
 	}
 
 	// ③ 初始绑定停用：整笔拒绝（400 + 人话），且不留下半个模型
@@ -126,5 +130,44 @@ func TestCreateModelWithInitialBinding(t *testing.T) {
 	}
 	if cnt != 0 {
 		t.Fatalf("事务应回滚：模型 m-noch 不应存在")
+	}
+}
+
+// TestCreateModelWithoutEndpoints 复现管理台的真实请求：表单没有端点项。
+//
+// 端点（`models.endpoints`）是**增量声明**：运行期 modalityAllows 在没声明时按模态
+// 兜底，提案层 schema 也写着「留空则按模态派生」。只有绑定校验曾经把空声明判死，
+// 于是运营在管理台建模型（勾了初始绑定）必然 400，而报错指向一个界面上不存在的字段。
+//
+// 这条用例守的是「建模型能成功、能带着绑定、端点不被凭空补」。
+func TestCreateModelWithoutEndpoints(t *testing.T) {
+	gdb := withModelListDB(t)
+	ch := model.Channel{Name: "主渠道", AdapterID: "openai", BaseURL: "https://api.openai.com", Status: 1}
+	if err := gdb.Create(&ch).Error; err != nil {
+		t.Fatalf("造渠道失败: %v", err)
+	}
+
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.POST("/models", CreateAdminModel)
+
+	req := httptest.NewRequest(http.MethodPost, "/models", strings.NewReader(`{
+		"id":"m-noep","display_name":"无端点","vendor":"openai","modality":"chat",
+		"billing_mode":"tokens","input_price":1000000,
+		"initial_binding":{"channel_id":`+strconv.FormatUint(ch.ID, 10)+`,"upstream_model":"","weight":10,"enabled":true}
+	}`))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("未声明端点应能建模型（表单没有端点项），实际 %d：%s", w.Code, w.Body.String())
+	}
+	var got model.Model
+	if err := gdb.Where("id = ?", "m-noep").Take(&got).Error; err != nil {
+		t.Fatalf("读回模型失败: %v", err)
+	}
+	if len(got.Endpoints) != 0 && string(got.Endpoints) != "[]" {
+		t.Fatalf("没有提交端点就不能凭空补上，实际 %s", string(got.Endpoints))
 	}
 }

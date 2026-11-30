@@ -135,12 +135,11 @@ test.describe("模型服务", () => {
 
     // 全量请求确实不带 channel_id（不是先打一次全量再打一次渠道）
     expect(captured.some((c) => c.includes("/api/admin/models") && !c.includes("channel_id="))).toBe(true);
-    // 行内不能有「绑定到本渠道」这种没有渠道上下文就没有意义的死入口
+    // 行内不能有「绑定到本渠道」这种旧单条绑定的死入口（整组面板是模型视角，两视图统一）。
     await expect(page.locator(".ms-main").getByText("绑定到本渠道")).toHaveCount(0);
     // 「新建模型」同理：模型必须带着 initial_binding 与渠道一起落库，
     // 没有渠道上下文时建出来的是绑不上也用不了的孤儿模型。
     await expect(page.locator(".pbar .acts").getByRole("button", { name: "新建模型" })).toHaveCount(0);
-    await expect(page.locator(".pbar .acts").getByRole("button", { name: "绑定已有模型" })).toHaveCount(0);
     // 第四列是「可路由渠道」：后端下发的是 启用绑定 ∩ 启用渠道，不是绑定总条数
     await expect(page.locator(".ms-main thead")).toContainText("可路由渠道");
   });

@@ -11,7 +11,6 @@ import type { ChannelItem } from "@/types";
 
 import { ChannelForm } from "./model-service/ChannelForm";
 import { ModelPanel } from "./model-service/ModelPanel";
-import { PresetRestoreDialog } from "./model-service/PresetRestoreDialog";
 import { Rail } from "./model-service/Rail";
 import { groupChannels } from "./model-service/grouping";
 import { nextState, ORPHANS, type FlyoutOpen } from "./model-service/state";
@@ -159,20 +158,6 @@ export function AdminModelServicePage() {
   const agent = useLazyOverlay();
 
   /**
-   * 「恢复出厂」弹窗。
-   *
-   * 打开前先关抽屉与浮层：二者 z-index 低于弹窗，留着会压在遮罩下面变成
-   * "看得见但点不动"的假可点区域。
-   */
-  const [restoreOpen, setRestoreOpen] = useState(false);
-  const openRestore = useCallback(() => {
-    setOpen("");
-    setRailOpen(false);
-    setRestoreOpen(true);
-  }, []);
-  const closeRestore = useCallback(() => setRestoreOpen(false), []);
-
-  /**
    * 渠道表单的目标。
    *
    * 抽屉常驻（不随 open 卸载），所以用 `open` + 目标对象表达，而不是"打开就挂载"：
@@ -232,12 +217,12 @@ export function AdminModelServicePage() {
         onCreateChannel={openCreateChannel}
         onCreateAdapter={onCreateAdapter}
         onDrillBack={() => setOpen("")}
-        onRestorePresets={openRestore}
       />
 
       <ModelPanel
         channel={activeChannel}
         channelPending={channelPending}
+        channels={channels}
         onEditChannel={openEditChannel}
         onChannelDeleted={channelDeleted}
         onOpenRail={openRail}
@@ -258,8 +243,6 @@ export function AdminModelServicePage() {
 
       {/* 懒挂载：首次点「新建适配器」才挂载，之后关闭只切 open —— 会话与草稿都留着。 */}
       {agent.mounted ? <AgentDialog open={agent.open} onClose={agent.closeOverlay} /> : null}
-
-      <PresetRestoreDialog open={restoreOpen} onClose={closeRestore} />
     </div>
   );
 }

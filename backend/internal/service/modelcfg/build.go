@@ -100,13 +100,9 @@ func Build(in Input) (*model.Model, error) {
 		if in.Endpoints == nil {
 			m.Endpoints = nil
 		} else {
-			eps := make([]string, 0, len(in.Endpoints))
-			for _, e := range in.Endpoints {
-				if k := apidoc.NormalizeEndpointKey(e); k != "" {
-					eps = append(eps, k)
-				}
-			}
-			m.Endpoints = model.MustJSON(eps)
+			// 归一、去重、保序走 apidoc 的唯一实现：自己写循环会漏去重，
+			// 导致公开目录下发重复端点（T8）。
+			m.Endpoints = model.MustJSON(apidoc.NormalizeEndpoints(in.Endpoints))
 		}
 	}
 	// 能力：nil = 未提交（沿用库内），非 nil 才归一。
@@ -393,10 +389,10 @@ func decodeStrings(raw model.JSON) []string {
 // updateSkipColumns 是不参与「全列写」的列：主键、时间戳、软删、乐观锁版本号，
 // 以及 **内置标记 preset_group**。
 //
-// preset_group 为什么必须排除：它的所有者是 presets 层（新建 / 认领 / 恢复出厂时
-// 用显式 UPDATE 写），modelcfg.Input 里根本没有这个字段。留在全列写里，
-// Build 出来的零值会把标记一并清空 —— 症状是运营在管理台改一次价，内置标记就没了，
-// 「恢复出厂」从此找不到对象，而且没有任何报错。
+// preset_group 为什么必须排除：它的所有者是 presets 层（新建 / 认领时用显式 UPDATE 写），
+// modelcfg.Input 里根本没有这个字段。留在全列写里，Build 出来的零值会把标记一并清空 ——
+// 症状是运营在管理台改一次价，内置标记就没了；此后 Seed 会把这一行当成「运营自建」，
+// 跨组共享模型（如 seedance）的绑定再也补不上，而且没有任何报错。
 const updateSkipColumnsX = "id,version,created_at,updated_at,deleted_at,preset_group"
 
 var updateSkip = func() map[string]bool {

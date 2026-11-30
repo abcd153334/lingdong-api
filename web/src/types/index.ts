@@ -626,20 +626,29 @@ export interface AdminModelItem extends PricingModel {
   context_window: number;
   /** 模型级单次输出上限（0 = 继承助手全局设置） */
   max_output_tokens: number;
+  /**
+   * **可路由**的绑定数（启用绑定 ∩ 启用渠道）。目录与启用闸门都看它。
+   *
+   * 出厂预设的绑定是停用的，所以新实例上这个值恒为 0 —— 与「从来没绑过」
+   * 无法区分。要区分请看 `bindings_total`。
+   */
   bindings: number;
+  /**
+   * 绑定**行数**（含停用渠道、含停用绑定）。
+   *
+   * 两个数一起才能表达三态：
+   * `bindings > 0` = 有线路可用；`bindings = 0 且 total > 0` = 绑了但没启用；
+   * `total = 0` = 从未绑定。
+   */
+  bindings_total: number;
+  /** 出厂来源（"builtin.duomiapi" 等；空 = 运营自建）。只读展示，用于核对同 ID 模型的价目来源 */
+  preset_group?: string;
   /** 模型能力声明（NULL = 未声明，前端据此显示「按事实推荐」按钮） */
   capabilities: string[] | null;
   /** 营销标签（**含已过期项**，运营要能续期；过期项带 `expired`）。对外口径是 `ModelTag` */
   tags: AdminModelTag[];
   /** 乐观锁版本号：编辑保存时必须回传，否则并发改价会静默覆盖 */
   version: number;
-  /**
-   * 「出厂内置」标记（空串 = 运营自建）。
-   *
-   * 只用于展示与入口可见性：列表据此标出哪些行会被「恢复出厂」覆盖。
-   * 不是编辑开关——内置行照样能改名改价。
-   */
-  preset_group?: string;
   /**
    * 该模型在**当前筛选渠道**上的绑定（仅 `channel_id` 过滤时下发）。
    *
@@ -657,6 +666,22 @@ export interface AdminModelBinding {
   enabled: boolean;
 }
 
+/**
+ * 绑定面板里的一条绑定（含 channel_id）。
+ *
+ * 与 `AdminModelBinding`（列表「本渠道」那条，联表带出、无 channel_id）不同，
+ * 这是 `GET /admin/models/:id/bindings` 返回的**整组**集合元素，channel_id 是行身份，
+ * 整组 PUT 必须原样回传。两者字段不可混用：列表那条漏 channel_id 是刻意（它只有一个渠道），
+ * 面板这条缺 channel_id 则整组保存根本无法定位行。
+ */
+export interface ModelBindingRow {
+  channel_id: number;
+  upstream_model: string;
+  weight: number;
+  priority: number;
+  enabled: boolean;
+}
+
 export interface AdminModelsResult {
   items: AdminModelItem[];
   vendors: VendorItem[];
@@ -665,6 +690,11 @@ export interface AdminModelsResult {
   total?: number;
   page?: number;
   page_size?: number;
+  /**
+   * 总控台概览两个诊断数（facet 语义：在「除 binding_state / endpoints_state 之外」的
+   * 当前筛选上聚合，点 chip 后数字不跳）。no_route = 无可用渠道，no_endpoints = 未声明端点。
+   */
+  summary?: { no_route: number; no_endpoints: number };
 }
 
 /** 创建/编辑模型请求体 */
@@ -752,17 +782,23 @@ export interface AdminModelPayload {
  * 内置档案里没有这个平台模型 ID，渠道也没配 model_overrides）。
  * 不做成硬错误是因为绑定与渠道配置分属两个页面，合理的操作顺序可能相反。
  */
-export interface BindingWarning {
+/**
+ * 整组绑定保存后的预检告警（非阻断：绑定已保存，但该渠道可能承接不了这个模型）。
+ *
+ * 与旧的 `BindingWarning`（单条 PUT 的 warnings）语义相同，字段一致；单条写入口已删除，
+ * 该类型随整组 PUT 保留。
+ */
+export interface BindingNote {
   channel_id: number;
   upstream_model: string;
   message: string;
 }
 
-/** PUT /api/admin/models/{id}/bindings/{channelId} 响应 */
+/** PUT /api/admin/models/{id}/bindings（整组）响应。version 必须回传，供下一次保存的 CAS 用。 */
 export interface BindingSaveResult {
-  bindings: number;
-  /** 恒为数组（空为 []），前端直接取 .length */
-  warnings: BindingWarning[];
+  version: number;
+  bindings: ModelBindingRow[];
+  notes: BindingNote[];
 }
 
 /**
@@ -900,8 +936,6 @@ export interface ChannelItem {
   website?: string;
   /** 可直接跳转的**有效**官网（自己配置的优先，否则适配器默认）；空 = 不显示跳转 */
   website_url?: string;
-  /** 「出厂内置」标记（空串 = 运营自建）：只用于展示与「恢复出厂」入口可见性 */
-  preset_group?: string;
   multi_key_mode: MultiKeyMode;
   groups: string[];
   weight: number;
@@ -2183,11 +2217,6 @@ export interface AuthMfaSettings {
 export interface AdminConfigValues {
   /** 运营模式总开关：false = 纯服务端（门户站点关闭，仅管理员可登录） */
   portal_enabled?: boolean;
-  /**
-   * 发布清单地址（release.json，一键更新的"有没有新版本"来源）。
-   * 空串 = 不检查；保存时要求 https + 公网地址。
-   */
-  release_manifest_url?: string;
   site: SiteInfo;
   /**
    * 计费分组折扣（**微比例**：1000000 = 不打折，900000 = 九折）。
@@ -3135,138 +3164,4 @@ export interface ApiDocLinks {
   openapi: string;
   markdown: string;
   swagger_ui: string;
-}
-
-/* ---------------- 版本与一键更新 ---------------- */
-
-/** 清单里的一个版本条目（后端已校验形状，这里只做展示） */
-export interface ReleaseLatest {
-  version: string;
-  tag: string;
-  published_at: string;
-  notes: string;
-  /** manifest 声明的提交号（可选）：给了就会与 tag 解析结果核对 */
-  commit: string;
-  /** 发布说明链接（仅 https） */
-  url: string;
-}
-
-/** GET /api/admin/system/release 的 manifest 段 */
-export interface ReleaseManifest {
-  configured: boolean;
-  /** 已打码的地址（去掉 query） */
-  url: string;
-  /**
-   * 非空表示"没检查成功"，必须显示原因而不是"已是最新"。
-   * 取值见后端 releasecheck.Kind*：not_configured / blocked / timeout / network /
-   * http_status / too_large / bad_json / unsupported_schema / invalid_version / invalid_field
-   */
-  error_kind: string;
-  checked_at?: string;
-  /** 这份结论距今多少秒（缓存刻意不过期，但"多久以前"要可见） */
-  age_sec?: number;
-  http_status?: number;
-  latest?: ReleaseLatest;
-  /**
-   * `latest` 来自**上次成功**的检查（本次抓取失败）。
-   *
-   * 只用于展示：`update_available` 仍要求本次检查成功，所以这种条目不会
-   * 放出「立即更新」按钮。界面必须把它标注成"上次检查到"，不能冒充本次结论。
-   */
-  latest_stale?: boolean;
-  /** 上面那份 `latest` 是什么时候抓到的（RFC3339，仅 latest_stale 时有） */
-  latest_seen_at?: string;
-  update_available: boolean;
-  /** 当前版本是否是可比较的版本号（本地 dev 构建为 false） */
-  comparable: boolean;
-}
-
-/** 一次更新任务（进度 / 结果） */
-export interface ReleaseJob {
-  id: number;
-  target_tag: string;
-  status:
-    | "queued"
-    | "fetching"
-    | "building"
-    | "backing_up"
-    | "switching"
-    | "verifying"
-    | "success"
-    | "failed"
-    | "rolling_back"
-    | "rolled_back"
-    | "manual_required";
-  step: string;
-  progress: number;
-  message: string;
-  failure_code?: string;
-  rollback_result?: string;
-  agent_host?: string;
-  attempt: number;
-  requested_at: string;
-  started_at?: string;
-  finished_at?: string;
-}
-
-/** 按钮被禁用的原因（前端只按它取文案，不重算规则） */
-export type ReleaseBlockedReason =
-  | ""
-  | "already_running"
-  | "not_configured"
-  | "manifest_error"
-  | "version_unparsable"
-  | "no_update"
-  | "agent_offline";
-
-export interface ReleaseInfo {
-  current: { version: string; node: string; mode: string };
-  agent: { online: boolean; host?: string; current_tag?: string; seen_ago_sec?: number };
-  manifest: ReleaseManifest;
-  update: {
-    can_update: boolean;
-    blocked_reason: ReleaseBlockedReason;
-    active_job: ReleaseJob | null;
-    last_job: ReleaseJob | null;
-  };
-  /** 当前在途任务数（确认弹窗用来提示"会打断多少活"） */
-  running_tasks: number;
-}
-
-/** GET /api/admin/system/release/update/current 的响应 */
-export interface ReleaseCurrent {
-  active: ReleaseJob | null;
-  last: ReleaseJob | null;
-  server_time: string;
-}
-
-/* --------------------------- 内置预设（恢复出厂） --------------------------- */
-
-/** 一个对象（渠道/模型/绑定）在本次恢复里的三态计数 */
-export interface PresetRestoreCounts {
-  /** 命中内置标记、被显式拉回出厂值的行 */
-  reused: number;
-  /** 出厂声明有、库里没有（或已被删除）而新建的行 */
-  created: number;
-  /** 跳过：运营自建（未认领）、同名冲突、或写失败（看 warnings） */
-  skipped: number;
-}
-
-export interface PresetRestoreGroup {
-  /** 行标记（`builtin.<slug>`），也是恢复时的 `group` 入参 */
-  group: string;
-  /** 本组渠道的出厂名（给人看的展示标签，不参与匹配） */
-  label: string;
-  channels: PresetRestoreCounts;
-  models: PresetRestoreCounts;
-  bindings: PresetRestoreCounts;
-  /** 单行失败/无法解除删除等留痕；有内容必须展示，否则"少恢复了几个"无从解释 */
-  warnings?: string[];
-}
-
-/** POST /api/admin/presets/restore 的响应 */
-export interface PresetRestoreResult {
-  /** true = 预览（已回滚），库里没有任何变化 */
-  dry_run: boolean;
-  groups: PresetRestoreGroup[];
 }

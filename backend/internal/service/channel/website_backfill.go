@@ -24,7 +24,8 @@ const websiteBackfillMarker = "m65_channels_website_backfill"
 //
 // 三条语义：
 //  1. **只填空值**：运营改过的一律不动；
-//  2. 软删行也填：恢复出厂会把它们拉回来，行内字段必须已经是完整的；
+//  2. 软删行也填：软删可被反向操作恢复（同名重建 / 运维改库），行内字段该是完整的，
+//     不能留下「恢复了但官网永远是空」的半截数据；
 //  3. 匹配不到规则的行不是错误，逐条 warn（自定义规格、私有域名）——回填失败
 //     不该让服务起不来，但必须能看见"哪些渠道没有官网可用"。
 func BackfillWebsites(gdb *gorm.DB) error {
@@ -39,7 +40,7 @@ func BackfillWebsites(gdb *gorm.DB) error {
 
 	return gdb.Transaction(func(tx *gorm.DB) error {
 		var rows []model.Channel
-		// Unscoped：软删行也要补（恢复出厂时直接可见）。
+		// Unscoped：软删行也要补（一旦恢复，字段应当是完整的）。
 		if err := tx.Unscoped().Where("website = ?", "").Find(&rows).Error; err != nil {
 			return fmt.Errorf("读取待回填渠道失败: %w", err)
 		}

@@ -133,7 +133,7 @@ func main() {
 			return fmt.Errorf("内置厂商预设: %w", err)
 		}
 		// 认领存量行（一次性）：老库升级时只复用不新建，若不补 preset_group，
-		// 「内置」徽标与「恢复出厂」在最需要它们的机器上永远没有对象。
+		// Seed 会把这些行当成「运营自建」，跨组共享模型的绑定从此补不上。
 		// 只补标记、不改业务字段；模型必须确实绑在该渠道上才认领。
 		if err := presets.Adopt(gdb); err != nil {
 			return fmt.Errorf("内置预设认领: %w", err)

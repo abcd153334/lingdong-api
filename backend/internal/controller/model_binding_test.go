@@ -62,21 +62,25 @@ func withBindingDB(t *testing.T) *gorm.DB {
 	return gdb
 }
 
-// bindingRouter 只挂单条绑定的两条路由（与 router.go 的注册完全一致）。
+// bindingRouter 只挂整组绑定的两条路由（与 router.go 的注册完全一致）。
 func bindingRouter(t *testing.T) *gin.Engine {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
-	r.PUT("/models/:id/bindings/:channelId", UpsertModelBinding)
-	r.DELETE("/models/:id/bindings/:channelId", DeleteModelBinding)
+	r.GET("/models/:id/bindings", GetModelBindings)
+	r.PUT("/models/:id/bindings", ApplyModelBindings)
 	return r
 }
 
-// putOne 发一次单条绑定写入。
-func putOne(t *testing.T, r *gin.Engine, modelID string, chID uint64, body string) *httptest.ResponseRecorder {
+// putAll 发一次整组绑定写入（body 直接带 bindings 数组；version 自动取当前值）。
+func putAll(t *testing.T, r *gin.Engine, modelID string, bindingsJSON string) *httptest.ResponseRecorder {
 	t.Helper()
-	req := httptest.NewRequest(http.MethodPut,
-		"/models/"+modelID+"/bindings/"+strconv.FormatUint(chID, 10), strings.NewReader(body))
+	var m model.Model
+	if err := db.DB.Where("id = ?", modelID).First(&m).Error; err != nil {
+		t.Fatalf("读模型版本失败: %v", err)
+	}
+	body := `{"version":` + strconv.Itoa(m.Version) + `,"bindings":` + bindingsJSON + `}`
+	req := httptest.NewRequest(http.MethodPut, "/models/"+modelID+"/bindings", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
@@ -97,12 +101,11 @@ func makeChannel(t *testing.T, gdb *gorm.DB, name string) model.Channel {
 	return ch
 }
 
-// TestUpsertBindingPersistsDisabledBinding 是 GORM 零值覆盖缺陷的回归用例。
+// TestApplyBindingsPersistsDisabledBinding 是 GORM 零值覆盖缺陷的回归用例。
 //
 // 背景：model_bindings.enabled 列声明 default:true，GORM 对零值字段会「不写入」，
-// 于是「停用绑定」被静默保存成启用（实测：保存后选路仍命中该渠道）。
-// 修复：单条写入走 map（upsertBindingRow 的上一半），不依赖结构体零值语义。
-func TestUpsertBindingPersistsDisabledBinding(t *testing.T) {
+// 于是「停用绑定」被静默保存成启用。修复：差量落库走 map，不依赖结构体零值语义。
+func TestApplyBindingsPersistsDisabledBinding(t *testing.T) {
 	gdb := withBindingDB(t)
 	m := model.Model{ID: "gpt-4o", DisplayName: "GPT-4o", Vendor: "openai", Modality: "chat", BillingMode: model.BillingModeTokens, Enabled: true,
 		Endpoints: model.MustJSON([]string{"chat/completions"})}
@@ -112,7 +115,7 @@ func TestUpsertBindingPersistsDisabledBinding(t *testing.T) {
 	ch := makeChannel(t, gdb, "c1")
 	r := bindingRouter(t)
 
-	w := putOne(t, r, "gpt-4o", ch.ID, `{"weight":3,"enabled":false,"upstream_model":"gpt-4o"}`)
+	w := putAll(t, r, "gpt-4o", `[{"channel_id":`+strconv.FormatUint(ch.ID, 10)+`,"weight":3,"enabled":false,"upstream_model":"gpt-4o"}]`)
 	if w.Code != http.StatusOK {
 		t.Fatalf("保存绑定应 200，实际 %d：%s", w.Code, w.Body.String())
 	}
@@ -128,7 +131,7 @@ func TestUpsertBindingPersistsDisabledBinding(t *testing.T) {
 	}
 
 	// 反向：enabled=true 仍应正常写入。
-	if w := putOne(t, r, "gpt-4o", ch.ID, `{"weight":3,"enabled":true,"upstream_model":"gpt-4o"}`); w.Code != http.StatusOK {
+	if w := putAll(t, r, "gpt-4o", `[{"channel_id":`+strconv.FormatUint(ch.ID, 10)+`,"weight":3,"enabled":true,"upstream_model":"gpt-4o"}]`); w.Code != http.StatusOK {
 		t.Fatalf("二次保存应 200，实际 %d：%s", w.Code, w.Body.String())
 	}
 	row = model.ModelBinding{}
@@ -140,8 +143,8 @@ func TestUpsertBindingPersistsDisabledBinding(t *testing.T) {
 	}
 }
 
-// TestUpsertBindingValidatesInput 覆盖「写进去不报错、运行期才炸」的三类输入。
-func TestUpsertBindingValidatesInput(t *testing.T) {
+// TestApplyBindingsValidatesInput 覆盖「写进去不报错、运行期才炸」的输入。
+func TestApplyBindingsValidatesInput(t *testing.T) {
 	gdb := withBindingDB(t)
 	m := model.Model{ID: "gpt-4o-mini", DisplayName: "mini", Vendor: "openai", Modality: "chat", Enabled: true,
 		Endpoints: model.MustJSON([]string{"chat/completions"})}
@@ -152,9 +155,8 @@ func TestUpsertBindingValidatesInput(t *testing.T) {
 	ch2 := makeChannel(t, gdb, "c2")
 	r := bindingRouter(t)
 
-	// ① 不存在的渠道 → 404（requireModel 过了，但 Upsert 的目标渠道不存在时
-	// NormalizeReplace 报 FieldError「渠道 #x 不存在或已删除」→ 400）。
-	w := putOne(t, r, "gpt-4o-mini", 999999, `{"upstream_model":"u"}`)
+	// ① 不存在的渠道 → 400（NormalizeReplace 报 FieldError）。
+	w := putAll(t, r, "gpt-4o-mini", `[{"channel_id":999999,"upstream_model":"u"}]`)
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("不存在的渠道应 400，实际 %d：%s", w.Code, w.Body.String())
 	}
@@ -167,15 +169,15 @@ func TestUpsertBindingValidatesInput(t *testing.T) {
 	}
 
 	// ② 权重越界 → 400
-	if w := putOne(t, r, "gpt-4o-mini", ch2.ID, `{"weight":100000,"upstream_model":"u"}`); w.Code != http.StatusBadRequest {
+	if w := putAll(t, r, "gpt-4o-mini", `[{"channel_id":`+strconv.FormatUint(ch2.ID, 10)+`,"weight":100000,"upstream_model":"u"}]`); w.Code != http.StatusBadRequest {
 		t.Fatalf("权重越界应 400，实际 %d：%s", w.Code, w.Body.String())
 	}
 
-	// ③ 同一渠道重复 PUT = 覆盖（不新增行）—— 单条接口的幂等语义。
-	if w := putOne(t, r, "gpt-4o-mini", ch1.ID, `{"weight":2,"upstream_model":"u"}`); w.Code != http.StatusOK {
+	// ③ 覆盖语义：整组回传，最后一次为准。
+	if w := putAll(t, r, "gpt-4o-mini", `[{"channel_id":`+strconv.FormatUint(ch1.ID, 10)+`,"weight":2,"upstream_model":"u"}]`); w.Code != http.StatusOK {
 		t.Fatalf("首次绑定应 200，实际 %d：%s", w.Code, w.Body.String())
 	}
-	if w := putOne(t, r, "gpt-4o-mini", ch1.ID, `{"weight":5,"upstream_model":"u2"}`); w.Code != http.StatusOK {
+	if w := putAll(t, r, "gpt-4o-mini", `[{"channel_id":`+strconv.FormatUint(ch1.ID, 10)+`,"weight":5,"upstream_model":"u2"}]`); w.Code != http.StatusOK {
 		t.Fatalf("覆盖绑定应 200，实际 %d：%s", w.Code, w.Body.String())
 	}
 	var rows []model.ModelBinding
@@ -186,18 +188,25 @@ func TestUpsertBindingValidatesInput(t *testing.T) {
 		t.Fatalf("应按渠道覆盖成 1 条且取最后一次的值，实际 %+v", rows)
 	}
 
-	// ④ 空上游名 → 400（唯一真相源是 upstream_model，空串会让上游收到 model:""）
-	if w := putOne(t, r, "gpt-4o-mini", ch2.ID, `{"upstream_model":"  "}`); w.Code != http.StatusBadRequest {
-		t.Fatalf("空上游名应 400，实际 %d：%s", w.Code, w.Body.String())
+	// ④ 空上游名 → 200，且必须原样落库（空 = 与模型 ID 同名）。
+	if w := putAll(t, r, "gpt-4o-mini", `[{"channel_id":`+strconv.FormatUint(ch2.ID, 10)+`,"upstream_model":"  "}]`); w.Code != http.StatusOK {
+		t.Fatalf("空上游名应 200（空 = 同名），实际 %d：%s", w.Code, w.Body.String())
+	}
+	var empty model.ModelBinding
+	if err := gdb.Where("model_id = ? AND channel_id = ?", "gpt-4o-mini", ch2.ID).Take(&empty).Error; err != nil {
+		t.Fatalf("应写入到渠道 %d 的绑定: %v", ch2.ID, err)
+	}
+	if empty.UpstreamModel != "" {
+		t.Fatalf("空上游名必须原样落库，实际 %q", empty.UpstreamModel)
 	}
 }
 
-// TestUpsertBindingLeavesOtherChannelsUntouched 是「单条写」存在的理由。
+// TestApplyBindingsLeavesOtherChannelsUntouched 守「差量落库」的核心：
+// 改 A 渠道不重建 B 渠道的行（id + created_at 一个字节都不动）。
 //
-// 整组替换是硬删重建：改 A 渠道的权重会把 B 渠道的行一起删掉重插，
-// id 与 created_at 全变；两人同时改同一模型的不同渠道时，后写者会把对方的改动
-// 覆盖回旧值。这里用 id + created_at 锁住"一个字节都不动"。
-func TestUpsertBindingLeavesOtherChannelsUntouched(t *testing.T) {
+// 整组替换曾是硬删重建：改 A 的权重会把 B 的行一起删掉重插，id 与 created_at 全变；
+// 两人同时改同一模型的不同渠道时，后写者会把对方改动覆盖回旧值。
+func TestApplyBindingsLeavesOtherChannelsUntouched(t *testing.T) {
 	gdb := withBindingDB(t)
 	m := model.Model{ID: "gpt-4o", DisplayName: "GPT-4o", Vendor: "openai", Modality: "chat", Enabled: true,
 		Endpoints: model.MustJSON([]string{"chat/completions"})}
@@ -208,11 +217,10 @@ func TestUpsertBindingLeavesOtherChannelsUntouched(t *testing.T) {
 	ch2 := makeChannel(t, gdb, "c2")
 	r := bindingRouter(t)
 
-	if w := putOne(t, r, "gpt-4o", ch1.ID, `{"weight":1,"upstream_model":"u1"}`); w.Code != http.StatusOK {
-		t.Fatalf("绑定 ch1 应 200，实际 %d：%s", w.Code, w.Body.String())
-	}
-	if w := putOne(t, r, "gpt-4o", ch2.ID, `{"weight":9,"upstream_model":"u2"}`); w.Code != http.StatusOK {
-		t.Fatalf("绑定 ch2 应 200，实际 %d：%s", w.Code, w.Body.String())
+	// 一次整组提交两条。
+	w := putAll(t, r, "gpt-4o", `[{"channel_id":`+strconv.FormatUint(ch1.ID, 10)+`,"weight":1,"upstream_model":"u1"},{"channel_id":`+strconv.FormatUint(ch2.ID, 10)+`,"weight":9,"upstream_model":"u2"}]`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("绑定两条应 200，实际 %d：%s", w.Code, w.Body.String())
 	}
 
 	var before2 model.ModelBinding
@@ -220,8 +228,9 @@ func TestUpsertBindingLeavesOtherChannelsUntouched(t *testing.T) {
 		t.Fatalf("读取 ch2 绑定失败: %v", err)
 	}
 
-	// 只改 ch1
-	if w := putOne(t, r, "gpt-4o", ch1.ID, `{"weight":4,"upstream_model":"u1"}`); w.Code != http.StatusOK {
+	// 只改 ch1 的权重，ch2 原样回传。
+	w = putAll(t, r, "gpt-4o", `[{"channel_id":`+strconv.FormatUint(ch1.ID, 10)+`,"weight":4,"upstream_model":"u1"},{"channel_id":`+strconv.FormatUint(ch2.ID, 10)+`,"weight":9,"upstream_model":"u2"}]`)
+	if w.Code != http.StatusOK {
 		t.Fatalf("改 ch1 应 200，实际 %d：%s", w.Code, w.Body.String())
 	}
 
@@ -234,11 +243,8 @@ func TestUpsertBindingLeavesOtherChannelsUntouched(t *testing.T) {
 	}
 }
 
-// TestDeleteBindingRejectsLastUsable 解绑的两个边界。
-//
-// 「全部解绑」本身合法，但模型还在售时清空等于让它 100% 无法路由：
-// 保存成功、目录还在挂、每次调用 503。所以必须挡住并给出可执行的下一步。
-func TestDeleteBindingRejectsLastUsable(t *testing.T) {
+// TestApplyBindingsRejectsZeroUsableOnSale 在售模型清空绑定的边界。
+func TestApplyBindingsRejectsZeroUsableOnSale(t *testing.T) {
 	gdb := withBindingDB(t)
 	m := model.Model{ID: "gpt-4o", DisplayName: "GPT-4o", Vendor: "openai", Modality: "chat", Enabled: true,
 		Endpoints: model.MustJSON([]string{"chat/completions"})}
@@ -247,21 +253,14 @@ func TestDeleteBindingRejectsLastUsable(t *testing.T) {
 	}
 	ch := makeChannel(t, gdb, "c1")
 	r := bindingRouter(t)
-	if w := putOne(t, r, "gpt-4o", ch.ID, `{"upstream_model":"u"}`); w.Code != http.StatusOK {
+	if w := putAll(t, r, "gpt-4o", `[{"channel_id":`+strconv.FormatUint(ch.ID, 10)+`,"upstream_model":"u"}]`); w.Code != http.StatusOK {
 		t.Fatalf("绑定应 200，实际 %d：%s", w.Code, w.Body.String())
 	}
 
-	del := func() *httptest.ResponseRecorder {
-		req := httptest.NewRequest(http.MethodDelete,
-			"/models/gpt-4o/bindings/"+strconv.FormatUint(ch.ID, 10), nil)
-		w := httptest.NewRecorder()
-		r.ServeHTTP(w, req)
-		return w
-	}
-
-	w := del()
+	// 在售模型清空 → 400。
+	w := putAll(t, r, "gpt-4o", `[]`)
 	if w.Code != http.StatusBadRequest {
-		t.Fatalf("在售模型解绑唯一绑定应 400，实际 %d：%s", w.Code, w.Body.String())
+		t.Fatalf("在售模型清空绑定应 400，实际 %d：%s", w.Code, w.Body.String())
 	}
 	if !strings.Contains(w.Body.String(), "先停用该模型") {
 		t.Fatalf("400 必须给出可执行建议，实际：%s", w.Body.String())
@@ -274,19 +273,12 @@ func TestDeleteBindingRejectsLastUsable(t *testing.T) {
 		t.Fatalf("被拒的请求不应改动库内绑定，实际剩 %d 条", still)
 	}
 
-	// 先停用模型 → 再解绑：200 且真的删掉（硬删，不留墓碑占唯一键）。
+	// 先停用模型 → 再清空：200 且真的硬删干净。
 	if err := gdb.Model(&model.Model{}).Where("id = ?", m.ID).Update("enabled", false).Error; err != nil {
 		t.Fatalf("停用模型失败: %v", err)
 	}
-	if w := del(); w.Code != http.StatusOK {
-		t.Fatalf("停用后解绑应 200，实际 %d：%s", w.Code, w.Body.String())
-	}
-	var left int64
-	if err := gdb.Model(&model.ModelBinding{}).Where("model_id = ?", m.ID).Count(&left).Error; err != nil {
-		t.Fatalf("统计绑定失败: %v", err)
-	}
-	if left != 0 {
-		t.Fatalf("应硬删干净，实际剩 %d 条", left)
+	if w := putAll(t, r, "gpt-4o", `[]`); w.Code != http.StatusOK {
+		t.Fatalf("停用后清空应 200，实际 %d：%s", w.Code, w.Body.String())
 	}
 	var ghosts int64
 	if err := gdb.Unscoped().Model(&model.ModelBinding{}).Where("model_id = ?", m.ID).Count(&ghosts).Error; err != nil {
@@ -295,9 +287,62 @@ func TestDeleteBindingRejectsLastUsable(t *testing.T) {
 	if ghosts != 0 {
 		t.Fatalf("软删行会永久占用 (model_id, channel_id) 唯一键，实际留了 %d 条墓碑", ghosts)
 	}
+}
 
-	// 再删一次 → 404（并发的第二次点击 / 前端拿了旧列表）。
-	if w := del(); w.Code != http.StatusNotFound {
-		t.Fatalf("重复解绑应 404，实际 %d：%s", w.Code, w.Body.String())
+// TestApplyBindingsCASConflict 守 CAS：过期 version → 409 model_conflict。
+func TestApplyBindingsCASConflict(t *testing.T) {
+	gdb := withBindingDB(t)
+	m := model.Model{ID: "gpt-4o", DisplayName: "GPT-4o", Vendor: "openai", Modality: "chat", Enabled: true,
+		Endpoints: model.MustJSON([]string{"chat/completions"})}
+	if err := gdb.Select("*").Create(&m).Error; err != nil {
+		t.Fatalf("造模型失败: %v", err)
+	}
+	ch := makeChannel(t, gdb, "c1")
+	r := bindingRouter(t)
+	if w := putAll(t, r, "gpt-4o", `[{"channel_id":`+strconv.FormatUint(ch.ID, 10)+`,"upstream_model":"u"}]`); w.Code != http.StatusOK {
+		t.Fatalf("首次绑定应 200，实际 %d：%s", w.Code, w.Body.String())
+	}
+	// 用过期 version（1，但当前已是 2）→ 409。
+	req := httptest.NewRequest(http.MethodPut, "/models/gpt-4o/bindings",
+		strings.NewReader(`{"version":1,"bindings":[{"channel_id":`+strconv.FormatUint(ch.ID, 10)+`,"upstream_model":"u"}]}`))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusConflict {
+		t.Fatalf("过期 version 应 409，实际 %d：%s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), "model_conflict") {
+		t.Fatalf("409 应带 model_conflict 码，实际：%s", w.Body.String())
+	}
+}
+
+// TestGetBindingsReturnsFit 守 GET 契约：返回 model / bindings / fit 三个键。
+func TestGetBindingsReturnsFit(t *testing.T) {
+	gdb := withBindingDB(t)
+	m := model.Model{ID: "gpt-4o", DisplayName: "GPT-4o", Vendor: "openai", Modality: "chat", Enabled: true,
+		Endpoints: model.MustJSON([]string{"chat/completions"})}
+	if err := gdb.Select("*").Create(&m).Error; err != nil {
+		t.Fatalf("造模型失败: %v", err)
+	}
+	ch := makeChannel(t, gdb, "c1")
+	r := bindingRouter(t)
+	if w := putAll(t, r, "gpt-4o", `[{"channel_id":`+strconv.FormatUint(ch.ID, 10)+`,"upstream_model":"u"}]`); w.Code != http.StatusOK {
+		t.Fatalf("绑定应 200，实际 %d：%s", w.Code, w.Body.String())
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/models/gpt-4o/bindings", nil)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET 应 200，实际 %d：%s", w.Code, w.Body.String())
+	}
+	body := w.Body.String()
+	for _, key := range []string{`"model"`, `"bindings"`, `"fit"`} {
+		if !strings.Contains(body, key) {
+			t.Fatalf("GET 响应缺少 %s：%s", key, body)
+		}
+	}
+	if !strings.Contains(body, `"modality_ok"`) {
+		t.Fatalf("fit 应含 modality_ok：%s", body)
 	}
 }

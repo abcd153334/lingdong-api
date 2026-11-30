@@ -84,7 +84,7 @@ func TestUpdatesColumnsMatchModel(t *testing.T) {
 //
 // preset_group 由 presets 层用显式 UPDATE 写。一旦它回到全列写里，
 // 管理台保存一次价目就会把标记清空（Input 里没有这个字段 → 零值覆盖），
-// 表现是「恢复出厂」突然找不到任何内置行，且完全没有报错线索。
+// 之后 Seed 会把这一行当「运营自建」而不再补跨组绑定，且完全没有报错线索。
 func TestPresetGroupNotWrittenByModelcfg(t *testing.T) {
 	if _, ok := Updates(&model.Model{})["preset_group"]; ok {
 		t.Fatal("preset_group 不该由 modelcfg 全列写：它会让每次保存都清空内置标记")

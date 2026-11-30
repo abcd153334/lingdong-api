@@ -57,18 +57,23 @@ func mkModel(t *testing.T, gdb *gorm.DB, id string, enabled bool) *model.Model {
 	return &m
 }
 
-// 上游模型名是必填：它空着时同步图像桥会给上游发 model:""。
-func TestNormalizeReplaceRejectsEmptyUpstream(t *testing.T) {
+// 上游模型名**可以留空**：语义是「与模型 ID 同名」，回落点只有 relay/router.go 一处。
+//
+// 以前这里要求必填，理由是"同步图像桥会给上游发 model://"//""；但那条桥拿到的是
+// Candidate.UpstreamModel（已在 selectCandidates 回落），永远不会是空串。
+// 强制必填的实际效果是：每个渠道都要把同一个名字再抄一遍，前端只好用
+// `|| 模型ID` 替运营补 —— 库里从此分不清"显式同名"与"没配"。
+func TestNormalizeReplaceAcceptsEmptyUpstream(t *testing.T) {
 	gdb := withCfgDB(t)
 	m := mkModel(t, gdb, "m-empty", true)
 	chID := mkChannel(t, gdb, "c1", "openai", 1)
 
-	_, _, err := NormalizeReplace(gdb, m, []Binding{{ChannelID: chID, UpstreamModel: "   ", Enabled: true}})
-	if err == nil {
-		t.Fatal("空上游名应被拒")
+	out, _, err := NormalizeReplace(gdb, m, []Binding{{ChannelID: chID, UpstreamModel: "   ", Enabled: true}})
+	if err != nil {
+		t.Fatalf("空上游名应被接受（空 = 同名），实际 %v", err)
 	}
-	if !strings.Contains(err.Error(), "上游模型名") {
-		t.Fatalf("文案应点名 upstream_model，实际 %v", err)
+	if len(out) != 1 || out[0].UpstreamModel != "" {
+		t.Fatalf("空上游名必须原样保留（不能补成模型 ID），实际 %+v", out)
 	}
 }
 
@@ -82,7 +87,7 @@ func TestNormalizeReplaceKeepsLegacyExemption(t *testing.T) {
 	if err != nil {
 		t.Fatalf("首次绑定应通过：%v", err)
 	}
-	if err := ReplaceBindingsTx(gdb, m.ID, out); err != nil {
+	if err := DiffBindingsTx(gdb, m.ID, out); err != nil {
 		t.Fatalf("落库失败: %v", err)
 	}
 	// 渠道被停用（运营手动关闭，或自动封禁）。
@@ -107,7 +112,7 @@ func TestNormalizeReplaceBlocksZeroUsable(t *testing.T) {
 	if err != nil {
 		t.Fatalf("首次绑定应通过：%v", err)
 	}
-	if err := ReplaceBindingsTx(gdb, m.ID, out); err != nil {
+	if err := DiffBindingsTx(gdb, m.ID, out); err != nil {
 		t.Fatalf("落库失败: %v", err)
 	}
 	// 把唯一一条绑定停用 → 可路由数从 1 变 0。
@@ -130,7 +135,7 @@ func TestNormalizeReplaceAllowsEmptyWhenOffSale(t *testing.T) {
 	if err != nil {
 		t.Fatalf("绑定应通过：%v", err)
 	}
-	if err := ReplaceBindingsTx(gdb, m.ID, out); err != nil {
+	if err := DiffBindingsTx(gdb, m.ID, out); err != nil {
 		t.Fatalf("落库失败: %v", err)
 	}
 	got, notes, err := NormalizeReplace(gdb, m, nil)

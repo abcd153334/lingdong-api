@@ -64,7 +64,6 @@ function renderRail(props: Partial<Parameters<typeof Rail>[0]> = {}) {
       onCreateChannel={vi.fn()}
       onCreateAdapter={vi.fn()}
       onDrillBack={vi.fn()}
-      onRestorePresets={vi.fn()}
       {...props}
     />,
   );
@@ -99,8 +98,7 @@ describe("左栏：只有适配器", () => {
         onCloseDrawer={vi.fn()}
         onToggleAdapter={vi.fn()}
         onToggleOrphans={vi.fn()}
-        onRestorePresets={vi.fn()}
-        onShowAll={vi.fn()}
+          onShowAll={vi.fn()}
         onSelectChannel={vi.fn()}
         onCreateChannel={vi.fn()}
         onCreateAdapter={vi.fn()}
@@ -153,42 +151,5 @@ describe("左栏：只有适配器", () => {
     expect(within(rail).getByRole("button", { name: "新建渠道" })).toBeTruthy();
     // 钻取时不再渲染适配器卡片
     expect(rail.querySelector('[data-adapter="openai"]')).toBeNull();
-  });
-});
-
-describe("左栏：恢复出厂入口", () => {
-  const builtinModel: RailModel = {
-    groups: [
-      {
-        id: "duomiapi",
-        label: "多米API",
-        builtin: false,
-        iconUrl: "",
-        disabled: false,
-        channels: [ch(21, "多米API", "duomiapi", { preset_group: "builtin.duomiapi" })],
-      },
-    ],
-    orphans: [],
-  };
-
-  it("存在内置行时渲染入口，位置在「新建适配器」之后", () => {
-    const { container } = renderRail({ model: builtinModel });
-    const foot = container.querySelector(".ms-rail__foot") as HTMLElement;
-    const neu = within(foot).getByRole("button", { name: "新建适配器" });
-    const reset = within(foot).getByRole("button", { name: "恢复出厂…" });
-    // 维护动作排在新建动作之后：上面那个是本栏的主线，不能被一个批量覆盖动作顶掉
-    expect(neu.compareDocumentPosition(reset) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  });
-
-  it("没有任何内置行时不渲染（关掉内置预设的实例不该看到必然 400 的入口）", () => {
-    const { container } = renderRail(); // 默认 model 里渠道都没有 preset_group
-    expect(container.querySelector(".ms-rail__foot .ms-reset")).toBeNull();
-  });
-
-  it("点击交给页面（页面负责先关抽屉再开弹窗）", () => {
-    const onRestorePresets = vi.fn();
-    renderRail({ model: builtinModel, onRestorePresets });
-    screen.getByRole("button", { name: "恢复出厂…" }).click();
-    expect(onRestorePresets).toHaveBeenCalledTimes(1);
   });
 });

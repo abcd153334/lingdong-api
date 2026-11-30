@@ -165,6 +165,15 @@ export const DUOMI_METADATA_ITEMS: [DuomiMetadataKey, string][] = [
  * 后端用 DisallowUnknownFields 解析，多一个键就整段拒绝（2026-11-04 fixed_tier 事故）。
  */
 export const DUOMI_OVERRIDE_KEYS = GEN_OVERRIDE_KEYS;
+
+/**
+ * 已废弃、但历史配置里可能还写着的覆盖子键。
+ *
+ * `upstream_model` 从来没有在运行期生效过（平台在路由层已把空的绑定值回落成模型 ID），
+ * 上游名的唯一来源是「模型 → 绑定」。这里允许它通过解析、但从产物里剔除：
+ * 判成"未知字段"会让老配置打不开也存不了，运营只能手工删键才能保存。
+ */
+const DEPRECATED_OVERRIDE_KEYS = new Set(["upstream_model"]);
 export type DuomiOverrideKey = (typeof DUOMI_OVERRIDE_KEYS)[number];
 
 export interface DuomiKnownModel {
@@ -458,6 +467,10 @@ export function buildDuomiOptions(form: DuomiOptionsForm): DuomiOptionsBuild {
         const entry: Record<string, unknown> = {};
         let ok = true;
         for (const key of Object.keys(one)) {
+          // 已知的**废弃**键：不报"未知字段"（否则老配置打不开就存不了），
+          // 但值不再写进产物 —— 上游名的唯一来源是「模型 → 绑定」。
+          // 这样一次保存就把历史键顺手清掉了。
+          if (DEPRECATED_OVERRIDE_KEYS.has(key)) continue;
           if (!(DUOMI_OVERRIDE_KEYS as readonly string[]).includes(key)) {
             errors[`${ovErr}.${id}.${key}`] = `未知字段（只支持 ${DUOMI_OVERRIDE_KEYS.join(" / ")}）`;
             ok = false;
@@ -501,9 +514,6 @@ export function buildDuomiOptions(form: DuomiOptionsForm): DuomiOptionsBuild {
             entry.duration_as_string = v;
           }
         }
-        const up = typeof one.upstream_model === "string" ? one.upstream_model.trim() : "";
-        if (up) entry.upstream_model = up;
-
         // 已知模型的协议不可改（后端同样会拒）：改了会让提交走错信封，
         // 表现成「上游拒绝」而不是「配置错」，排查成本极高。
         const known = DUOMI_KNOWN_MODELS[id];
@@ -512,7 +522,8 @@ export function buildDuomiOptions(form: DuomiOptionsForm): DuomiOptionsBuild {
             `${id} 属于 ${known.protocol} 协议，不能改成 ${protocol}（新增型号请换一个对外模型 ID）`;
           ok = false;
         }
-        if (ok) out[id] = entry;
+        // 空 entry 不写入：废弃键被剔除后可能什么都不剩，留一个 `{}` 只会让配置变脏。
+        if (ok && Object.keys(entry).length > 0) out[id] = entry;
       }
       if (Object.keys(out).length > 0) value.model_overrides = out;
     }

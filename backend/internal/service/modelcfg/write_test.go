@@ -125,8 +125,8 @@ func TestCreateTxRequiresBillingMode(t *testing.T) {
 	}
 }
 
-// TestReplaceBindingsTxHardDeletes 守住"替换绑定不会撞唯一索引"。
-func TestReplaceBindingsTxHardDeletes(t *testing.T) {
+// TestInsertBindingsTxHardDeletes 守住"创建期插入绑定不会撞唯一索引"。
+func TestInsertBindingsTxHardDeletes(t *testing.T) {
 	gdb := withCfgDB(t)
 	ch := seedVendorChannel(t, gdb)
 	in := Input{ID: "m3", DisplayName: sp("M"), Vendor: "v1", Modality: "chat", BillingMode: model.BillingModeTokens, BillingModeSet: true,
@@ -135,12 +135,12 @@ func TestReplaceBindingsTxHardDeletes(t *testing.T) {
 		t.Fatalf("建模型失败: %v", err)
 	}
 	b := []Binding{{ChannelID: ch.ID, UpstreamModel: "up", Weight: 1, Priority: 1, Enabled: true}}
-	if err := ReplaceBindingsTx(gdb, "m3", b); err != nil {
+	if err := InsertBindingsTx(gdb, "m3", b); err != nil {
 		t.Fatalf("首次写入绑定失败: %v", err)
 	}
 	// 再写一次同样的集合：软删会留下占位行 → 23505。
-	if err := ReplaceBindingsTx(gdb, "m3", b); err != nil {
-		t.Fatalf("重复替换绑定时撞了唯一索引（说明用了软删）: %v", err)
+	if err := InsertBindingsTx(gdb, "m3", b); err != nil {
+		t.Fatalf("重复插入绑定时撞了唯一索引（说明用了软删）: %v", err)
 	}
 	var rows []model.ModelBinding
 	if err := gdb.Where("model_id = ?", "m3").Find(&rows).Error; err != nil {
@@ -169,7 +169,6 @@ func TestNormalizeBindingsRejects(t *testing.T) {
 		item Binding
 		want string
 	}{
-		{"缺上游模型", Binding{ChannelID: ch.ID, Weight: 1, Priority: 1, Enabled: true}, "上游模型名"},
 		{"渠道不存在", Binding{ChannelID: 9999, UpstreamModel: "up", Weight: 1, Priority: 1, Enabled: true}, "不存在"},
 		{"渠道已停用", Binding{ChannelID: disabled.ID, UpstreamModel: "up", Weight: 1, Priority: 1, Enabled: true}, "已停用"},
 		{"权重越界", Binding{ChannelID: ch.ID, UpstreamModel: "up", Weight: 1001, Priority: 1, Enabled: true}, "权重与优先级"},
@@ -180,6 +179,16 @@ func TestNormalizeBindingsRejects(t *testing.T) {
 			!strings.Contains(err.Error(), c.want) {
 			t.Fatalf("%s 应被拒绝且提示 %q，实际 %v", c.name, c.want, err)
 		}
+	}
+
+	// 空上游名是**合法状态**（= 与模型 ID 同名），运行期由 relay 的 selectCandidates
+	// 回落。这里不能补成模型 ID：补了库里就再没有"未配置"这个状态。
+	if out, err := NormalizeBindings(gdb, "chat", []Binding{
+		{ChannelID: ch.ID, Weight: 1, Priority: 1, Enabled: true},
+	}); err != nil {
+		t.Fatalf("空上游名应被接受（空 = 同名），实际 %v", err)
+	} else if out[0].UpstreamModel != "" {
+		t.Fatalf("空上游名必须原样保留，实际 %q", out[0].UpstreamModel)
 	}
 
 	// 同一渠道重复出现：唯一索引会在写库时 23505，必须提前拦。

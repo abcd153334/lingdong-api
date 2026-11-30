@@ -85,14 +85,14 @@ type adminModelItem struct {
 	ContextWindow   int `json:"context_window"`
 	MaxOutputTokens int `json:"max_output_tokens"`
 	// Version 是乐观锁版本号：编辑保存时必须回传，否则并发改价会静默覆盖。
-	Version  int   `json:"version"`
-	Bindings int64 `json:"bindings"`
-	// PresetGroup 是「出厂内置」标记（"" = 运营自建）。
-	//
-	// 为什么下发给前端：①列表要能标出哪些行会被「恢复出厂」覆盖，否则那个按钮
-	// 对运营是不透明的；②入口按"有没有内置行"决定可见性，不需要额外接口。
-	// 它**只用于展示与筛选**，不是编辑开关 —— 内置行照样可以改名改价。
-	PresetGroup string `json:"preset_group"`
+	Version int `json:"version"`
+	// Bindings 是**可路由**的绑定数（启用绑定 ∩ 启用渠道）；BindingsTotal 是绑定行数。
+	// 两个数并存的原因：出厂绑定停用，只有 Usable 时"没绑过"与"绑了没启用"都是 0。
+	Bindings      int64 `json:"bindings"`
+	BindingsTotal int64 `json:"bindings_total"`
+	// PresetGroup 是出厂来源（"builtin.duomiapi" 等，空 = 运营自建）。
+	// 只读展示：同 ID 模型可能由别的组先建成，运营启用前据此判断价目是谁写的。
+	PresetGroup string `json:"preset_group,omitempty"`
 	// Binding 是该模型在**当前筛选渠道**上的绑定；只有请求带 channel_id 时才下发。
 	//
 	// 为什么放进列表项而不是另开一条「渠道的模型」接口：右栏就是「某渠道的模型列表」，
@@ -169,7 +169,43 @@ func ListAdminModels(c *gin.Context) {
 		}
 		enabledFilter = &v
 	}
-	scope := func() *gorm.DB {
+	// 两个新筛选：binding_state（可路由 / 有绑定但不可路由 / 未绑定）、
+	// endpoints_state（已声明 / 未声明）。facet 语义：summary 在**除这两个维度外**
+	// 的当前筛选上计算，否则点一下 chip 数字就变成另一种含义。
+	bindingState := strings.TrimSpace(c.Query("binding_state"))
+	if bindingState != "" && bindingState != "usable" && bindingState != "bound_disabled" && bindingState != "unbound" {
+		response.FailDef(c, errs.InvalidParam.WithMessage("binding_state 只能是 usable / bound_disabled / unbound"))
+		return
+	}
+	endpointsState := strings.TrimSpace(c.Query("endpoints_state"))
+	if endpointsState != "" && endpointsState != "declared" && endpointsState != "empty" {
+		response.FailDef(c, errs.InvalidParam.WithMessage("endpoints_state 只能是 declared / empty"))
+		return
+	}
+	// bindingStateOf 返回「该筛选」对应的 SQL 条件（可路由 = 启用绑定 ∩ 启用渠道）。
+	bindingStateOf := func(state string) func(*gorm.DB) *gorm.DB {
+		switch state {
+		case "usable":
+			return func(qy *gorm.DB) *gorm.DB {
+				return qy.Where(`EXISTS (SELECT 1 FROM model_bindings b JOIN channels c ON c.id = b.channel_id
+					AND c.deleted_at IS NULL AND c.status = ?
+					WHERE b.model_id = models.id AND b.deleted_at IS NULL AND b.enabled)`, model.ChannelStatusEnabled)
+			}
+		case "bound_disabled":
+			return func(qy *gorm.DB) *gorm.DB {
+				return qy.Where(`EXISTS (SELECT 1 FROM model_bindings b WHERE b.model_id = models.id AND b.deleted_at IS NULL)
+					AND NOT EXISTS (SELECT 1 FROM model_bindings b JOIN channels c ON c.id = b.channel_id
+					AND c.deleted_at IS NULL AND c.status = ?
+					WHERE b.model_id = models.id AND b.deleted_at IS NULL AND b.enabled)`, model.ChannelStatusEnabled)
+			}
+		case "unbound":
+			return func(qy *gorm.DB) *gorm.DB {
+				return qy.Where(`NOT EXISTS (SELECT 1 FROM model_bindings b WHERE b.model_id = models.id AND b.deleted_at IS NULL)`)
+			}
+		}
+		return func(qy *gorm.DB) *gorm.DB { return qy }
+	}
+	base := func() *gorm.DB {
 		qy := db.DB.Model(&model.Model{})
 		if kw := strings.TrimSpace(c.Query("keyword")); kw != "" {
 			qy = qy.Where("id ILIKE ? OR display_name ILIKE ?", "%"+kw+"%", "%"+kw+"%")
@@ -185,6 +221,17 @@ func ListAdminModels(c *gin.Context) {
 			qy = qy.Where("enabled = ?", *enabledFilter)
 		}
 		return qy
+	}
+	// scope 在 base 之上追加两个新筛选（summary 用 base，取数用 scope）。
+	scope := base()
+	if bindingState != "" {
+		scope = bindingStateOf(bindingState)(scope)
+	}
+	switch endpointsState {
+	case "declared":
+		scope = scope.Where("endpoints IS NOT NULL AND jsonb_array_length(endpoints) > 0")
+	case "empty":
+		scope = scope.Where("endpoints IS NULL OR jsonb_array_length(endpoints) = 0")
 	}
 	// B3：分页 + 排序同时下推（page 缺省/0 = 全量，配置页的模型下拉依赖该行为）。
 	//
@@ -205,7 +252,7 @@ func ListAdminModels(c *gin.Context) {
 	var total int64
 	limit := adminModelAllLimit
 	if !all {
-		if err := scope().Count(&total).Error; err != nil {
+		if err := scope.Count(&total).Error; err != nil {
 			response.FailDef(c, errs.Internal)
 			return
 		}
@@ -213,7 +260,7 @@ func ListAdminModels(c *gin.Context) {
 	}
 
 	var models []model.Model
-	sel := scope().Order(order).Limit(limit)
+	sel := scope.Order(order).Limit(limit)
 	if !all {
 		sel = sel.Offset(p.Offset())
 	}
@@ -223,6 +270,28 @@ func ListAdminModels(c *gin.Context) {
 	}
 	if all {
 		total = int64(len(models))
+	}
+
+	// summary 在 base（不含 binding_state / endpoints_state 两个维度）上算：
+	// no_route = 无可用渠道，no_endpoints = 未声明端点。点 chip 后数字不跳（facet 语义）。
+	var summary gin.H
+	{
+		var noRoute, noEndpoints int64
+		if err := base().
+			Where(`NOT EXISTS (SELECT 1 FROM model_bindings b JOIN channels c ON c.id = b.channel_id
+				AND c.deleted_at IS NULL AND c.status = ?
+				WHERE b.model_id = models.id AND b.deleted_at IS NULL AND b.enabled)`, model.ChannelStatusEnabled).
+			Count(&noRoute).Error; err != nil {
+			response.FailDef(c, errs.Internal)
+			return
+		}
+		if err := base().
+			Where("endpoints IS NULL OR jsonb_array_length(endpoints) = 0").
+			Count(&noEndpoints).Error; err != nil {
+			response.FailDef(c, errs.Internal)
+			return
+		}
+		summary = gin.H{"no_route": noRoute, "no_endpoints": noEndpoints}
 	}
 
 	vendors, err := vendorList()
@@ -239,9 +308,13 @@ func ListAdminModels(c *gin.Context) {
 	for i := range models {
 		ids = append(ids, models[i].ID)
 	}
-	counts := bindingCounts(ids)
-	// base 只在这里取一次：多域名部署下它跟着请求走，快照里不带任何地址。
-	base := siteurl.Base(c)
+	stats, err := modelcfg.BindingStats(db.DB, ids)
+	if err != nil {
+		response.FailDef(c, errs.Internal)
+		return
+	}
+	// siteBase 只在这里取一次：多域名部署下它跟着请求走，快照里不带任何地址。
+	siteBase := siteurl.Base(c)
 	// 指定渠道时一次查出这批模型在该渠道上的绑定 —— 右栏每行要显示上游名/权重/启停。
 	// 逐行查会变成 N+1（20 行 = 20 次往返）。
 	onChannel := map[string]adminModelBindingView{}
@@ -260,7 +333,7 @@ func ListAdminModels(c *gin.Context) {
 	}
 	items := make([]adminModelItem, 0, len(models))
 	for i := range models {
-		it := toAdminModelItem(&models[i], vendorByID[models[i].Vendor], counts[models[i].ID], base)
+		it := toAdminModelItem(&models[i], vendorByID[models[i].Vendor], stats[models[i].ID], siteBase)
 		if bv, ok := onChannel[models[i].ID]; ok {
 			bound := bv
 			it.Binding = &bound
@@ -268,7 +341,8 @@ func ListAdminModels(c *gin.Context) {
 		items = append(items, it)
 	}
 	resp := gin.H{
-		"items": items, "vendors": vendorViews(vendors, base), "total": total,
+		"items": items, "vendors": vendorViews(vendors, siteBase), "total": total,
+		"summary": summary,
 		// 色板由后端下发：前端自己维护一份 12 色 = 第二张色表，改色时两边必然漂移。
 		"tag_palette": model.TagPalette,
 	}
@@ -441,7 +515,7 @@ func CreateAdminModel(c *gin.Context) {
 	// 绑定数用与列表同一个口径（`bindingCounts` = 启用绑定 ∩ 启用渠道）：
 	// 新建时带了 `initial_binding` 却回 0，前端刚建的模型立刻显示"未绑定"。
 	response.OK(c, gin.H{
-		"item":     toAdminModelItem(created, vendorOf(snap, created.Vendor), bindingCounts([]string{created.ID})[created.ID], siteurl.Base(c)),
+		"item":     toAdminModelItem(created, vendorOf(snap, created.Vendor), bindingStatOf(created.ID), siteurl.Base(c)),
 		"warnings": specPriceWarnings(created),
 	})
 }
@@ -512,7 +586,7 @@ func UpdateAdminModel(c *gin.Context) {
 			gin.H{"before": before, "after": after})
 	}
 	reconcileDocs("model.update", id)
-	response.OK(c, gin.H{"item": toAdminModelItem(next, vendorOf2(next.Vendor), countBindings(id), siteurl.Base(c)), "warnings": specPriceWarnings(next)})
+	response.OK(c, gin.H{"item": toAdminModelItem(next, vendorOf2(next.Vendor), bindingStatOf(id), siteurl.Base(c)), "warnings": specPriceWarnings(next)})
 }
 
 // ToggleAdminModel 处理 PATCH /api/admin/models/{id}（仅切换启用态）。
@@ -573,77 +647,6 @@ func DeleteAdminModel(c *gin.Context) {
 	response.OK(c, nil)
 }
 
-// UpsertModelBinding 处理 PUT /api/admin/models/{id}/bindings/{channelId}：
-// 新增或更新**一条**绑定（绑定编辑的唯一写入口）。
-//
-// 为什么不再是整组 PUT：整组要求调用方先读全部渠道、改一处、再整组回传，
-// 两名管理员同时改同一模型的不同渠道会互相覆盖；且整组是硬删重建，
-// 版本与创建时间全变，任何基于它的乐观锁立即失效。
-func UpsertModelBinding(c *gin.Context) {
-	m, ok := requireModel(c, c.Param("id"))
-	if !ok {
-		return
-	}
-	chID, ok := uintParam(c, "channelId")
-	if !ok {
-		response.FailDef(c, errs.InvalidParam)
-		return
-	}
-	var req bindingInput
-	if err := c.ShouldBindJSON(&req); err != nil {
-		response.FailDef(c, errs.InvalidParam)
-		return
-	}
-	// 渠道一律以路径参数为准：body 里的 channel_id 只用于兼容旧前端，不参与定位。
-	b := modelcfg.Binding{
-		ChannelID: chID, UpstreamModel: req.UpstreamModel,
-		Weight: req.Weight, Priority: req.Priority,
-		Enabled: req.Enabled == nil || *req.Enabled,
-	}
-	var notes []modelcfg.BindingNote
-	err := db.DB.Transaction(func(tx *gorm.DB) error {
-		n, err := modelcfg.UpsertBindingTx(tx, m, b)
-		notes = n
-		return err
-	})
-	if err != nil {
-		failBindingErr(c, err)
-		return
-	}
-	pricing.InvalidatePricingCache()
-	audit.RecordOrWarn(db.DB, c.GetUint64("user_id"), audit.ActionModelBindingsUpdate, "model",
-		m.ID, gin.H{"channel_id": chID, "enabled": b.Enabled})
-	// 绑定决定「模型是否在售」（目录口径 = 启用且有启用绑定），文档归属必须跟着重算。
-	reconcileDocs("model.binding", m.ID)
-	// warnings 恒为数组（空时为 []）：前端与 AI 都会直接取 .length。
-	response.OK(c, gin.H{"bindings": countBindings(m.ID), "warnings": notes})
-}
-
-// DeleteModelBinding 处理 DELETE /api/admin/models/{id}/bindings/{channelId}。
-func DeleteModelBinding(c *gin.Context) {
-	m, ok := requireModel(c, c.Param("id"))
-	if !ok {
-		return
-	}
-	chID, ok := uintParam(c, "channelId")
-	if !ok {
-		response.FailDef(c, errs.InvalidParam)
-		return
-	}
-	err := db.DB.Transaction(func(tx *gorm.DB) error {
-		return modelcfg.DeleteBindingTx(tx, m, chID)
-	})
-	if err != nil {
-		failBindingErr(c, err)
-		return
-	}
-	pricing.InvalidatePricingCache()
-	audit.RecordOrWarn(db.DB, c.GetUint64("user_id"), audit.ActionModelBindingsUpdate, "model",
-		m.ID, gin.H{"channel_id": chID, "removed": true})
-	reconcileDocs("model.binding", m.ID)
-	response.OK(c, gin.H{"bindings": countBindings(m.ID)})
-}
-
 // failBindingErr 把绑定校验的领域错误映射成对外错误码。
 //
 // 不能一律 500，也不能一律 400：
@@ -656,11 +659,194 @@ func failBindingErr(c *gin.Context, err error) {
 	switch {
 	case errors.As(err, &fe):
 		response.FailDef(c, errs.InvalidParam.WithMessage(textx.TruncateRunes(fe.Message, 200)))
+	case errors.Is(err, modelcfg.ErrVersionConflict):
+		response.FailDef(c, errs.ModelConflict)
 	case errors.Is(err, modelcfg.ErrBindingNotFound):
 		response.FailDef(c, errs.NotFound)
+	case errors.Is(err, modelcfg.ErrNotFound):
+		response.FailDef(c, errs.ModelNotFound)
 	default:
 		response.FailDef(c, errs.Internal)
 	}
+}
+
+// bindingFit 是某个适配器对当前模型的承接能力（面板候选过滤的唯一数据源）。
+//
+// 只按 adapter_id 聚合：能力只跟适配器有关，与渠道实例（哪条渠道、几条密钥）无关。
+type bindingFit struct {
+	ModalityOK       bool     `json:"modality_ok"`
+	MissingEndpoints []string `json:"missing_endpoints"`
+}
+
+// GetModelBindings 处理 GET /api/admin/models/{id}/bindings：绑定面板的数据面。
+//
+// 返回三个键：
+//   - model：面板需要的模型事实（id / enabled / modality / endpoints / version）；
+//   - bindings：当前绑定集合（与写入口读的是同一个 modelcfg.Bindings）；
+//   - fit：按 adapter_id 聚合的承接能力（面板据此过滤可新增渠道、算覆盖）。
+//
+// 不返回渠道快照 / usable / candidates / hidden：那些要么在 ChannelItem 里已有
+// （且本页已 page:0 全量拉过），要么是前端可算的集合差。多下发一份就多一处要跟
+// 渠道表对齐的第二真相源。
+func GetModelBindings(c *gin.Context) {
+	m, ok := requireModel(c, c.Param("id"))
+	if !ok {
+		return
+	}
+	bindings, err := modelcfg.Bindings(db.DB, m.ID)
+	if err != nil {
+		response.FailDef(c, errs.Internal)
+		return
+	}
+	// 对所有渠道涉及的适配器算承接能力（去重，按 adapter_id 聚合）。
+	var adapterIDs []string
+	if err := db.DB.Model(&model.Channel{}).
+		Where("deleted_at IS NULL").
+		Distinct("adapter_id").Order("adapter_id").Pluck("adapter_id", &adapterIDs).Error; err != nil {
+		response.FailDef(c, errs.Internal)
+		return
+	}
+	endpoints := apidoc.DeclaredEndpoints(json.RawMessage(m.Endpoints))
+	fit := make(map[string]bindingFit, len(adapterIDs))
+	for _, aid := range adapterIDs {
+		f := bindingFit{
+			ModalityOK:       modelcfg.AdapterSatisfiesModality(db.DB, aid, m.Modality),
+			MissingEndpoints: []string{},
+		}
+		for _, ep := range endpoints {
+			if !modelcfg.AdapterCoversEndpoint(db.DB, aid, ep) {
+				f.MissingEndpoints = append(f.MissingEndpoints, ep)
+			}
+		}
+		fit[aid] = f
+	}
+	response.OK(c, gin.H{
+		"model": gin.H{
+			"id": m.ID, "enabled": m.Enabled, "modality": m.Modality,
+			"endpoints": endpoints, "version": m.Version,
+		},
+		"bindings": bindings,
+		"fit":      fit,
+	})
+}
+
+// applyBindingsReq 是整组保存绑定的请求体。
+//
+// bindings 用独立 DTO 而不是直接 []modelcfg.Binding：enabled 必须能区分「没传」
+// 与「显式停用」。用 bool 会让「前端漏传 enabled」静默落成停用（GORM 零值陷阱的
+// 翻版）；用 *bool 保持与旧单条接口一致：nil = 启用。
+type applyBindingsReq struct {
+	Version  int                 `json:"version"`
+	Bindings []applyBindingInput `json:"bindings"`
+}
+
+type applyBindingInput struct {
+	ChannelID     uint64 `json:"channel_id"`
+	UpstreamModel string `json:"upstream_model"`
+	Weight        int    `json:"weight"`
+	Priority      int    `json:"priority"`
+	Enabled       *bool  `json:"enabled"`
+}
+
+// toModelBinding 把 DTO 转成 modelcfg.Binding（缺省 enabled = 启用）。
+func (in applyBindingInput) toModelBinding() modelcfg.Binding {
+	enabled := true
+	if in.Enabled != nil {
+		enabled = *in.Enabled
+	}
+	return modelcfg.Binding{
+		ChannelID:     in.ChannelID,
+		UpstreamModel: in.UpstreamModel,
+		Weight:        in.Weight,
+		Priority:      in.Priority,
+		Enabled:       enabled,
+	}
+}
+
+// ApplyModelBindings 处理 PUT /api/admin/models/{id}/bindings：整组保存（唯一写入口）。
+//
+// 语义是"未提交即删除"：请求里的 bindings 就是最终集合。校验（NormalizeReplace 的
+// 七条判据）与差量落库都在 modelcfg.ApplyBindingsTx 内，controller 只做编排。
+func ApplyModelBindings(c *gin.Context) {
+	m, ok := requireModel(c, c.Param("id"))
+	if !ok {
+		return
+	}
+	var req applyBindingsReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.FailDef(c, errs.InvalidParam)
+		return
+	}
+	items := make([]modelcfg.Binding, 0, len(req.Bindings))
+	for _, b := range req.Bindings {
+		items = append(items, b.toModelBinding())
+	}
+	var (
+		out   []modelcfg.Binding
+		notes []modelcfg.BindingNote
+		diff  = bindingsDiffOf{}
+	)
+	if err := db.DB.Transaction(func(tx *gorm.DB) error {
+		// 先读库内当前集合，供审计 diff 用（added/removed/updated）。
+		before, err := modelcfg.Bindings(tx, m.ID)
+		if err != nil {
+			return err
+		}
+		var e error
+		out, notes, e = modelcfg.ApplyBindingsTx(tx, m, req.Version, items)
+		if e != nil {
+			return e
+		}
+		diff = computeBindingsDiff(before, out)
+		return nil
+	}); err != nil {
+		failBindingErr(c, err)
+		return
+	}
+	pricing.InvalidatePricingCache()
+	audit.RecordOrWarn(db.DB, c.GetUint64("user_id"), audit.ActionModelBindingsUpdate, "model",
+		m.ID, gin.H{
+			"added": diff.added, "removed": diff.removed, "updated": diff.updated,
+			"version": req.Version + 1,
+		})
+	// 绑定决定「模型是否在售」，文档归属必须跟着重算。
+	reconcileDocs("model.binding", m.ID)
+	// version 必须回传：面板保存成功后继续改、再保存时要用新版本做 CAS，
+	// 缺了它前端还拿旧版本 → 一次必然的假 409（D2）。
+	response.OK(c, gin.H{"version": req.Version + 1, "bindings": out, "notes": notes})
+}
+
+// bindingsDiffOf 记录整组保存的 added/removed/updated，供审计。
+type bindingsDiffOf struct {
+	added   []uint64
+	removed []uint64
+	updated []uint64
+}
+
+// computeBindingsDiff 比较保存前后的绑定集合（按 channel_id）。
+func computeBindingsDiff(before, after []modelcfg.Binding) bindingsDiffOf {
+	beforeSet := make(map[uint64]modelcfg.Binding, len(before))
+	for _, b := range before {
+		beforeSet[b.ChannelID] = b
+	}
+	afterSet := make(map[uint64]modelcfg.Binding, len(after))
+	for _, b := range after {
+		afterSet[b.ChannelID] = b
+	}
+	var d bindingsDiffOf
+	for ch, b := range afterSet {
+		if old, ok := beforeSet[ch]; !ok {
+			d.added = append(d.added, ch)
+		} else if old != b {
+			d.updated = append(d.updated, ch)
+		}
+	}
+	for ch := range beforeSet {
+		if _, ok := afterSet[ch]; !ok {
+			d.removed = append(d.removed, ch)
+		}
+	}
+	return d
 }
 
 // ListAdminVendors 处理 GET /api/admin/vendors。
@@ -1011,7 +1197,7 @@ func respondModelErr(c *gin.Context, err error) {
 	case errors.Is(err, modelcfg.ErrNotFound):
 		response.FailDef(c, errs.ModelNotFound)
 	case errors.Is(err, modelcfg.ErrVersionConflict):
-		response.FailDef(c, errs.InvalidParam.WithMessage(modelcfg.ErrVersionConflict.Error()))
+		response.FailDef(c, errs.ModelConflict)
 	case errors.Is(err, modelcfg.ErrNoUsableBinding):
 		// 启用一致性是**配置**问题而不是服务端故障：必须 400 并把「怎么做」说出来，
 		// 否则运营只会看到"启用失败"，然后在模型页反复点。
@@ -1079,7 +1265,7 @@ func requireVendor2(c *gin.Context, id string) (*model.Vendor, bool) {
 //
 // deliverable 由调用方**批量**算好传进来（列表页逐模型算就是 N+1）；单模型路径
 // 传 dialectsOfModel 的结果即可。stale 直接从价目派生，不查库。
-func toAdminModelItem(m *model.Model, v pricing.VendorItem, bindings int64, base string) adminModelItem {
+func toAdminModelItem(m *model.Model, v pricing.VendorItem, stat modelcfg.BindingStat, base string) adminModelItem {
 	icon := brandicon.Effective(m.Icon, v.Icon)
 	return adminModelItem{
 		ID: m.ID, DisplayName: m.DisplayName, Description: m.Description, Vendor: m.Vendor,
@@ -1091,10 +1277,10 @@ func toAdminModelItem(m *model.Model, v pricing.VendorItem, bindings int64, base
 		Endpoints: m.Endpoints, Capabilities: m.Capabilities,
 		Tags:          adminTagsOf(m),
 		ContextWindow: m.ContextWindow, MaxOutputTokens: m.MaxOutputTokens,
-		Version:  m.Version,
-		Bindings: bindings,
-
-		PresetGroup: m.PresetGroup,
+		Version:       m.Version,
+		Bindings:      stat.Usable,
+		BindingsTotal: stat.Total,
+		PresetGroup:   m.PresetGroup,
 	}
 }
 
@@ -1250,33 +1436,23 @@ func countBindings(modelID string) int64 {
 	return n
 }
 
-// bindingCounts 统计模型**可路由**的绑定数；传入 ids 时只统计这批模型（分页页内聚合）。
+// bindingStatOf 返回单个模型的绑定计数（与列表同一个 bindingStatsTx）。
 //
-// 判据必须与 modelcfg.CountUsableBindings（单模型版）完全一致，否则会出现
-// 「列表显示 1 个可用渠道、点启用却报没有可用绑定」这种自相矛盾：
-// 启用绑定 ∩ 启用渠道 ∩ 两边都没软删。
-func bindingCounts(modelIDs []string) map[string]int64 {
-	out := map[string]int64{}
-	if modelIDs != nil && len(modelIDs) == 0 {
-		return out
+// 创建/更新模型后要回显"这个模型现在有几条绑定"，口径必须与列表一致；
+// 查库失败时返回零值 —— 回显数字错了不该让一次已经成功的写入变成 500。
+func bindingStatOf(id string) modelcfg.BindingStat {
+	st, err := modelcfg.BindingStats(db.DB, []string{id})
+	if err != nil {
+		return modelcfg.BindingStat{}
 	}
-	var rows []struct {
-		ModelID string
-		Cnt     int64
-	}
-	sel := db.DB.Table("model_bindings AS b").
-		Select("b.model_id AS model_id, count(*) AS cnt").
-		Joins("JOIN channels AS c ON c.id = b.channel_id AND c.deleted_at IS NULL").
-		Where("b.enabled = ? AND b.deleted_at IS NULL AND c.status = ?", true, model.ChannelStatusEnabled)
-	if modelIDs != nil {
-		sel = sel.Where("b.model_id IN ?", modelIDs)
-	}
-	_ = sel.Group("b.model_id").Scan(&rows).Error
-	for _, r := range rows {
-		out[r.ModelID] = r.Cnt
-	}
-	return out
+	return st[id]
 }
+
+// bindingCounts 已删除：判据与 modelcfg.BindingStats 是同一份 SQL 实现。
+//
+// 以前这里另写一遍「启用绑定 ∩ 启用渠道」，与 CountUsableBindings 各演进各的；
+// 两处一旦不一致，表现是「列表显示 1 个可用渠道、点启用却报没有可用绑定」，
+// 而两段代码看起来都对。现在列表直接调 modelcfg.BindingStats（同一个 bindingStatsTx）。
 
 func randHex(n int) string {
 	buf := make([]byte, n)

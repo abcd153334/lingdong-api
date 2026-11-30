@@ -242,10 +242,14 @@ const (
 	CodeKeyRotateBusy    = "key_rotate_busy"   // 同一把托管密钥正在被并发轮换
 	CodeKeyLimitReached  = "key_limit_reached" // 单用户的 KEY 数量上限
 	CodeModelExists      = "model_exists"      // 模型 ID 已存在
-	CodeModelProtected   = "model_protected"   // 模型被绑定/默认引用，禁止删除
-	CodeVendorProtect    = "vendor_protected"  // 内置供应商分组不可删除
-	CodeVendorInUse      = "vendor_in_use"     // 供应商分组下仍有模型，禁止删除
-	CodeVendorExists     = "vendor_exists"     // 供应商分组名重复
+	// CodeModelConflict 是模型乐观锁冲突（面板整组保存 / 表单并发编辑）。
+	// 与 channel_conflict 分开：前端要按 code 决定"重新拉哪份数据"（模型 vs 渠道）。
+	// 此前 ErrVersionConflict 被映射成 400 invalid_param，前端注释里"会 409"是在说谎。
+	CodeModelConflict  = "model_conflict"   // 模型已被他人修改，请刷新后重试
+	CodeModelProtected = "model_protected"  // 模型被绑定/默认引用，禁止删除
+	CodeVendorProtect  = "vendor_protected" // 内置供应商分组不可删除
+	CodeVendorInUse    = "vendor_in_use"    // 供应商分组下仍有模型，禁止删除
+	CodeVendorExists   = "vendor_exists"    // 供应商分组名重复
 	// CodeIconInvalid 是模型/渠道/供应商三处共用的图标取值错误。
 	// 单独给码（而不是复用 invalid_param）是因为处置动作不同：图标错了要重选或重新上传，
 	// 价格/名称错了是改字段。
@@ -605,11 +609,14 @@ var (
 	KeyRotateBlocked = Def{CodeKeyRotateBlocked, 409, "该密钥已被平台封禁，轮换无法解除，请联系平台"}
 	KeyLimitReached  = Def{CodeKeyLimitReached, 409, "API KEY 数量已达上限，请先删除不再使用的密钥"}
 	ModelExists      = Def{CodeModelExists, 409, "模型 ID 已存在"}
-	ModelProtected   = Def{CodeModelProtected, 400, "该模型被渠道绑定或作为类型默认模型引用，请先解除引用"}
-	VendorProtect    = Def{CodeVendorProtect, 400, "内置供应商分组不可删除"}
-	VendorInUse      = Def{CodeVendorInUse, 400, "该分组下仍有模型，请先迁移后再删除"}
-	VendorExists     = Def{CodeVendorExists, 409, "供应商分组名已存在"}
-	IconInvalid      = Def{CodeIconInvalid, 400, "图标不合法，请从内置图标中选择或重新上传"}
+	// ModelConflict 与 ChannelConflict 同构：都是"别人先改了，刷新后重做"。
+	// 409 而非 400：请求本身合法，只是对象版本已过期（乐观锁语义）。
+	ModelConflict  = Def{CodeModelConflict, 409, "模型已被他人修改，请刷新后重试"}
+	ModelProtected = Def{CodeModelProtected, 400, "该模型被渠道绑定或作为类型默认模型引用，请先解除引用"}
+	VendorProtect  = Def{CodeVendorProtect, 400, "内置供应商分组不可删除"}
+	VendorInUse    = Def{CodeVendorInUse, 400, "该分组下仍有模型，请先迁移后再删除"}
+	VendorExists   = Def{CodeVendorExists, 409, "供应商分组名已存在"}
+	IconInvalid    = Def{CodeIconInvalid, 400, "图标不合法，请从内置图标中选择或重新上传"}
 
 	ChannelBound       = Def{CodeChannelBound, 400, "该渠道仍绑定模型，请先解除绑定后再删除"}
 	AdapterUnavailable = Def{CodeAdapterUnavailable, 503, "适配器不可用"}
@@ -745,17 +752,17 @@ var registry = map[string]Def{
 	ReleaseUpdateInProgress.Code: ReleaseUpdateInProgress,
 	ReleaseUpdateBlocked.Code:    ReleaseUpdateBlocked,
 	ReleaseNotFound.Code:         ReleaseNotFound,
-	PluginNotFound.Code:         PluginNotFound,
-	PluginManifestInvalid.Code:  PluginManifestInvalid,
-	PluginAlreadyInstalled.Code: PluginAlreadyInstalled,
-	PluginNotInstalled.Code:     PluginNotInstalled,
-	PluginDisabled.Code:         PluginDisabled,
-	PluginEntityNotFound.Code:   PluginEntityNotFound,
-	PluginRecordNotFound.Code:   PluginRecordNotFound,
-	PluginRecordConflict.Code:   PluginRecordConflict,
-	PluginVersionConflict.Code:  PluginVersionConflict,
-	PluginLimitExceeded.Code:    PluginLimitExceeded,
-	PluginInUse.Code:            PluginInUse,
+	PluginNotFound.Code:          PluginNotFound,
+	PluginManifestInvalid.Code:   PluginManifestInvalid,
+	PluginAlreadyInstalled.Code:  PluginAlreadyInstalled,
+	PluginNotInstalled.Code:      PluginNotInstalled,
+	PluginDisabled.Code:          PluginDisabled,
+	PluginEntityNotFound.Code:    PluginEntityNotFound,
+	PluginRecordNotFound.Code:    PluginRecordNotFound,
+	PluginRecordConflict.Code:    PluginRecordConflict,
+	PluginVersionConflict.Code:   PluginVersionConflict,
+	PluginLimitExceeded.Code:     PluginLimitExceeded,
+	PluginInUse.Code:             PluginInUse,
 	NotFound.Code:                NotFound,
 	MethodNotAllowed.Code:        MethodNotAllowed,
 	RateLimited.Code:             RateLimited,
@@ -768,8 +775,8 @@ var registry = map[string]Def{
 	FileExpired.Code: FileExpired, StorageUnavailable.Code: StorageUnavailable,
 	StorageBackendMissing.Code: StorageBackendMissing,
 	StorageNotConfigured.Code:  StorageNotConfigured,
-	ModelNotFound.Code: ModelNotFound,
-	ChannelNameExists.Code: ChannelNameExists,
+	ModelNotFound.Code:         ModelNotFound,
+	ChannelNameExists.Code:     ChannelNameExists,
 
 	UsernameTaken.Code: UsernameTaken, EmailTaken.Code: EmailTaken, TargetTaken.Code: TargetTaken,
 	InvalidCredential.Code: InvalidCredential, UserDisabled.Code: UserDisabled,
@@ -789,12 +796,12 @@ var registry = map[string]Def{
 	SunoConflict.Code:       SunoConflict,
 	SunoRateLimited.Code:    SunoRateLimited,
 	SunoServerError.Code:    SunoServerError,
-	KeyRotateBusy.Code:    KeyRotateBusy, KeyRotateBlocked.Code: KeyRotateBlocked,
-	ModelExists.Code: ModelExists, ModelProtected.Code: ModelProtected,
+	KeyRotateBusy.Code:      KeyRotateBusy, KeyRotateBlocked.Code: KeyRotateBlocked,
+	ModelExists.Code: ModelExists, ModelConflict.Code: ModelConflict, ModelProtected.Code: ModelProtected,
 	VendorProtect.Code: VendorProtect, VendorInUse.Code: VendorInUse, VendorExists.Code: VendorExists,
 	IconInvalid.Code: IconInvalid,
 
-	ChannelBound.Code: ChannelBound,
+	ChannelBound.Code:       ChannelBound,
 	AdapterUnavailable.Code: AdapterUnavailable,
 
 	AdapterSpecExists.Code: AdapterSpecExists, AdapterSpecInUse.Code: AdapterSpecInUse,

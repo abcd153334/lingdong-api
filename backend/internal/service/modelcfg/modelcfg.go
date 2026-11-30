@@ -128,11 +128,11 @@ type Input struct {
 
 // Binding 是一条模型绑定（替换集合的元素）。
 type Binding struct {
-	ChannelID     uint64
-	UpstreamModel string
-	Weight        int
-	Priority      int
-	Enabled       bool
+	ChannelID     uint64 `json:"channel_id"`
+	UpstreamModel string `json:"upstream_model"`
+	Weight        int    `json:"weight"`
+	Priority      int    `json:"priority"`
+	Enabled       bool   `json:"enabled"`
 }
 
 // FillEnabled 把「未提交」的布尔值补成默认值（新建用 true）。

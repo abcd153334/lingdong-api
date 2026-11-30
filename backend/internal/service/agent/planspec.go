@@ -662,9 +662,9 @@ func (p *Plan) validateData(i int, op *Operation, createdModels, boundReplaced, 
 		}
 		for j := range d.Bindings {
 			b := &d.Bindings[j]
-			if strings.TrimSpace(b.UpstreamModel) == "" {
-				return vErr(i, fmt.Sprintf("data.bindings[%d].upstream_model", j), "必须填写上游模型名")
-			}
+			// 上游名允许为空（= 与模型 ID 同名）。这里不再做结构校验：
+			// 与人工路径共用 modelcfg.NormalizeBindings 这一份判据，
+			// 免得"AI 提案 400、人工保存 200"两条入口对同一个值给出不同结论。
 			if (b.ChannelKey == "") == (b.ChannelID == 0) {
 				return vErr(i, fmt.Sprintf("data.bindings[%d]", j), "channel_key 与 channel_id 必须且只能给一个")
 			}

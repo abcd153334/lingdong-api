@@ -13,6 +13,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"strings"
 )
 
 // ---------------------------------------------------------------- 多米
@@ -64,8 +65,20 @@ var duomiMetadataOrder = []string{"aigc_watermark", "generate_audio", "watermark
 // aigc_watermark 是历史键（与 watermark 语义重叠），刻意不默认放行。
 var duomiDefaultMetadataAllow = []string{"generate_audio", "watermark"}
 
-// duomiOverrideKeyOrder 是 model_overrides.<id> 允许的子键，与 duomiOverride 的 json tag 一一对应。
-var duomiOverrideKeyOrder = []string{"protocol", "mode", "upstream_model", "duration_as_string"}
+// deprecatedOverrideKeys 是「结构体仍保留、但不再暴露给运营」的覆盖子键。
+//
+// 唯一成员是 upstream_model：它从来没有在运行期生效过（平台已在
+// relay/router.go 把空的绑定上游名回落成模型 ID），但历史配置里可能写着。
+// 渠道配置走 DisallowUnknownFields 严格解码，直接删字段会让整条渠道报
+// 「配置错误」——那是把一次清理变成一次故障。所以保留字段、移出枚举、
+// 由 options_schema_test 强制登记，防止下一版忘记删。
+var deprecatedOverrideKeys = map[string]bool{"upstream_model": true}
+
+// duomiOverrideKeyOrder 是 model_overrides.<id> 允许的子键，与 duomiOverride 的 json tag 对应。
+//
+// 不含 `upstream_model`：那是已废弃键（结构体里保留只为解码兼容）。
+// 上游名的唯一来源是「模型 → 绑定」的 upstream_model（空 = 与模型 ID 同名）。
+var duomiOverrideKeyOrder = []string{"protocol", "mode", "duration_as_string"}
 
 // ---------------------------------------------------------------- 秘塔
 
@@ -79,6 +92,53 @@ var autodlUpstreamOrder = []string{"", "480p", "768p", "1080p"}
 
 // autodlUpstreamSet 是 autodlUpstreamOrder 的查表形式。
 var autodlUpstreamSet = stringSet(autodlUpstreamOrder)
+
+// ---------------------------------------------------------------- Grsai
+
+// grsaiProtocolOrder 是协议枚举的唯一有序来源。
+//
+// 四个协议而不是五个：图像只分一个 `image`（六个 gpt-image 型号共用同一套出站形状，
+// 差别只在价目档位与「收不收比例写法」，由同一张像素表覆盖）；视频按 `videos[]`
+// 的元素形状与画幅表达方式分三个。
+var grsaiProtocolOrder = []string{
+	grsaiProtoImage,
+	grsaiProtoVideoWan,
+	grsaiProtoVideoAgnes,
+	grsaiProtoVideoMinimax,
+}
+
+// grsaiVideoProtocolOrder 是 resolution_map 允许的键（图像没有清晰度档，不参与）。
+var grsaiVideoProtocolOrder = []string{
+	grsaiProtoVideoWan,
+	grsaiProtoVideoAgnes,
+	grsaiProtoVideoMinimax,
+}
+
+// grsaiVideoProtocolList 是给运维看的视频子协议枚举（同一份来源）。
+var grsaiVideoProtocolList = strings.Join(grsaiVideoProtocolOrder, " / ")
+
+// grsaiPathOrder 是 paths 允许的键（固定枚举，避免配置错别字静默不生效）。
+//
+// 提交与查询是两段**没有前缀关系**的路径（查询把任务号放在 `?id=` 上），
+// 所以必须是两个键：合并成一个会让「提交路径 + /{id}」的写法重新变得可能。
+var grsaiPathOrder = []string{"submit", "result"}
+
+// grsaiOverrideKeyOrder 是 model_overrides.<id> 允许的子键，与 grsaiOverride 的 json tag 对应。
+//
+// 不含 `upstream_model`：已废弃（结构体保留只为解码兼容）。上游名只来自模型绑定。
+var grsaiOverrideKeyOrder = []string{"protocol"}
+
+// grsaiUpstreamOrder 是 resolution_map 允许的上游字面量；"" = 该档未开通。
+//
+// 768p 在表里是因为它**是上游的真实写法**（minimax 只认 768p），
+// 平台档 720p 需要映射过去；它同时也是用户最容易从别家文档抄错的写法。
+var grsaiUpstreamOrder = []string{"", "480p", "720p", "768p", "1080p", "2k"}
+
+// grsaiUpstreamSet 是 grsaiUpstreamOrder 的查表形式。
+var grsaiUpstreamSet = stringSet(grsaiUpstreamOrder)
+
+// grsaiUpstreamList 是给运维看的上游字面量枚举。
+var grsaiUpstreamList = strings.Join(grsaiUpstreamOrder, " / ")
 
 // ---------------------------------------------------------------- 工具
 
@@ -120,6 +180,36 @@ func DuomiSchema() DuomiOptionsSchema {
 		MetadataKeys:         append([]string(nil), duomiMetadataOrder...),
 		DefaultMetadataAllow: append([]string(nil), duomiDefaultMetadataAllow...),
 		KnownModels:          models,
+	}
+}
+
+// GrsaiOptionsSchema 是 Grsai 渠道私有配置的结构快照。
+type GrsaiOptionsSchema struct {
+	Protocols          []string                     `json:"protocols"`
+	VideoProtocols     []string                     `json:"video_protocols"`
+	PathKeys           []string                     `json:"path_keys"`
+	OverrideKeys       []string                     `json:"override_keys"`
+	Tiers              []string                     `json:"tiers"`
+	UpstreamValues     []string                     `json:"upstream_values"`
+	ResolutionDefaults map[string]map[string]string `json:"resolution_defaults"`
+	KnownModels        map[string]KnownModelSchema  `json:"known_models"`
+}
+
+// GrsaiSchema 返回 Grsai 的结构快照（含内置档案，按模型 ID 排序由调用方负责）。
+func GrsaiSchema() GrsaiOptionsSchema {
+	models := make(map[string]KnownModelSchema, len(grsaiModels))
+	for id, p := range grsaiModels {
+		models[id] = KnownModelSchema{Protocol: p.Protocol, Upstream: p.Upstream}
+	}
+	return GrsaiOptionsSchema{
+		Protocols:          append([]string(nil), grsaiProtocolOrder...),
+		VideoProtocols:     append([]string(nil), grsaiVideoProtocolOrder...),
+		PathKeys:           append([]string(nil), grsaiPathOrder...),
+		OverrideKeys:       append([]string(nil), grsaiOverrideKeyOrder...),
+		Tiers:              append([]string(nil), grsaiTierOrder...),
+		UpstreamValues:     append([]string(nil), grsaiUpstreamOrder...),
+		ResolutionDefaults: grsaiDefaultResolution(),
+		KnownModels:        models,
 	}
 }
 
@@ -175,6 +265,7 @@ func RenderOptionsSchemaTS() ([]byte, error) {
 	d := DuomiSchema()
 	m := MetasoSchema()
 	a := AutoDLSchema()
+	g := GrsaiSchema()
 
 	var b bytes.Buffer
 	b.WriteString(`// 由 backend/cmd/dump-adapter-options 生成，请勿手改。
@@ -203,6 +294,14 @@ func RenderOptionsSchemaTS() ([]byte, error) {
 		{"AUTODL_WORKFLOW_DEFAULTS", a.WorkflowDefaults},
 		{"AUTODL_RESOLUTION_DEFAULTS", a.TierDefaults},
 		{"AUTODL_UPSTREAM_RESOLUTIONS", a.UpstreamValues},
+		{"GRSAI_PROTOCOLS", g.Protocols},
+		{"GRSAI_VIDEO_PROTOCOLS", g.VideoProtocols},
+		{"GRSAI_PATH_KEYS", g.PathKeys},
+		{"GRSAI_OVERRIDE_KEYS", g.OverrideKeys},
+		{"GRSAI_TIERS", g.Tiers},
+		{"GRSAI_UPSTREAM_RESOLUTIONS", g.UpstreamValues},
+		{"GRSAI_RESOLUTION_DEFAULTS", g.ResolutionDefaults},
+		{"GRSAI_KNOWN_MODELS", g.KnownModels},
 	} {
 		raw, err := json.Marshal(item.v)
 		if err != nil {

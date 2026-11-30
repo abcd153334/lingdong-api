@@ -3,10 +3,12 @@ package modelcfg
 import (
 	"context"
 	"errors"
+	"slices"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"lingdong-api/internal/apidoc"
 	"lingdong-api/internal/assets/brandicon"
 	"lingdong-api/internal/model"
 	iconsvc "lingdong-api/internal/service/icon"
@@ -29,6 +31,36 @@ func checkIcon(tx *gorm.DB, raw *string) error {
 			return fe("icon", "图标不合法：只支持内置图标或站内上传的图片")
 		}
 		return err
+	}
+	return nil
+}
+
+// validateEndpointKeys 校验**新增**的端点键是否在平台闭集里。
+//
+// 只校验 `provided − previous`：历史脏值（老库里不在闭集的写法）放行，
+// 否则"全量校验"会让老库永远存不了（M6）。闭集唯一真相源是 apidoc 的
+// KindOfEndpointKey（schema/catalog 是它的投影）。
+//
+// 必须放在 Build 归一之后调用：provided 是归一后的写法，previous 是库内原值。
+// 之前 Build 对未知键静默存进去（G6），是"保存成功、文档却说谎"的根因之一。
+func validateEndpointKeys(provided, previous []string) error {
+	prev := make(map[string]struct{}, len(previous))
+	for _, k := range previous {
+		if n := apidoc.NormalizeEndpointKey(k); n != "" {
+			prev[n] = struct{}{}
+		}
+	}
+	for _, k := range provided {
+		n := apidoc.NormalizeEndpointKey(k)
+		if n == "" {
+			continue
+		}
+		if _, ok := prev[n]; ok {
+			continue
+		}
+		if _, ok := apidoc.KindOfEndpointKey(n); !ok {
+			return fe("endpoints", "未知端点 %q（可用端点见 schema_get）", n)
+		}
 	}
 	return nil
 }
@@ -119,6 +151,11 @@ func CreateTx(tx *gorm.DB, in Input, bindings []Binding) (*model.Model, error) {
 	if err != nil {
 		return nil, err
 	}
+	// 新建模型：全部端点都是"新增"，闭集校验（G6）。放在 CheckCoverage 之前，
+	// 让未知键先被点名，而不是被覆盖判据当成"查不到 Kind"跳过。
+	if err := validateEndpointKeys(decodeStrings(m.Endpoints), nil); err != nil {
+		return nil, err
+	}
 	if len(nb) > 0 {
 		if err := CheckCoverage(tx, nb, decodeStrings(m.Endpoints)); err != nil {
 			return nil, err
@@ -134,7 +171,7 @@ func CreateTx(tx *gorm.DB, in Input, bindings []Binding) (*model.Model, error) {
 	if err := tx.Table("models").Create(row).Error; err != nil {
 		return nil, err
 	}
-	if err := ReplaceBindingsTx(tx, m.ID, nb); err != nil {
+	if err := InsertBindingsTx(tx, m.ID, nb); err != nil {
 		return nil, err
 	}
 	m.Version = 1
@@ -147,6 +184,9 @@ func UpdateTx(tx *gorm.DB, in Input, expectVersion int) (*model.Model, error) {
 	if err != nil {
 		return nil, err
 	}
+	// 必须在 FillMissing 之前捕获：FillMissing 会把 in.Endpoints 补成库内值，
+	// 之后就拿不到"改动前的端点"，只能对全量端点做校验 —— 那会把历史脏值一起拦下。
+	prevEndpoints := decodeStrings(cur.Endpoints)
 	if in.Vendor != "" && in.Vendor != cur.Vendor {
 		if err := requireVendor(tx, in.Vendor); err != nil {
 			return nil, err
@@ -163,6 +203,21 @@ func UpdateTx(tx *gorm.DB, in Input, expectVersion int) (*model.Model, error) {
 	m, err := Build(in)
 	if err != nil {
 		return nil, err
+	}
+	// 只校验「本次新增」的端点键（G6）：历史脏值放行，见 validateEndpointKeys。
+	if err := validateEndpointKeys(decodeStrings(m.Endpoints), prevEndpoints); err != nil {
+		return nil, err
+	}
+	// 在售模型的端点集合变化后，每个端点仍须有启用绑定能承接（规则⑦ 的保存期镜像）。
+	// 停用模型放行：那时"零可用"是合法状态，覆盖由目录闸门接管。
+	if cur.Enabled && !slices.Equal(decodeStrings(m.Endpoints), prevEndpoints) {
+		bindings, err := Bindings(tx, in.ID)
+		if err != nil {
+			return nil, err
+		}
+		if err := CheckCoverage(tx, bindings, decodeStrings(m.Endpoints)); err != nil {
+			return nil, err
+		}
 	}
 	updates := Updates(m)
 	updates["version"] = gorm.Expr("version + 1")

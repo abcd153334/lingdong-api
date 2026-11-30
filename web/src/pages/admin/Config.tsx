@@ -588,25 +588,6 @@ export function AdminConfigPage() {
                     </div>
                   ) : null}
                 </Card>
-                <Card
-                  title="版本与更新"
-                  sub="发布清单地址：管理台据此判断有没有新版本；留空 = 用官方清单，填 off = 关闭检查"
-                >
-                  <Field
-                    label="发布清单地址"
-                    tip="发布清单的 https 地址，保存后立即生效。检查更新在侧栏顶部、站名右侧的版本号里。"
-                  >
-                    <Input
-                      value={form.release_manifest_url ?? ""}
-                      placeholder="留空 = 官方发布清单；off = 关闭自动检查"
-                      onChange={(e) => patch((f) => ({ ...f, release_manifest_url: e.target.value }))}
-                    />
-                  </Field>
-                  <div className="small muted">
-                    只接受 https 公网地址：清单决定“要不要把线上换成另一个版本”，明文链路可以被中间人改写。
-                    地址变更后旧结果立即作废，需重新检查一次。
-                  </div>
-                </Card>
                 <Card title="站点品牌" sub="名称 / 图标 / 对外地址与页脚；保存后全站即时生效">
                   <Field label="站点 Logo 图片（可选）">
                     <div className="logo-up">

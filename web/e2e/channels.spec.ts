@@ -598,10 +598,10 @@ test.describe("S4 渠道与适配器 · 管理台", () => {
     const drawer = page.getByRole("dialog", { name: "新建渠道" });
 
     // 默认 openai（fixture 未声明 supports_options）→ 整块不渲染，避免"配了没人读"
-    await expect(drawer.getByText("上游工作流映射（AutoDL）")).toHaveCount(0);
+    await expect(drawer.getByText("上游工作流映射")).toHaveCount(0);
 
     await drawer.locator("#chz-adapter").selectOption("autodl");
-    await expect(drawer.getByText("上游工作流映射（AutoDL）")).toBeVisible();
+    await expect(drawer.getByText("上游工作流映射")).toBeVisible();
     // 未配置时回填内置默认：运营一眼能看到真实生效的 workflow ID
     await expect(drawer.locator("#chz-wf-multimodal")).toHaveValue("minimax_h3_zm_u24");
     await expect(drawer.locator("#chz-wf-first_last")).toHaveValue("minimax_h3_lightx2v");
@@ -610,7 +610,7 @@ test.describe("S4 渠道与适配器 · 管理台", () => {
 
     // 切回不支持私有配置的适配器后必须收起：否则会把旧值带给不认识的适配器（后端 400）
     await drawer.locator("#chz-adapter").selectOption("openai");
-    await expect(drawer.getByText("上游工作流映射（AutoDL）")).toHaveCount(0);
+    await expect(drawer.getByText("上游工作流映射")).toHaveCount(0);
   });
 
   test("适配器私有配置：编辑回填并按显式全量提交 adapter_options", async ({ page }) => {
@@ -667,23 +667,23 @@ test.describe("S4 渠道与适配器 · 管理台", () => {
     const drawer = page.getByRole("dialog", { name: "新建渠道" });
 
     await drawer.locator("#chz-adapter").selectOption("metaso");
-    await expect(drawer.getByText("通道选择与请求选项（Metaso / MiniMax-H3）")).toBeVisible();
+    await expect(drawer.getByText("通道选项")).toBeVisible();
     // 两个适配器共用同一个 adapter_options 列：同时渲染两套表单必然写脏
-    await expect(drawer.getByText("上游工作流映射（AutoDL）")).toHaveCount(0);
+    await expect(drawer.getByText("上游工作流映射")).toHaveCount(0);
     // 四档默认全开（按上游价目表），2K 必须能看到
     await expect(drawer.locator("#chz-metaso-res-720p")).toHaveValue("768P");
     await expect(drawer.locator("#chz-metaso-res-2k")).toHaveValue("2K");
     // 标准通道：默认关且不出现倒挂警告
     await expect(drawer.locator("#chz-metaso-fast")).not.toBeChecked();
-    await expect(drawer.getByText(/该渠道会按优先通道下单/)).toHaveCount(0);
+    await expect(drawer.getByText(/按优先通道下单/)).toHaveCount(0);
 
     await drawer.locator("#chz-metaso-fast").check();
-    await expect(drawer.getByText(/该渠道会按优先通道下单/)).toBeVisible();
+    await expect(drawer.getByText(/按优先通道下单/)).toBeVisible();
 
     // 切到 AutoDL：Metaso 块收起、AutoDL 块出现（两边表单态各自独立）
     await drawer.locator("#chz-adapter").selectOption("autodl");
-    await expect(drawer.getByText("通道选择与请求选项（Metaso / MiniMax-H3）")).toHaveCount(0);
-    await expect(drawer.getByText("上游工作流映射（AutoDL）")).toBeVisible();
+    await expect(drawer.getByText("通道选项")).toHaveCount(0);
+    await expect(drawer.getByText("上游工作流映射")).toBeVisible();
   });
 
   test("适配器私有配置：Metaso 编辑回填并提交四档映射与查询路径", async ({ page }) => {
@@ -727,10 +727,10 @@ test.describe("S4 渠道与适配器 · 管理台", () => {
     const drawer = page.getByRole("dialog", { name: "新建渠道" });
 
     await drawer.locator("#chz-adapter").selectOption("duomiapi");
-    await expect(drawer.getByText("请求选项（多米API）")).toBeVisible();
+    await expect(drawer.getByText("请求选项")).toBeVisible();
     // 三套表单共用同一个 adapter_options 列：任何一份同时渲染都会写脏别人的键
-    await expect(drawer.getByText("上游工作流映射（AutoDL）")).toHaveCount(0);
-    await expect(drawer.getByText("通道选择与请求选项（Metaso / MiniMax-H3）")).toHaveCount(0);
+    await expect(drawer.getByText("上游工作流映射")).toHaveCount(0);
+    await expect(drawer.getByText("通道选项")).toHaveCount(0);
     // 默认「三态」是内置默认（不下发），此时不出现自定义输入框
     await expect(drawer.locator("#chz-duomi-auth")).toHaveValue("default");
     await expect(drawer.locator("#chz-duomi-auth-custom")).toHaveCount(0);
@@ -745,8 +745,8 @@ test.describe("S4 渠道与适配器 · 管理台", () => {
 
     // 切到 AutoDL：多米块收起（表单态各自独立，切回来时值仍在）
     await drawer.locator("#chz-adapter").selectOption("autodl");
-    await expect(drawer.getByText("请求选项（多米API）")).toHaveCount(0);
-    await expect(drawer.getByText("上游工作流映射（AutoDL）")).toBeVisible();
+    await expect(drawer.getByText("请求选项")).toHaveCount(0);
+    await expect(drawer.getByText("上游工作流映射")).toBeVisible();
     await drawer.locator("#chz-adapter").selectOption("duomiapi");
     await expect(drawer.locator("#chz-duomi-auth")).toHaveValue("custom");
   });
@@ -779,8 +779,10 @@ test.describe("S4 渠道与适配器 · 管理台", () => {
     expect(body.adapter_options.paths).toEqual({ "kling.prefix": "/api/video/kling/v2/videos/" });
     // 白名单按固定顺序输出（内容相同 → 字节相同，便于比对与回滚）
     expect(body.adapter_options.metadata_allow).toEqual(["aigc_watermark", "generate_audio"]);
+    // upstream_model 已废弃（上游名的唯一来源是「模型 → 绑定」）：老配置里的这个键
+    // 能被读入、但保存时会被剔除，不再下发——否则运营会以为改了渠道配置就换了上游名。
     expect(body.adapter_options.model_overrides).toEqual({
-      "seedance-lite": { protocol: "seedance", upstream_model: "doubao-seedance-lite" },
+      "seedance-lite": { protocol: "seedance" },
     });
   });
 });

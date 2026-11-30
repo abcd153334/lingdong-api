@@ -245,11 +245,15 @@ func TestSeedDoesNotResurrect(t *testing.T) {
 	}
 }
 
-// ⑤ 不夺权：运营先自建了同 id 的模型（已启用在跑），内置预设不得覆盖它。
+// ⑤ 不夺权：运营先自建了同 id 的模型（已启用在跑），内置预设不得覆盖它的**任何业务字段**。
 //
 // 这是「一次性写入」之外的第二道保护：标记只防"重写"，防不住"首次写入时
 // 撞上运营已有的同 id 模型"。若这里覆盖，运营的模型会被改成停用 + 换成占位价目，
 // 而现象只是"某天开始这个模型调不通了"。
+//
+// 绑定是**唯一**要补的东西（出厂必绑）：以前这里直接跳过，于是新渠道组
+// 一个模型都绑不上，运营看到的是"适配器下没有模型"。补的是停用绑定 ——
+// 不进选路，也不改变模型原本挂在哪条线上。
 func TestSeedDoesNotHijackExistingModel(t *testing.T) {
 	gdb := withPresetDB(t)
 	enablePresets(t)
@@ -286,8 +290,11 @@ func TestSeedDoesNotHijackExistingModel(t *testing.T) {
 	if err := gdb.Where("model_id = ?", mine).Find(&bindings).Error; err != nil {
 		t.Fatalf("读取绑定失败: %v", err)
 	}
-	if len(bindings) != 0 {
-		t.Fatalf("运营自建的模型被绑到内置渠道上了（%d 条）：等于把它挪到一条空密钥渠道", len(bindings))
+	if len(bindings) != 1 {
+		t.Fatalf("应为运营自建的同 ID 模型补一条停用绑定（出厂必绑），实际 %d 条", len(bindings))
+	}
+	if bindings[0].Enabled {
+		t.Fatal("出厂补的绑定必须停用：启用等于把这个模型接到一条空密钥渠道")
 	}
 
 	var total int64

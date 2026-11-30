@@ -75,7 +75,7 @@ type Channel struct {
 	Version int `gorm:"not null;default:1"`
 	// PresetGroup 是「出厂预设组」标记（如 "builtin.duomi"）；"" = 非内置。
 	//
-	// 只有预设新建/精确认领的行才写：运营自建行恒空，恢复出厂只动命中标记的行。
+	// 只有预设新建/精准确认领的行才写：运营自建行恒空。只服务 Seed 的三态判断，不对外下发。
 	// 它不是"是否可编辑"的开关 —— 内置行照样可以改名/改价/删除，标记只用于识别与恢复。
 	PresetGroup string         `gorm:"size:64;not null;default:''"`
 	CreatedAt   time.Time      `gorm:"type:timestamptz"`

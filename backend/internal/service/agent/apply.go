@@ -467,7 +467,8 @@ func applyOp(ctx context.Context, tx *gorm.DB, op *Operation, snap *applySnapsho
 		if err := snapshotBindings(tx, snap, modelID); err != nil {
 			return err
 		}
-		if err := modelcfg.ReplaceBindingsTx(tx, modelID, nb); err != nil {
+		// 差量落库（与面板 ApplyBindingsTx 共用 diffBindings，行身份不变）。
+		if err := modelcfg.DiffBindingsTx(tx, modelID, nb); err != nil {
 			return err
 		}
 		return bumpModelVersion(tx, modelID, snap)

@@ -59,12 +59,10 @@ const STORAGE_SCHEMES = [
   },
 ];
 
-/** 管理台配置全量 fixture（32 键，与 `systemconfig.Keys` 逐字一致；敏感叶子以 Mask 回显） */
+/** 管理台配置全量 fixture（31 键，与 `systemconfig.Keys` 逐字一致；敏感叶子以 Mask 回显） */
 const CONFIG = {
   // 运营模式：默认开启（关闭 = 纯服务端）
   portal_enabled: true,
-  // 发布清单地址（一键更新的版本来源）；空 = 不检查
-  release_manifest_url: "",
   site: {
     site_name: "灵动 API",
     logo_image: "",
@@ -442,8 +440,8 @@ test.describe("S10 系统配置与通知 · 管理台", () => {
     // 默认页签 = 通用（品牌与准入是最先要配的东西），且不带 URL 参数
     await expect(page).toHaveURL(/\/admin\/config$/);
     await expect(page.getByRole("tab", { name: "通用" })).toHaveAttribute("aria-selected", "true");
-    await expect(page.locator(".card")).toHaveCount(6);
-    for (const title of ["运营模式", "版本与更新", "站点品牌", "注册与准入", "站点公告", "站点内容"]) {
+    await expect(page.locator(".card")).toHaveCount(5);
+    for (const title of ["运营模式", "站点品牌", "注册与准入", "站点公告", "站点内容"]) {
       await expect(card(page, title)).toBeVisible();
     }
 

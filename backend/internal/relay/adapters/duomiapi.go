@@ -289,7 +289,12 @@ type duomiSunoDefaults struct {
 type duomiOverride struct {
 	Protocol string `json:"protocol"`
 	Mode     string `json:"mode"`
-	Upstream string `json:"upstream_model"`
+	// Upstream 是**已废弃键**，只为解码兼容保留（渠道配置走 DisallowUnknownFields
+	// 严格解码，直接删字段会让历史配置整条渠道报错）。它从来没有生效过：
+	// 平台在 relay/router.go 已把空的 binding.upstream 回落成模型 ID，
+	// 适配器收到的 UpstreamModel 恒非空，这层覆盖读不到。
+	// 上游名的唯一来源是「模型 → 绑定」的 upstream_model（空 = 同名）。
+	Upstream string `json:"upstream_model,omitempty"`
 	// DurationAsString 覆盖「duration 是否按字符串下发」。
 	// 指针语义：不写 = 沿用内置档案，写 false 才是「显式要求数字」。
 	DurationAsString *bool `json:"duration_as_string"`
@@ -564,9 +569,8 @@ func duomiResolveProfile(opts *duomiOptions, modelID, bodyModel string) (duomiPr
 		if ov.Mode != "" {
 			p.Mode = ov.Mode
 		}
-		if ov.Upstream != "" {
-			p.Upstream = ov.Upstream
-		}
+		// ov.Upstream 是废弃键：读进来只为解码兼容，**不再写入档案**。
+		// 上游名由绑定决定（空 = 同名）。
 		if ov.DurationAsString != nil {
 			p.DurationAsString = *ov.DurationAsString
 		}

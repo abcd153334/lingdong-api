@@ -14,15 +14,21 @@ import type { TagFormRow } from "@/components/admin/ModelTagsField";
  */
 
 /** 价格通道定义（与后端 laneCN 逐条同序同名） */
-export const PRICE_LANES: { key: PriceLane; label: string; hint?: string }[] = [
+/**
+ * 8 条计费通道。
+ *
+ * 逐条挂 "留空 = 与输入同价" 时，同一条规则在屏幕上重复 6 遍，还把每个标签挤成两行
+ * （三列栅格里 10 个字以上必然折行）。回落规则只在价格区标题的问号里说一次。
+ */
+export const PRICE_LANES: { key: PriceLane; label: string }[] = [
   { key: "input", label: "输入价" },
-  { key: "output", label: "输出价", hint: "留空 = 与输入同价" },
-  { key: "cache", label: "缓存读取价", hint: "留空 = 与输入同价" },
-  { key: "cache_create", label: "缓存写入价", hint: "留空 = 与输入同价" },
-  { key: "cache_create_1h", label: "1h 缓存写入价", hint: "留空 = 按 5m 档计价" },
-  { key: "image", label: "图片输入价", hint: "留空 = 与输入同价" },
-  { key: "audio", label: "音频输入价", hint: "留空 = 与输入同价" },
-  { key: "audio_output", label: "音频输出价", hint: "留空 = 与输入同价" },
+  { key: "output", label: "输出价" },
+  { key: "cache", label: "缓存读取价" },
+  { key: "cache_create", label: "缓存写入价" },
+  { key: "cache_create_1h", label: "1h 缓存写入价" },
+  { key: "image", label: "图片输入价" },
+  { key: "audio", label: "音频输入价" },
+  { key: "audio_output", label: "音频输出价" },
 ];
 
 export type PriceLane =
@@ -104,6 +110,12 @@ export interface ModelForm {
   context_window: string;
   max_output_tokens: string;
   /**
+   * 端点声明（key 数组）。**不预勾**：默认留空（空 = 运行时按模态兜底、不进文档）。
+   *
+   * 闭集在 apidoc（后端），前端不内置常量 —— 后端加端点、下拉没有，是两处真相源。
+   */
+  endpoints: string[];
+  /**
    * 营销标签（数组顺序即展示顺序）。
    *
    * 存表单行而不是后端形状：`until` 在表单里是**日期**（后端按业务时区解释成当日末刻），
@@ -149,6 +161,7 @@ export function emptyForm(vendorId: string): ModelForm {
     spec: emptySpec("per_image"),
     context_window: "",
     max_output_tokens: "",
+    endpoints: [],
     tags: [],
   };
 }
@@ -179,6 +192,7 @@ export function formFromModel(m: AdminModelItem): ModelForm {
     // 0 = 继承 → 显示成空（让人看到"没填"，而不是一个会误导的 0）
     context_window: m.context_window ? String(m.context_window) : "",
     max_output_tokens: m.max_output_tokens ? String(m.max_output_tokens) : "",
+    endpoints: m.endpoints ?? [],
     // 回填用 until_date（业务时区日期）而不是 until（UTC 时刻）：日期输入框只认 YYYY-MM-DD。
     tags: (m.tags ?? []).map((t) => ({
       label: t.label,

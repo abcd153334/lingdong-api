@@ -44,7 +44,6 @@ export function Rail({
   onCreateChannel,
   onCreateAdapter,
   onDrillBack,
-  onRestorePresets,
 }: {
   model: RailModel;
   /** 浮层开在哪（抽屉形态下复用为"钻取到哪个适配器"） */
@@ -66,8 +65,6 @@ export function Rail({
   onCreateAdapter: () => void;
   /** 抽屉钻取返回适配器列表 */
   onDrillBack: () => void;
-  /** 打开「恢复出厂」（只在存在内置行时渲染入口，见 hasBuiltin） */
-  onRestorePresets: () => void;
 }) {
   const ref = useRef<HTMLElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
@@ -102,17 +99,6 @@ export function Rail({
   const inView = adapterInView(activeChannel);
   const drilledGroup = open && open !== ORPHANS ? model.groups.find((g) => g.id === open) : null;
   const drilling = drawer && !!open && (open === ORPHANS || !!drilledGroup);
-
-  /**
-   * 是否存在「内置」行 —— 恢复出厂入口的唯一可见性判据。
-   *
-   * 不用一个全局开关决定：关掉内置预设的实例（`LD_BUILTIN_PRESETS=0`）本来就没有
-   * 可恢复的行，按钮留着只会点出一个 400。按数据判断比按配置判断可靠，
-   * 而且不需要多一个接口。
-   */
-  const hasBuiltin =
-    model.groups.some((g) => g.channels.some((c) => !!c.preset_group)) ||
-    model.orphans.some((c) => !!c.preset_group);
 
   const cards = (
     <>
@@ -268,12 +254,6 @@ export function Rail({
               <span>新建适配器</span>
             </button>
           )}
-          {/* 维护类动作，不是"在这里新建"：做成弱按钮，与上面那个主按钮分组 */}
-          {hasBuiltin ? (
-            <button type="button" className="ms-reset" onClick={onRestorePresets}>
-              恢复出厂…
-            </button>
-          ) : null}
         </div>
       </aside>
 

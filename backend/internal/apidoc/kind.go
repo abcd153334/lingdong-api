@@ -865,17 +865,10 @@ func DefaultEndpoints(modality string) []string {
 	return out
 }
 
-// DeclaredEndpoints 解析 models.endpoints 里**显式书写**的端点（归一、去重、保序）。
-//
-// 这是端点写法的**唯一**解析入口（文档、能力判定、/v1/models 都走它）。
-// 不做任何兜底：图像模态的默认端点里含 `images/edits`，一旦拿兜底值去推能力，
-// 所有图像模型都会被推荐成「支持图生图」，用户照文档改图却 400。
-// 没填端点的模型就是"没声明任何接口"——保存期会拒掉（见 modelcfg）。
-func DeclaredEndpoints(raw json.RawMessage) []string {
-	var declared []string
-	if len(raw) > 0 {
-		_ = json.Unmarshal(raw, &declared)
-	}
+// NormalizeEndpoints 归一、去重、保序地处理一组端点写法（models.endpoints 的
+// 字符串数组形态）。这是端点写法的**唯一**归一实现：DeclaredEndpoints 与
+// modelcfg.Build 共用它，任何一处另写循环都会漏掉"去重"，导致公开目录下发重复端点。
+func NormalizeEndpoints(declared []string) []string {
 	out := make([]string, 0, len(declared))
 	seen := make(map[string]struct{}, len(declared))
 	for _, e := range declared {
@@ -890,4 +883,18 @@ func DeclaredEndpoints(raw json.RawMessage) []string {
 		out = append(out, key)
 	}
 	return out
+}
+
+// DeclaredEndpoints 解析 models.endpoints 里**显式书写**的端点（归一、去重、保序）。
+//
+// 这是端点写法的**唯一**解析入口（文档、能力判定、/v1/models 都走它）。
+// 不做任何兜底：图像模态的默认端点里含 `images/edits`，一旦拿兜底值去推能力，
+// 所有图像模型都会被推荐成「支持图生图」，用户照文档改图却 400。
+// 没填端点的模型就是"没声明任何接口"——运行期按模态兜底、不进接入文档。
+func DeclaredEndpoints(raw json.RawMessage) []string {
+	var declared []string
+	if len(raw) > 0 {
+		_ = json.Unmarshal(raw, &declared)
+	}
+	return NormalizeEndpoints(declared)
 }

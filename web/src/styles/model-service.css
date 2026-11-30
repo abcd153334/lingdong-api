@@ -416,32 +416,6 @@
   width: 100%;
 }
 
-/* 「恢复出厂」入口：维护类动作，比「新建适配器」再弱一级（更小的字、无图标）。
-   放在 foot 而不是顶栏，是因为它作用的对象是"所有内置行"，不属于当前选中的适配器。 */
-.ms-reset {
-  width: 100%;
-  height: 30px;
-  margin-top: 2px;
-  padding: 0 12px;
-  border: 0;
-  background: transparent;
-  border-radius: var(--r-sm);
-  color: var(--t3);
-  font: inherit;
-  font-size: 12px;
-  text-align: left;
-  cursor: pointer;
-  transition: 0.15s;
-}
-.ms-reset:hover {
-  color: var(--t1);
-  background: var(--bg-2);
-}
-.ms-reset:focus-visible {
-  outline: 2px solid var(--primary);
-  outline-offset: -2px;
-}
-
 /* 抽屉遮罩：页内绝对定位，**不用全局 .mask**（那是 fixed，会连 768–899 常驻的
    全局侧栏一起蒙住，而抽屉本身被 .a-content{overflow:hidden} 裁在内容区里）。 */
 .ms-scrim {
@@ -498,6 +472,40 @@
 .ms-chanbar__site:focus-visible {
   outline: 2px solid var(--primary);
   outline-offset: 1px;
+}
+/* 渠道条上的图标动作（测试连通 / 删除）：与 btn-sm 同高 30px。
+   直接用 38px 的 .icon-btn 会把整条 bar 撑高，且与左边的 btn-sm 不在一条基线上。 */
+.ms-chanbar .icon-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+}
+.ms-chanbar .icon-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+  background: none;
+}
+.ms-chanbar .icon-btn--danger:hover {
+  color: var(--danger);
+  background: var(--danger-bg);
+}
+/* 开关与控制按钮之间的细分隔线：把「状态」和「动作」分成两段 */
+.ms-chanbar__sep {
+  width: 1px;
+  height: 18px;
+  background: var(--border);
+  margin: 0 2px;
+  flex-shrink: 0;
+}
+/* 动作行里的开关：开关行自带 12px 下边距，放进横排会把整行顶偏 */
+.row-acts .switch-row {
+  margin-bottom: 0;
+}
+/* 表格单元格里的开关（模型列表「状态」列）：同上去掉行距，否则每行都被撑高 12px，
+   行与行的高度开始不一致（有开关的行比没有的高）。 */
+.tbl .switch-row {
+  margin-bottom: 0;
+  justify-content: flex-start;
 }
 .ms-chanbar__note {
   font-size: 11.5px;
@@ -743,72 +751,150 @@
   line-height: 1.6;
 }
 
-/* ============================================================
-   恢复出厂弹窗（PresetRestoreDialog）
-   ============================================================ */
-/* 顶部口径说明：与 .ms-note 同族，但它是弹窗的第一行，不需要下外边距 */
-.prs-lead {
-  margin: 0 0 12px;
-  line-height: 1.7;
-}
-/* 三列计数在同一格里横排：覆盖 / 新建 / 跳过。
-   分开成三列会让表宽在 760px 弹窗里挤成豆腐块，而这三者只有合起来才有意义。 */
-.prs-cell {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 8px;
-  font-variant-numeric: tabular-nums;
-}
-.prs-n {
-  font-weight: 600;
-}
-/* 0 值要看得见但退到背景里：一列全是 0 时说明这组没有可恢复的行 */
-.prs-n.is-zero {
-  color: var(--t3);
-  font-weight: 400;
-}
-.prs-n.is-new {
-  color: var(--primary);
-}
-.prs-n.is-skip {
-  color: var(--warning);
-  font-weight: 500;
-}
-.prs-sum {
-  margin-top: 12px;
-  padding: 8px 10px;
-  border-radius: var(--r-sm);
-  background: var(--card-2);
-  font-size: 12.5px;
-}
-/* 有跳过项时的留痕：单行失败不该只留在日志里 */
-.prs-warn {
-  margin: 4px 0 0;
-  padding-left: 16px;
-  color: var(--danger);
-  font-size: 12px;
-  white-space: normal;
-}
-.prs-opt {
+/* ── 端点编辑器（模型弹窗）── */
+.ms-endpoints {
   display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ms-ep-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.ms-ep-group__head {
+  font-weight: 600;
+  font-size: 12px;
+  color: var(--t3);
+  cursor: default;
+}
+.ms-ep-group--folded .ms-ep-group__head {
+  cursor: pointer;
+  list-style: none;
+}
+.ms-ep-group--folded summary::-webkit-details-marker {
+  display: none;
+}
+.ms-ep-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.ms-ep-ref {
+  color: var(--t3);
+}
+.ms-ep-stale {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 6px 0;
+}
+.ms-endpoints-empty {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* ── 统一复选行（Checkbox 组件）── */
+.checkbox-row {
+  display: inline-flex;
   align-items: flex-start;
   gap: 8px;
-  margin-top: 14px;
   cursor: pointer;
 }
-.prs-opt input[type="checkbox"] {
-  margin-top: 2px;
-  flex-shrink: 0;
-}
-.prs-opt .muted {
-  display: block;
+.checkbox-row input {
   margin-top: 2px;
 }
-.prs-err {
-  margin-top: 10px;
-  padding: 8px 10px;
-  border-radius: var(--r-sm);
-  background: var(--danger-bg);
+.checkbox-row__text {
+  display: flex;
+  flex-direction: column;
+}
+.checkbox-row__label {
+  line-height: 1.4;
+}
+.checkbox-row__sub {
+  line-height: 1.3;
+}
+
+/* ── 绑定面板（整组 PUT）── */
+.ms-bind {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.ms-bind__list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ms-bind-row {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ms-bind-row--hl {
+  border-color: var(--primary);
+  background: var(--card-2);
+}
+.ms-bind-row__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.ms-bind-row__tags {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ms-bind-row__fields {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-left: 24px;
+}
+.ms-bind__error {
   color: var(--danger);
-  font-size: 12.5px;
+  font-size: 13px;
+  line-height: 1.5;
 }
+
+/* ── 列表内的文本按钮（可路由渠道列 / 本渠道列 / 概览 chip）── */
+.link-btn {
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  color: inherit;
+  text-align: left;
+  font: inherit;
+}
+.link-btn:hover {
+  text-decoration: underline;
+}
+.ms-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+.ms-summary__chip {
+  color: var(--primary);
+}
+.ms-model-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.ms-model-eps {
+  padding-left: 1px;
+  line-height: 1.3;
+}
+
+

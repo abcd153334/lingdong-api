@@ -146,11 +146,6 @@ type Item struct {
 	// Window 是熔断滑窗内的实时样本（仅当该渠道窗口内有流量时下发）
 	Window      *channelhealth.Window `json:"window,omitempty"`
 	BoundModels []BoundModel          `json:"bound_models"`
-	// PresetGroup 是「出厂内置」标记（"" = 运营自建）。
-	//
-	// 只用于展示（徽标）与入口可见性：管理台据此标出哪些行会被「恢复出厂」覆盖。
-	// 它不是编辑开关 —— 内置渠道照样可以改名、改价、删除。
-	PresetGroup string `json:"preset_group"`
 }
 
 // Req 是创建/编辑渠道的入参（编辑时 Keys 为空表示不修改密钥池）。
@@ -943,7 +938,6 @@ func toItem(c *model.Channel, bounds []BoundModel, base string) Item {
 			return json.RawMessage(raw)
 		}(),
 		BoundModels: bounds,
-		PresetGroup: c.PresetGroup,
 	}
 }
 

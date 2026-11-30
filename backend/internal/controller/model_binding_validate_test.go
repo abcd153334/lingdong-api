@@ -12,6 +12,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 
+	"lingdong-api/internal/db"
 	"lingdong-api/internal/model"
 )
 
@@ -28,43 +29,33 @@ import (
 // 所以每个构造 payload 的用例都必须带上它 —— 以前这里缺省也能保存。
 const upstreamJSON = `"upstream_model":"upstream-x"`
 
-// putBindings 以受控上下文调用**单条**绑定接口，返回状态码与响应体。
+// putBindings 以受控上下文调用**整组**绑定接口，返回状态码与响应体。
 //
-// 参数沿用整组时代的 `{"bindings":[{...}]}` 字面量，只是为了让下面 10 个用例的
-// payload 原样保留：解析出第一条的 channel_id 当路径参数，其余字段作为 body。
-// 单条接口以路径为准，所以必须把 channel_id 从 body 里摘掉 —— 留着它也不会被读，
-// 但会让"渠道由路径决定"这条语义在测试里变得含糊。
+// 整组 PUT 需要 version（乐观锁 CAS），这里先查当前 version 再发，对用例透明。
 func putBindings(t *testing.T, modelID string, payload string) (int, string) {
 	t.Helper()
 	var wrap struct {
+		Version  int              `json:"version"`
 		Bindings []map[string]any `json:"bindings"`
 	}
 	if err := json.Unmarshal([]byte(payload), &wrap); err != nil || len(wrap.Bindings) == 0 {
 		t.Fatalf("用例 payload 必须是 {\"bindings\":[{...}]}: %s", payload)
 	}
-	first := wrap.Bindings[0]
-	var chID uint64
-	switch v := first["channel_id"].(type) {
-	case float64:
-		chID = uint64(v)
-	case json.Number:
-		n, _ := v.Int64()
-		chID = uint64(n)
+	// 整组保存是 CAS：读当前版本作为 expectVersion。
+	var m model.Model
+	if err := db.DB.Where("id = ?", modelID).First(&m).Error; err != nil {
+		t.Fatalf("读模型版本失败: %v", err)
 	}
-	if chID == 0 {
-		t.Fatalf("用例 payload 缺少 channel_id: %s", payload)
-	}
-	delete(first, "channel_id")
-	raw, err := json.Marshal(first)
+	wrap.Version = m.Version
+	raw, err := json.Marshal(wrap)
 	if err != nil {
 		t.Fatalf("重新序列化失败: %v", err)
 	}
 
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
-	r.PUT("/models/:id/bindings/:channelId", UpsertModelBinding)
-	req := httptest.NewRequest(http.MethodPut,
-		"/models/"+modelID+"/bindings/"+strconv.FormatUint(chID, 10), strings.NewReader(string(raw)))
+	r.PUT("/models/:id/bindings", ApplyModelBindings)
+	req := httptest.NewRequest(http.MethodPut, "/models/"+modelID+"/bindings", strings.NewReader(string(raw)))
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
@@ -262,22 +253,27 @@ func TestBindingUnknownEndpointNotBlocking(t *testing.T) {
 
 // TestBindingRejectsEmptyUpstream 断言上游模型名必填。
 //
-// 为什么这是硬错误而不是告警：空 upstream_model 会让 relay 回落平台模型 ID、
-// 多协议适配器再回落内置档案，而同步图像桥没有第三层兜底 —— 它会把 model:""
-// 直接发给上游，得到 400 并把这记成渠道故障（一条健康渠道被熔断）。
-// 这条规则此前只有 AI/建模型路径有，人工抽屉完全不校验。
-func TestBindingRejectsEmptyUpstream(t *testing.T) {
+// 空 upstream_model 是**合法状态**：= 与模型 ID 同名。
+//
+// 以前这里是硬错误，理由写的是"同步图像桥会把 model://"//"" 发给上游。但那条桥拿到的
+// 是 Candidate.UpstreamModel —— selectCandidates 已把它回落成模型 ID，永远不会是空串。
+// 强制必填只会让运营在每个渠道上把同一个名字再抄一遍，并把"没配"这个信息抹掉。
+func TestBindingAcceptsEmptyUpstream(t *testing.T) {
 	gdb := withBindingDB(t)
 	mustCreateModel(t, gdb, model.Model{ID: "gpt-4o", Vendor: "openai", Modality: "chat", Enabled: true})
 	chID := mustCreateChannel(t, gdb, "渠道A", "openai", 1)
 
 	code, body := putBindings(t, "gpt-4o",
 		fmt.Sprintf(`{"bindings":[{"channel_id":%d,"weight":1,"upstream_model":"  "}]}`, chID))
-	if code != http.StatusBadRequest {
-		t.Fatalf("空上游名应 400，实际 %d：%s", code, body)
+	if code != http.StatusOK {
+		t.Fatalf("空上游名应 200（空 = 同名），实际 %d：%s", code, body)
 	}
-	if !strings.Contains(body, "上游模型名") {
-		t.Fatalf("错误应点名 upstream_model，实际：%s", body)
+	var b model.ModelBinding
+	if err := gdb.Where("model_id = ? AND channel_id = ?", "gpt-4o", chID).Take(&b).Error; err != nil {
+		t.Fatalf("应写入绑定: %v", err)
+	}
+	if b.UpstreamModel != "" {
+		t.Fatalf("空上游名必须原样落库，实际 %q", b.UpstreamModel)
 	}
 }
 
@@ -296,7 +292,7 @@ func TestBindingWarnsUnsupportedModel(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("预检失败不应阻断保存，实际 %d：%s", code, body)
 	}
-	if !strings.Contains(body, `"warnings":[{"channel_id"`) {
+	if !strings.Contains(body, `"notes":[{"channel_id"`) {
 		t.Fatalf("未知模型应产出告警，实际：%s", body)
 	}
 	if !strings.Contains(body, "未知的多米模型") {

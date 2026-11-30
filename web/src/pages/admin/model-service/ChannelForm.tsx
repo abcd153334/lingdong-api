@@ -5,6 +5,7 @@ import { ChannelKeysSection } from "@/components/admin/ChannelKeysSection";
 import { Drawer } from "@/components/common/Drawer";
 import { Field } from "@/components/common/Field";
 import { Icon } from "@/components/common/Icon";
+import { Tip } from "@/components/common/Tip";
 import { IconNameField } from "@/components/common/IconNameField";
 import { SegmentedChips } from "@/components/common/SegmentedChips";
 import { Select } from "@/components/common/Select";
@@ -72,9 +73,9 @@ import {
 } from "@/lib/metasoOptions";
 import type { AdapterInfo, ChannelItem, ChannelPayload, MultiKeyMode } from "@/types";
 
-const PREFIX_TIP = '默认 "Bearer "（尾随空格由前端自动补齐）；填 none 表示不加前缀（x-api-key 场景）';
-const PATHS_TIP = '键取标准端点（如 /v1/chat/completions），值以 / 开头、可带 query。注意 /v1/models 同时用于连通测试与健康探测，覆盖后务必确保新路径可用';
-const PATCH_TIP = '点分路径 → 值；null 表示删除该键；"$model" 引用上游模型名。不能改 model/stream/messages，不支持数组定位，仅 JSON 端点生效';
+const PREFIX_TIP = '默认 "Bearer "（尾随空格自动补齐）；填 none = 不加前缀（x-api-key 场景）';
+const PATHS_TIP = '键取标准端点、值以 / 开头。注意 /v1/models 也用于连通测试与健康探测，覆盖后要确保新路径可用';
+const PATCH_TIP = '点分路径 → 值；null = 删掉该键；"$model" 引用上游模型名。不能改 model/stream/messages，仅 JSON 端点生效';
 const RESP_TIP = '仅非流式 chat 生效。content 必填（如 data.answer）；配了 token 才按上游 usage 计费，否则按估算';
 
 const MODE_ITEMS = [
@@ -511,12 +512,7 @@ export function ChannelForm({
         </Field>
 
         <div className="form-grid">
-          <Field
-            label="适配器"
-            req
-            htmlFor="chz-adapter"
-            tip="决定上游协议"
-          >
+          <Field label="适配器" req htmlFor="chz-adapter">
             <Select
               id="chz-adapter"
               items={adapterOptions}
@@ -528,11 +524,7 @@ export function ChannelForm({
             label="Base URL"
             req
             htmlFor="chz-url"
-            hint={
-              adapterMeta?.default_base_url
-                ? "只到 /api/v3 为止，不要带具体接口路径"
-                : undefined
-            }
+            tip="填到域名或版本前缀（如 /api/v3）。带上具体接口路径会让所有请求拼出双前缀，直接 404"
           >
             {/* 官网跳转与 Base URL 并排：运营看到上游地址的那一刻，最可能想核对
                 上游是谁。有效官网为空时整块不渲染（不留一个点了没反应的灰按钮）。 */}
@@ -560,11 +552,7 @@ export function ChannelForm({
           </Field>
         </div>
 
-        <Field
-          label="官网"
-          htmlFor="chz-site"
-          hint={adapterMeta?.website ? "留空 = 使用适配器默认官网" : undefined}
-        >
+        <Field label="官网" htmlFor="chz-site">
           <input
             id="chz-site"
             type="text"
@@ -591,13 +579,13 @@ export function ChannelForm({
             label="密钥池"
             req
             htmlFor="chz-keys"
-            tip="每行一个密钥；仅管理员可见"
+            tip="每行一个，至少一行。多个密钥按调度模式轮换；单把失败会自动换下一把"
             hint={
               keysIssue
                 ? keysIssue.line > 0
                   ? `第 ${keysIssue.line} 行：${keysIssue.message}`
                   : keysIssue.message
-                : "至少 1 个；多个密钥由调度模式轮换，单 key 失败自动切换下一个"
+                : undefined
             }
             hintWarn={!!keysIssue}
           >
@@ -628,13 +616,13 @@ export function ChannelForm({
 
         <SwitchRow
           label="失败自动停用"
-          tip="失败率超阈值时自动禁用"
+          tip="失败率超阈值时自动摘除，需手动拨回来"
           id="chz-autoban"
           checked={form.autoBan}
           onChange={(v) => setField("autoBan", v)}
         />
 
-        <Field label="可用分组" req tip="决定该渠道的报价口径">
+        <Field label="可用分组" req tip="决定这条渠道按哪套价目收费">
           <SegmentedChips
             items={groups.map((g) => ({ key: g, label: g }))}
             multiple
@@ -662,7 +650,7 @@ export function ChannelForm({
               onChange={(e) => setField("cc", e.target.value)}
             />
           </Field>
-          <Field label="权重" htmlFor="chz-weight" tip="同优先级渠道按权重分摊流量；0 = 视为平滑值 10">
+          <Field label="权重" htmlFor="chz-weight" tip="同优先级按比例分流；填 0 按 10 算">
             <input
               id="chz-weight"
               type="number"
@@ -675,7 +663,7 @@ export function ChannelForm({
             label="优先级"
             req
             htmlFor="chz-priority"
-            tip="数值越小越优先被选路；同级再按权重分摊"
+            tip="越小越先用；同级再按权重分摊"
           >
             <input
               id="chz-priority"
@@ -689,11 +677,11 @@ export function ChannelForm({
 
         {optionsForm === "autodl" ? (
           <>
-            <div className="blk-title">上游工作流映射（AutoDL）</div>
-            <div className="small muted">
-              一个对外模型 ID 按请求内容自动识别四种生成模式，并选用下面的上游工作流。
-              上游发布新模型时只改这里，无需改代码；四个 ID 不允许重复（同一工作流服务两种模式必有一种跑错）。
-              渠道未配置时下面显示的是内置默认值，保存后按显式值写入。
+            <div className="blk-title">
+              上游工作流映射
+              <span className="hint-inline">
+                <Tip text="按请求内容自动选四种模式之一。上游上新只改这里、不用改代码；四个 ID 不能重复（一个工作流服务两种模式，必有一种跑错）" />
+              </span>
             </div>
             <div className="row-acts">
               <button
@@ -728,10 +716,11 @@ export function ChannelForm({
               ))}
             </div>
 
-            <div className="blk-title">分辨率档位映射</div>
-            <div className="small muted">
-              平台计费档位 → 上游画质基名。上游最高 768p：720p 档映射到 768p 属口径约定；
-              1080p 默认「不支持」（静默降档会变成「要 1080p、拿到 768p、按 1080p 付费」）。
+            <div className="blk-title">
+              分辨率档位映射
+              <span className="hint-inline">
+                <Tip text="平台计费档 → 上游画质名。上游最高 768p，所以 720p 档映射到 768p；1080p 默认「不支持」，要了就拒绝，不会静默降档还按 1080p 收钱" />
+              </span>
             </div>
             <div className="grid grid-2">
               {AUTODL_TIERS.map((tier) => (
@@ -756,31 +745,30 @@ export function ChannelForm({
 
         {optionsForm === "metaso" ? (
           <>
-            <div className="blk-title">通道选择与请求选项（Metaso / MiniMax-H3）</div>
-            <div className="small muted">
-              标准通道与优先通道是两个对外模型 ID（metaso-h3 标准价 / metaso-h3-fast 2 倍价）：
-              平台先按模型价目计价冻结、再选渠道，所以「走哪条通道」只能由渠道决定，
-              请求体里的 fast_mode 一律被忽略（否则用户可自助按标准价买优先通道）。
+            <div className="blk-title">
+              通道选项
+              <span className="hint-inline">
+                <Tip text="标准 / 优先是两个模型 ID（优先贵 2 倍）。平台先按模型价冻结再选渠道，所以走哪条只能由渠道定 —— 请求体里的 fast_mode 一律忽略，否则用户能按标准价买优先通道" />
+              </span>
             </div>
 
             <SwitchRow
               id="chz-metaso-fast"
               label="使用优先通道（fast_mode）"
-              tip="仅绑定优先通道模型的渠道应开启"
+              tip="只有绑了 metaso-h3-fast 的渠道才开"
               checked={form.metaso.fastMode}
               onChange={(v) => setForm((f) => ({ ...f, metaso: { ...f.metaso, fastMode: v } }))}
             />
             {form.metaso.fastMode ? (
               <div className="hint warn">
-                该渠道会按优先通道下单：请确认它绑定的模型是 metaso-h3-fast（价目为标准的 2 倍）。
-                标准模型请关掉此开关，否则计费与实付倒挂。
+                按优先通道下单：本渠道绑的模型必须是 metaso-h3-fast（2 倍价），否则收的和付的倒挂。
               </div>
             ) : null}
 
             <Field
               label="上下文理解（context_ir_enabled）"
               htmlFor="chz-metaso-cir"
-              tip="不指定 = 不下发该字段"
+              tip="默认不下发该字段"
             >
               <Select
                 id="chz-metaso-cir"
@@ -790,11 +778,11 @@ export function ChannelForm({
               />
             </Field>
 
-            <div className="blk-title">分辨率档位映射</div>
-            <div className="small muted">
-              平台计费档位 → 上游字面量，四档默认全开（按上游价目表逐档计费）。
-              清成「未开通」后该档请求在本地直接拒绝，不会静默降档到其它档位；
-              上游 2K 档时长上限 15 秒，超过会在提交前被拦（不是提交后失败）。
+            <div className="blk-title">
+              分辨率档位映射
+              <span className="hint-inline">
+                <Tip text="四档默认全开。清成「未开通」后该档请求在本地直接拒（不会降档顶上）；上游 2K 档最长 15 秒，超了提交前就拦" />
+              </span>
             </div>
             <div className="grid grid-2">
               {METASO_TIERS.map((tier) => (
@@ -818,10 +806,8 @@ export function ChannelForm({
             <Field
               label="任务查询路径"
               htmlFor="chz-metaso-qp"
-              tip="留空用内置默认；通常以 / 结尾"
-              hint={
-                metasoBuild.errors.query_path || `留空使用默认：${METASO_DEFAULT_QUERY_PATH}`
-              }
+              tip="留空用内置默认，通常以 / 结尾"
+              hint={metasoBuild.errors.query_path}
               hintWarn={!!metasoBuild.errors.query_path}
             >
               <input
@@ -839,11 +825,11 @@ export function ChannelForm({
 
         {optionsForm === "duomiapi" ? (
           <>
-            <div className="blk-title">请求选项（多米API）</div>
-            <div className="small muted">
-              多米把多家上游（火山 Seedance、可灵、Gemini 图像、SUNO）统一在一个域名下，但各自的
-              请求/查询信封不同。这里配置的是**本渠道**的出网方式；提交时用哪套信封由「对外模型 ID
-              → 协议档案」决定，不是由请求体决定。
+            <div className="blk-title">
+              请求选项
+              <span className="hint-inline">
+                <Tip text="多米把火山 / 可灵 / Gemini / SUNO 合在一个域名下，各自的信封不同。这里配本渠道的出网方式；用哪套信封由「模型 ID → 协议档案」决定，不看请求体" />
+              </span>
             </div>
 
             <Field
@@ -852,10 +838,10 @@ export function ChannelForm({
               hint={
                 duomiBuild.errors.auth_prefix ||
                 (form.duomi.authMode === "default"
-                  ? `未下发，运行时使用内置默认「${DUOMI_DEFAULT_AUTH_PREFIX}」（含尾随空格）：Authorization: Bearer␠<token>`
+                  ? `实际发：Authorization: ${DUOMI_DEFAULT_AUTH_PREFIX}<token>`
                   : form.duomi.authMode === "none"
-                    ? "将下发「-」，运行时归一为空前缀：Authorization: <token>"
-                    : "按填写内容原样下发")
+                    ? "实际发：Authorization: <token>（不带前缀）"
+                    : "实际发：按填写内容原样拼")
               }
               hintWarn={!!duomiBuild.errors.auth_prefix}
             >
@@ -870,10 +856,8 @@ export function ChannelForm({
               <Field
                 label="自定义前缀内容"
                 htmlFor="chz-duomi-auth-custom"
-                hint={
-                  duomiBuild.errors.auth_prefix ||
-                  "尾随空格有意义（Bearer 与 Bearer␠ 是两个不同的头），不会被自动裁剪"
-                }
+                tip="尾随空格是有效的（Bearer 与 Bearer␠ 是两个头），不会被裁剪"
+                hint={duomiBuild.errors.auth_prefix}
                 hintWarn={!!duomiBuild.errors.auth_prefix}
               >
                 <input
@@ -888,10 +872,11 @@ export function ChannelForm({
               </Field>
             ) : null}
 
-            <div className="blk-title">上游路径（留空用内置默认）</div>
-            <div className="small muted">
-              仅在上游改了版本号时必须调整。可灵的路径前缀以 / 结尾，任务号会直接拼在其后；
-              填错的表现是「提交成功但一直查不到」，而不是明确的报错。
+            <div className="blk-title">
+              上游路径
+              <span className="hint-inline">
+                <Tip text="留空用内置默认，只有上游改版本号时才需要动。可灵的前缀要以 / 结尾（任务号直接拼在后面）；填错的症状是「提交成功但永远查不到」" />
+              </span>
             </div>
             <div className="grid grid-2">
               {DUOMI_PATH_ITEMS.map(([key, label]) => (
@@ -903,9 +888,7 @@ export function ChannelForm({
                   htmlFor={`chz-duomi-path-${key.replace(/\./g, "-")}`}
                   hint={
                     duomiBuild.errors[`paths.${key}`] ||
-                    (key === "kling.prefix"
-                      ? duomiKlingPrefixHint(form.duomi.paths[key]) || `默认：${DUOMI_DEFAULT_PATHS[key]}`
-                      : `默认：${DUOMI_DEFAULT_PATHS[key]}`)
+                    (key === "kling.prefix" ? duomiKlingPrefixHint(form.duomi.paths[key]) : undefined)
                   }
                   hintWarn={!!duomiBuild.errors[`paths.${key}`]}
                 >
@@ -921,12 +904,11 @@ export function ChannelForm({
               ))}
             </div>
 
-            <div className="blk-title">metadata 透传白名单</div>
-            <div className="small muted">
-              只有勾选的键才会从请求体的 metadata 透传给上游，其余直接 400。默认只放行
-              aigc_watermark；generate_audio / watermark 会改变上游产出**与成本**，开放给调用方
-              等于让人自助改计费维度 —— 放行前请确认对应模型的价目已把这些成本算进去。
-              全部取消勾选 = 一个都不透传（合法的显式关闭，不会回落成默认放行）。
+            <div className="blk-title">
+              metadata 透传白名单
+              <span className="hint-inline">
+                <Tip text="只有勾选的键能透传给上游，其余直接 400。generate_audio / watermark 会改变上游产出与成本 —— 放行前确认价目已把这部分成本算进去。全不勾 = 一个都不透传" />
+              </span>
             </div>
             <Field
               label="允许透传的键"
@@ -947,11 +929,11 @@ export function ChannelForm({
               </div>
             </Field>
 
-            <div className="blk-title">音乐默认参数（SUNO）</div>
-            <div className="small muted">
-              决定这个渠道出的到底是「歌」还是「纯音乐」，属于产品形态而不是每次请求的参数，
-              所以放在渠道侧；调用方仍可用请求体里的同名键覆盖。两项都选「沿用内置默认」时
-              不写入配置（后端按非自定义 + 带人声处理）。
+            <div className="blk-title">
+              音乐默认参数（SUNO）
+              <span className="hint-inline">
+                <Tip text="决定这个渠道出的是「歌」还是「纯音乐」—— 属于产品形态，所以放渠道侧；调用方仍可用同名键覆盖。两项都选「沿用内置默认」就不写配置" />
+              </span>
             </div>
             <div className="grid grid-2">
               <Field
@@ -979,10 +961,8 @@ export function ChannelForm({
             <Field
               label="上游模型版本（可选）"
               htmlFor="chz-duomi-suno-mv"
-              hint={
-                duomiBuild.errors["suno_defaults.mv"] ||
-                `留空 = 用绑定表里的上游模型名（例如 chirp-v4）`
-              }
+              tip="留空 = 用绑定表里的上游模型名（如 chirp-v4）"
+              hint={duomiBuild.errors["suno_defaults.mv"]}
               hintWarn={!!duomiBuild.errors["suno_defaults.mv"]}
             >
               <input
@@ -995,16 +975,17 @@ export function ChannelForm({
               />
             </Field>
 
-            <div className="blk-title">模型协议覆盖（可选，JSON）</div>
-            <div className="small muted">{duomiOverridesHint()}</div>
+            <div className="blk-title">
+              模型协议覆盖（可选，JSON）
+              <span className="hint-inline">
+                <Tip text={duomiOverridesHint()} />
+              </span>
+            </div>
             <Field
               label="model_overrides"
               htmlFor="chz-duomi-ov"
-              hint={
-                overridesErrorText ||
-                `形状：{"模型ID": {"protocol": "...", "mode": "std|pro", "upstream_model": "...", "duration_as_string": true}}；` +
-                  `留空 = 用内置档案。配置体积上限 ${DUOMI_MAX_OPTIONS_BYTES} 字节。`
-              }
+              tip={`形状：{"模型ID": {"protocol": "...", "mode": "std|pro", "upstream_model": "..."}}；留空 = 用内置档案；上限 ${DUOMI_MAX_OPTIONS_BYTES} 字节`}
+              hint={overridesErrorText}
               hintWarn={!!overridesErrorText}
             >
               <textarea
@@ -1030,8 +1011,7 @@ export function ChannelForm({
         <div className="blk-title">非标准上游适配（可选）</div>
         {declDisabled ? (
           <div className="small muted">
-            当前适配器（{form.adapterId || "未选择"}）不支持渠道级声明式配置：
-            插件渠道的鉴权头与出网路径由插件清单管理。
+            当前适配器不支持渠道级声明式配置（插件渠道的鉴权头与出网路径由插件清单管理）。
           </div>
         ) : (
           <>

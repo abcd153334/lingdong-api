@@ -5,6 +5,7 @@ import { ModelTagsField } from "@/components/admin/ModelTagsField";
 import { Dialog } from "@/components/common/Dialog";
 import { EntitySelect } from "@/components/common/EntitySelect";
 import { Field } from "@/components/common/Field";
+import { Tip } from "@/components/common/Tip";
 import { IconNameField } from "@/components/common/IconNameField";
 import { Select } from "@/components/common/Select";
 import { SwitchRow } from "@/components/common/SwitchRow";
@@ -50,6 +51,7 @@ import {
   type ModelForm,
   type PriceLane,
 } from "./modelForm";
+import { EndpointEditor } from "./EndpointEditor";
 
 /**
  * 模型新建 / 编辑弹窗。
@@ -128,6 +130,9 @@ export function ModelDialog({
   const tierKeys = catalogQuery.data?.spec_prices?.tier_keys;
   const suggestVideoTiers = tierKeys?.video?.length ? tierKeys.video : FALLBACK_VIDEO_TIERS;
   const suggestImageTiers = tierKeys?.image?.length ? tierKeys.image : FALLBACK_IMAGE_TIERS;
+  // 端点闭集：目录可用时为数组，失败/未就绪时为 null（端点没有本地兜底，D5）。
+  // null 与「空数组」必须区分：null = 不渲染勾选项、不提交 endpoints；空数组 = 合法地一个都不勾。
+  const catalogEndpoints = catalogQuery.data?.endpoints ?? null;
 
 
   /**
@@ -288,17 +293,17 @@ export function ModelDialog({
     };
   })();
 
+  // 基础说明走 tip（静态规则）；只有"与图层拆分冲突"这类实时冲突才留在明面。
   const maxNHint = (() => {
-    const base = `必填（1–${MAX_IMAGE_N}）。决定单次生成的最坏金额与结算上限；超出该上限的部分不向用户收费`;
     const caps = editingId ? (model?.capabilities ?? []) : [];
-    if (!caps.includes("image_layer")) return base;
+    if (!caps.includes("image_layer")) return undefined;
     const raw = form.spec.max_n.trim();
     if (raw === "") return `该模型支持图层拆分，上限需 ≥ 17（1 张底图 + 16 张图层）`;
     const n = Number(raw);
     if (Number.isFinite(n) && n > 0 && n < 17) {
       return `该模型支持图层拆分（image_layer）：上限填 ${raw} 会让带 layer_decomposition 的请求被判「张数超限」，请改成 ≥ 17`;
     }
-    return base;
+    return undefined;
   })();
 
   const submitModel = async () => {
@@ -353,6 +358,12 @@ export function ModelDialog({
           ...(t.untilDate ? { until: t.untilDate } : {}),
         })),
     };
+    // 端点：目录可用时**恒提交**（含 []，否则"清空端点"永远不生效）；
+    // 目录失败时**不提交**（省略 = 不改，D5）。endpoints 键在 body 类型上可选，
+    // 这里只在 catalogEndpoints 非 null 时写。
+    if (catalogEndpoints !== null) {
+      body.endpoints = form.endpoints;
+    }
     // 编辑时带版本号做乐观锁：两个管理员同时改价，后写的那次会 409 而不是静默覆盖。
     // 新建没有版本（后端 version 从 1 起）。
     if (editingId) {
@@ -372,8 +383,9 @@ export function ModelDialog({
       }
       body.initial_binding = {
         channel_id: channel.id,
-        // 留空 = 与模型 ID 同名（后端不猜，空值 400）
-        upstream_model: binding.upstream.trim() || id,
+        // 留空 = 与模型 ID 同名（后端接受空值，运行期回落到模型 ID）。
+        // 不在这里补 `|| id`：补了库里就没有"未配置"这个状态了。
+        upstream_model: binding.upstream.trim(),
         weight,
         enabled: true,
       };
@@ -535,8 +547,16 @@ export function ModelDialog({
             "只改当前渠道的价"（真正的渠道级配置是绑定自己的上游名/权重/启停）。 */}
         {editingId && channel ? (
           <p className="ms-note muted small">
-            模型与价格是全局的，保存后对「{channel.name}」及其他所有渠道同时生效；本渠道的上游名 /
-            权重 / 启停请在列表行内用「绑定设置」修改。
+          模型与价格是全局的，对所有渠道一起生效；只想改本渠道的，用列表行里的「绑定设置」。
+        </p>
+        ) : null}
+        {/* 出厂来源：同 ID 模型可能由**另一个预设组**先建成（如 minimax-h3 由秘塔建、
+            Grsai 组只补绑定）。价目/能力留在先写组那一份，运营启用前要能看见是谁写的。
+            只读，不做任何自动对账或改价。 */}
+        {editingId && model?.preset_group ? (
+          <p className="ms-note muted small">
+            出厂来源：{model.preset_group.replace(/^builtin\./, "")}
+            （该模型的价目与能力由这个预设组写入；同 ID 的其他组只补绑定，不会覆盖它）
           </p>
         ) : null}
         <div className="form-grid">
@@ -591,10 +611,8 @@ export function ModelDialog({
           <Field
             label="计费方式"
             htmlFor="mf-mode"
-            hint={
-              modeSwitchHint ||
-              "模态决定了可选的计费方式：图像/视频/音乐只能按规格，语音只能按次或按规格"
-            }
+            tip="选项由模态决定：图像 / 视频 / 音乐只能按规格，语音按次或按规格"
+            hint={modeSwitchHint || undefined}
           >
             <Select
               id="mf-mode"
@@ -602,6 +620,31 @@ export function ModelDialog({
               value={form.billing_mode}
               onChange={(e) => setForm((f) => ({ ...f, billing_mode: e.target.value as BillingMode }))}
             />
+          </Field>
+          {/* 端点编辑器：闭集来自 schema 目录（后端 apidoc 是唯一真相源），
+              不预勾（空 = 按模态兜底、不进文档）。目录拉不到时不渲染勾选项、
+              也不提交 endpoints 键（D5：没有本地兜底，清空端点会静默让模型从文档消失）。 */}
+          <Field
+            label="端点"
+            span
+            tip="留空 = 运行时按模态兜底，但不会出现在接入文档里；勾选 = 该模型确实对外提供这些接口，文档与 /v1/models 据此生成"
+          >
+            {catalogEndpoints === null ? (
+              <div className="ms-endpoints-empty muted small">
+                目录加载失败，端点暂不可编辑（其他字段可正常保存）
+                <button type="button" className="btn btn-sm" onClick={() => void catalogQuery.refetch()}>
+                  重试
+                </button>
+              </div>
+            ) : (
+              <EndpointEditor
+                catalog={catalogEndpoints}
+                capabilities={catalogQuery.data?.capabilities ?? []}
+                modality={form.modality}
+                value={form.endpoints}
+                onChange={(eps) => setForm((f) => ({ ...f, endpoints: eps }))}
+              />
+            )}
           </Field>
           <Field label="描述" htmlFor="mf-desc" span>
             <textarea
@@ -626,7 +669,7 @@ export function ModelDialog({
           <Field
             label="上下文窗口（Token）"
             htmlFor="mf-ctxwin"
-            tip="该模型真实支持的窗口。留空 = 跟随助手全局设置；填小了接入助手会被上游 400"
+            tip="模型真实支持的窗口。留空跟随全局；填小了接到助手会被上游 400"
           >
             <input
               id="mf-ctxwin"
@@ -641,7 +684,7 @@ export function ModelDialog({
           <Field
             label="单次输出上限（Token）"
             htmlFor="mf-maxout"
-            tip="该模型单次最多生成多少 token。留空 = 跟随助手全局设置"
+            tip="单次最多生成多少 token。留空跟随全局"
           >
             <input
               id="mf-maxout"
@@ -657,10 +700,11 @@ export function ModelDialog({
 
         {form.billing_mode === "tokens" && (
           <>
-            <div className="hint">
-              以下 8 条通道按「{symbol} / 百万 Token」填写。
-              <b>留空 = 不单独配置</b>（按输入价计）；填 0 = 该通道免费。
-              已配置的通道要清除，把输入框清空后保存即可。
+            <div className="blk-title">
+              Token 单价（{symbol} / 百万）
+              <span className="hint-inline">
+                <Tip text="留空按输入价算（1h 缓存写入价按 5m 档算）· 填 0 = 该通道免费 · 要清除某档，清空输入框后保存" />
+              </span>
             </div>
             <div className="price-grid">
               {PRICE_LANES.map((l) => (
@@ -669,7 +713,6 @@ export function ModelDialog({
                   label={l.key === "input" ? `${l.label}（${symbol} / 1M）` : l.label}
                   htmlFor={`mf-p-${l.key}`}
                   req={l.key === "input"}
-                  labelExtra={l.hint ? <span className="hint-inline">{l.hint}</span> : undefined}
                 >
                   <input
                     id={`mf-p-${l.key}`}
@@ -690,7 +733,7 @@ export function ModelDialog({
             label={`每次价（${symbol} / 次）`}
             req
             htmlFor="mf-call"
-            hint="每次成功调用固定扣这么多；失败不扣费"
+            tip="每次成功调用扣一次；失败不扣"
           >
             <input
               id="mf-call"
@@ -709,7 +752,7 @@ export function ModelDialog({
               <>
                 <Field
                   label={`视频按秒单价（${symbol} / 秒）`}
-                  hint="只填要开放的档位：留空 = 不开放该档（请求该档会按兜底档计价，不会拦截）"
+                  tip="只填要开放的档位。留空 = 不开放该档（请求它按兜底档计价，不拦截）"
                 >
                   <div className="price-matrix">
                     <table>
@@ -768,12 +811,15 @@ export function ModelDialog({
                 <Field
                   label="固定计费档位（可选）"
                   htmlFor="mf-fixedtier"
+                  tip={
+                    !fixedTierName
+                      ? "上游没有 resolution 参数、画质由模型自己决定时填（如可灵按 mode 出片）。填了，「不传 resolution」就按该档计价；留空则必须由调用方传"
+                      : `已固定为 ${fixedTierName}：不传 resolution 按该档计价；传别的档直接拒绝（防止按低价档买高档画质）`
+                  }
                   hint={
                     fixedTierUnpriced
-                      ? `固定档位 ${fixedTierName} 还没有配置每秒单价，保存会被拒绝：请先在上面的价目表里填上。`
-                      : !fixedTierName
-                        ? "上游没有 resolution 参数、画质由模型自身决定时填写（例：可灵按 mode 出片）。填写后，「不传 resolution」的请求自动按该档计价；留空则该模型必须由调用方显式传 resolution。"
-                        : `已固定为 ${fixedTierName}：调用方不传 resolution 时按该档每秒单价计价；传了不同的档位会被直接拒绝（防止按低价档买高档画质）。`
+                      ? `固定档位 ${fixedTierName} 还没配每秒单价，保存会被拒绝：先在上面的价目表里填上。`
+                      : undefined
                   }
                   hintWarn={fixedTierUnpriced}
                 >
@@ -790,7 +836,7 @@ export function ModelDialog({
 
                 <Field
                   label={`参考视频每秒加价（${symbol} / 秒）`}
-                  hint="填写后参考视频改为按秒计费；全部留空则沿用下面的按条加价。两套口径互斥。"
+                  tip="填了就按秒计费；全留空则沿用下面的按条加价 —— 两套口径互斥"
                 >
                   <div className="price-matrix">
                     <table>
@@ -862,7 +908,7 @@ export function ModelDialog({
                   <Field
                     label="参考图免费张数"
                     htmlFor="mf-freeimg"
-                    hint="留空或 0 = 无免费（每张都计费）；要全部免费请把单价配成 0"
+                    tip="留空或 0 = 没有免费额度（每张都算）；要全免费请把单价配成 0"
                   >
                     <input
                       id="mf-freeimg"
@@ -876,7 +922,7 @@ export function ModelDialog({
                     label="最大秒数"
                     req
                     htmlFor="mf-maxsec"
-                    hint="必填。决定单条视频的最坏金额与结算上限；超过该上限的时长按上限收费"
+                    tip="决定单条视频的最坏金额与结算上限；超长的部分按上限收"
                   >
                     <input
                       id="mf-maxsec"
@@ -897,7 +943,7 @@ export function ModelDialog({
                   <Field
                     label="超时阈值（秒）"
                     htmlFor="mf-longafter"
-                    hint="时长超过该值时，时长费 × 倍率"
+                    tip="时长超过它，时长费 × 倍率"
                     hintWarn={onlyOneLongField}
                   >
                     <input
@@ -911,7 +957,7 @@ export function ModelDialog({
                   <Field
                     label="超时倍率"
                     htmlFor="mf-longmult"
-                    hint="按倍数填（1.5 = 加价 50%），必须大于 1；与阈值必须成对填写"
+                    tip="按倍数填（1.5 = 加价 50%），必须 > 1，且与阈值成对填"
                     hintWarn={onlyOneLongField}
                   >
                     <input
@@ -933,10 +979,11 @@ export function ModelDialog({
                   // 逼着运营现填一个新单价，等于让他去猜一次任务该收多少钱。
                   req={legacyPerTask === ""}
                   htmlFor="mf-perclip"
+                  tip="按实际交付条数算：出 2 首收 2 条的钱，出 1 首收 1 条，0 首免单"
                   hint={
                     legacyPerTask !== ""
-                      ? `按实际交付条数结算。该模型当前仍是按次 ${legacyPerTask} / 次（存量口径），保存会原样保留；填上本栏即切换为按条。`
-                      : "按实际交付条数结算：一次出 2 首收 2 条的钱，只出 1 首收 1 条，0 条免单"
+                      ? `该模型当前仍按次 ${legacyPerTask} / 次（存量口径），保存会原样保留；填上本栏即切换为按条。`
+                      : undefined
                   }
                 >
                   <input
@@ -950,7 +997,7 @@ export function ModelDialog({
                 <Field
                   label="计费条数上限"
                   htmlFor="mf-clipmax"
-                  hint="留空按 2 条（一次任务通常出两首）；歌词模型填 1"
+                  tip="留空按 2 条（一次任务通常出两首）；歌词模型填 1"
                 >
                   <input
                     id="mf-clipmax"
@@ -969,11 +1016,12 @@ export function ModelDialog({
                     label={`每秒单价（${symbol} / 秒）`}
                     req
                     htmlFor="mf-persec"
+                    tip="按实际时长计费；时长由上游返回或平台从音频头读取"
                     hint={
                       form.spec.per_second_price.trim() !== "" &&
                       microOf(form.spec.per_second_price) === 0
                         ? "填 0 = 该模型完全免费（调用不产生任何扣费）"
-                        : "按生成音频的实际时长计费；时长由上游返回或平台从音频头读取"
+                        : undefined
                     }
                   >
                     <input
@@ -988,7 +1036,7 @@ export function ModelDialog({
                   <Field
                     label={`最低消费（${symbol} / 次）`}
                     htmlFor="mf-minprice"
-                    hint="上游「最低按 x 秒收」时填它：不足按此额收；不需要最低消费就留空"
+                    tip="上游「最低按 x 秒收」时填它：不够就按这个额度收；不需要就留空"
                   >
                     <input
                       id="mf-minprice"
@@ -1004,7 +1052,7 @@ export function ModelDialog({
                   label="最大计费秒数"
                   req
                   htmlFor="mf-maxsec-audio"
-                  hint="必填。决定单次音频的最坏金额与结算上限；ASR 冻结期拿不到时长，全靠它兜底"
+                  tip="决定单次音频的最坏金额与结算上限；ASR 冻结期拿不到时长，全靠它兜底"
                 >
                   <input
                     id="mf-maxsec-audio"
@@ -1099,6 +1147,7 @@ export function ModelDialog({
                   label="单次最多张数"
                   req
                   htmlFor="mf-nmax"
+                  tip={`1–${MAX_IMAGE_N}。决定单次生成的最坏金额与结算上限；超出的部分不向用户收费`}
                   hint={maxNHint}
                 >
                   <input
@@ -1111,10 +1160,6 @@ export function ModelDialog({
                 </Field>
               </>
             )}
-            <div className="hint">
-              所有单价按结算货币的绝对金额填写（{symbol}）；库里存的是同一笔金额的微单位，
-              不存在倍率或刻度换算。
-            </div>
           </>
         )}
 
@@ -1125,7 +1170,7 @@ export function ModelDialog({
               <Field
                 label="上游模型名"
                 htmlFor="mf-upstream"
-                hint="留空 = 与本模型同名。上游叫法不同时才需要填"
+                tip="留空 = 与本模型同名；上游叫法不同才需要填"
               >
                 <input
                   id="mf-upstream"
@@ -1136,7 +1181,7 @@ export function ModelDialog({
                   onChange={(e) => setBinding((b) => ({ ...b, upstream: e.target.value }))}
                 />
               </Field>
-              <Field label="权重" htmlFor="mf-weight" hint="同优先级渠道按权重分摊流量">
+              <Field label="权重" htmlFor="mf-weight" tip="同优先级渠道按权重分摊流量">
                 <input
                   id="mf-weight"
                   type="number"

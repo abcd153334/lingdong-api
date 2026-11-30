@@ -242,7 +242,7 @@ test.describe("管理台 chrome（≤767px）", () => {
     const inside = (): Promise<boolean> =>
       page.evaluate(() => document.activeElement?.closest(".a-side") !== null);
 
-    // 抽屉内可聚焦项 = logo + 版本号 + 关闭 + 3 个组头 + 15 条导航 = 21。
+    // 抽屉内可聚焦项 = logo + 关闭 + 3 个组头 + 15 条导航 = 20。
     // 循环次数必须**大于**总数：等于总数会绕回起点，焦点逃逸了也照样判通过。
     for (let i = 0; i < 40; i++) await page.keyboard.press("Tab");
     expect(await inside(), "Tab 会把焦点带出抽屉（焦点陷阱失效）").toBe(true);
@@ -344,95 +344,5 @@ test.describe("管理台侧栏 · 底栏入口", () => {
       Math.round(document.querySelector('.a-side nav a svg')!.getBoundingClientRect().left),
     );
     expect(iconX).toBe(navIconX);
-  });
-});
-
-/**
- * 侧栏顶部的版本号 = 「版本与更新」入口。
- *
- * 它必须紧跟站名、和站名同一行，且**不在 `<nav>` 里** —— 否则 15/3/8
- * 那组全站计数断言全部要跟着改。红点是"有更新"的唯一提示，不能被省略号吃掉。
- */
-test.describe("管理台侧栏 · 版本入口", () => {
-  const releaseFixture = (updateAvailable: boolean) => ({
-    code: 0,
-    message: "success",
-    error_code: "",
-    data: {
-      current: { version: "v2.3.3", node: "n1", mode: "full" },
-      agent: { online: true, host: "prod-1", current_tag: "v2.3.3", seen_ago_sec: 3 },
-      manifest: {
-        configured: true,
-        url: "https://example.com/release.json",
-        error_kind: "",
-        checked_at: new Date().toISOString(),
-        latest: {
-          version: updateAvailable ? "v2.4.0" : "v2.3.3",
-          tag: updateAvailable ? "v2.4.0" : "v2.3.3",
-          published_at: "",
-          notes: "",
-          commit: "",
-          url: "",
-        },
-        update_available: updateAvailable,
-        comparable: true,
-      },
-      update: { can_update: updateAvailable, blocked_reason: "", active_job: null, last_job: null },
-      running_tasks: 0,
-    },
-  });
-
-  test("版本号紧贴站名，有更新时带红点，且不参与 nav 计数", async ({ page }) => {
-    await seedAdmin(page);
-    await stubAdminApi(page);
-    // 具体路由要**后注册**：Playwright 逆序匹配，后注册的先命中
-    await page.route("**/api/admin/system/release", (route) =>
-      route.fulfill({ json: releaseFixture(true) }),
-    );
-    await page.goto("/admin/dashboard");
-
-    const chip = page.locator(".a-side-head .a-side-ver");
-    await expect(chip).toBeVisible();
-    await expect(chip).toContainText("v2.3.3");
-    await expect(chip.locator(".a-side-dot")).toHaveCount(1);
-
-    // 紧贴站名：chip 左边界不早于站名右边界
-    const nameBox = (await page.locator(".a-side-head .a-side-name").boundingBox())!;
-    const chipBox = (await chip.boundingBox())!;
-    expect(chipBox.x).toBeGreaterThanOrEqual(nameBox.x + nameBox.width - 1);
-
-    // 不参与导航计数
-    await expect(page.locator(".a-side nav a")).toHaveCount(15);
-
-    // 点开弹窗
-    await chip.click();
-    await expect(page.getByRole("dialog", { name: "版本与更新" })).toBeVisible();
-  });
-
-  test("窄屏抽屉里版本 chip 不会把关闭按钮挤出侧栏", async ({ page }) => {
-    await page.setViewportSize({ width: 375, height: 720 });
-    await seedAdmin(page);
-    await stubAdminApi(page);
-    await page.route("**/api/admin/system/release", (route) =>
-      route.fulfill({ json: releaseFixture(false) }),
-    );
-    await page.goto("/admin/dashboard");
-    await page.locator(".a-burger").click();
-
-    const side = page.locator(".a-side");
-    const close = page.locator(".a-side-close");
-    await expect(side).toHaveClass(/open/);
-    await expect(close).toBeVisible();
-
-    // `.a-side` 滑入有 0.2s transition：立刻量会捕到动画中间态（右边界还在视口外），
-    // 所以轮询到稳定值再判。意图是"chip 自己让位，而不是把关闭按钮挤出侧栏"。
-    await expect
-      .poll(async () => {
-        const s = (await side.boundingBox())!;
-        const c = (await close.boundingBox())!;
-        return c.x + c.width <= s.x + s.width + 1;
-      })
-      .toBe(true);
-    await expectNoHScroll(page);
   });
 });
