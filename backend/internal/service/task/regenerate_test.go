@@ -10,6 +10,7 @@ import (
 
 	"lingdong-api/internal/model"
 	"lingdong-api/internal/service/billing"
+
 	// 再生成本轮改走「端点能力」判据（relay.TaskEndpointSupported），
 	// 而能力来自适配器注册表：不导入就没有 metaso，判定恒为 false。
 	_ "lingdong-api/internal/relay/adapters"
