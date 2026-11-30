@@ -57,12 +57,6 @@ var indexes = []struct {
 		sql:  `CREATE INDEX IF NOT EXISTS idx_model_bindings_channel ON model_bindings (channel_id)`,
 	},
 	{
-		// 出厂预设「恢复出厂」按 preset_group 扫。部分索引只收内置行：
-		// models 是万级表，而内置行只有几十条，普通索引在这里纯属浪费。
-		name: "idx_models_preset_group",
-		sql:  `CREATE INDEX IF NOT EXISTS idx_models_preset_group ON models (preset_group) WHERE preset_group <> ''`,
-	},
-	{
 		// 适配器页按 adapter_id 统计渠道数、渠道列表关键词前缀匹配；
 		// 文档投影按 `spec:<slug>` 反查规格（docdocs.attachSpecRequests）也走它。
 		name: "idx_channels_adapter",
@@ -714,6 +708,10 @@ var nameUniqueTargets = []struct {
 //
 // 表已经整张删掉时（如文档站 v6 的 doc_group*），索引随表消失，这里不必再列。
 var obsoleteIndexes = []string{
+	// 预设恢复入口已移除（preset_group 现在只做归属标记与增量收敛），
+	// 不再有按 preset_group 扫全表的读路径；这条部分索引只会拖慢 models 写入。
+	// 与一键更新索引分开登记：恢复更新体系不应顺手复活一条无关索引。
+	"idx_models_preset_group",
 	// 手机号旧索引（建在原文列上）。`CREATE UNIQUE INDEX IF NOT EXISTS` 遇到
 	// 同名索引会直接跳过，不换定义 —— 所以必须先用新名字建，再把旧名删掉。
 	"uq_users_phone",
