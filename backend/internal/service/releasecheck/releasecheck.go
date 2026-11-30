@@ -3,6 +3,7 @@ package releasecheck
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -154,15 +155,20 @@ func New() *Service {
 // "检查更新"永久失败，且没有任何自救手段。
 //
 // 顺序与取舍：
-//  1. raw 放在第一位：它是发布流水线直写的源，内容最新、无缓存延迟；
-//  2. jsDelivr 两个边缘域名兜底：独立 CDN、国内可达性明显更好，代价是
-//     `@branch` 形式最多有十几分钟到小时的缓存延迟 —— 作为兜底完全可以接受
-//     （晚一点发现新版本，好过永远发现不了）。
+//  1. raw 放第一位：发布流水线直写的源，内容最新、无缓存延迟；
+//  2. Contents API 第二位：内容与 raw 同步，raw 被挡但 api.github.com 可达时能立刻拿到
+//     新版本；匿名有速率限制，403 会自动落到下一个；
+//  3. jsDelivr 两个边缘域名兜底：独立 CDN、国内可达性最好，代价是 `@branch` 有小时级
+//     缓存延迟 —— 作为最后一层完全可以接受（晚一点发现新版本，好过永远发现不了）。
 //
 // 必须都是**不重定向的直出地址**：抓取用 netguard 的禁重定向策略，
 // `github.com/.../releases/latest/download/...` 是 302，会被判成 http_status。
 var DefaultManifestURLs = []string{
 	"https://raw.githubusercontent.com/abcd153334/lingdong-api/release-manifest/release.json",
+	// Contents API：内容与 raw 同步（无 CDN 缓存），raw 被挡而 api 可达时能立刻拿到新版本。
+	// 代价是匿名调用有速率限制（403 时会自动落到后面的 jsDelivr），且响应是 base64 包装
+	// —— 由 parseManifest 的 unwrapContentsAPI 兼容。
+	"https://api.github.com/repos/abcd153334/lingdong-api/contents/release.json?ref=release-manifest",
 	"https://fastly.jsdelivr.net/gh/abcd153334/lingdong-api@release-manifest/release.json",
 	"https://gcore.jsdelivr.net/gh/abcd153334/lingdong-api@release-manifest/release.json",
 }
@@ -376,6 +382,10 @@ func (s *Service) fetch(ctx context.Context, url string) Status {
 
 // parseManifest 解析并校验清单。返回的 ErrorKind 是**唯一**的拒绝原因。
 func parseManifest(body []byte) (*Release, string) {
+	body, ok := unwrapContentsAPI(body)
+	if !ok {
+		return nil, KindBadJSON
+	}
 	var m struct {
 		Schema int      `json:"schema"`
 		Latest *Release `json:"latest"`
@@ -423,6 +433,36 @@ func parseManifest(body []byte) (*Release, string) {
 		rel.PublishedAt = rel.PublishedAt[:40]
 	}
 	return &rel, KindNone
+}
+
+// unwrapContentsAPI 兼容 GitHub Contents API 的响应壳。
+//
+// Contents API 返回的是 `{"encoding":"base64","content":"<base64>", ...}`，
+// 而不是文件原文；不脱壳就会被判成 bad_json —— 那会把一个可用的备用源白扔掉。
+//
+// 判据要求 encoding == "base64" **且** content 非空：真正的清单里不会有这两个字段，
+// 所以"看起来像清单"的响应不会被误当成包装体。
+//
+// 第二个返回值 ok=false 表示"确实是包装体，但 base64 解不开"。这时必须报 bad_json
+// 而不是继续按原文解析 —— 否则外壳会被当成清单，错误信息变成误导性的
+// unsupported_schema（schema 缺失），运维会去查版本号而不是查响应体。
+func unwrapContentsAPI(body []byte) ([]byte, bool) {
+	var env struct {
+		Content  string `json:"content"`
+		Encoding string `json:"encoding"`
+	}
+	if err := json.Unmarshal(body, &env); err != nil {
+		return body, true
+	}
+	if env.Encoding != "base64" || env.Content == "" {
+		return body, true
+	}
+	// API 会在 base64 里插换行，先去掉再解。
+	raw, err := base64.StdEncoding.DecodeString(strings.ReplaceAll(env.Content, "\n", ""))
+	if err != nil {
+		return nil, false
+	}
+	return raw, true
 }
 
 // classifyErr 把网络错误分成"超时"与"其它"。

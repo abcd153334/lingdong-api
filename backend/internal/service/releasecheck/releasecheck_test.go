@@ -2,6 +2,7 @@ package releasecheck
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -373,5 +374,31 @@ func TestCustomURLDoesNotFallBack(t *testing.T) {
 	}
 	if n := atomic.LoadInt32(goodHits); n != 0 {
 		t.Fatalf("备用源不该被访问，实际 %d 次", n)
+	}
+}
+
+// TestParseManifestContentsAPI 守住备用源的第二种响应壳。
+//
+// GitHub Contents API 返回 base64 包装体；不脱壳会被判 bad_json，
+// 等于把"raw 被挡时的实时备用源"白白丢掉。
+func TestParseManifestContentsAPI(t *testing.T) {
+	inner := `{"schema":1,"latest":{"version":"v2.3.10","tag":"v2.3.10"}}`
+	env, err := json.Marshal(map[string]string{
+		"encoding": "base64",
+		"content":  base64.StdEncoding.EncodeToString([]byte(inner)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rel, kind := parseManifest(env)
+	if kind != KindNone {
+		t.Fatalf("Contents API 响应应能解析，实际 kind=%q", kind)
+	}
+	if rel.Version != "v2.3.10" {
+		t.Fatalf("版本解析错：%+v", rel)
+	}
+	// 壳里的其它字段（name/sha/…）不该影响判定。
+	if _, kind := parseManifest([]byte(`{"encoding":"base64","content":"%%%"}`)); kind != KindBadJSON {
+		t.Fatalf("解不开的 base64 应退回原文解析并判 bad_json，实际 %q", kind)
 	}
 }
