@@ -1,13 +1,13 @@
 ﻿# 页面层 UI 契约门禁（S8）
 #
-# 依据：.trae/documents/ui-consistency-refactor-plan-v3.md
+# 依据：UI 一致性重构方案 v3（历史文档，未入库）
 #   §5.3 页面层禁止项（6 条，可自动化断言）
 #   §7   验收度量 M1-M5 / M7 / M10 / M15（组件契约与原型类移植）
 #
 # 设计约束：
 #   1) 只做静态断言（grep 级），不启动 dev server、不依赖后端；可随时单跑；
 #   2) 失败即阻断（退出码 1），并由 scripts/verify.ps1 串行链调用；
-#   3) 每次运行归档 .trae/documents/dev/test-reports/ui-contracts-<stamp>.md。
+#   3) 每次运行归档 outputs/gate-reports/ui-contracts-<stamp>.md。
 #
 # 用法：
 #   powershell -File scripts/check-ui-contracts.ps1
@@ -24,7 +24,7 @@ $WebDir = Join-Path $Root 'web'
 $SrcDir = Join-Path $WebDir 'src'
 $PagesDir = Join-Path $SrcDir 'pages'
 $StyleDir = Join-Path $SrcDir 'styles'
-$ReportDir = Join-Path $Root '.trae/documents/dev/test-reports'
+$ReportDir = Join-Path $Root 'outputs/gate-reports'
 
 if (-not (Test-Path $PagesDir)) { Write-Host "pages dir not found: $PagesDir" -ForegroundColor Red; exit 1 }
 if (-not (Test-Path $ReportDir)) { New-Item -ItemType Directory -Path $ReportDir -Force | Out-Null }

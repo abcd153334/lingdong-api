@@ -1,24 +1,23 @@
 ﻿# 全量质量门禁（严格串行，任一失败即阻断）
 #
-# 依据：开发方案修订 r2（.trae/documents/dev/plan-revision-2026-10-20-r2.md）P1-7
+# 依据：开发方案修订 r2（历史方案文档，未入库）P1-7
 # 设计约束：
 #   1) vitest 与 playwright 严禁并发（同机资源竞争会产生超时假失败）；
 #   2) 真实联调用例依赖 docker compose 栈（lingdong-backend:8080）；
-#   3) 产物一致性校验比对「本地 dist」与「容器 assets」的 SHA256；
-#   4) 页面层 UI 契约门禁（S8）为纯静态断言，插在 vitest 之后、playwright 之前，失败即阻断。
+#   3) 页面层 UI 契约门禁（S8）为纯静态断言，插在 vitest 之后、playwright 之前，失败即阻断。
 #
 # 用法：
 #   powershell -File scripts/verify.ps1                # 全量
 #   powershell -File scripts/verify.ps1 -SkipPlaywright # 仅本地调试（报告中标记为 SKIPPED）
-#   powershell -File scripts/verify.ps1 -SkipPlaywright -SkipArtifacts
-#                                                       # 本机无 docker 时（playwright 与产物比对都跳过）
+#
+# 报告落在 outputs/gate-reports/（`outputs/` 是唯一的门禁产物目录，已被 .gitignore 忽略）。
 #
 # 退出码：0 = 全部门禁通过；1 = 存在失败步骤（报告已归档）
 
 [CmdletBinding()]
 param(
   [switch]$SkipPlaywright,
-  # 本机无 docker 时跳过「本地 dist vs 容器 assets」比对；正式门禁不得跳过。
+  # 兼容旧命令行保留：产物比对门禁已随单容器内嵌下线，此项不再生效。
   [switch]$SkipArtifacts
 )
 
@@ -26,7 +25,7 @@ $ErrorActionPreference = 'Continue'
 $Root = Split-Path -Parent $PSScriptRoot
 $BackendDir = Join-Path $Root 'backend'
 $WebDir = Join-Path $Root 'web'
-$ReportDir = Join-Path $Root '.trae/documents/dev/test-reports'
+$ReportDir = Join-Path $Root 'outputs/gate-reports'
 
 if (-not (Test-Path $ReportDir)) { New-Item -ItemType Directory -Path $ReportDir -Force | Out-Null }
 
@@ -142,17 +141,11 @@ if ($SkipPlaywright) {
   $allPass = (Invoke-Gate -Name 'pnpm exec playwright test' -WorkDir $WebDir -Command @('pnpm', 'exec', 'playwright', 'test')) -and $allPass
 }
 
-# 4) 产物一致性：本地 dist 与容器 assets 的 SHA256 比对
+# 4) 产物一致性比对已下线
 #
-# 这步必须 docker（要起 web 容器取容器内 assets）。本机未装 docker 时它只能恒红，
-# 与 -SkipPlaywright 同性质：本地调试可显式跳过，正式门禁（有 compose 栈的机器）不得跳过。
-if ($SkipArtifacts) {
-  Write-Host ""
-  Write-Host '==> deploy/check-artifacts.ps1（已通过 -SkipArtifacts 跳过）' -ForegroundColor Yellow
-  [void]$Results.Add([pscustomobject]@{ Name = 'deploy/check-artifacts.ps1'; Status = 'SKIPPED'; Seconds = 0; Output = '本机无 docker，跳过；正式门禁不得跳过' })
-} else {
-  $allPass = (Invoke-Gate -Name 'deploy/check-artifacts.ps1' -WorkDir $Root -Command @('powershell', '-NoProfile', '-File', (Join-Path $Root 'deploy/check-artifacts.ps1'))) -and $allPass
-}
+# 原来这里跑 deploy/check-artifacts.ps1（比对本地 dist 与容器 assets 的 SHA256）。
+# 前端改为 go:embed 单容器后（fed6b3d），容器里不再有独立 assets 层，该脚本被删除；
+# 门禁留着它会恒红。`-SkipArtifacts` 参数只为兼容旧命令行保留，现已无实际作用。
 
 # ---- 归档报告 ----
 $lines = New-Object System.Collections.ArrayList
