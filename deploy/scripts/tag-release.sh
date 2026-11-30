@@ -12,7 +12,7 @@
 # 用法：bash deploy/scripts/tag-release.sh [TAG] [--pull]
 #
 #   --pull  优先拉 GHCR 上的发布镜像（几十秒），拉不到再本地构建（3–8 分钟）。
-#           给"不想等构建"的部署用；发版验证建议不带（验的是这份源码能不能构建）。
+#           一键更新的 agent 走这条；手工发版建议不带（验的是这份源码能不能构建）。
 
 source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/lib/compose.sh"
@@ -23,7 +23,7 @@ RECORD_ONLY=0
 while [ $# -gt 0 ]; do
   case "$1" in
     # --pull：优先用发布镜像（几十秒），拉不到再本地构建（3–8 分钟）。
-    # 目的机没有 Go/pnpm 出网能力时走这条。
+    # 一键更新的 agent 走这条路：宿主机不必有 Go/pnpm 依赖镜像可达的构建网络。
     --pull) PULL=1; shift ;;
     # --record-only：只写 .release（version/commit/image/data_epoch/previous），不构建不拉取。
     # `ld.sh up` 用它：那条路是"构建后直接起"，不走本脚本，于是 .release 缺失，

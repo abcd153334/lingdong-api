@@ -39,12 +39,10 @@ const Mask = "******"
 // 新增/删除键要同时改：seed、前端 AdminConfigValues、e2e config.spec 的键数断言、
 // docs/v1.1 的 system_config 键表。prototype/mock-data.js 是设计稿快照，不参与运行。
 //
-// 已删除的四个键（不再有对应概念，留痕备查）：
+// 已删除的三个键（不再有对应概念，留痕备查）：
 //   - recharge_ratio：额度刻度（qpc）。金额已是绝对微，没有「1 元兑多少额度」这层换算；
 //   - recharge_multiplier：充值倍率。到账 = 实付，不再有让利系数；
-//   - group_ratios：分组倍率（float）。改为 group_discount（微比例整数，1e6 = 不打折）；
-//   - release_manifest_url：发布清单地址。后台一键更新已整体移除（发布改为自动更新），
-//     存量行由 m67 删除。
+//   - group_ratios：分组倍率（float）。改为 group_discount（微比例整数，1e6 = 不打折）。
 var Keys = []string{
 	// portal_enabled 是运营模式总开关（关闭 = 纯服务端：门户站点不可用，仅管理员可登录）。
 	// 放第一位：它决定「这套部署对外提供什么」，比任何业务参数都靠前。
@@ -58,6 +56,9 @@ var Keys = []string{
 	"storage", "uploads", "email",
 	"sms", "aff", "monitor", "announcements", "about_content", "agreement_content",
 	"modality_defaults",
+	// 发布清单地址：一键更新据此判断"有没有新版本"。放通用页签（与站点品牌同屏，
+	// 因为它们都属于"这套部署对外是什么样子"）。
+	"release_manifest_url",
 }
 
 // 审计子动作映射：键变化时追加对应审计动作（G18 枚举）。

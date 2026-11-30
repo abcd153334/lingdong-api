@@ -57,6 +57,12 @@ var indexes = []struct {
 		sql:  `CREATE INDEX IF NOT EXISTS idx_model_bindings_channel ON model_bindings (channel_id)`,
 	},
 	{
+		// 出厂预设「恢复出厂」按 preset_group 扫。部分索引只收内置行：
+		// models 是万级表，而内置行只有几十条，普通索引在这里纯属浪费。
+		name: "idx_models_preset_group",
+		sql:  `CREATE INDEX IF NOT EXISTS idx_models_preset_group ON models (preset_group) WHERE preset_group <> ''`,
+	},
+	{
 		// 适配器页按 adapter_id 统计渠道数、渠道列表关键词前缀匹配；
 		// 文档投影按 `spec:<slug>` 反查规格（docdocs.attachSpecRequests）也走它。
 		name: "idx_channels_adapter",
@@ -649,6 +655,30 @@ var indexes = []struct {
 		name: "idx_plugin_records_list",
 		sql:  `CREATE INDEX IF NOT EXISTS idx_plugin_records_list ON app_plugin_records (app_id, plugin_key, entity, id DESC)`,
 	},
+	// ---- 一键更新 ----
+	{
+		// 「全局同时只能有一个进行中的更新」必须是**数据库约束**，不是"先查再插"。
+		// 两个管理员同时点，第二条 INSERT 直接 23505 → 409；
+		// 而先查再插在并发下会两条都通过，然后两个 agent 抢同一台机器。
+		//
+		// 表达式索引 `((true))` 的作用：唯一键是常量，所以最多只允许一行满足谓词。
+		name:     "uq_release_update_active",
+		required: true,
+		sql: `CREATE UNIQUE INDEX IF NOT EXISTS uq_release_update_active
+		      ON release_update_jobs ((true))
+		      WHERE status IN ('queued','fetching','building','backing_up','switching','verifying','rolling_back')`,
+	},
+	{
+		// 幂等：网络重试 / 连点带同一个 request_id，靠唯一索引收敛到同一行。
+		name:     "uq_release_update_request",
+		required: true,
+		sql:      `CREATE UNIQUE INDEX IF NOT EXISTS uq_release_update_request ON release_update_jobs (request_id)`,
+	},
+	{
+		// 最近任务列表（每次打开弹窗都要读"上一次更新是什么结果"）。
+		name: "idx_release_update_recent",
+		sql:  `CREATE INDEX IF NOT EXISTS idx_release_update_recent ON release_update_jobs (requested_at DESC)`,
+	},
 }
 
 // nameUniqueTargets 是「同名不允许并存」的配置表（B3 索引项）。
@@ -684,16 +714,6 @@ var nameUniqueTargets = []struct {
 //
 // 表已经整张删掉时（如文档站 v6 的 doc_group*），索引随表消失，这里不必再列。
 var obsoleteIndexes = []string{
-	// 「一键更新」功能已整体移除（连同 release_update_jobs / release_agent_state 两张表）。
-	// 表由 m67 直接 DROP，索引随表消失；这里仍然登记一次，是为了让"先建索引后删表"
-	// 的历史库在两次启动之间也不残留孤儿索引。
-	"uq_release_update_active",
-	"uq_release_update_request",
-	"idx_release_update_recent",
-	// 出厂预设的「恢复出厂」功能已移除（连同管理台入口），这条部分索引再无消费者：
-	// Seed 走主键匹配、Adopt 走 `id = ? AND preset_group = ''`，都不需要按
-	// preset_group 扫 models。留着只会让每次写入多维护一棵索引。
-	"idx_models_preset_group",
 	// 手机号旧索引（建在原文列上）。`CREATE UNIQUE INDEX IF NOT EXISTS` 遇到
 	// 同名索引会直接跳过，不换定义 —— 所以必须先用新名字建，再把旧名删掉。
 	"uq_users_phone",
