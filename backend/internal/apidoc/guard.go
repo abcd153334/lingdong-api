@@ -44,6 +44,7 @@ var forwarderASCII = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)\bmetaso\b`),
 	regexp.MustCompile(`(?i)\bautodl\b`),
 	regexp.MustCompile(`(?i)\bnew-?api\b`),
+	regexp.MustCompile(`(?i)\bgrsai\b`),
 }
 
 var urlPattern = regexp.MustCompile(`https?://[^\s"'<>\)\]]+`)

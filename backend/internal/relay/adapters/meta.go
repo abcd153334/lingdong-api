@@ -75,6 +75,16 @@ var metas = map[string]Meta{
 		// 半年后没人分得清是笔误还是缺图。
 		Icon: "",
 	},
+	"grsai": {
+		Label:  "Grsai",
+		Vendor: "grsai",
+		Desc:   "Grsai 聚合（视频/图像，异步任务；图像另提供同步桥接）",
+		// 全球节点。国内节点（grsaiapi.dakka…）路径相同，由渠道 base_url 覆盖。
+		DefaultBaseURL: grsaiDefaultBase,
+		Website:        "https://grsai.ai",
+		// 与 metaso 同理：图库里没有 grsai 的图标，显式留空比假 key 好（假 key 会是必然 404 的地址）。
+		Icon: "",
+	},
 	"volcengine-ark": {
 		Label: "火山方舟",
 		// Vendor 与 models.vendor 用同一套写法：方舟是豆包系列模型的接入入口，

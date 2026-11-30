@@ -156,7 +156,7 @@ func duomiForwardImage(ctx context.Context, cfg *relay.ChannelConfig, req *relay
 	if werr != nil {
 		return nil, werr
 	}
-	return duomiOpenAIImageResponse(ctx, status, in.ResponseFormat, modelID)
+	return openAIImageResponseOf(ctx, status, in.ResponseFormat, modelID)
 }
 
 // duomiBuildSyncImageBody 把 OpenAI 请求映射成上游子协议的入参。
@@ -344,18 +344,18 @@ func duomiSyncImageWait() time.Duration {
 	return d
 }
 
-// duomiOpenAIImageResponse 把任务产物折成 OpenAI 标准图像响应。
+// openAIImageResponseOf 把任务产物折成 OpenAI 标准图像响应（duomi 与 grsai 共用的唯一实现）。
 //
 //	{"created": 1700000000, "data": [{"url": "..."}]}
 //	{"created": 1700000000, "data": [{"b64_json": "..."}]}   // 仅 response_format=b64_json
-func duomiOpenAIImageResponse(ctx context.Context, st *relay.TaskStatus,
+func openAIImageResponseOf(ctx context.Context, st *relay.TaskStatus,
 	format, modelID string) (*relay.RawResponse, error) {
 	wantB64 := strings.EqualFold(strings.TrimSpace(format), "b64_json")
 
 	data := make([]map[string]any, 0, len(st.ResultURLs))
 	for _, u := range st.ResultURLs {
 		if wantB64 {
-			b64, err := duomiDownloadB64(ctx, u)
+			b64, err := downloadImageB64(ctx, u)
 			if err != nil {
 				// 下载失败不能静默降级成 url：调用方按 b64_json 解析会拿到空图。
 				return nil, err
@@ -380,11 +380,11 @@ func duomiOpenAIImageResponse(ctx context.Context, st *relay.TaskStatus,
 	return &relay.RawResponse{StatusCode: http.StatusOK, ContentType: "application/json", Body: buf}, nil
 }
 
-// duomiDownloadB64 拉取产物并编码成 base64。
+// downloadImageB64 拉取产物并编码成 base64（两条同步桥共用的唯一实现）。
 //
 // 下载走 pkg/netfetch：允许有限重定向（产物链接常经 CDN 302，用默认的 DenyRedirect
 // 会拿到空体，用户端表现是「b64_json 解出来是 0 字节」），并带体积上限。
-func duomiDownloadB64(ctx context.Context, url string) (string, error) {
+func downloadImageB64(ctx context.Context, url string) (string, error) {
 	buf, _, err := netfetch.Get(ctx, url, netfetch.Options{
 		Timeout:      duomiSyncDownloadTimeout,
 		MaxRedirects: 3,

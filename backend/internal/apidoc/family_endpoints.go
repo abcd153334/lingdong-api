@@ -46,6 +46,8 @@ var familyEndpointTable = map[string][]FamilyEndpoint{
 	FamilyVideosSeedance:   docsVideosSeedance,
 	FamilyVideosMiniMax:    docsVideosMiniMax,
 	FamilyVideosMuse:       docsVideosMuse,
+	FamilyVideosWan:        docsVideosWan,
+	FamilyVideosAgnes:      docsVideosAgnes,
 	FamilyMusicSuno:        docsMusicSuno,
 	FamilyAudioWhisper:     docsAudioWhisper,
 }

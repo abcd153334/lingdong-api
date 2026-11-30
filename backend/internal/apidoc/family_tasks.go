@@ -25,9 +25,13 @@ var familyPollNotes = map[string]string{
 	FamilyVideosKling: "提交返回任务号后用它轮询；清单第 `0` 项是 mp4，" +
 		"`content_url` 是免鉴权的短时链接，可直接播放或交给下载器。",
 	FamilyVideosSeedance: "提交返回任务号后用它轮询；产物是 mp4（含音轨时同一文件），24 小时内可下载。",
-	FamilyVideosMiniMax: "提交返回任务号后用它轮询；产物是一条 mp4，2K 档耗时明显更长，建议 10 秒一次，进入终态即停。",
+	FamilyVideosMiniMax:  "提交返回任务号后用它轮询；产物是一条 mp4，2K 档耗时明显更长，建议 10 秒一次，进入终态即停。",
 	FamilyVideosMuse: "提交返回任务号后用它轮询；产物是一条 mp4，10 秒档通常 1–3 分钟，" +
 		"时长档越长等待越久，进入终态即停。",
+	FamilyVideosWan: "提交返回任务号后用它轮询；产物是一条 mp4，" +
+		"参考视频会同时按输入秒数计费，建议 10 秒一次、进入终态即停。",
+	FamilyVideosAgnes: "提交返回任务号后用它轮询；产物是一条 mp4，" +
+		"2k 档耗时明显更长（常见数分钟），建议 10 秒一次、进入终态即停。",
 	FamilyMusicSuno: "一次任务通常出两首：清单是 `0` 与 `1` 两条音频；" +
 		"歌词任务的产物是纯文本，同样在清单里。",
 }

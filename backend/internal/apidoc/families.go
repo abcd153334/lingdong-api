@@ -37,6 +37,8 @@ const (
 	FamilyVideosSeedance = "videos-seedance"
 	FamilyVideosMiniMax  = "videos-minimax"
 	FamilyVideosMuse     = "videos-muse"
+	FamilyVideosWan      = "videos-wan"
+	FamilyVideosAgnes    = "videos-agnes"
 
 	FamilyMusicSuno = "music-suno"
 
@@ -99,8 +101,8 @@ var familyDocList = []FamilyDoc{
 	},
 	{
 		Key: FamilyImagesNanoBanana, Section: "images", Title: "Nano Banana", Sort: 20,
-		Summary: "Gemini 图像协议：文生图与多图编辑。",
-		Match:   []string{"nano-banana", "gemini"},
+		Summary:     "Gemini 图像协议：文生图与多图编辑。",
+		Match:       []string{"nano-banana", "gemini"},
 		AsyncSubmit: true,
 	},
 	{
@@ -128,6 +130,16 @@ var familyDocList = []FamilyDoc{
 		Key: FamilyVideosMiniMax, Section: "videos", Title: "MiniMax H3", Sort: 30,
 		Summary: "MiniMax H3 视频任务：一个请求体覆盖文生 / 图生 / 多图参考 / 首尾帧 / 配音。",
 		Match:   []string{"minimax", "hailuo"},
+	},
+	{
+		Key: FamilyVideosWan, Section: "videos", Title: "通义万相", Sort: 50,
+		Summary: "通义万相视频任务：提交 → 查询 → 下载，参考图 / 音频 / 视频与首尾帧二选一。",
+		Match:   []string{"wan"},
+	},
+	{
+		Key: FamilyVideosAgnes, Section: "videos", Title: "Agnes Video", Sort: 60,
+		Summary: "Agnes 视频任务：提交 → 查询 → 下载，参考视频可按秒读取并校验音轨。",
+		Match:   []string{"agnes"},
 	},
 	{
 		Key: FamilyVideosMuse, Section: "videos", Title: "Muse", Sort: 40,

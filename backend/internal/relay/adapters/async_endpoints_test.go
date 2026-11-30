@@ -30,7 +30,7 @@ func TestAsyncEndpointsInVocabulary(t *testing.T) {
 		t.Fatal("平台异步端点词表为空：TaskEndpointKeys 派生条件被改坏了")
 	}
 
-	for _, name := range []string{"openai", "volcengine-ark", "autodl", "metaso", "duomiapi"} {
+	for _, name := range []string{"openai", "volcengine-ark", "autodl", "metaso", "duomiapi", "grsai"} {
 		a, ok := relay.GetAdapter(name)
 		if !ok {
 			t.Fatalf("适配器 %s 未注册", name)
@@ -81,6 +81,11 @@ func TestTaskEndpointMatrix(t *testing.T) {
 		{"duomiapi", music, true, "SUNO"},
 		{"duomiapi", lyrics, true, "SUNO 歌词"},
 		{"duomiapi", regen, false, "多米没有再生成"},
+		{"grsai", video, true, "九个模型共用 POST /v1/api/generate"},
+		{"grsai", imgA, true, "gpt-image 六个型号走同一个提交端点"},
+		{"grsai", music, false, "Grsai 没有音频模型"},
+		{"grsai", lyrics, false, "Grsai 没有歌词端点"},
+		{"grsai", regen, false, "Grsai 没有再生成语义"},
 	}
 	for _, c := range cases {
 		if got := relay.TaskEndpointSupported(c.adapter, c.key); got != c.want {
