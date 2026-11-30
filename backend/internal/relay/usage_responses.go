@@ -18,10 +18,10 @@ import (
 
 // responsesUsage 是 Responses usage 的结构化视图（指针用于区分「字段缺失」与「值为 0」）。
 type responsesUsage struct {
-	InputTokens   *int64 `json:"input_tokens"`
-	OutputTokens  *int64 `json:"output_tokens"`
-	TotalTokens   *int64 `json:"total_tokens"`
-	InputDetails  *struct {
+	InputTokens  *int64 `json:"input_tokens"`
+	OutputTokens *int64 `json:"output_tokens"`
+	TotalTokens  *int64 `json:"total_tokens"`
+	InputDetails *struct {
 		CachedTokens *int64 `json:"cached_tokens"`
 	} `json:"input_tokens_details"`
 	OutputDetails *struct {
