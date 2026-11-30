@@ -2217,6 +2217,11 @@ export interface AuthMfaSettings {
 export interface AdminConfigValues {
   /** 运营模式总开关：false = 纯服务端（门户站点关闭，仅管理员可登录） */
   portal_enabled?: boolean;
+  /**
+   * 发布清单地址（release.json，一键更新的"有没有新版本"来源）。
+   * 空串 = 不检查；保存时要求 https + 公网地址。
+   */
+  release_manifest_url?: string;
   site: SiteInfo;
   /**
    * 计费分组折扣（**微比例**：1000000 = 不打折，900000 = 九折）。
@@ -3165,4 +3170,138 @@ export interface ApiDocLinks {
   openapi: string;
   markdown: string;
   swagger_ui: string;
+}
+
+/* ---------------- 版本与一键更新 ---------------- */
+
+/** 清单里的一个版本条目（后端已校验形状，这里只做展示） */
+export interface ReleaseLatest {
+  version: string;
+  tag: string;
+  published_at: string;
+  notes: string;
+  /** manifest 声明的提交号（可选）：给了就会与 tag 解析结果核对 */
+  commit: string;
+  /** 发布说明链接（仅 https） */
+  url: string;
+}
+
+/** GET /api/admin/system/release 的 manifest 段 */
+export interface ReleaseManifest {
+  configured: boolean;
+  /** 已打码的地址（去掉 query） */
+  url: string;
+  /**
+   * 非空表示"没检查成功"，必须显示原因而不是"已是最新"。
+   * 取值见后端 releasecheck.Kind*：not_configured / blocked / timeout / network /
+   * http_status / too_large / bad_json / unsupported_schema / invalid_version / invalid_field
+   */
+  error_kind: string;
+  checked_at?: string;
+  /** 这份结论距今多少秒（缓存刻意不过期，但"多久以前"要可见） */
+  age_sec?: number;
+  http_status?: number;
+  latest?: ReleaseLatest;
+  /**
+   * `latest` 来自**上次成功**的检查（本次抓取失败）。
+   *
+   * 只用于展示：`update_available` 仍要求本次检查成功，所以这种条目不会
+   * 放出「立即更新」按钮。界面必须把它标注成"上次检查到"，不能冒充本次结论。
+   */
+  latest_stale?: boolean;
+  /** 上面那份 `latest` 是什么时候抓到的（RFC3339，仅 latest_stale 时有） */
+  latest_seen_at?: string;
+  update_available: boolean;
+  /** 当前版本是否是可比较的版本号（本地 dev 构建为 false） */
+  comparable: boolean;
+}
+
+/** 一次更新任务（进度 / 结果） */
+export interface ReleaseJob {
+  id: number;
+  target_tag: string;
+  status:
+    | "queued"
+    | "fetching"
+    | "building"
+    | "backing_up"
+    | "switching"
+    | "verifying"
+    | "success"
+    | "failed"
+    | "rolling_back"
+    | "rolled_back"
+    | "manual_required";
+  step: string;
+  progress: number;
+  message: string;
+  failure_code?: string;
+  rollback_result?: string;
+  agent_host?: string;
+  attempt: number;
+  requested_at: string;
+  started_at?: string;
+  finished_at?: string;
+}
+
+/** 按钮被禁用的原因（前端只按它取文案，不重算规则） */
+export type ReleaseBlockedReason =
+  | ""
+  | "already_running"
+  | "not_configured"
+  | "manifest_error"
+  | "version_unparsable"
+  | "no_update"
+  | "agent_offline";
+
+export interface ReleaseInfo {
+  current: { version: string; node: string; mode: string };
+  agent: { online: boolean; host?: string; current_tag?: string; seen_ago_sec?: number };
+  manifest: ReleaseManifest;
+  update: {
+    can_update: boolean;
+    blocked_reason: ReleaseBlockedReason;
+    active_job: ReleaseJob | null;
+    last_job: ReleaseJob | null;
+  };
+  /** 当前在途任务数（确认弹窗用来提示"会打断多少活"） */
+  running_tasks: number;
+}
+
+/** GET /api/admin/system/release/update/current 的响应 */
+export interface ReleaseCurrent {
+  active: ReleaseJob | null;
+  last: ReleaseJob | null;
+  server_time: string;
+}
+
+/* --------------------------- 内置预设（恢复出厂） --------------------------- */
+
+/** 一个对象（渠道/模型/绑定）在本次恢复里的三态计数 */
+export interface PresetRestoreCounts {
+  /** 命中内置标记、被显式拉回出厂值的行 */
+  reused: number;
+  /** 出厂声明有、库里没有（或已被删除）而新建的行 */
+  created: number;
+  /** 跳过：运营自建（未认领）、同名冲突、或写失败（看 warnings） */
+  skipped: number;
+}
+
+export interface PresetRestoreGroup {
+  /** 行标记（`builtin.<slug>`），也是恢复时的 `group` 入参 */
+  group: string;
+  /** 本组渠道的出厂名（给人看的展示标签，不参与匹配） */
+  label: string;
+  channels: PresetRestoreCounts;
+  models: PresetRestoreCounts;
+  bindings: PresetRestoreCounts;
+  /** 单行失败/无法解除删除等留痕；有内容必须展示，否则"少恢复了几个"无从解释 */
+  warnings?: string[];
+}
+
+/** POST /api/admin/presets/restore 的响应 */
+export interface PresetRestoreResult {
+  /** true = 预览（已回滚），库里没有任何变化 */
+  dry_run: boolean;
+  groups: PresetRestoreGroup[];
 }

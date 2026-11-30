@@ -41,6 +41,9 @@ import type {
   BindingsResult,
   ModelBindingRow,
   BoardResult,
+  ReleaseInfo,
+  ReleaseCurrent,
+  ReleaseJob,
   ChannelItem,
   ChannelKeysPayload,
   ChannelKeysResult,
@@ -228,6 +231,8 @@ export const queryKeys = {
   adminAudits: (params: AdminAuditsParams) => ["admin", "audits", params] as const,
   adminAuditMeta: ["admin", "audits", "meta"] as const,
   /* 版本与一键更新 */
+  adminRelease: ["admin", "system", "release"] as const,
+  adminReleaseCurrent: ["admin", "system", "release", "current"] as const,
   /* 认证事件审计 */
   adminAuthEvents: (params: AdminAuthEventsParams) => ["admin", "auth-events", params] as const,
   adminAuthEventMeta: ["admin", "auth-events", "meta"] as const,
@@ -3099,4 +3104,119 @@ export function exportAppPluginRecords(
  */
 export function downloadPluginDevDoc(): Promise<void> {
   return downloadCSV("/admin/app-plugins/dev-doc.md", undefined, "应用插件开发手册.md");
+}
+
+/* ---------------- 版本与一键更新 ---------------- */
+
+/**
+ * 版本状态（当前版本 / 清单 / 更新程序 / 进行中的任务）。
+ *
+ * `retry: 0` + 静默：它挂在侧栏上，每个后台页面都会渲染；
+ * 让它成为"每页都报错一次的请求"会把真正的错误淹掉。
+ * 这个接口**只读缓存**，不会出站抓清单（抓取在 `useReleaseCheckMutation`）。
+ *
+ * 轮询有两个职责，缺一不可：
+ * ① 让侧栏红点自己出现（后端 worker 30 分钟刷一次缓存，前端不该更慢）；
+ * ② 做 stale 任务的判死触发器 —— 这个接口内部会跑 `Sweep()`，弹窗关着时
+ *    没人轮询 `current`，`switching` 超 180 秒的任务只能靠它转「需人工处理」。
+ *
+ * 首次拿不到数据时 15 秒重试一次：容器刚起或首屏 502 时，
+ * 不该让版本区空白 5 分钟（那正好是"看不到更新"的观感）。
+ */
+export function useAdminReleaseQuery() {
+  return useQuery({
+    queryKey: queryKeys.adminRelease,
+    queryFn: () => apiClient.get<ReleaseInfo>("/admin/system/release"),
+    staleTime: 5 * 60_000,
+    retry: 0,
+    refetchInterval: (query) => (query.state.data ? 5 * 60_000 : 15_000),
+    meta: { silent: true },
+  });
+}
+
+/** 强制检查一次（服务端有 15s 冷却；冷却内的连点不会重复出站）。 */
+export function useReleaseCheckMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => apiClient.post<ReleaseInfo>("/admin/system/release/check"),
+    onSuccess: (data) => {
+      qc.setQueryData(queryKeys.adminRelease, data);
+    },
+  });
+}
+
+/** 提交一次一键更新。`force` 用于"同版本刚失败过"或"降级"的显式确认。 */
+export function useReleaseUpdateMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { target_tag: string; request_id: string; force?: boolean }) =>
+      apiClient.post<ReleaseJob>("/admin/system/release/update", body),
+    onSuccess: (job) => {
+      // 直接播种「排队中」，而不是 invalidate 后再等一次往返：
+      // 播种之后 `data.active` 立刻为真，轮询判据才会启动；
+      // 否则提交完的头两秒界面会先闪一下"没有进行中"。
+      qc.setQueryData<ReleaseCurrent>(queryKeys.adminReleaseCurrent, (prev) => ({
+        active: job,
+        last: prev?.last ?? null,
+        server_time: new Date().toISOString(),
+      }));
+      // 快照仍要重取（can_update / 版本号都变了），但它已经不是进度的来源，
+      // 所以这次重取慢一点不影响进度条。
+      void qc.invalidateQueries({ queryKey: queryKeys.adminRelease });
+    },
+  });
+}
+
+/** 取消一次尚未开始的更新（仅 queued 可取消）。 */
+export function useReleaseCancelMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (jobId: number) =>
+      apiClient.post<{ canceled: boolean }>("/admin/system/release/update/cancel", { job_id: jobId }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: queryKeys.adminReleaseCurrent });
+      void qc.invalidateQueries({ queryKey: queryKeys.adminRelease });
+    },
+  });
+}
+
+/**
+ * 下一轮轮询该等多久；`false` = 停。
+ *
+ * 判据是"有没有拿到明确结论"，**不是"缓存里有没有 active"**：
+ * 首屏请求若正好落在切换容器的窗口（502），`data` 是 undefined ——
+ * 旧实现据此返回 `false`，于是这一页从此再也不问，界面永远停在旧帧。
+ */
+export function releasePollDelay(
+  data: ReleaseCurrent | undefined,
+  status: string,
+): number | false {
+  if (data?.active) return 2000; // 任务在跑
+  if (!data) return 2000; // 还没成功过：切换窗口 / 容器刚起
+  if (status === "error") return 2000; // 有过结论但这次失败：继续试到恢复
+  return false; // 明确「没有进行中」→ 停
+}
+
+/**
+ * 更新进度轮询。
+ *
+ * `retry: 0` 是刻意的：切换容器的那几十秒后端必然连不上，重试只会把日志刷满；
+ * 自动恢复靠 `refetchInterval` 自己（它会一直问下去），
+ * 界面据 `isError && data` 显示「服务正在重启」并把最后一次进度冻结在原地。
+ *
+ * `enabled` 现在恒为 true（弹窗按需挂载）。保留参数是为将来在非弹窗场景复用留口。
+ */
+export function useReleaseCurrentQuery(enabled: boolean) {
+  return useQuery({
+    queryKey: queryKeys.adminReleaseCurrent,
+    queryFn: () => apiClient.get<ReleaseCurrent>("/admin/system/release/update/current"),
+    enabled,
+    retry: 0,
+    refetchOnMount: "always",
+    refetchInterval: (query) => releasePollDelay(query.state.data, query.state.status),
+    // 全局是 false。管理员切走标签页再回来时必须立刻补一帧，
+    // 否则「更新已完成、界面还停在切换中」会变成第二种卡死。
+    refetchOnWindowFocus: true,
+    meta: { silent: true },
+  });
 }

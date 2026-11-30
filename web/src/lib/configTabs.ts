@@ -47,6 +47,9 @@ const KEY_TAB_SOURCE = {
   announcements: "general",
   about_content: "general",
   agreement_content: "general",
+  // 发布清单地址与站点同页签：它决定"这套部署怎么知道自己该升级到哪一版"，
+  // 属于部署面配置，不是计费/存储/安全策略。
+  release_manifest_url: "general",
   // 注册与二次验证放在「通用」，因为它们决定"谁能进来"，与站点一起第一次配置；
   // 登录防护属于"进来之后怎么防"，留在安全页签。
   auth_register: "general",

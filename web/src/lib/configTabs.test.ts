@@ -25,6 +25,7 @@ function fixture(): AdminConfigValues {
       currency: "CNY",
       currency_symbol: "¥",
     },
+    release_manifest_url: "",
     group_discount: { default: 1_000_000 },
     cny_per_usd: 7.2,
     balance_limit: 0,

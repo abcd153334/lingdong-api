@@ -760,8 +760,9 @@ func New() *gin.Engine {
 	admin.PUT("/models/:id", controller.UpdateAdminModel)
 	admin.PATCH("/models/:id", controller.ToggleAdminModel)
 	admin.DELETE("/models/:id", controller.DeleteAdminModel)
-	admin.PUT("/models/:id/bindings/:channelId", controller.UpsertModelBinding)
-	admin.DELETE("/models/:id/bindings/:channelId", controller.DeleteModelBinding)
+	// 绑定面板：整组读 + 整组写（唯一写入口）。单条路由已随 BindDialog 删除收敛。
+	admin.GET("/models/:id/bindings", controller.GetModelBindings)
+	admin.PUT("/models/:id/bindings", controller.ApplyModelBindings)
 	admin.GET("/vendors", controller.ListAdminVendors)
 	admin.POST("/vendors", controller.CreateAdminVendor)
 	admin.PUT("/vendors/:id", controller.UpdateAdminVendor)
@@ -824,9 +825,6 @@ func New() *gin.Engine {
 	admin.PUT("/channel/status", controller.SetChannelStatus)
 	admin.POST("/channel/test", controller.TestChannel)
 	admin.GET("/adapters", controller.ListAdminAdapters)
-	// 出厂预设：恢复内置渠道/模型（dry_run 预览 → confirm=RESTORE 执行）。
-	// 与渠道写接口分开命名，避免被当成"批量改渠道"的通用入口。
-	admin.POST("/presets/restore", controller.RestorePresets)
 
 	// 平台形状目录（单一真相源）：模态 / 计费方式矩阵 / 可声明端点 / 计价格字段 /
 	// 档位白名单 / 内置适配器能力 / 限额。前端下拉与 AI 编排提示词都读它。
