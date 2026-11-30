@@ -105,14 +105,6 @@ const (
 	// （如已发布版本改版本号、删除已发布版本、把已发布版本退回草稿）。
 	CodeAppReleaseStateInvalid = "app_release_state_invalid"
 
-	// 一键更新域（管理台，非对外协议面）。
-	//
-	// 三个码而不是一个：前端要按 code 决定"该刷新列表"还是"该换个操作"。
-	// 具体原因（同版本刚失败/降级/更新程序离线）放在 message 里 —— 这一面只有管理员看。
-	CodeReleaseUpdateInProgress = "release_update_in_progress"
-	CodeReleaseUpdateBlocked    = "release_update_blocked"
-	CodeReleaseNotFound         = "release_not_found"
-
 	// 应用插件（声明式）域。
 	//
 	// 刻意**不复用**已下线插件系统（2026-10-25）的命名与 URL：那套是"执行第三方代码"，
@@ -497,10 +489,6 @@ var (
 	AppReleaseVersionExists = Def{CodeAppReleaseVersionExists, 409, "该版本号已存在"}
 	AppReleaseStateInvalid  = Def{CodeAppReleaseStateInvalid, 409, "当前版本状态下不允许该操作"}
 
-	ReleaseUpdateInProgress = Def{CodeReleaseUpdateInProgress, 409, "已有更新正在进行中"}
-	ReleaseUpdateBlocked    = Def{CodeReleaseUpdateBlocked, 409, "本次更新被拒绝"}
-	ReleaseNotFound         = Def{CodeReleaseNotFound, 404, "更新任务不存在"}
-
 	PluginNotFound         = Def{CodePluginNotFound, 404, "插件不存在"}
 	PluginManifestInvalid  = Def{CodePluginManifestInvalid, 422, "插件定义不合法"}
 	PluginAlreadyInstalled = Def{CodePluginAlreadyInstalled, 409, "该应用已安装此插件"}
@@ -749,9 +737,6 @@ var registry = map[string]Def{
 	AppReleaseNotFound.Code:      AppReleaseNotFound,
 	AppReleaseVersionExists.Code: AppReleaseVersionExists,
 	AppReleaseStateInvalid.Code:  AppReleaseStateInvalid,
-	ReleaseUpdateInProgress.Code: ReleaseUpdateInProgress,
-	ReleaseUpdateBlocked.Code:    ReleaseUpdateBlocked,
-	ReleaseNotFound.Code:         ReleaseNotFound,
 	PluginNotFound.Code:          PluginNotFound,
 	PluginManifestInvalid.Code:   PluginManifestInvalid,
 	PluginAlreadyInstalled.Code:  PluginAlreadyInstalled,

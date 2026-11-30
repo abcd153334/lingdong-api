@@ -163,16 +163,6 @@ const (
 	ActionTaskPurge = "task.purge"
 )
 
-// 一键更新（部署动作）。
-//
-// 这是**唯一会替换线上二进制/镜像**的管理动作，所以请求与结果分开记：
-//   - request 必须在提交那一刻就落库（哪怕进程随后被替换，也要能回答"谁批的"）；
-//   - result 由读路径在观察到终态时补写（agent 不写审计表，避免出现第二份写入路径）。
-const (
-	ActionReleaseUpdateRequest = "release.update.request"
-	ActionReleaseUpdateResult  = "release.update.result"
-)
-
 // API 文档站动作（对外文档的文案与结构管理）。
 //
 // 为什么逐动作登记而不是一个笼统的 docs.update：文档是对外承诺，
@@ -238,7 +228,6 @@ var AllowedActions = []string{
 	ActionPackageCreate, ActionPackageUpdate, ActionPackageStatus, ActionPackageDelete,
 
 	ActionConfigUpdate, ActionConfigPay, ActionConfigStorage, ActionConfigFiles, ActionConfigNotify,
-	ActionReleaseUpdateRequest, ActionReleaseUpdateResult,
 	// 认证策略（会话 TTL / 失败阈值 / 验证码 / 注册准入）单独一个子动作：
 	// 它决定「谁能注册、爆破要多久、会话活多久」，与支付/存储配置不是一类风险。
 	ActionConfigAuth,
