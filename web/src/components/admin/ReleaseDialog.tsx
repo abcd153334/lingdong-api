@@ -253,7 +253,13 @@ export function ReleaseDialog({ open, onClose }: { open: boolean; onClose: () =>
 
         {term && termView ? (
           <div className={termView.tone === "danger" ? "rel-err" : "rel-note"}>
-            <div>{termView.note ?? termView.title}</div>
+            {/* 优先后端的原话：它说的是这次更新**实际**发生了什么。
+                静态文案（termView）只在后端没给 message 时兜底 —— 否则
+                "更新已完成，回退需连带恢复备份"这句永远显示不出来。 */}
+            <div>{last?.message || termView.note || termView.title}</div>
+            {last?.backup_path ? (
+              <div className="rel-sub">备份：{last.backup_path}</div>
+            ) : null}
           </div>
         ) : null}
 

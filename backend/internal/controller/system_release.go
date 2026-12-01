@@ -549,7 +549,10 @@ func jobView(job *model.ReleaseUpdateJob) gin.H {
 		"step":       job.Step,
 		"progress":   job.Progress,
 		"message":    job.Message,
-		"attempt":    job.Attempt,
+		// 备份路径：message 里"如需回退必须连带恢复备份"必须能落到具体文件，
+		// 否则那句话是可执行的指令却给不出对象。
+		"backup_path": job.BackupPath,
+		"attempt":     job.Attempt,
 	}
 	if job.FailureCode != "" {
 		out["failure_code"] = job.FailureCode

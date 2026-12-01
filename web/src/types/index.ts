@@ -3239,6 +3239,8 @@ export interface ReleaseManifest {
 export interface ReleaseJob {
   id: number;
   target_tag: string;
+  /** 备份路径：message 让你"连带恢复备份"时，至少要知道恢复哪一份。 */
+  backup_path?: string;
   status:
     | "queued"
     | "fetching"
