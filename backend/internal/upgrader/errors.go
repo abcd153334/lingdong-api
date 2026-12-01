@@ -18,6 +18,9 @@ var (
 	errBadKind = errors.New("upgrader: 执行器种类必须是 dev 或 agent")
 	// errNoHostname 表示取不到主机名（心跳表需要一个机器标识）。
 	errNoHostname = errors.New("upgrader: 取不到主机名")
+	// errUpdaterRunning 表示本机已有另一个执行器持锁。
+	// `--once` 不该等它 —— 那是排障/演练用的，静默阻塞 120 秒等于"没有任何反馈"。
+	errUpdaterRunning = errors.New("upgrader: 另一个更新执行器正在运行（--once 不等待）")
 )
 
 // stageError 是"准备阶段失败"，携带失败码。

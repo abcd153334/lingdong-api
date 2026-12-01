@@ -186,7 +186,7 @@ func buildParams(env conf.Env, kind string, interval time.Duration, backendPID i
 		DeployDir:  filepath.Join(repoRoot, "deploy"),
 		DevDir:     filepath.Join(repoRoot, ".dev"),
 		ToolsDir:   toolsDir(),
-		HealthURL:  resolveHealthURL(repoRoot, healthURL),
+		HealthURL:  resolveHealthURL(kind, repoRoot, healthURL),
 		BackendPID: backendPID,
 		Env:        conf.ChildEnv(env),
 		Interval:   interval,
@@ -216,16 +216,23 @@ func buildParams(env conf.Env, kind string, interval time.Duration, backendPID i
 // `/etc/lingdong/updater.conf`（值是旧的 8080），只改代码或 install.sh 都救不了它们。
 // 以 .env 的 APP_PORT 为准（与 `deploy/scripts/lib/common.sh` 的 `app_port()` 同口径），
 // 运维改端口只改一处。
-func resolveHealthURL(repoRoot, explicit string) string {
+func resolveHealthURL(kind, repoRoot, explicit string) string {
 	if explicit != "" {
 		return strings.TrimRight(explicit, "/")
 	}
-	addr := strings.TrimSpace(os.Getenv("LD_BACKEND_ADDR"))
-	if addr == "" || strings.HasPrefix(addr, "0.0.0.0:") || strings.HasPrefix(addr, ":") {
-		port := appPortOf(repoRoot)
-		addr = "127.0.0.1:" + port
+	if addr := strings.TrimSpace(os.Getenv("LD_BACKEND_ADDR")); addr != "" &&
+		!strings.HasPrefix(addr, "0.0.0.0:") && !strings.HasPrefix(addr, ":") {
+		return "http://" + addr
 	}
-	return "http://" + addr
+	// 两种形态的端口来源**不同**，不能共用一套推导：
+	//   - 本地：后端就在本机监听 ListenAddr（常见 :8080），没有容器端口映射；
+	//   - 生产：后端在容器里监听 8080，宿主端口由 compose 的 APP_PORT 决定（默认 8088）。
+	// 用生产的规则算本地，会得到 8088 而实际服务在 8080 —— 手动排障时
+	// 表现为"健康检查一直连不上"，和真的挂了分不出来。
+	if kind == releaseupdate.ExecutorDev {
+		return "http://" + loopbackAddr(conf.EnvConfig().ListenAddr)
+	}
+	return "http://127.0.0.1:" + appPortOf(repoRoot)
 }
 
 // appPortOf 读 `deploy/.env` 的 APP_PORT，读不到用 8088。

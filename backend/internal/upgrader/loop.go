@@ -124,6 +124,10 @@ func (r *Runner) acquireLock(ctx context.Context) (func(), error) {
 		if ok {
 			return release, nil
 		}
+		if r.p.Once {
+			// 排障场景必须**立刻**给出原因：静默等锁 120 秒会被误读成"执行器卡了"。
+			return nil, errUpdaterRunning
+		}
 		logger.L().Warn("已有另一个更新执行器在运行，等待其退出")
 		if !sleepCtx(ctx, 10*time.Second) {
 			return nil, nil
