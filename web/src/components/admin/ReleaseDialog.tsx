@@ -4,20 +4,20 @@ import { Dialog, type DialogAction } from "@/components/common/Dialog";
 import { confirmDialog } from "@/components/common/ConfirmDialog";
 import { ApiError } from "@/lib/apiClient";
 import {
-  useAdminReleaseQuery,
   useReleaseApplyMutation,
   useReleaseCheckMutation,
   useReleaseCurrentQuery,
   useReleaseDiscardMutation,
   useReleasePrepareMutation,
 } from "@/lib/api";
+import { isDevExecutor, useReleaseWatch } from "@/lib/useReleaseWatch";
 import { APP_VERSION, claimReload } from "@/lib/version";
 import type { ReleaseJob, ReleasePhase } from "@/types";
 
 import { ReleaseHero } from "./release/ReleaseHero";
 import { ReleaseProgress } from "./release/ReleaseProgress";
 import { ReleaseVersionCard } from "./release/ReleaseVersionCard";
-import { BLOCKED_HINT, MANIFEST_ERROR, terminalView } from "./release/phaseCopy";
+import { BLOCKED_HINT, MANIFEST_ERROR, terminalView, updaterOutdatedHint } from "./release/phaseCopy";
 
 /** 把清单地址压成 host：错误块要逐源列出，完整 URL 只是噪音。 */
 function sourceHost(url: string): string {
@@ -45,7 +45,7 @@ function newRequestID(): string {
  *    时钟一偏就会"更新完刷一次、重开弹窗又刷一次"。
  */
 export function ReleaseDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const release = useAdminReleaseQuery();
+  const release = useReleaseWatch();
   const info = release.data;
   const phase: ReleasePhase = info?.phase ?? "preparing";
   const current = useReleaseCurrentQuery(open);
@@ -54,6 +54,10 @@ export function ReleaseDialog({ open, onClose }: { open: boolean; onClose: () =>
   const apply = useReleaseApplyMutation();
   const discard = useReleaseDiscardMutation();
   const [force, setForce] = useState(false);
+
+  // 本地开发执行器（dev）：更新成功**不自动刷新** —— 前后端各自启动，整页刷新
+  // 会打断本地 vite dev server 的 HMR。改为给一个显式"刷新页面"按钮（见底部动作区）。
+  const devExecutor = isDevExecutor(info);
 
   const manifest = info?.manifest;
   const staged = info?.staged;
@@ -64,11 +68,14 @@ export function ReleaseDialog({ open, onClose }: { open: boolean; onClose: () =>
   const progress = current.data?.progress ?? info?.progress;
 
   // ---- 刷新判据：版本不等 + 每版一次 ----
+  // 生产（agent 执行器）更新成功后自动整页刷新，换掉旧 JS chunk；每版只刷一次。
+  // 本地（dev 执行器）**不自动刷**：整页刷新会打断 vite dev server，改为下面给按钮。
   const serverVer = info?.current.version ?? "";
   useEffect(() => {
     if (!serverVer) return;
+    if (devExecutor) return;
     if (claimReload(APP_VERSION, serverVer)) window.location.reload();
-  }, [serverVer]);
+  }, [serverVer, devExecutor]);
 
   // 打开弹窗时若清单超过 60 秒没刷新，静默补一次（服务端有 15s 冷却）。
   const autoTried = useRef(false);
@@ -123,7 +130,11 @@ export function ReleaseDialog({ open, onClose }: { open: boolean; onClose: () =>
       title: `重启并更新到 ${job.target_tag}？`,
       body: (
         <div className="small">
-          <p>会先备份数据库，再切换容器；服务中断约 1 分钟，期间页面可能断连。</p>
+          <p>
+            {devExecutor
+              ? "会先备份数据库，再在本机切换代码并重启服务；中断约 1 分钟。"
+              : "会先备份数据库，再切换容器；服务中断约 1 分钟，期间页面可能断连。"}
+          </p>
           <p>新版本启动失败会自动退回原版本。</p>
           {running > 0 ? <p>当前有 {running} 个任务在运行，重启会打断它们的连接。</p> : null}
         </div>
@@ -132,10 +143,13 @@ export function ReleaseDialog({ open, onClose }: { open: boolean; onClose: () =>
       okVariant: "danger",
     });
     if (!ok) return;
-    apply.mutate(job.id, {
-      onSuccess: () => toast.success("正在重启，请稍候"),
-      onError: (err) => toast.error((err as ApiError)?.message || "提交失败"),
-    });
+    apply.mutate(
+      { job_id: job.id, confirm_tag: job.target_tag },
+      {
+        onSuccess: () => toast.success("正在重启，请稍候"),
+        onError: (err) => toast.error((err as ApiError)?.message || "提交失败"),
+      },
+    );
   };
 
   const onDownloadNewer = async (jobId: number, tag: string) => {
@@ -155,6 +169,13 @@ export function ReleaseDialog({ open, onClose }: { open: boolean; onClose: () =>
   const last = info?.update.last_job ?? null;
   const term = phase === "failed" || phase === "rolled_back" || phase === "manual_required";
   const termView = term && last ? terminalView(last) : null;
+
+  // 本地执行器刚更新成功 → 给显式「刷新页面」按钮（见动作区）。
+  // 为什么不是版本对比：dev 场景下前端由 vite 提供、APP_VERSION 恒为 "dev"，
+  // 与后端"dev+短提交号"永远对不上，比版本必判"需要刷新"。改用「上一次任务成功」
+  // 作为判据 —— 它只在真正完成一次更新后才出现，刷新后 last_job 仍是 success，
+  // 但 phase 会回到 idle，用户自然明白"已经更新完"。
+  const devNeedsReload = devExecutor && last?.status === "success" && phase === "idle";
 
   // 底部最多两个按钮：关闭 + 一个主行动。
   const actions: DialogAction[] = [{ label: "关闭", onClick: onClose }];
@@ -187,6 +208,12 @@ export function ReleaseDialog({ open, onClose }: { open: boolean; onClose: () =>
       variant: "primary",
       disabled: true,
       onClick: () => {},
+    });
+  } else if (devNeedsReload) {
+    actions.push({
+      label: "刷新页面",
+      variant: "primary",
+      onClick: () => window.location.reload(),
     });
   } else if (term) {
     actions.push({
@@ -296,11 +323,7 @@ export function ReleaseDialog({ open, onClose }: { open: boolean; onClose: () =>
           <div className="rel-note">服务重启中，恢复后页面会自动继续。</div>
         ) : null}
         {phase === "blocked" && info?.update.blocked_reason === "agent_outdated" ? (
-          <div className="rel-note">
-            更新程序还没升级到支持「先下载、后重启」的版本：在部署机执行
-            <span className="mono"> sudo bash deploy/ld.sh updater </span>
-            升级后再试。
-          </div>
+          <div className="rel-note">{updaterOutdatedHint(info?.agent.executor)}</div>
         ) : null}
         {force ? <div className="rel-warn">上次提交被拒绝了，再点一次将以「强制」提交。</div> : null}
       </div>

@@ -12,6 +12,7 @@ import (
 	"gorm.io/gorm/clause"
 
 	"lingdong-api/internal/db"
+	"lingdong-api/internal/middleware"
 	"lingdong-api/internal/model"
 	"lingdong-api/internal/pkg/errs"
 	"lingdong-api/internal/pkg/pagination"
@@ -477,4 +478,46 @@ func AdminUserKeys(c *gin.Context) {
 		})
 	}
 	response.OK(c, gin.H{"items": items})
+}
+
+// AdminTransferOwner 处理 POST /api/admin/users/:id/owner。
+//
+// owner 是**唯一**的：一键更新、以及将来任何"能改动宿主机"的能力都挂在它上面。
+// 转让用事务 + 部分唯一索引双保险：先清旧主再置新主，中途失败不会出现两个 owner。
+// 只允许转给"启用中的管理员" —— 转给普通用户等于把系统交给一个没有管理台入口的人。
+func AdminTransferOwner(c *gin.Context) {
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil || id == 0 {
+		response.FailDef(c, errs.InvalidParam)
+		return
+	}
+
+	var u model.User
+	if err := db.DB.First(&u, id).Error; err != nil {
+		response.FailDef(c, errs.NotFound)
+		return
+	}
+	if u.Role != 0 || u.Status != 1 {
+		response.FailDefMsg(c, errs.InvalidParam, "只能把所有者转让给启用中的管理员")
+		return
+	}
+
+	if err := db.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&model.User{}).
+			Where("is_owner AND id <> ?", id).
+			Update("is_owner", false).Error; err != nil {
+			return err
+		}
+		return tx.Model(&model.User{}).Where("id = ?", id).
+			Update("is_owner", true).Error
+	}); err != nil {
+		response.FailDef(c, errs.Internal)
+		return
+	}
+
+	// 缓存 30 秒过期，这里主动失效：转让后前任不应再有更新权限。
+	middleware.InvalidateOwnerCache()
+	audit.RecordOrWarn(db.DB, c.GetUint64("user_id"), audit.ActionUserUpdate,
+		"user", strconv.FormatUint(id, 10), gin.H{"owner": true, "username": u.Username})
+	response.OK(c, gin.H{"owner_id": id})
 }

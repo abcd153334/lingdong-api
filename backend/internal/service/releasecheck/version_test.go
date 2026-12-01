@@ -1,6 +1,9 @@
 package releasecheck
 
-import "testing"
+import (
+	"fmt"
+	"testing"
+)
 
 func TestParseVersion(t *testing.T) {
 	cases := []struct {
@@ -75,5 +78,54 @@ func TestValidTagRejectsShellMeta(t *testing.T) {
 	}
 	if !ValidTag("v2.1.0") {
 		t.Fatal("正常版本 tag 应通过")
+	}
+}
+
+// TestParseVersionToleratesDescribeSuffix 守住本地构建的版本形状。
+//
+// 本地构建/更新器注入的版本远不止 `v2.4.1-rc1` 这一种形态：
+// 落后 tag 时是 `v2.4.1-3-gabc123`，工作区脏时还会追加 `-dirty`。旧正则只允许
+// 单段后缀，会把这些**全部判非法** —— 表现就是本地"永远判断不了版本"。
+func TestParseVersionToleratesDescribeSuffix(t *testing.T) {
+	cases := map[string]string{
+		"v2.4.1":                 "2.4.1",
+		"v2.4.1-3-gabc123":       "2.4.1",
+		"v2.4.1-3-gabc123-dirty": "2.4.1",
+		"2.4.1-dirty":            "2.4.1",
+		"v2.4.1+build.7":         "2.4.1",
+	}
+	for raw, want := range cases {
+		v, ok := ParseVersion(raw)
+		if !ok {
+			t.Fatalf("%q 应可解析（describe 形态）", raw)
+		}
+		got := fmt.Sprintf("%d.%d.%d", v.Major, v.Minor, v.Patch)
+		if got != want {
+			t.Fatalf("%q 解析成 %s，期望 %s", raw, got, want)
+		}
+	}
+}
+
+// TestValidTagRejectsInjection 守住 tag 会进 git 命令这条边界。
+//
+// 放宽后缀识别时最容易犯的错是"先截断再校验"：那样 `v2.4.1; rm -rf /` 会被截成
+// 合法三元组。这里锁死"整串必须安全"。
+func TestValidTagRejectsInjection(t *testing.T) {
+	bad := []string{
+		"v2.4.1; rm -rf /",
+		"v2.4.1 && echo x",
+		"v2.4.1`id`",
+		"v2.4.1$(id)",
+		"v2.4.1 --upload-pack=x",
+		"dev+180b1bd",
+		"",
+	}
+	for _, s := range bad {
+		if ValidTag(s) {
+			t.Fatalf("%q 不应被当作合法 tag", s)
+		}
+	}
+	if !ValidTag("v2.4.1") || !ValidTag("v2.4.1-rc1") {
+		t.Fatal("正常 tag 必须放行")
 	}
 }

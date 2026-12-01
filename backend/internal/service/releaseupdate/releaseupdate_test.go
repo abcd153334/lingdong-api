@@ -56,7 +56,7 @@ func withDB(t *testing.T) *gorm.DB {
 		t.Fatalf("连接测试 schema 失败: %v", err)
 	}
 	if err := gdb.AutoMigrate(&model.ReleaseUpdateJob{}, &model.ReleaseAgentState{},
-		&model.AdminAudit{}, &model.Task{}); err != nil {
+		&model.ReleaseSeen{}, &model.AdminAudit{}, &model.Task{}); err != nil {
 		t.Fatalf("迁移测试表失败: %v", err)
 	}
 	if err := gdb.Exec(indexDDL).Error; err != nil {

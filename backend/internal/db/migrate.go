@@ -66,6 +66,12 @@ func AutoMigrate(gdb *gorm.DB) error {
 // 调用时机：Seed 之后、LoadSystemConfig 之前。
 func RunMigrations(gdb *gorm.DB) error {
 	ensureUsageLookupIndexes(gdb)
+	// 站点所有者：一键更新的权限闸门。幂等（一个 owner 都没有时才写）。
+	// 放在函数最前面：它只读 users 表，不依赖后面任何数据搬迁；而 RunMigrations
+	// 本身在 Seed 之后执行，此时初始管理员已经存在。
+	if err := MigrateSingleOwner(gdb); err != nil {
+		return err
+	}
 	// 资金列的非负约束：幂等、可回滚、绝不阻断启动（详见函数注释）。
 	// 排在最前面：它只改表约束，不依赖任何数据搬迁。
 	EnsureLedgerCheckConstraints(gdb)
@@ -414,5 +420,7 @@ func models() []any {
 		// 要用同一行回答"上次更新到哪一步了"。
 		&model.ReleaseUpdateJob{},
 		&model.ReleaseAgentState{},
+		// 发布水位：拒绝"清单回退"（CDN 缓存/被篡改）时的比对基准。
+		&model.ReleaseSeen{},
 	}
 }

@@ -242,7 +242,7 @@ describe("ReleaseDialog · 按 phase 渲染", () => {
         },
       }),
     );
-    expect(await screen.findByText(/还没升级/)).toBeTruthy();
+    expect((await screen.findAllByText(/版本过旧/)).length).toBeGreaterThan(0);
     // 提示块与补充说明里各出现一次，这里只要求"至少出现过"
     expect(screen.getAllByText(/ld\.sh updater/).length).toBeGreaterThan(0);
   });

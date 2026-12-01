@@ -32,14 +32,18 @@ const (
 
 // 不能更新的原因。与历史字段 `update.blocked_reason` 的取值逐字一致（旧前端还在读）。
 const (
-	ReasonNone              = ""
-	ReasonAlreadyRunning    = "already_running"
-	ReasonNotConfigured     = "not_configured"
-	ReasonManifestError     = "manifest_error"
-	ReasonVersionUnparsable = "version_unparsable"
-	ReasonNoUpdate          = "no_update"
-	ReasonAgentOffline      = "agent_offline"
-	ReasonAgentOutdated     = "agent_outdated"
+	ReasonNone           = ""
+	ReasonAlreadyRunning = "already_running"
+	ReasonNotConfigured  = "not_configured"
+	ReasonManifestError  = "manifest_error"
+	// ReasonManifestRegression：清单抓到了，但版本比本库见过的最高版本还旧。
+	// 多半是 CDN 缓存（实测 raw 源曾连续十几分钟回旧清单），也可能是清单被改回旧值。
+	// 绝不能当成"已是最新" —— 那等于把回退伪装成正常。
+	ReasonManifestRegression = "manifest_regression"
+	ReasonVersionUnparsable  = "version_unparsable"
+	ReasonNoUpdate           = "no_update"
+	ReasonAgentOffline       = "agent_offline"
+	ReasonAgentOutdated      = "agent_outdated"
 )
 
 // AgentModeVersion 是支持"下载/重启分两步"的更新程序版本。
@@ -52,8 +56,10 @@ const AgentModeVersion = 2
 type EvalInput struct {
 	Configured  bool // 清单地址已配置（含出厂默认）
 	ManifestErr bool // 本次抓取失败
-	Comparable  bool // 当前版本是可比较的版本号
-	AgentOnline bool
+	// ManifestRegressed 为 true 表示本次抓到的版本低于水位（见 ObserveLatest）。
+	ManifestRegressed bool
+	Comparable        bool // 当前版本是可比较的版本号
+	AgentOnline       bool
 	// AgentModeReady 为 false 表示更新程序太旧，不认识 prepare/apply 两段式。
 	AgentModeReady  bool
 	UpdateAvailable bool
@@ -86,6 +92,12 @@ func Evaluate(in EvalInput) View {
 
 	if in.ManifestErr {
 		return View{Phase: PhaseBlocked, Reason: ReasonManifestError}
+	}
+
+	// 清单退版本：先于"有没有更新"判断。若把它漏下去，`UpdateAvailable=false`
+	// 会让界面显示"已是最新"，而这正是回退最危险的伪装。
+	if in.ManifestRegressed {
+		return View{Phase: PhaseBlocked, Reason: ReasonManifestRegression}
 	}
 
 	// 上一次的失败要先说：用户点过更新、它失败了，把界面切回"可更新"等于装作没发生。

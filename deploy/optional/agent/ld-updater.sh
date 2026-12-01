@@ -256,11 +256,13 @@ current_tag() {
 
 agent_seen() {
   local tag; tag="$(current_tag)"
-  db "INSERT INTO release_agent_state (id, host, version, repo_path, current_tag, seen_at)
-      VALUES (1, :'host', :'ver', :'repo', :'tag', now())
+  # executor 必须写：后端按它决定"把任务投给谁"。缺了它，本地开发机上的
+  # dev-updater 与生产 agent 会互相抢任务（同一个库时）。
+  db "INSERT INTO release_agent_state (id, executor, host, version, repo_path, current_tag, seen_at)
+      VALUES (1, 'agent', :'host', :'ver', :'repo', :'tag', now())
       ON CONFLICT (id) DO UPDATE
-        SET host=excluded.host, version=excluded.version, repo_path=excluded.repo_path,
-            current_tag=excluded.current_tag, seen_at=now()" \
+        SET executor='agent', host=excluded.host, version=excluded.version,
+            repo_path=excluded.repo_path, current_tag=excluded.current_tag, seen_at=now()" \
      -v host="$(hostname)" -v ver="$AGENT_VERSION" -v repo="$REPO_PATH" -v tag="$tag" >/dev/null 2>&1 || true
 }
 
@@ -279,6 +281,10 @@ claim() {
        WHERE id = (
          SELECT id FROM release_update_jobs
           WHERE status='queued'
+            -- 只领"指定给 agent 执行器"的任务；存量行默认值就是 agent。
+            AND coalesce(executor,'agent')='agent'
+            -- 目标主机为空 = 任意一台（单机部署的常态）；非空则只认本机。
+            AND (coalesce(target_host,'')='' OR target_host=:'host')
           ORDER BY id
           LIMIT 1
           FOR UPDATE SKIP LOCKED

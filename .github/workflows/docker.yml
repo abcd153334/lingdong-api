@@ -55,6 +55,18 @@ jobs:
           # 镜像名必须小写；github.repository 已经是小写，这里只是把风险写明白。
           echo "image=ghcr.io/$(echo '${{ github.repository }}' | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_OUTPUT"
 
+      # 版本号形状闸：镜像里的 /api/health.version 就是这一行注入进去的。
+      # 空值或 "dev" 会让后端判定"无法比较版本"，整条版本发现链静默失效 ——
+      # 而这种镜像一旦发出去，已经升级的机器不会再收到任何更新提示。
+      # 宁可在这里失败，也不要产出一个说不清版本的制品。
+      - name: 校验版本号形状
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          case "$TAG" in
+            v[0-9]*.[0-9]*.[0-9]*) ;;
+            *) echo "VERSION 不是发布 tag：'$TAG'（应为 vX.Y.Z）" >&2; exit 1 ;;
+          esac
+
       - uses: docker/build-push-action@v6
         with:
           context: .
@@ -63,6 +75,9 @@ jobs:
           push: true
           # VERSION 注入到 -X：镜像里的 /api/health.version 必须等于 tag，
           # 否则「回滚后跑的是哪一版」又变成靠猜（v2.1.x 踩过）。
+          # VERSION 必须是真实 tag：留空或 "dev" 会让镜像自称 dev，
+          # 后端 IsNewer 直接判成"无法比较"，整条版本发现链失效。
+          # 这条断言放在 build 之前，宁可不发版也不要发出一个说不清版本的镜像。
           build-args: |
             VERSION=${{ steps.meta.outputs.tag }}
           tags: |

@@ -7,6 +7,9 @@
 # 查五件事：
 #   1. 顶层只允许代码目录（.github/backend/web/deploy/scripts + 四个元信息文件）
 #   2. 明确的禁止路径（交付文档、厂商资料、原型、备份、第三方副本、内部基础设施）
+#      注：`scripts/dev*.ps1` 里只有 `dev-updater.ps1`（本地一键更新执行器）放行入库，
+#      其余 `dev.ps1` / `dev-db.ps1` / `dev-env.ps1` / `dev-up.ps1` 是本机开发脚本、
+#      含本地库口令取用方式，仍拒绝入库（DENY 里精确列举这四者，不再用宽泛的 dev* 通配）。
 #   3. .md 只允许两类：
 #      a) 编译/测试必需（go:embed 的 skill、apidoc 夹具、根 README）；
 #      b) **部署文档**（deploy/README.md、deploy/edge/**、deploy/agent/**）——
@@ -42,7 +45,7 @@ fi
 
 # ---------- 2. 禁止路径 ----------
 section "2/5 禁止路径"
-DENY='^(docs/|API文档/|prototype/|lab/|data/|evidence/|outputs/|xunhupay-master/|new-api/|源代码|\.trae/|\.workbuddy/|deploy/backups/|deploy/\.release|scripts/dev[^/]*\.ps1$|scripts/setup-pg-user\.ps1$|scripts/live-rebuild\.py$|scripts/reset-doc-groups\.ps1$|scripts/duomi-nano-protocol\.sql$|scripts/gen-docs-fixtures\.mjs$|deploy/scripts/check-docs\.sh$|deploy/scripts/gen-env-doc\.sh$)'
+DENY='^(docs/|API文档/|prototype/|lab/|data/|evidence/|outputs/|xunhupay-master/|new-api/|源代码|\.trae/|\.workbuddy/|deploy/backups/|deploy/\.release|scripts/dev(\.ps1|-db\.ps1|-env\.ps1|-up\.ps1)$|scripts/setup-pg-user\.ps1$|scripts/live-rebuild\.py$|scripts/reset-doc-groups\.ps1$|scripts/duomi-nano-protocol\.sql$|scripts/gen-docs-fixtures\.mjs$|deploy/scripts/check-docs\.sh$|deploy/scripts/gen-env-doc\.sh$)'
 bad_path=$(git ls-files | grep -E "$DENY")
 if [ -n "$bad_path" ]; then
   while IFS= read -r f; do report "禁止入库: $f"; done <<< "$(echo "$bad_path" | head -20)"

@@ -12,7 +12,13 @@ type User struct {
 	Username     string `gorm:"size:20;uniqueIndex;not null"`
 	PasswordHash string `gorm:"size:128;not null"`
 	Role         int16  `gorm:"not null;default:1"` // 0 管理 / 1 普通
-	Status       int16  `gorm:"not null;default:1"` // 1 正常 / 2 禁用
+	// IsOwner 标记站点所有者：全库只有一个（db/indexes.go 的部分唯一索引保证）。
+	//
+	// 为什么需要它：一键更新等于在宿主机上换掉正在运行的代码，能力等价于 shell。
+	// 系统此前只有 role，所有管理员平权 —— 任何管理员都能触发更新。
+	// owner 是这条能力唯一的闸门，且**可转让**（POST /admin/users/:id/owner）。
+	IsOwner bool  `gorm:"not null;default:false"`
+	Status  int16 `gorm:"not null;default:1"` // 1 正常 / 2 禁用
 	// Email / Phone 的语义是「已通过验证码验证的地址」，空串 = 未绑定。
 	//
 	// 唯一性**不靠 tag**：空串会互相冲突，且邮箱要按大小写不敏感去重，

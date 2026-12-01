@@ -401,6 +401,13 @@ var indexes = []struct {
 	// 这 9 条是「注册并发去重 / 会话吊销 / 绑定码一次性」的正确性依赖，
 	// 任何一条静默缺失都会让对应修复变成摆设，所以必须让启动失败而不是只记日志。
 	{
+		// 全库最多一个站点所有者。表达式索引 `((true))` 让"唯一键"是常量，
+		// 于是部分谓词 is_owner 最多命中一行 —— 并发转让也不会出现两个 owner。
+		name:     "uq_users_single_owner",
+		sql:      `CREATE UNIQUE INDEX IF NOT EXISTS uq_users_single_owner ON users ((true)) WHERE is_owner AND deleted_at IS NULL`,
+		required: true,
+	},
+	{
 		// 邮箱唯一：**必须**是 lower(email) 表达式 + 部分条件。
 		//   - 不分大小写：A@x.com 与 a@x.com 是同一个邮箱，分别建号等于一人两号，
 		//     而「找回密码」按 email 查会随机命中其中之一；

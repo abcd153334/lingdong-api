@@ -127,6 +127,11 @@ type SubmitInput struct {
 	Force bool
 	// Mode 为空时按 oneshot 处理（旧调用方不传也不会变语义）。
 	Mode string
+	// Executor 指定由哪类执行器领取：agent（生产）或 dev（本地）。
+	// 空值按 agent 处理 —— 存量调用方（含旧测试）不需要改。
+	Executor string
+	// TargetHost 是投递目标主机名；空 = 任意一台（单机部署的默认）。
+	TargetHost string
 }
 
 // Service 是这张表的唯一读写点。
@@ -174,11 +179,17 @@ func (s *Service) Submit(ctx context.Context, in SubmitInput) (*model.ReleaseUpd
 		return nil, errors.New("releaseupdate: 未知的任务模式")
 	}
 
+	executor := in.Executor
+	if executor == "" {
+		executor = ExecutorAgent
+	}
 	job := &model.ReleaseUpdateJob{
 		RequestID:    in.RequestID,
 		TargetTag:    in.TargetTag,
 		TargetCommit: in.TargetCommit,
 		FromVersion:  in.FromVersion,
+		Executor:     executor,
+		TargetHost:   in.TargetHost,
 		Mode:         mode,
 		Status:       StatusQueued,
 		Step:         "queued",
@@ -481,4 +492,21 @@ func (s *Service) auditTerminal(ctx context.Context, job *model.ReleaseUpdateJob
 		Update("result_audited_at", now).Error; err == nil {
 		job.ResultAuditedAt = &now
 	}
+}
+
+// Staged 读取一条"已就绪、等待应用"的任务。
+//
+// 只给 apply 的**二次确认**用：确认框要显示"你正在安装 vX"，就必须先知道
+// 这一行到底要装什么。BeginApply 仍会自己做原子校验（防并发丢弃/重复提交），
+// 这里读到的东西只用于比对与提示，不参与状态推进。
+func (s *Service) Staged(ctx context.Context, id uint64) (*model.ReleaseUpdateJob, error) {
+	var job model.ReleaseUpdateJob
+	err := s.gdb.WithContext(ctx).Where("id = ? AND status = ?", id, StatusStaged).First(&job).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &job, nil
 }

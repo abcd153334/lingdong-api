@@ -76,11 +76,41 @@ export const MANIFEST_ERROR: Record<string, string> = {
 export const BLOCKED_HINT: Record<string, string> = {
   not_configured: "先填写发布清单地址",
   manifest_error: "检查更新失败，见下方每个源的返回",
-  agent_offline: "更新程序没在运行：在服务器执行 sudo bash deploy/ld.sh updater",
-  agent_outdated: "更新程序版本过旧：在服务器执行 sudo bash deploy/ld.sh updater 升级后再试",
+  agent_offline: "更新程序没在运行，按执行器类型启动后重试",
+  agent_outdated: "更新程序版本过旧，先升级再试",
   version_unparsable: "当前是内部构建版本，无法自动更新",
   no_update: "已经是最新版本",
 };
+
+/**
+ * 「更新程序」的命令文案，按执行器分流（agent=生产 Docker，dev=本地脚本）。
+ *
+ * 为什么收进 phaseCopy：命令串是唯一文案的一部分，散在组件里会各写一份、
+ * 改一处就漂移。这里给一个按 executor 取命令的入口，组件只传种类、不自己拼命令。
+ */
+export function updaterCommand(executor: string | undefined, kind: "install" | "upgrade"): string {
+  if (executor === "dev") {
+    return "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev-updater.ps1";
+  }
+  // 缺省按生产 agent 处理（含 executor 未下发的老版本后端）。
+  return kind === "install" ? "sudo bash deploy/ld.sh updater" : "sudo bash deploy/ld.sh updater";
+}
+
+/** 更新程序离线时的一句话（按 executor 分流）。 */
+export function updaterOfflineHint(executor: string | undefined): string {
+  if (executor === "dev") {
+    return "本地更新器不在运行：在仓库根执行 scripts/dev-updater.ps1 后重试";
+  }
+  return "更新程序不在线：在部署机执行 sudo bash deploy/ld.sh updater 后重试";
+}
+
+/** 更新程序过旧时的一句话（按 executor 分流）。 */
+export function updaterOutdatedHint(executor: string | undefined): string {
+  if (executor === "dev") {
+    return "本地更新器版本过旧：重新执行 scripts/dev-updater.ps1 升级后再试";
+  }
+  return "更新程序版本过旧：在部署机执行 sudo bash deploy/ld.sh updater 升级后再试";
+}
 
 /** 失败码 → 一句人话。技术细节留给服务器日志。 */
 export const FAIL_HINT: Record<string, string> = {

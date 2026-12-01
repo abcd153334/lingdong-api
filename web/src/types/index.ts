@@ -3312,7 +3312,17 @@ export interface ReleaseStaged {
 }
 
 export interface ReleaseInfo {
-  current: { version: string; node: string; mode: string };
+  current: {
+    version: string;
+    node: string;
+    mode: string;
+    /** 运行提交号（本地构建才有；镜像内无） */
+    commit?: string;
+    /** 构建时工作区是否有未提交改动 */
+    dirty?: boolean;
+    /** 部署环境（dev/test/prod），仅用于文案分流 */
+    env?: string;
+  };
   /** 唯一状态源（见 ReleasePhase） */
   phase: ReleasePhase;
   /** 仅 preparing/applying 时有 */
@@ -3327,6 +3337,8 @@ export interface ReleaseInfo {
     version?: string;
     /** true = 更新程序太旧，不认识"下载/重启"两段式 */
     outdated?: boolean;
+    /** 执行器种类：agent（生产 Docker）或 dev（本地脚本） */
+    executor?: string;
   };
   manifest: ReleaseManifest;
   update: {

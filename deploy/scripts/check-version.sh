@@ -36,9 +36,16 @@ else
   fi
 fi
 
-# ---------- 2. Version 必须是 var ----------
-if grep -qE '^var Version = "' "$HEALTH"; then
-  echo "PASS Version 是 var（-ldflags -X 可注入）"
+# ---------- 2. Version 必须是 var，且默认值必须为空 ----------
+#
+# 默认值留一个像样的 tag（曾经的 "v2.3.0"）是**最坏的情况**：本地 `go build` 不打
+# -ldflags 时会谎报版本，界面于是"永远有新版本、更新完还提示"。留空后由
+# controller/identity.go 从 Go 构建自带的 vcs.revision 兜底成 dev+<短提交号>。
+if grep -qE '^var Version = ""' "$HEALTH"; then
+  echo "PASS Version 是 var 且默认留空（-X 可注入，本地构建由 buildinfo 兜底）"
+elif grep -qE '^var Version = "[^"]+"' "$HEALTH"; then
+  echo "FAIL Version 有非空默认值：本地构建会谎报版本（应留空，交给 identity.go 兜底）"
+  fail=1
 elif grep -qE '^const Version = "' "$HEALTH"; then
   echo "FAIL Version 是 const：-X 会静默失效，镜像版本永远是源码字面量"
   fail=1
@@ -47,14 +54,22 @@ else
   fail=1
 fi
 
-# ---------- 3. .release 一致性 ----------
+# ---------- 3. 镜像必须经 -X 注入版本 ----------
+if grep -q "X 'lingdong-api/internal/controller.Version=\${VERSION}'" "$DOCKERFILE"; then
+  echo "PASS Dockerfile 用 -X 注入 controller.Version"
+else
+  echo "FAIL Dockerfile 没有注入 controller.Version：镜像会自称 unknown"
+  fail=1
+fi
+
+# ---------- 4. .release 与当前 tag 一致性 ----------
 if [ -f "$RELEASE" ]; then
   rel="$(grep -E '^version=' "$RELEASE" | cut -d= -f2- || true)"
-  src="$(grep -E '^var Version = ' "$HEALTH" | sed -E 's/.*"(.*)".*/\1/')"
-  if [ -n "$rel" ] && [ "$rel" != "$src" ]; then
-    echo "WARN .release 记录的版本（$rel）与源码（$src）不同：确认这是有意为之（回滚场景）"
+  head_tag="$(git -C "$ROOT_DIR" describe --tags --exact-match HEAD 2>/dev/null || true)"
+  if [ -n "$head_tag" ] && [ -n "$rel" ] && [ "$rel" != "$head_tag" ]; then
+    echo "WARN .release 记录 $rel，而 HEAD 是 tag $head_tag（回滚/暂存场景可忽略）"
   else
-    echo "PASS .release 与源码版本一致（$src）"
+    echo "PASS .release 与当前代码一致（${rel:-空}）"
   fi
 else
   echo "SKIP 还没有 .release（首次发布前正常）"

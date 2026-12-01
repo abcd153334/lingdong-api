@@ -661,15 +661,17 @@ func New() *gin.Engine {
 	admin.POST("/system/release/check", controller.AdminReleaseCheck)
 	// 两段式：先 prepare（下载+校验，结束在 staged），再 apply（备份+切换+体检）。
 	// /update 是 oneshot 兼容入口，v2.4.0 删除。
-	admin.POST("/system/release/prepare", controller.AdminReleasePrepare)
-	admin.POST("/system/release/apply", controller.AdminReleaseApply)
-	admin.POST("/system/release/discard", controller.AdminReleaseDiscard)
-	admin.POST("/system/release/update", controller.AdminReleaseUpdate)
+	admin.POST("/system/release/prepare", middleware.OwnerOnly(), controller.AdminReleasePrepare)
+	admin.POST("/system/release/apply", middleware.OwnerOnly(), controller.AdminReleaseApply)
+	admin.POST("/system/release/discard", middleware.OwnerOnly(), controller.AdminReleaseDiscard)
+	admin.POST("/system/release/update", middleware.OwnerOnly(), controller.AdminReleaseUpdate)
 	admin.GET("/system/release/update/current", controller.AdminReleaseCurrent)
-	admin.POST("/system/release/update/cancel", controller.AdminReleaseCancel)
+	admin.POST("/system/release/update/cancel", middleware.OwnerOnly(), controller.AdminReleaseCancel)
 	admin.GET("/users", controller.AdminListUsers)
 	admin.POST("/users/:id/quota", controller.AdminAdjustQuota)
 	admin.PATCH("/users/:id", controller.AdminUpdateUser)
+	// 转让站点所有者（唯一闸门：一键更新等"能改动宿主机"的能力）。
+	admin.POST("/users/:id/owner", middleware.OwnerOnly(), controller.AdminTransferOwner)
 	// 管理员重置用户密码（救人通道：用户邮箱不可用时的唯一出路）。
 	// 会踢掉该用户全部会话，所以挂在 CSRF 保护下并要求审计。
 	admin.POST("/users/:id/password-reset", controller.AdminResetUserPassword)

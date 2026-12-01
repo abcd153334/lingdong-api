@@ -3172,12 +3172,17 @@ export function useReleasePrepareMutation() {
   });
 }
 
-/** 应用已下载的包（重启并更新）。job_id 就是 staged 那一行。 */
+/** 应用已下载的包（重启并更新）。job_id 就是 staged 那一行。
+ *
+ * `confirm_tag` 是二次确认：必须逐字等于要安装的版本号。前端在用户点了
+ * 危险确认后，把当前暂存包的 target_tag 传回 —— 后端据此拒绝"前端 bug
+ * 误传了别的版本"的情况（见 controller.AdminReleaseApply 的 ConfirmTag）。
+ */
 export function useReleaseApplyMutation() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (jobId: number) =>
-      apiClient.post<ReleaseJob>("/admin/system/release/apply", { job_id: jobId }),
+    mutationFn: (input: { job_id: number; confirm_tag: string }) =>
+      apiClient.post<ReleaseJob>("/admin/system/release/apply", input),
     onSuccess: (job) => {
       qc.setQueryData<ReleaseCurrent>(queryKeys.adminReleaseCurrent, (prev) => ({
         active: job,

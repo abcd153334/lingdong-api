@@ -205,7 +205,27 @@ fetch → 校验 tag → 查脏工作区 → 记回退镜像 → 磁盘检查
 开箱即可检查更新；fork 后想跟自己的发布，在「系统配置 → 版本与更新」里换地址，
 填 `off` 则彻底关闭（连自动检查也不出站）。
 
-### C. 用自己的镜像
+### C. 本地开发环境一键更新（无 Docker）
+
+本机 `go run` / `pnpm dev` 的开发者，更新不需要容器：本地执行器用「git + go build +
+进程替换」完成同样的两段式更新（下载与重启分开、失败自动回滚、旧二进制可秒回）。
+
+```powershell
+# 在仓库根目录常驻一个本地更新执行器（每 5 秒领一次任务，写心跳到库）
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev-updater.ps1
+```
+
+与管理台里的「版本与更新」配对：生产环境靠 `ld.sh updater` 装的 agent 领取
+`executor=agent` 的任务，本地靠上面这个脚本领取 `executor=dev` 的任务，两者不互抢。
+
+约束（写进脚本头的硬规则）：
+- `APP_ENV` 必须是 `dev`/`test`，`DATABASE_URL` 必须指向本机（否则拒绝启动）；
+- 脏工作区默认拒绝更新，**不自动 stash**；构建在独立 `git worktree` 里做，失败时
+  工作区一个字节都不动；
+- 只用 `merge --ff-only` / `switch --detach`，禁止 `reset --hard` / `clean -fd` / `checkout -f`；
+- 回滚用备份的旧二进制（`C:\xm\tools\bin\lingdong-api.exe.prev`），不重新编译。
+
+### D. 用自己的镜像
 
 `ld.sh up` 与 `upgrade.sh` 默认拉 `ghcr.io/abcd153334/lingdong-api:<TAG>` 预构建镜像。
 想换成自己构建的，两种做法：

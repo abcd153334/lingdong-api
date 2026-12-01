@@ -14,7 +14,7 @@ import { Icon } from "@/components/common/Icon";
 import { SiteLogo } from "@/components/common/SiteLogo";
 import { useOverlayBehavior } from "@/components/common/useOverlayBehavior";
 import { ReleaseDialog } from "@/components/admin/ReleaseDialog";
-import { useAdminReleaseQuery } from "@/lib/api";
+import { useReleaseWatch } from "@/lib/useReleaseWatch";
 import { APP_VERSION } from "@/lib/version";
 
 export interface AdminSidebarProps {
@@ -60,7 +60,7 @@ export function AdminSidebar({ open, onClose }: AdminSidebarProps) {
 
   /** 版本与更新弹窗（入口是顶栏站名右侧的版本号）。 */
   const [releaseOpen, setReleaseOpen] = useState(false);
-  const release = useAdminReleaseQuery();
+  const release = useReleaseWatch();
   // 首帧就用构建期版本，**绝不显示"更新"**：那两个字是旧实现的占位文案，
   // 每次刷新都会闪一下，看起来像坏了。接口回来后若与构建版本不同（说明页面是旧
   // chunk），以服务端为准 —— 真正的刷新由 lib/version.ts 的守卫决定。
