@@ -2,6 +2,7 @@ package releaseupdate
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
@@ -96,9 +97,28 @@ func (s *Service) Advance(ctx context.Context, id uint64, status, step string, p
 	if message != "" {
 		updates["message"] = clipMessage(message)
 	}
-	return s.gdb.WithContext(ctx).Model(&model.ReleaseUpdateJob{}).
+	return s.writeJob(ctx, id, updates)
+}
+
+// ErrFenced 由执行器侧写入返回：CAS 没命中，说明这行已经被别人落了终态。
+var ErrFenced = errors.New("releaseupdate: 任务已被判定为终态，本次写入被拒绝")
+
+// writeJob 是执行器侧全部写入的**唯一出口**：带 CAS，并检查命中行数。
+//
+// 为什么必须看 RowsAffected：CAS 谓词是 `finished_at IS NULL`，而 Sweep 也会写终态。
+// Sweep 先落终态时，执行器的 UPDATE 命中 0 行、err 为 nil —— 调用方以为写成功了，
+// 于是继续做镜像回收与自升级，库里却留下"中断"。这是"库与机器不一致"的唯一来源。
+func (s *Service) writeJob(ctx context.Context, id uint64, updates any) error {
+	res := s.gdb.WithContext(ctx).Model(&model.ReleaseUpdateJob{}).
 		Where("id = ? AND finished_at IS NULL", id).
-		Updates(updates).Error
+		Updates(updates)
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return ErrFenced
+	}
+	return nil
 }
 
 // SetRollbackPoint 在**任何破坏性动作之前**写下回退点。
@@ -107,15 +127,13 @@ func (s *Service) Advance(ctx context.Context, id uint64, status, step string, p
 // 三个字段（ref/kind/epoch）是同一次判定的三个面，分开写会出现
 // "有 ref 没 kind"这种回滚时无法解释的状态。
 func (s *Service) SetRollbackPoint(ctx context.Context, id uint64, ref, kind, epochBefore string) error {
-	return s.gdb.WithContext(ctx).Model(&model.ReleaseUpdateJob{}).
-		Where("id = ? AND finished_at IS NULL", id).
-		Updates(map[string]any{
-			"rollback_ref":      ref,
-			"rollback_kind":     kind,
-			"data_epoch_before": epochBefore,
-			"rollback_result":   "",
-			"last_heartbeat_at": time.Now(),
-		}).Error
+	return s.writeJob(ctx, id, map[string]any{
+		"rollback_ref":      ref,
+		"rollback_kind":     kind,
+		"data_epoch_before": epochBefore,
+		"rollback_result":   "",
+		"last_heartbeat_at": time.Now(),
+	})
 }
 
 // MarkStaged 是 prepare 的终点：包已就绪、等人点重启。
@@ -123,19 +141,17 @@ func (s *Service) SetRollbackPoint(ctx context.Context, id uint64, ref, kind, ep
 // 不写 finished_at —— 它不是终态。"最近一次结果"不该被一条未应用的暂存顶掉，
 // 而唯一索引又需要它继续占着那个位（同一时刻只允许一个待应用的包）。
 func (s *Service) MarkStaged(ctx context.Context, id uint64, image string) error {
-	return s.gdb.WithContext(ctx).Model(&model.ReleaseUpdateJob{}).
-		Where("id = ? AND finished_at IS NULL", id).
-		Updates(map[string]any{
-			"status":            StatusStaged,
-			"step":              "staged",
-			"progress":          ProgDone,
-			"message":           "更新包已就绪，等待重启",
-			"staged_at":         time.Now(),
-			"step_at":           time.Now(),
-			"staged_image":      image,
-			"failure_code":      "",
-			"last_heartbeat_at": time.Now(),
-		}).Error
+	return s.writeJob(ctx, id, map[string]any{
+		"status":            StatusStaged,
+		"step":              "staged",
+		"progress":          ProgDone,
+		"message":           "更新包已就绪，等待重启",
+		"staged_at":         time.Now(),
+		"step_at":           time.Now(),
+		"staged_image":      image,
+		"failure_code":      "",
+		"last_heartbeat_at": time.Now(),
+	})
 }
 
 // FinishInput 是一次收尾要写的全部事实。
@@ -186,9 +202,7 @@ func (s *Service) Finish(ctx context.Context, id uint64, in FinishInput) error {
 	setIf("data_epoch_after", in.DataEpochAfter)
 	setIf("backup_path", in.BackupPath)
 
-	return s.gdb.WithContext(ctx).Model(&model.ReleaseUpdateJob{}).
-		Where("id = ? AND finished_at IS NULL", id).
-		Updates(updates).Error
+	return s.writeJob(ctx, id, updates)
 }
 
 // ---- 执行器心跳（release_agent_state） ----

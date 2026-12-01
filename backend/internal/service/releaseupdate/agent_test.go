@@ -2,6 +2,7 @@ package releaseupdate
 
 import (
 	"context"
+	"errors"
 	"strconv"
 	"testing"
 	"time"
@@ -117,8 +118,11 @@ func TestFinishIgnoredAfterCancel(t *testing.T) {
 	if err := svc.Cancel(ctx, raw.ID); err != nil {
 		t.Fatalf("取消失败: %v", err)
 	}
-	if err := svc.Finish(ctx, raw.ID, FinishInput{Status: StatusSuccess, Step: "success"}); err != nil {
-		t.Fatalf("Finish 不该报错（只是不该生效）: %v", err)
+	// 必须**显式**告知写入被拒（ErrFenced），而不是静默返回 nil：
+	// 执行器拿到 nil 会以为记账成功，接着做镜像回收与自升级，库里却留下"已取消"。
+	// 曾经的表现是"库说中断、机器已是新版"，事后无从对账。
+	if err := svc.Finish(ctx, raw.ID, FinishInput{Status: StatusSuccess, Step: "success"}); !errors.Is(err, ErrFenced) {
+		t.Fatalf("期望 ErrFenced（写入被拒），实际: %v", err)
 	}
 	cur, err := svc.Get(ctx, raw.ID)
 	if err != nil {

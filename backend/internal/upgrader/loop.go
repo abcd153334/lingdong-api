@@ -2,6 +2,7 @@ package upgrader
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"time"
@@ -239,7 +240,7 @@ func (r *Runner) execute(ctx context.Context, job *model.ReleaseUpdateJob) (exit
 		})
 		return true
 	}
-	r.finish(ctx, job, releaseupdate.FinishInput{
+	if err := r.finish(ctx, job, releaseupdate.FinishInput{
 		Status:          releaseupdate.StatusSuccess,
 		Step:            "success",
 		Message:         "已更新到 " + st.Tag,
@@ -247,7 +248,10 @@ func (r *Runner) execute(ctx context.Context, job *model.ReleaseUpdateJob) (exit
 		DataEpochAfter:  epochAfter,
 		DataEpochBefore: epochBefore,
 		BackupPath:      backupPath,
-	})
+	}); errors.Is(err, releaseupdate.ErrFenced) {
+		// 结论没写进库 → 不做镜像回收与自升级。机器已经是新版，但这一轮不算"记账成功"。
+		return true
+	}
 	// 回收旧镜像：只在成功之后（失败/回滚路径正需要它们）。
 	if pr, ok := r.plat.(imagePruner); ok {
 		pr.PruneImages(ctx)
@@ -372,6 +376,12 @@ func (r *Runner) heartbeat(ctx context.Context, id uint64) {
 // advance 推进一步进度（失败只记日志：进度写不进去不该中断一次更新）。
 func (r *Runner) advance(ctx context.Context, job *model.ReleaseUpdateJob, status, step string, p int16, msg string) {
 	if err := r.svc.Advance(ctx, job.ID, status, step, p, msg); err != nil {
+		if errors.Is(err, releaseupdate.ErrFenced) {
+			// 进度被拒说明这行已被判死：本机还在跑，库里已经"结束"了。
+			logger.L().Error("进度写入被拒绝：任务已被判死，本机仍在执行",
+				zap.Uint64("id", job.ID), zap.String("status", status))
+			return
+		}
 		logger.L().Warn("写入进度失败", zap.Uint64("id", job.ID), zap.String("status", status), zap.Error(err))
 	}
 }
@@ -387,13 +397,26 @@ func (r *Runner) finishFailed(ctx context.Context, job *model.ReleaseUpdateJob, 
 }
 
 // finish 落终态（统一收口，保证 progress=100 与 finished_at 一起写）。
-func (r *Runner) finish(ctx context.Context, job *model.ReleaseUpdateJob, in releaseupdate.FinishInput) {
-	if err := r.svc.Finish(ctx, job.ID, in); err != nil {
+// finish 落终态，返回写入结果。
+//
+// 返回 ErrFenced 表示这行已被判死（Sweep 先落了终态），**本次结论没有写进去**。
+// 调用方必须据此停止后续动作：继续做镜像回收与自升级，会把"库说中断、机器已是新版"
+// 从"可能"坐实成"既成事实"，而事后没人能从库里看出来。
+func (r *Runner) finish(ctx context.Context, job *model.ReleaseUpdateJob, in releaseupdate.FinishInput) error {
+	err := r.svc.Finish(ctx, job.ID, in)
+	switch {
+	case errors.Is(err, releaseupdate.ErrFenced):
+		logger.L().Error("任务已被判死，本次结论未写入（库里的状态可能与机器实际不符）",
+			zap.Uint64("id", job.ID), zap.String("would_be", in.Status), zap.String("code", in.Code),
+			zap.String("hint", "用 release_agent_state.current_tag 与 docker ps 对账后再决定是否重试"))
+	case err != nil:
 		logger.L().Error("写入任务终态失败", zap.Uint64("id", job.ID),
 			zap.String("status", in.Status), zap.Error(err))
+	default:
+		logger.L().Info("任务结束", zap.Uint64("id", job.ID),
+			zap.String("status", in.Status), zap.String("code", in.Code), zap.String("message", in.Message))
 	}
-	logger.L().Info("任务结束", zap.Uint64("id", job.ID),
-		zap.String("status", in.Status), zap.String("code", in.Code), zap.String("message", in.Message))
+	return err
 }
 
 // sleepCtx 睡 d，ctx 结束则提前返回 false。

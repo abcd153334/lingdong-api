@@ -85,3 +85,10 @@ func codeOf(err error, fallback string) string {
 	}
 	return fallback
 }
+
+// ErrFenced 表示这次写入被拒绝：该行已经被另一个写者落了终态（Sweep 判死、或另一次执行）。
+//
+// 它必须与"SQL 出错"分开：SQL 出错要重试，而被栅栏挡掉意味着**结论已经定了**，
+// 继续跑下去会把真实状态掩盖得更深（曾经的表现：库说"中断"，机器已是新版，
+// 期间还顺手做了镜像回收与执行器自升级）。
+var errFenced = errors.New("upgrader: 写入被拒绝（任务已被判定为终态）")
