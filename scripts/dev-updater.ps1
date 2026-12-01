@@ -107,13 +107,37 @@ function Get-PreflightError {
 
 # ---------- 数据库（直连，不走 Docker） ----------
 function Invoke-Sql([string]$sql, [hashtable]$vars = @{}) {
-  # 选项必须写在连接串**之前**：psql 用 POSIX getopt 解析，遇到第一个位置参数
-  # （dbname）就停止识别选项，之后的 --quiet 等会被当成"多余参数"忽略掉。
-  $psqlArgs = @('--quiet', '--no-psqlrc', '--no-align', '--tuples-only', '--field-separator=|', $script:DatabaseUrl)
-  foreach ($k in $vars.Keys) { $psqlArgs += @('-v', "$k=$($vars[$k])") }
-  $out = ($sql | & $Psql @psqlArgs) 2>&1
+  # 三个 Windows 上的坑，这里一起解决：
+  #  1) psql 用 POSIX getopt 解析，连接串（dbname，位置参数）必须放最后，否则之后的
+  #     -v 会被当多余参数忽略 → :'var' 不替换 → syntax error at or near ":"；
+  #  2) 中文值不能走 -v 命令行参数：PowerShell→native 的编码在 GBK locale 下会
+  #     invalid multibyte character，且变量仍不替换。改用 stdin 的 \set 元命令传值；
+  #  3) return 会把单元素数组摊平成标量，调用方 $rows[0] 会拿到单个字符，用
+  #     return ,@(...) 的逗号运算符再包一层保住数组。
+  $env:PGCLIENTENCODING = 'UTF8'
+  $prevOut = $OutputEncoding
+  $prevConsole = [Console]::OutputEncoding
+  $OutputEncoding = [Text.Encoding]::UTF8
+  [Console]::OutputEncoding = [Text.Encoding]::UTF8
+
+  $psqlArgs = @('--quiet', '--no-psqlrc', '--no-align', '--tuples-only', '--field-separator=|')
+
+  # 变量通过 stdin 的 \set 传入（值里的单引号翻倍转义，防破坏 SQL 字面量），
+  # 不用 -v：既绕开 POSIX getopt 的参数顺序陷阱，又绕开命令行中文编码问题。
+  $setLines = @()
+  foreach ($k in $vars.Keys) {
+    $v = "$($vars[$k])".Replace("'", "''")
+    $setLines += ("\set {0} '{1}'" -f $k, $v)
+  }
+  $full = ($setLines -join "`n") + "`n" + $sql
+
+  $psqlArgs += $script:DatabaseUrl
+  $out = ($full | & $Psql @psqlArgs) 2>&1
   if ($LASTEXITCODE -ne 0) { throw ("SQL 失败：$out") }
-  return @($out | ForEach-Object { "$_".TrimEnd("`r") })
+
+  $OutputEncoding = $prevOut
+  [Console]::OutputEncoding = $prevConsole
+  return ,@($out | ForEach-Object { "$_".TrimEnd("`r") })
 }
 
 function Set-AgentSeen {
@@ -174,18 +198,78 @@ RETURNING id || '|' || target_tag || '|' || coalesce(target_commit,'') || '|' ||
   return @{ id = [uint64]$p[0]; tag = $p[1]; commit = $p[2]; mode = $p[3] }
 }
 
+# ---------- 任务心跳（独立子进程） ----------
+# 主循环是同步单线程：Invoke-Apply 里的编译（3–8 分钟）、装依赖、重启、健康等待都会
+# 阻塞主循环，期间不写心跳。后端 heartbeatTimeout=90s，一旦编译超 90s 就会被判
+# 「失联（agent_lost）」→ 前端报「与更新程序失去联系」。所以领取任务后必须另起一个
+# 独立进程专门刷 last_heartbeat_at，任务结束后再停掉（与 ld-updater.sh 对齐）。
+$script:TaskHeartbeatJob = $null
+
+function Start-TaskHeartbeat([uint64]$id) {
+  Stop-TaskHeartbeat
+  $script:TaskHeartbeatJob = Start-Job -ScriptBlock {
+    param($id, $psql, $dburl)
+    while ($true) {
+      try {
+        # -v 必须在 dburl（位置参数）之前，否则 psql 的 POSIX getopt 会忽略它。
+        "UPDATE release_update_jobs SET last_heartbeat_at=now() WHERE id=:'id'" |
+          & $psql --quiet --no-psqlrc --no-align --tuples-only -v "id=$id" $dburl 2>&1 | Out-Null
+      } catch {}
+      Start-Sleep -Seconds 10
+    }
+  } -ArgumentList $id, $Psql, $script:DatabaseUrl
+}
+
+function Stop-TaskHeartbeat {
+  if ($script:TaskHeartbeatJob) {
+    Stop-Job $script:TaskHeartbeatJob -ErrorAction SilentlyContinue
+    Remove-Job $script:TaskHeartbeatJob -Force -ErrorAction SilentlyContinue
+    $script:TaskHeartbeatJob = $null
+  }
+}
+
 # ---------- git / 命令 ----------
 function Get-Git {
   param([string[]]$GitArgs)
-  $out = & git -C $Root @GitArgs 2>&1
+  # git fetch 等命令会把进度信息写到 stderr；在 $ErrorActionPreference='Stop' 下，
+  # PS5.1 会把 native 命令的 stderr 行包装成 ErrorRecord 抛终止异常（消息即 stderr 首行）。
+  # 临时降级为 Continue 再调用，让 stderr 正常合并进 $out，仅凭 $LASTEXITCODE 判成败。
+  $prevEap = $ErrorActionPreference
+  $ErrorActionPreference = 'Continue'
+  try {
+    $out = & git -C $Root @GitArgs 2>&1
+  } finally {
+    $ErrorActionPreference = $prevEap
+  }
   if ($LASTEXITCODE -ne 0) { return $null }
-  return @($out)
+  # 用 `return ,@(...)` 保住数组：git fetch 成功但无输出时，@($out) 是空数组，
+  # 普通 return 会把它摊平成 null，调用方会误判成「拉取失败」。逗号运算符再包一层。
+  return ,@($out)
 }
 
 function Invoke-Cmd([string]$exe, [string[]]$CmdArgs, [string]$workdir = '') {
   if ($DryRun) { Write-Log ("DRY-RUN: $exe $($CmdArgs -join ' ')") 'DarkGray'; return 0 }
   $p = if ($workdir) { Start-Process -FilePath $exe -ArgumentList $CmdArgs -WorkingDirectory $workdir -NoNewWindow -Wait -PassThru } else { Start-Process -FilePath $exe -ArgumentList $CmdArgs -NoNewWindow -Wait -PassThru }
   return $p.ExitCode
+}
+
+# 跑一个 native 命令并吞掉 stdout/stderr，只返回退出码。
+# 与 Get-Git 同理：$ErrorActionPreference='Stop' 下 native 命令写 stderr 会抛终止异常，
+# 必须临时降级，否则 go/pnpm/pg_dump 的正常进度输出（stderr）会中断 apply。
+function Invoke-Native([string]$exe, [string[]]$CmdArgs, [string]$workdir = '') {
+  $prevEap = $ErrorActionPreference
+  $ErrorActionPreference = 'Continue'
+  try {
+    if ($workdir) { Push-Location $workdir }
+    try {
+      & $exe @CmdArgs 2>&1 | Out-Null
+      return $LASTEXITCODE
+    } finally {
+      if ($workdir) { Pop-Location }
+    }
+  } finally {
+    $ErrorActionPreference = $prevEap
+  }
 }
 
 # ---------- 进程管理（内联替换 + 重启，不依赖 dev-up.ps1） ----------
@@ -354,8 +438,8 @@ function Build-InWorktree([uint64]$id, [string]$tag) {
     return $true
   }
 
-  $out = & git -C $Root worktree add --detach $wt $tag 2>&1
-  if ($LASTEXITCODE -ne 0) { Write-Log "创建构建工作树失败：$out" 'Red'; return $false }
+  $out = Get-Git @('worktree', 'add', '--detach', $wt, $tag)
+  if ($null -eq $out) { Write-Log "创建构建工作树失败" 'Red'; return $false }
 
   $env:PATH = (Join-Path $Tools 'go\bin') + ';' + $env:PATH
   $env:GOMODCACHE = Join-Path $Tools 'gomodcache'
@@ -380,12 +464,12 @@ function Switch-Checkout([string]$tag) {
 
   # 在 main 上干净时用 ff-only：开发者会继续在 main 上工作，不该被丢进 detached HEAD。
   if ($branch -eq 'main') {
-    $m = & git -C $Root merge --ff-only $tag 2>&1
-    if ($LASTEXITCODE -eq 0) { return $true }
-    Write-Log "main 无法快进到 $tag（$m），改为 detached 检出" 'Yellow'
+    $m = Get-Git @('merge', '--ff-only', $tag)
+    if ($null -ne $m) { return $true }
+    Write-Log "main 无法快进到 $tag，改为 detached 检出" 'Yellow'
   }
-  $out = & git -C $Root switch --detach $tag 2>&1
-  if ($LASTEXITCODE -ne 0) { Write-Log "检出失败：$out" 'Red'; return $false }
+  $out = Get-Git @('switch', '--detach', $tag)
+  if ($null -eq $out) { Write-Log "检出失败：$tag" 'Red'; return $false }
   return $true
 }
 
@@ -396,8 +480,7 @@ function Install-Deps($pf) {
       $env:PATH = (Join-Path $Tools 'go\bin') + ';' + $env:PATH
       $env:GOMODCACHE = Join-Path $Tools 'gomodcache'
       if (-not $env:GOPROXY) { $env:GOPROXY = 'https://goproxy.cn,direct' }
-      & go -C (Join-Path $Root 'backend') mod download 2>&1 | Out-Null
-      if ($LASTEXITCODE -ne 0) { Write-Log 'go mod download 失败' 'Red'; return $false }
+      if ((Invoke-Native 'go' @('mod', 'download') (Join-Path $Root 'backend')) -ne 0) { Write-Log 'go mod download 失败' 'Red'; return $false }
     }
   }
   if ($pf.needsPnpm) {
@@ -405,8 +488,7 @@ function Install-Deps($pf) {
     if (-not $pnpm) { Write-Log '找不到 pnpm，无法安装前端依赖' 'Red'; return $false }
     if ($DryRun) { Write-Log 'DRY-RUN: pnpm install --frozen-lockfile' 'DarkGray' }
     else {
-      & pnpm -C (Join-Path $Root 'web') install --frozen-lockfile 2>&1 | Out-Null
-      if ($LASTEXITCODE -ne 0) { Write-Log 'pnpm install 失败' 'Red'; return $false }
+      if ((Invoke-Native 'pnpm' @('install', '--frozen-lockfile') (Join-Path $Root 'web')) -ne 0) { Write-Log 'pnpm install 失败' 'Red'; return $false }
     }
   }
   return $true
@@ -417,8 +499,7 @@ function Backup-Database([uint64]$id) {
   if (-not (Test-Path $dump)) { Write-Log '找不到 pg_dump，跳过数据库备份' 'Yellow'; return '' }
   $out = Join-Path $BackupDir ("update-$id.sql")
   if ($DryRun) { Write-Log "DRY-RUN: pg_dump → $out" 'DarkGray'; return $out }
-  & $dump --dbname=$script:DatabaseUrl --file=$out 2>&1 | Out-Null
-  if ($LASTEXITCODE -ne 0) { Write-Log '数据库备份失败：无备份不升级' 'Red'; return $null }
+  if ((Invoke-Native $dump @('--dbname=' + $script:DatabaseUrl, '--file=' + $out)) -ne 0) { Write-Log '数据库备份失败：无备份不升级' 'Red'; return $null }
   return $out
 }
 
@@ -487,8 +568,8 @@ function Invoke-Rollback($job, [string]$prevCommit, [string]$prevTag, [string]$c
   $ok = $true
   if (-not $DryRun) {
     # 先切代码，再换回备份的二进制：顺序反了会让"新二进制 + 旧代码"短暂共存。
-    $co = & git -C $Root switch --detach $prevCommit 2>&1
-    if ($LASTEXITCODE -ne 0) { $ok = $false; Write-Log "回滚检出失败：$co" 'Red' }
+    $co = Get-Git @('switch', '--detach', $prevCommit)
+    if ($null -eq $co) { $ok = $false; Write-Log "回滚检出失败：$prevCommit" 'Red' }
 
     $prevExe = Join-Path $BinDir 'lingdong-api.exe.prev'
     if ($ok -and (Test-Path $prevExe)) {
@@ -531,7 +612,7 @@ SELECT id || '|' || status || '|' || coalesce(target_tag,'')
       try { & git -C $Root worktree remove --force $_.FullName 2>&1 | Out-Null } catch {}
     }
   }
-  & git -C $Root worktree prune 2>&1 | Out-Null
+  try { Get-Git @('worktree', 'prune') | Out-Null } catch {}
 }
 
 # ---------- 主循环 ----------
@@ -565,10 +646,15 @@ while ($true) {
     $job = Claim-Job
     if ($job) {
       Write-Log "领取任务 #$($job.id) → $($job.tag)（mode=$($job.mode)）" 'Cyan'
-      switch ($job.mode) {
-        'prepare' { Invoke-Prepare $job }
-        'apply'   { Invoke-Apply $job }
-        default   { Invoke-Prepare $job; if ((Get-Job $job.id).status -eq 'staged') { Invoke-Apply $job } }
+      Start-TaskHeartbeat $job.id
+      try {
+        switch ($job.mode) {
+          'prepare' { Invoke-Prepare $job }
+          'apply'   { Invoke-Apply $job }
+          default   { Invoke-Prepare $job; if ((Get-Job $job.id).status -eq 'staged') { Invoke-Apply $job } }
+        }
+      } finally {
+        Stop-TaskHeartbeat
       }
     }
   } catch {
