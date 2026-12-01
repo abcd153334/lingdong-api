@@ -104,16 +104,19 @@ pg_db="$(read_env POSTGRES_DB lingdong)"
 pg_port="$(read_env PG_HOST_PORT 55432)"
 [ -n "$pg_pass" ] || { echo "deploy/.env 缺 POSTGRES_PASSWORD" >&2; exit 1; }
 
+# 健康检查端口是**宿主发布端口**（compose 的 127.0.0.1:${APP_PORT:-8088}），
+# 不是容器内的 8080 —— 写错会让每次更新都在 120s 后自我回滚，症状是"更新永远失败"。
+#
+# 必须在 heredoc **之前**取值：写进 heredoc 的赋值语句只会变成配置文件里的一行文本，
+# 而 `$app_port` 在展开时仍未定义 —— `set -u` 会让整个安装在那一行直接退出。
+app_port="$(read_env APP_PORT 8088)"
+
 cat > "$CONF" <<EOF
 # 更新执行器配置（由 install.sh 生成；改完 systemctl restart lingdong-updater）
 # 含数据库口令 → 权限 600，只给 root 读。
 APP_ENV=prod
 LOG_LEVEL=info
 DATABASE_URL=postgres://$pg_user:$pg_pass@127.0.0.1:$pg_port/$pg_db?sslmode=disable
-# 健康检查端口是**宿主发布端口**（compose 的 127.0.0.1:${APP_PORT:-8088}），
-# 不是容器内的 8080。写错的值会让每次更新都在 120s 后自我回滚 —— 而症状是
-# "更新永远失败"，看不出是端口问题。
-app_port="$(read_env APP_PORT 8088)"
 LD_BACKEND_ADDR=127.0.0.1:$app_port
 EOF
 chmod 600 "$CONF"
