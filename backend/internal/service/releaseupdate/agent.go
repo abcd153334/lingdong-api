@@ -23,6 +23,9 @@ import (
 //   - `status = queued`：只有排队中的任务可领（staged 要等管理员点重启）；
 //   - `executor = 本执行器种类`：开发机的执行器绝不领生产任务；
 //   - `target_host` 为空或等于本机：保证"点哪台更新哪台"。
+//     判空必须用 `COALESCE(target_host,'') = ''`：该列可空，而 `= ''` 遇到 NULL
+//     的结果是 NULL（不是 true）—— 手工 SQL 或旧数据写进 NULL 后，任务会永远
+//     躺在 queued 里没人领，且没有任何报错（Sweep 60s 后判 agent_offline）。
 //
 // 并发安全靠 `FOR UPDATE SKIP LOCKED`：多台机器共库时，别人正锁着的行会被**跳过**
 // 而不是等待，于是每台机器立刻拿到自己的那条，不会互相阻塞也不会领到同一条。
@@ -43,7 +46,7 @@ UPDATE release_update_jobs SET
   failure_code       = ''
 WHERE id = (
   SELECT id FROM release_update_jobs
-   WHERE status = ? AND executor = ? AND (target_host = '' OR target_host = ?)
+   WHERE status = ? AND executor = ? AND (COALESCE(target_host, '') = '' OR target_host = ?)
    ORDER BY requested_at
    FOR UPDATE SKIP LOCKED
    LIMIT 1

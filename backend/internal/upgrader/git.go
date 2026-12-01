@@ -4,6 +4,9 @@ import (
 	"context"
 	"strings"
 
+	"go.uber.org/zap"
+
+	"lingdong-api/internal/pkg/logger"
 	"lingdong-api/internal/service/releasecheck"
 	"lingdong-api/internal/service/releaseupdate"
 )
@@ -41,6 +44,18 @@ func (p *Params) fetchTag(ctx context.Context, tag string) (string, error) {
 	// `git fetch` 会直接拒绝更新，于是失败码变成 fetch_failed —— 而真正的事实是
 	// "tag 被移动过"，那个判据在 assertCommitMatches 里，必须让它有机会跑。
 	if err := p.git(ctx, "fetch", "--tags", "--prune", "--force", "origin"); err != nil {
+		// 本地开发常常没有 origin、或者离线，而目标 tag 可能早就存在
+		// （手工 `git tag vX` 打的那种）。这时"拉不到远端"不代表"这版装不了"，
+		// 直接失败会把"本地验证更新"变成必须先联网的动作。
+		//
+		// 只对 dev 放宽：生产必须看到远端，否则可能装到一个本地残留的同名旧 tag。
+		if p.Kind == releaseupdate.ExecutorDev {
+			if c, e := p.gitOut(ctx, "rev-parse", "-q", "--verify", "refs/tags/"+tag+"^{commit}"); e == nil && c != "" {
+				logger.L().Warn("拉取远端失败，改用本地已有的 tag（dev）",
+					zap.String("tag", tag), zap.String("commit", c), zap.Error(err))
+				return c, nil
+			}
+		}
 		return "", failStage(releaseupdate.CodeFetchFailed, "拉取远端失败（网络或凭据）", err)
 	}
 	commit, err := p.gitOut(ctx, "rev-parse", "-q", "--verify", "refs/tags/"+tag+"^{commit}")
