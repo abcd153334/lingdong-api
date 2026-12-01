@@ -314,11 +314,16 @@ $TipBaseline = @{
   # 直观可推断的（适配器决定协议、官网留空用默认、密钥每行一个）已直接删除，不再占位。
   'pages/admin/model-service/ChannelForm.tsx'     = 18
   # 2026-11-29 端点编辑器落地：ModelDialog 加一条「端点」tip（留空按模态兜底、不进文档），
-  #   20 → 21。这是**新写**不是搬家：端点闭集与语义只有这一处解释，不写必误解。
-  'pages/admin/model-service/ModelDialog.tsx'     = 21
+  #   20 → 21。2026-12-01 端点编辑器 v4 重构：该 tip 长句删除（兜底说明走明面 muted 小字、
+  #   端点说明走行内问号气泡），21 → 20。
+  'pages/admin/model-service/ModelDialog.tsx'     = 20
+  # 2026-12-01 端点编辑器 v4（当前模态组平铺 + 跨模态增量添加器）：tip= 出现次数实测 0 ——
+  # 端点说明（desc）来自 catalog 投影（后端 apidoc 唯一真相源），经 <Tip text={…}> 渲染，
+  # 不写 tip= 属性；自洽缺口警示走 ms-ep-missing 类。登记 0 锁住现状。
+  'pages/admin/model-service/EndpointEditor.tsx'  = 0
   # 2026-11-29 绑定面板取代 BindDialog：单条「上游名留空=同名」那条 tip 随组件一起
-  # 搬走，总数不变（1 → 1）。新面板里这条 tip 落在「启用这条绑定」开关上
-  # （停用后该渠道不参与选路、绑定本身保留），同样是「不解释必误解」。
+  # 搬走，总数不变（1 → 1）。2026-11-30 删除「启用这条绑定」开关后，这条 tip 移到
+  # 「分层优先级」字段——priority 主备语义同样是「不解释必误解」（主线路全失败才用备用）。
   'pages/admin/model-service/BindingsDialog.tsx'  = 1
   # 2026-11-14 文档编辑页整体重写（两栏 + 编辑/预览）：旧的 DocWorkbench 与
   # docsv7/* 全部删除，基线随之换成新文件。全页只保留 6 条问号提示，都是

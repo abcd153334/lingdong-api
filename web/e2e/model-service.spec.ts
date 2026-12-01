@@ -187,7 +187,7 @@ test.describe("模型服务", () => {
     const fly = await openFlyout(page, "我的网关");
     // 浮层里是卡片（不是表格），停用渠道带状态徽标
     await expect(fly).toContainText("2 条渠道");
-    // 模型计数必须区分"绑定总数 / 可用数"：主线路挂了 2 个模型，其中 1 个绑定已停用
+    // 模型计数必须区分"绑定总数 / 可用数"：主线路挂了 2 个模型，其中 1 条绑定不可路由
     await expect(fly.locator(".ms-flych", { hasText: "网关主线路" })).toContainText("1/2 个模型");
     await expect(fly.locator(".ms-flych", { hasText: "备用线路" })).toContainText("已停用");
 

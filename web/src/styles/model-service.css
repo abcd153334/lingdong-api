@@ -741,48 +741,154 @@
   justify-content: flex-end;
 }
 
-/* 模型弹窗顶部的口径说明（全局模型 / 全局价格）：常驻一行小字，不是 Hint ——
-   它讲的是"这次保存影响到谁"，属于必须留在明面的信息。 */
-.ms-note {
-  margin: 0 0 14px;
-  padding: 8px 10px;
-  border-radius: var(--r-sm);
-  background: var(--card-2);
-  line-height: 1.6;
-}
-
-/* ── 端点编辑器（模型弹窗）── */
+/* ── 端点编辑器（模型弹窗 · v4 单一结构）──
+   当前模态组直接平铺（不折叠）；跨模态 = 明面 chips + 默认收起的分组添加器。
+   行面定稿：32px 单行、key 用 mono、说明收问号 Tip。
+   端点说明（desc）与推荐集来自 catalog，前端零端点语义常量。 */
 .ms-endpoints {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
 }
+/* 当前模态组：组头（模态名 + 计数 + 恢复推荐）+ 平铺行 */
 .ms-ep-group {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 2px;
 }
 .ms-ep-group__head {
-  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 28px;
   font-size: 12px;
+  font-weight: 600;
   color: var(--t3);
-  cursor: default;
 }
-.ms-ep-group--folded .ms-ep-group__head {
-  cursor: pointer;
-  list-style: none;
+.ms-ep-group__tools {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 400;
 }
-.ms-ep-group--folded summary::-webkit-details-marker {
-  display: none;
-}
+/* 行：checkbox 与 key 严格同行，32px 定高，不换行（破损排版 = 级联泄漏，已修根） */
 .ms-ep-row {
   display: flex;
   align-items: center;
   gap: 10px;
-  flex-wrap: wrap;
+  min-height: 32px;
+  flex-wrap: nowrap;
+}
+.ms-ep-row .checkbox-row__label {
+  font-family: var(--mono, monospace);
+  font-size: 13px;
 }
 .ms-ep-ref {
   color: var(--t3);
+}
+/* 自洽缺口警示（行下另起一行，warning，不阻断保存） */
+.ms-ep-missing {
+  color: var(--warning);
+  padding-left: 26px;
+}
+/* 「推荐」小标（策划集标记，来自 catalog 的 recommended；仅当前模态组显示） */
+.ms-ep-badge {
+  font-size: 11px;
+  line-height: 1;
+  padding: 2px 5px;
+  border-radius: var(--r-sm);
+  background: var(--card-2);
+  color: var(--t3);
+  flex: none;
+}
+/* 跨模态区：chips（已选，× 移除）+ 添加器 details */
+.ms-ep-cross {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ms-ep-chips {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.ms-ep-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 2px 4px 2px 8px;
+  border-radius: 999px;
+  background: var(--card-2);
+  font-size: 12px;
+  font-family: var(--mono, monospace);
+}
+.ms-ep-chip__x {
+  border: none;
+  background: none;
+  padding: 0 2px;
+  font-size: 13px;
+  line-height: 1;
+  color: var(--t3);
+  cursor: pointer;
+}
+.ms-ep-chip__x:hover {
+  color: var(--danger);
+}
+/* 添加器：原位 details（原生元素，无 portal/重定位问题），展开后按模态分组 */
+.ms-ep-fold {
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  padding: 0 10px;
+}
+.ms-ep-fold > summary {
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+  min-height: 30px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--t3);
+}
+.ms-ep-fold > summary::-webkit-details-marker {
+  display: none;
+}
+.ms-ep-fold > summary::before {
+  content: "▸";
+  flex: none;
+  transition: transform 0.15s ease;
+}
+.ms-ep-fold[open] > summary::before {
+  content: "▾";
+}
+.ms-ep-fold[open] > summary {
+  border-bottom: 1px solid var(--border);
+}
+.ms-ep-fold__body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 0;
+}
+.ms-ep-fold__group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.ms-ep-fold__ghead {
+  font-weight: 600;
+  font-size: 12px;
+  color: var(--t3);
+  min-height: 24px;
+  display: flex;
+  align-items: center;
 }
 .ms-ep-stale {
   display: flex;

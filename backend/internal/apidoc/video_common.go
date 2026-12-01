@@ -130,7 +130,7 @@ func VideoCoreFields(o VideoCoreOpts) []Field {
 		aspect,
 		videoImageField(o.RefNote, o.ImageNote),
 		plat("first_frame", TypeString, ReqOptional, "—", "首帧：成片从这里开始。").
-			withNote("只写一张图的地址。首帧已含在「档位×秒数」的价里，**不按张计费**——"+
+			withNote("只写一张图的地址。首帧已含在「档位×秒数」的价里，**不按张计费**——" +
 				"同一张图写成 `image` 就会按参考图收费，这是两者唯一的实质差别。"),
 		plat("last_frame", TypeString, ReqOptional, "—", "尾帧：成片在这里结束，中间由模型补全。").
 			withNote("与 `first_frame` 成对使用效果最稳；只给尾帧时部分模型会直接拒绝。"),

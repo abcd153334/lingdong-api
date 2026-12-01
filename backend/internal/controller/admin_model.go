@@ -86,7 +86,8 @@ type adminModelItem struct {
 	// Version 是乐观锁版本号：编辑保存时必须回传，否则并发改价会静默覆盖。
 	Version int `json:"version"`
 	// Bindings 是**可路由**的绑定数（启用绑定 ∩ 启用渠道）；BindingsTotal 是绑定行数。
-	// 两个数并存的原因：出厂绑定停用，只有 Usable 时"没绑过"与"绑了没启用"都是 0。
+	// 两个数并存的原因：认领渠道上仍可能有停用的绑定、渠道也可能停用/熔断；
+	// 只看 Usable 时"没绑过"与"绑了但线路不可用"都是 0，运营无从判断下一步。
 	Bindings      int64 `json:"bindings"`
 	BindingsTotal int64 `json:"bindings_total"`
 	// PresetGroup 是出厂来源（"builtin.duomiapi" 等，空 = 运营自建）。
@@ -187,15 +188,13 @@ func ListAdminModels(c *gin.Context) {
 		case "usable":
 			return func(qy *gorm.DB) *gorm.DB {
 				return qy.Where(`EXISTS (SELECT 1 FROM model_bindings b JOIN channels c ON c.id = b.channel_id
-					AND c.deleted_at IS NULL AND c.status = ?
-					WHERE b.model_id = models.id AND b.deleted_at IS NULL AND b.enabled)`, model.ChannelStatusEnabled)
+					WHERE b.model_id = models.id AND `+model.UsableBindingClause+`)`, model.UsableBindingStatus())
 			}
 		case "bound_disabled":
 			return func(qy *gorm.DB) *gorm.DB {
 				return qy.Where(`EXISTS (SELECT 1 FROM model_bindings b WHERE b.model_id = models.id AND b.deleted_at IS NULL)
 					AND NOT EXISTS (SELECT 1 FROM model_bindings b JOIN channels c ON c.id = b.channel_id
-					AND c.deleted_at IS NULL AND c.status = ?
-					WHERE b.model_id = models.id AND b.deleted_at IS NULL AND b.enabled)`, model.ChannelStatusEnabled)
+					WHERE b.model_id = models.id AND `+model.UsableBindingClause+`)`, model.UsableBindingStatus())
 			}
 		case "unbound":
 			return func(qy *gorm.DB) *gorm.DB {
@@ -278,8 +277,7 @@ func ListAdminModels(c *gin.Context) {
 		var noRoute, noEndpoints int64
 		if err := base().
 			Where(`NOT EXISTS (SELECT 1 FROM model_bindings b JOIN channels c ON c.id = b.channel_id
-				AND c.deleted_at IS NULL AND c.status = ?
-				WHERE b.model_id = models.id AND b.deleted_at IS NULL AND b.enabled)`, model.ChannelStatusEnabled).
+				WHERE b.model_id = models.id AND `+model.UsableBindingClause+`)`, model.UsableBindingStatus()).
 			Count(&noRoute).Error; err != nil {
 			response.FailDef(c, errs.Internal)
 			return
@@ -732,9 +730,10 @@ func GetModelBindings(c *gin.Context) {
 
 // applyBindingsReq 是整组保存绑定的请求体。
 //
-// bindings 用独立 DTO 而不是直接 []modelcfg.Binding：enabled 必须能区分「没传」
-// 与「显式停用」。用 bool 会让「前端漏传 enabled」静默落成停用（GORM 零值陷阱的
-// 翻版）；用 *bool 保持与旧单条接口一致：nil = 启用。
+// bindings 用独立 DTO 而不是直接 []modelcfg.Binding：enabled 保持 *bool 形态以兼容
+// 旧前端/老 API 的三态契约（漏传不会因 bool 零值静默落成停用）。但新语义下人工
+// 提交的值在 toModelBinding 里一律归一为 true —— "勾选即绑定且启用"，唯一的
+// 停用能力是 AI 提案的 OpDisable（SetBindingEnabledTx），不经过这个入口。
 type applyBindingsReq struct {
 	Version  int                 `json:"version"`
 	Bindings []applyBindingInput `json:"bindings"`
@@ -748,18 +747,19 @@ type applyBindingInput struct {
 	Enabled       *bool  `json:"enabled"`
 }
 
-// toModelBinding 把 DTO 转成 modelcfg.Binding（缺省 enabled = 启用）。
+// toModelBinding 把 DTO 转成 modelcfg.Binding —— 人工路径的**唯一归一点**。
+//
+// enabled 恒 true：面板勾选即绑定且启用，不再提供"停用绑定"这个第二状态。
+// 不在这里读 in.Enabled 是刻意的：旧前端/老 API 仍可传 false，但新语义下它
+// 不再表达人工意愿；真正的停用只剩 AI 提案的 OpDisable（走 SetBindingEnabledTx，
+// 不经过 controller），那条入口的"最后一条绑定"保护原样保留。
 func (in applyBindingInput) toModelBinding() modelcfg.Binding {
-	enabled := true
-	if in.Enabled != nil {
-		enabled = *in.Enabled
-	}
 	return modelcfg.Binding{
 		ChannelID:     in.ChannelID,
 		UpstreamModel: in.UpstreamModel,
 		Weight:        in.Weight,
 		Priority:      in.Priority,
-		Enabled:       enabled,
+		Enabled:       true,
 	}
 }
 

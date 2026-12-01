@@ -128,7 +128,7 @@ func sectionAPI() string {
 
 func sectionErrors() string {
 	type item struct {
-		def errs.Def
+		def  errs.Def
 		when string
 	}
 	items := []item{

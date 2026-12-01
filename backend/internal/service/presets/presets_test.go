@@ -20,7 +20,8 @@ import (
 )
 
 // 本文件守的是内置预设的**三条语义**（少任何一条都会让运营踩坑）：
-//  1. 写入即停用：模型 / 渠道 / 绑定全部不可用，等运营填自己的密钥；
+//  1. 写入即"待开通"：模型与渠道停用、渠道空密钥；全新出厂渠道上的绑定启用，
+//     运营填密钥 + 启渠道 + 启模型三步即可用；认领的运营渠道上的绑定保持停用；
 //  2. 只写一次：第二次启动不重复插入；
 //  3. 删除不复活：运营删掉的模型不会被下一次启动塞回来。
 //
@@ -95,7 +96,7 @@ func seedModelCount() int {
 
 func seedChannelCount() int { return len(presetGroups()) }
 
-// ① 写入内容与启用态：全部停用、密钥为空、绑定齐全。
+// ① 写入内容与启用态：模型与渠道停用、密钥为空、绑定启用。
 func TestSeedWritesDisabledPresets(t *testing.T) {
 	gdb := withPresetDB(t)
 	enablePresets(t)
@@ -187,8 +188,8 @@ func TestSeedWritesDisabledPresets(t *testing.T) {
 			t.Fatalf("%s 组应有 %d 条绑定，实际 %d", g.MarkerKey, len(g.Models), len(bindings))
 		}
 		for _, b := range bindings {
-			if b.Enabled {
-				t.Fatalf("绑定 %s 必须默认停用", b.ModelID)
+			if !b.Enabled {
+				t.Fatalf("绑定 %s 必须默认启用：渠道停用 + 空密钥已是流量闸门，绑定无需再停一道", b.ModelID)
 			}
 		}
 	}
@@ -252,8 +253,8 @@ func TestSeedDoesNotResurrect(t *testing.T) {
 // 而现象只是"某天开始这个模型调不通了"。
 //
 // 绑定是**唯一**要补的东西（出厂必绑）：以前这里直接跳过，于是新渠道组
-// 一个模型都绑不上，运营看到的是"适配器下没有模型"。补的是停用绑定 ——
-// 不进选路，也不改变模型原本挂在哪条线上。
+// 一个模型都绑不上，运营看到的是"适配器下没有模型"。补的是启用绑定 ——
+// 渠道仍停用且空密钥，不进选路，也不改变模型原本挂在哪条线上。
 func TestSeedDoesNotHijackExistingModel(t *testing.T) {
 	gdb := withPresetDB(t)
 	enablePresets(t)
@@ -291,10 +292,10 @@ func TestSeedDoesNotHijackExistingModel(t *testing.T) {
 		t.Fatalf("读取绑定失败: %v", err)
 	}
 	if len(bindings) != 1 {
-		t.Fatalf("应为运营自建的同 ID 模型补一条停用绑定（出厂必绑），实际 %d 条", len(bindings))
+		t.Fatalf("应为运营自建的同 ID 模型补一条绑定（出厂必绑），实际 %d 条", len(bindings))
 	}
-	if bindings[0].Enabled {
-		t.Fatal("出厂补的绑定必须停用：启用等于把这个模型接到一条空密钥渠道")
+	if !bindings[0].Enabled {
+		t.Fatal("出厂补的绑定必须启用：渠道仍停用且空密钥，不会放流")
 	}
 
 	var total int64
@@ -328,7 +329,7 @@ func TestSeedRespectsFlag(t *testing.T) {
 }
 
 // 运营已有同适配器的渠道（在跑流量）：预设必须**复用**它，一个字段都不许改，
-// 新增绑定必须是停用的，且**运营自己的绑定不能被关掉**。
+// 新增绑定必须保持停用（认领渠道不覆盖既有分流），且**运营自己的绑定不能被关掉**。
 //
 // 最后一条是本次重构修掉的隐患：旧代码按 channel_id 全量置停用，复用场景下会把
 // 运营自己启用的绑定一起关掉，现象是"某天开始模型全调不通"。

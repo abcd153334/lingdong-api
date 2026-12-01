@@ -1,8 +1,8 @@
 package apidoc
 
 import (
-	"regexp"
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 	"testing"

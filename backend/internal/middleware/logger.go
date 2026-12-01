@@ -19,7 +19,6 @@ import (
 // requestIDGinKey 是 request_id 在 gin.Context 里的键名（与 Audit 中间件保持一致）。
 const requestIDGinKey = "request_id"
 
-
 // AccessLog 是 /v1 网关的访问日志：注入 request_id 并在请求结束后记录一行结构化日志。
 //
 // 为什么必须有它：`/api` 组有 Audit()，但 `/v1` 此前完全没有 request_id 与访问日志 ——

@@ -35,7 +35,7 @@ type SunoTask struct {
 	// SubmitTime 与 created_at 同值：new-api 的 SUNO 客户端读这个键。
 	SubmitTime int64 `json:"submit_time"`
 	// FinishTime 只在终态给值：运行中给「现在」会让每次查询的完成时间都在变。
-	FinishTime int64 `json:"finish_time"`
+	FinishTime int64  `json:"finish_time"`
 	Progress   string `json:"progress"`
 	// Action 是 music / lyrics：同一个任务号在两种动作下产物形状不同，
 	// 不给这个键，客户端只能靠 data 是数组还是对象去猜。
@@ -51,17 +51,17 @@ type SunoTask struct {
 // 存下来就等于对外发上游直链）。字段仍然保留且恒在，是为了让按 new-api
 // 写的客户端不必为「键可能不存在」再写一套分支。
 type SunoClip struct {
-	ID             string       `json:"id"`
-	VideoURL       string       `json:"video_url"`
-	AudioURL       string       `json:"audio_url"`
-	ImageURL       string       `json:"image_url"`
-	ImageLargeURL  string       `json:"image_large_url"`
-	MajorModelVer  string       `json:"major_model_version"`
-	ModelName      string       `json:"model_name"`
-	Status         string       `json:"status"`
-	Title          string       `json:"title"`
-	Text           string       `json:"text"`
-	Metadata       SunoMetadata `json:"metadata"`
+	ID            string       `json:"id"`
+	VideoURL      string       `json:"video_url"`
+	AudioURL      string       `json:"audio_url"`
+	ImageURL      string       `json:"image_url"`
+	ImageLargeURL string       `json:"image_large_url"`
+	MajorModelVer string       `json:"major_model_version"`
+	ModelName     string       `json:"model_name"`
+	Status        string       `json:"status"`
+	Title         string       `json:"title"`
+	Text          string       `json:"text"`
+	Metadata      SunoMetadata `json:"metadata"`
 }
 
 // SunoMetadata 是 clip 的元信息（对齐 new-api dto.SunoMetadata）。

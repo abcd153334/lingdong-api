@@ -137,7 +137,7 @@ type presetModel struct {
 func presetGroups() []presetGroup {
 	// 顺序即写入顺序：**先现网导出的组，再代码里的历史组（方舟）**。
 	// 同一模型 ID 出现在两组时（如 duomi 与方舟都提供 seedance），先写入的那组
-	// 决定全局价目与能力；后一组只补自己渠道的停用绑定（见 createPresetModels）。
+	// 决定全局价目与能力；后一组只补自己渠道的绑定（见 createPresetModels）。
 	// 把现网数据放前面，是为了让"当前配置"成为唯一价目真相，而不是被代码里的
 	// 占位价覆盖。
 	groups := builtinPresetGroups()
@@ -233,7 +233,7 @@ func seedGroup(gdb *gorm.DB, g presetGroup) error {
 		}
 
 		// ⑤ 模型 + 绑定。只处理**尚不存在**的模型（软删墓碑也跳过：删除是明确意图）。
-		models, err := createPresetModels(tx, g, ch, vendorIDs)
+		models, err := createPresetModels(tx, g, ch, vendorIDs, adopted)
 		if err != nil {
 			return err
 		}
@@ -252,11 +252,12 @@ func seedGroup(gdb *gorm.DB, g presetGroup) error {
 			return err
 		}
 
-		logger.L().Warn("已写入内置预设（全部停用）",
+		logger.L().Warn("已写入内置预设（模型与渠道停用，出厂渠道上的绑定已启用）",
 			zap.String("group", g.MarkerKey),
 			zap.String("adapter", g.Channel.AdapterID),
 			zap.Int("models_new", len(models)),
 			zap.String("channel", ch.BaseURL),
+			zap.Bool("binding_enabled", shouldEnableFactoryBinding(ch, g, adopted)),
 			zap.String("note", "价目为参考值：启用前请在管理台逐档核定"))
 		return nil
 	})
@@ -530,7 +531,12 @@ func convergeIdentity(tx *gorm.DB, g presetGroup, m presetModel) error {
 //  2. 软删墓碑（主键仍被占）也视为"运营删过"：跳过，避免 Create 撞主键让启动失败；
 //  3. 写入走 modelcfg.CreateTx（唯一写入口）：价目/规格校验、is_free 派生、
 //     vendor 存在性、map 落库（不丢 enabled=false）都在那里，不在这里复刻。
-func createPresetModels(tx *gorm.DB, g presetGroup, ch *model.Channel, vendorIDs map[string]string) ([]model.Model, error) {
+func createPresetModels(tx *gorm.DB, g presetGroup, ch *model.Channel, vendorIDs map[string]string, adopted bool) ([]model.Model, error) {
+	// 出厂绑定启用 = 渠道的**运行时事实** + adopted 显式否决：认领可以把一条
+	// 启用且有密钥的运营渠道变成 preset_group，不能只看"归属本组"。判据见
+	// shouldEnableFactoryBinding。
+	enableFactoryBinding := shouldEnableFactoryBinding(ch, g, adopted)
+
 	allIDs := make([]string, 0, len(g.Models))
 	for _, m := range g.Models {
 		allIDs = append(allIDs, m.ID)
@@ -548,7 +554,7 @@ func createPresetModels(tx *gorm.DB, g presetGroup, ch *model.Channel, vendorIDs
 			return nil, fmt.Errorf("db: 读取既有内置同名模型失败: %w", err)
 		}
 	}
-	// 三态：运营自建（preset_group='') → 不碰；其他预设组 → 只补本渠道的停用绑定；
+	// 三态：运营自建（preset_group='') → 不碰；其他预设组 → 只补本渠道的绑定；
 	// 软删墓碑 → 视为运营删过，跳过。
 	operatorOwned := map[string]bool{}
 	presetOwned := map[string]bool{}
@@ -577,11 +583,11 @@ func createPresetModels(tx *gorm.DB, g presetGroup, ch *model.Channel, vendorIDs
 		// relay/router.go 的 selectCandidates。
 		upstream := strings.TrimSpace(m.BindingUpstream)
 
-		// 两条"模型已存在"的路径都只补一条本渠道的**停用**绑定，绝不改模型本身：
+		// 两条"模型已存在"的路径都只补一条本渠道的绑定，绝不改模型本身：
 		//   - presetOwned：另一个预设组建过同 ID（如 ark 与 duomi 都提供 seedance）；
 		//   - operatorOwned：运营自建。**过去这里直接 continue，于是新渠道组
 		//     一个模型都绑不上** —— 用户看到的就是"适配器下没有模型"。
-		//     补的是停用绑定，不进选路；运营可随时删掉。
+		//     补的绑定按渠道运行时事实决定启停；运营可随时删掉。
 		if operatorOwned[m.ID] || presetOwned[m.ID] {
 			if presetOwned[m.ID] {
 				if err := convergeIdentity(tx, g, m); err != nil {
@@ -589,7 +595,7 @@ func createPresetModels(tx *gorm.DB, g presetGroup, ch *model.Channel, vendorIDs
 				}
 			}
 			if ch != nil {
-				if err := addDisabledBinding(tx, m.ID, ch.ID, upstream, bw, bp); err != nil {
+				if err := addPresetBinding(tx, m.ID, ch.ID, upstream, bw, bp, enableFactoryBinding); err != nil {
 					return nil, err
 				}
 			}
@@ -598,8 +604,8 @@ func createPresetModels(tx *gorm.DB, g presetGroup, ch *model.Channel, vendorIDs
 
 		in := presetModelInput(m, vendorIDs, g.Vendor.ID)
 		// 绑定**不交给 modelcfg**：它的 NormalizeBindings 要求"至少一条启用绑定"，
-		// 而出厂预设的全部绑定必须是停用的（预置 ≠ 开通）。模型本身仍走唯一写入口，
-		// 绑定在这里按同一张表直接落库，并显式置停用（见下）。
+		// 而模型行在出厂阶段仍是停用的。模型本身仍走唯一写入口，绑定在这里按同一张表
+		// 直接落库；启用与否由 shouldEnableFactoryBinding 按渠道事实决定（见下）。
 		if _, err := modelcfg.CreateTx(tx, in, nil); err != nil {
 			return nil, fmt.Errorf("db: 内置模型 %s 写入失败: %w", m.ID, err)
 		}
@@ -610,7 +616,7 @@ func createPresetModels(tx *gorm.DB, g presetGroup, ch *model.Channel, vendorIDs
 			return nil, fmt.Errorf("db: 标记内置模型 %s 失败: %w", m.ID, err)
 		}
 		if ch != nil {
-			if err := addDisabledBinding(tx, m.ID, ch.ID, upstream, bw, bp); err != nil {
+			if err := addPresetBinding(tx, m.ID, ch.ID, upstream, bw, bp, enableFactoryBinding); err != nil {
 				return nil, err
 			}
 		}
@@ -655,21 +661,47 @@ func presetModelInput(m presetModel, vendorIDs map[string]string, defaultVendor 
 	}
 }
 
-// addDisabledBinding 插入一条**停用**绑定；已存在则原样保留。
+// shouldEnableFactoryBinding 决定出厂绑定是否启用。
 //
-// 为什么只在"本次真的插入"时补 UPDATE：GORM 对 `default:true` 的 enabled 会把
-// 结构体里的 false 写成 true；但无条件 UPDATE 会把运营在复用渠道上已经启用的绑定关掉
-// —— 出厂预设只该新增停用绑定，不该改运营的启停决定。
-func addDisabledBinding(tx *gorm.DB, modelID string, channelID uint64, upstream string, weight, priority int) error {
+// 三条运行时事实缺一不可（顺序按"最便宜、最能挡住放流"排）：
+//  1. adopted=false：本次认领的运营渠道一律不覆盖其既有启停决定。这一步是显式闸门，
+//     不依赖"认领后内存里的 PresetGroup 还没同步"这种偶然性。
+//  2. ch.PresetGroup == g.RowGroup()：归属本组。本组历史渠道（step1 命中）在此通过，
+//     运营自建/别组渠道不通过。
+//  3. 渠道当前停用 + 空密钥：即使一条已启用、有密钥的运营渠道被 Adopt 认领，
+//     这两条也会把它挡在门外——这正是 adopted 判定曾经放流的事故场景。
+//
+// 结果：全新出厂渠道上的绑定启用（运营填密钥、启渠道、启模型三步即可用）；
+// 认领渠道与运营自建渠道上的绑定仍停用（不污染既有分流）。
+func shouldEnableFactoryBinding(ch *model.Channel, g presetGroup, adopted bool) bool {
+	if ch == nil || adopted {
+		return false
+	}
+	if ch.PresetGroup != g.RowGroup() {
+		return false
+	}
+	if ch.Status != channelsvc.StatusDisabled {
+		return false
+	}
+	return len(channelsvc.DecryptKeys(ch.Keys)) == 0
+}
+
+// addPresetBinding 插入一条内置绑定并写入指定启停；已存在则原样保留。
+//
+// 为什么 false 要"插入后补 UPDATE"：GORM 对 `default:true` 的 enabled 会把
+// 结构体里的 false 写成 true（`isZero && DefaultValueInterface != nil`）。
+// 但 UPDATE 只在"本次真的插入"时执行——无条件 UPDATE 会把运营在复用渠道上
+// 已经改过的启停翻转回去。true 走结构体即可（非零值，不会被默认替换）。
+func addPresetBinding(tx *gorm.DB, modelID string, channelID uint64, upstream string, weight, priority int, enabled bool) error {
 	b := model.ModelBinding{
 		ModelID: modelID, ChannelID: channelID, UpstreamModel: upstream,
-		Weight: weight, Priority: priority, Enabled: false,
+		Weight: weight, Priority: priority, Enabled: enabled,
 	}
 	res := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&b)
 	if res.Error != nil {
 		return fmt.Errorf("db: 内置绑定 %s 写入失败: %w", modelID, res.Error)
 	}
-	if res.RowsAffected == 0 {
+	if res.RowsAffected == 0 || enabled {
 		return nil
 	}
 	if err := tx.Model(&model.ModelBinding{}).
@@ -792,6 +824,9 @@ func resolveGroupChannel(tx *gorm.DB, g presetGroup, siblings int) (ch *model.Ch
 		Update("preset_group", g.RowGroup()).Error; err != nil {
 		return nil, false, "", fmt.Errorf("db: 标记内置渠道失败: %w", err)
 	}
+	// 内存同步：createPresetModels 拿这个对象判 shouldEnableFactoryBinding。
+	// 不回读第二次——本事务刚写的只有这一列，其余字段就是上面的回读值。
+	created.PresetGroup = g.RowGroup()
 	return &created, false, "", nil
 }
 

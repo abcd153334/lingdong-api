@@ -16,7 +16,7 @@ var docsVideosMuse = []FamilyEndpoint{
 	{
 		Doc: DocumentKey{Kind: KindVideoSubmit},
 		Spec: EndpointDoc{
-			Name:    "创建视频任务",
+			Name: "创建视频任务",
 			Summary: "提交 Muse 视频生成任务，立即返回任务号。图生视频：5 个字段就是全部入参。" +
 				"模型 ID 取值见 [模型清单](/docs/nodes/models/endpoints/ep-models-list)。",
 			Fields: VideoCoreFields(VideoCoreOpts{

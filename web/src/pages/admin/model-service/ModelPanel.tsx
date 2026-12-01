@@ -260,7 +260,7 @@ export function ModelPanel({
    *
    * 停用要在渠道视图里二次确认：这里的上下文是"某条渠道"，而这条动作关的是整个模型 ——
    * 不点明就会变成"我只想让它别走这条线路"，实际把其他渠道也一起下线了。
-   * 只想关本渠道有另一条动作：行内「绑定设置」→「启用这条绑定」。
+   * 只想关本渠道有另一条动作：行内「绑定设置」→ 取消勾选该渠道。
    * 启用没有这种歧义，不拦。
    */
   const requestToggle = useCallback(
@@ -274,7 +274,7 @@ export function ModelPanel({
                 停用后 <b>{m.id}</b> 在<b>所有渠道</b>上立即停止服务，不只是「{channel.name}」。
               </p>
               <p className="muted small">
-                只想让本渠道不再使用它，请用行内的「绑定设置」取消「启用这条绑定」。
+                只想让本渠道不再使用它，请用行内的「绑定设置」取消勾选该渠道。
               </p>
             </div>
           ),
@@ -394,7 +394,7 @@ export function ModelPanel({
        *
        * 三态（`bindings_total` 是绑定行数，含停用渠道/停用绑定）：
        *   有可路由 → N 条可用
-       *   有绑定但都不可路由 → 「已绑定 · 未启用」（出厂预设的常态）
+       *   有绑定但都不可路由 → 「N 条已绑定 · 线路未启用」（渠道停用/熔断，或认领渠道上的停用绑定）
        *   一条绑定都没有 → 「未绑定」
        * 只有两态时，第二种会被显示成"未绑定"，运营去建绑定又被 409 拦住。
        */
@@ -406,7 +406,7 @@ export function ModelPanel({
         cell: ({ row }) => {
           const usable = row.original.bindings;
           const total = row.original.bindings_total ?? 0;
-          const label = usable > 0 ? `${usable} 条可用` : total > 0 ? "已绑定 · 未启用" : "未绑定";
+          const label = usable > 0 ? `${usable} 条可用` : total > 0 ? `${total} 条已绑定 · 线路未启用` : "未绑定";
           return (
             <button
               type="button"
@@ -416,17 +416,17 @@ export function ModelPanel({
               onClick={() => setBindOpen({ open: true, modelId: row.original.id })}
             >
               {usable > 0 ? (
-                <span className="small">{usable} 条可用 ›</span>
+                <span className="small">{label} ›</span>
               ) : total > 0 ? (
                 <span className="small">
-                  <Tag tone="warning" title="绑定存在，但绑定或渠道处于停用状态，当前不参与选路">
-                    已绑定 · 未启用
+                  <Tag tone="warning" title="绑定存在，但线路当前不参与选路（渠道停用/熔断，或认领渠道上的停用绑定）">
+                    {label}
                   </Tag>
                   <span className="muted"> ›</span>
                 </span>
               ) : (
                 <span className="small">
-                  <Tag tone="gray">未绑定</Tag>
+                  <Tag tone="gray">{label}</Tag>
                   <span className="muted"> ›</span>
                 </span>
               )}
@@ -525,7 +525,7 @@ export function ModelPanel({
       allLabel: "全部绑定",
       items: [
         ["usable", "可路由"],
-        ["bound_disabled", "已绑定 · 未启用"],
+        ["bound_disabled", "线路未启用"],
         ["unbound", "未绑定"],
       ],
     },

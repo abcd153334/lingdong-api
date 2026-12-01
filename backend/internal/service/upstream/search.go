@@ -46,14 +46,14 @@ type Item struct {
 // 只放"UI 真的会渲染"的字段：来源名、拉取时刻、是否过期、实际换算用的币种与汇率、
 // 实际命中的关键词、命中总数与其中有报价的数量。
 type Meta struct {
-	Source         string `json:"source"`
-	FetchedAt      string `json:"fetched_at"`
-	Stale          bool   `json:"stale"`
-	Currency       string `json:"currency"`
+	Source         string  `json:"source"`
+	FetchedAt      string  `json:"fetched_at"`
+	Stale          bool    `json:"stale"`
+	Currency       string  `json:"currency"`
 	FxRate         float64 `json:"fx_rate"`
-	MatchedKeyword string `json:"matched_keyword"`
-	Total          int    `json:"total"`
-	WithPrice      int    `json:"with_price"`
+	MatchedKeyword string  `json:"matched_keyword"`
+	Total          int     `json:"total"`
+	WithPrice      int     `json:"with_price"`
 }
 
 // Result 是 GET /admin/upstream/search 的 data 部分。
@@ -340,4 +340,3 @@ func toMicro(usd *float64, currency string, fx float64) *int64 {
 	out := int64(micro)
 	return &out
 }
-

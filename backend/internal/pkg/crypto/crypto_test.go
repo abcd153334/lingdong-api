@@ -19,9 +19,9 @@ import (
 func TestEncryptDecryptAnyKeyLength(t *testing.T) {
 	for _, key := range []string{
 		"k",
-		"0123456789abcdef",                     // 16：旧实现唯一可用的长度
-		"0123456789abcdef01234567",             // 24
-		"0123456789abcdef0123456789abcdef",     // 32
+		"0123456789abcdef",                 // 16：旧实现唯一可用的长度
+		"0123456789abcdef01234567",         // 24
+		"0123456789abcdef0123456789abcdef", // 32
 		"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", // 64：文档推荐值
 	} {
 		ct, err := Encrypt([]byte(key), []byte("sk-plaintext"))

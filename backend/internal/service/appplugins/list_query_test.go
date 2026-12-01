@@ -130,12 +130,12 @@ func TestListRejectsUndeclaredSortAndFilter(t *testing.T) {
 	seedSortable(t, gdb)
 
 	cases := []url.Values{
-		{"sort": {"memo:asc"}},   // memo 存在但没进 sort 白名单
-		{"sort": {"nope:asc"}},   // 字段不存在
-		{"f_memo": {"x"}},        // 没进 filters 白名单
-		{"f_n": {"abc.."}},       // int 区间不合法
-		{"f_done": {"maybe"}},    // bool 取值不合法
-		{"f_n": {"5"}},           // 区间缺少 `..`
+		{"sort": {"memo:asc"}}, // memo 存在但没进 sort 白名单
+		{"sort": {"nope:asc"}}, // 字段不存在
+		{"f_memo": {"x"}},      // 没进 filters 白名单
+		{"f_n": {"abc.."}},     // int 区间不合法
+		{"f_done": {"maybe"}},  // bool 取值不合法
+		{"f_n": {"5"}},         // 区间缺少 `..`
 	}
 	for _, p := range cases {
 		_, _, err := ListRecords(context.Background(), gdb, 7, "mini", "a", paramsOf(t, p), p)

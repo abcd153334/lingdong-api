@@ -17,7 +17,7 @@ var docsVideosMiniMax = []FamilyEndpoint{
 	{
 		Doc: DocumentKey{Kind: KindVideoSubmit},
 		Spec: EndpointDoc{
-			Name:    "创建视频任务",
+			Name: "创建视频任务",
 			Summary: "提交 MiniMax H3 视频生成任务，立即返回任务号。文生视频、图生视频、多图参考、首尾帧、配音，都走同一个请求体。" +
 				"模型 ID 取值见 [模型清单](/docs/nodes/models/endpoints/ep-models-list)。",
 			// 核心字段由 VideoCoreFields 生成（见 video_common.go），本族只做三处覆盖：

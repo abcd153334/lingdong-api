@@ -51,7 +51,7 @@ import {
   type ModelForm,
   type PriceLane,
 } from "./modelForm";
-import { EndpointEditor } from "./EndpointEditor";
+import { EndpointEditor, recommendedEndpointsOf } from "./EndpointEditor";
 
 /**
  * 模型新建 / 编辑弹窗。
@@ -118,6 +118,10 @@ export function ModelDialog({
     setForm(model ? formFromModel(model) : emptyForm(vendors[0]?.id ?? ""));
     setNewTier({ which: "", value: "" });
     setBinding({ upstream: "", weight: "1" });
+    // 端点预选是**每会话一次**的行为：重开弹窗（换模型/新建）必须复位，
+    // 否则上一个会话的 touched 标记会让新会话永远拿不到推荐集。
+    endpointsTouchedRef.current = false;
+    recommendedFilledRef.current = false;
   }, [open, model, vendors]);
 
   const createModel = useCreateAdminModelMutation();
@@ -133,6 +137,31 @@ export function ModelDialog({
   // 端点闭集：目录可用时为数组，失败/未就绪时为 null（端点没有本地兜底，D5）。
   // null 与「空数组」必须区分：null = 不渲染勾选项、不提交 endpoints；空数组 = 合法地一个都不勾。
   const catalogEndpoints = catalogQuery.data?.endpoints ?? null;
+
+  /**
+   * 端点预选（v3 §2.3）：touched 门 + 一次性预填。
+   *
+   * `endpointsTouchedRef` 是**会话级**门：用户碰过端点（勾/反选/恢复推荐）后，
+   * 任何 catalog refetch / 重试成功都不再覆盖 —— 用户反选全部是合法语义（保存 []），
+   * catalog 到货晚了一步绝不能把选择冲掉。
+   * `recommendedFilledRef` 保证预填每个打开会话只发生一次；两个 ref 都在
+   * `openedFor` 重建块复位（重开弹窗 = 新会话）。
+   */
+  const endpointsTouchedRef = useRef(false);
+  const recommendedFilledRef = useRef(false);
+  // 「最新模态」ref：预填 effect 的 deps 刻意不含 form.modality ——
+  // 切模态的重置走 onModalityChange（仅新建分支），effect 只负责 catalog
+  // 首次就绪时的那一次。渲染期同步引用即可读到当前值。
+  const modalityRef = useRef(form.modality);
+  modalityRef.current = form.modality;
+  useEffect(() => {
+    if (!open || editingId !== null) return; // 编辑态只展示存量声明，绝不自动改
+    if (!catalogEndpoints) return; // 目录未就绪：等它到货后本 effect 再触发
+    if (endpointsTouchedRef.current || recommendedFilledRef.current) return;
+    recommendedFilledRef.current = true;
+    const rec = recommendedEndpointsOf(catalogEndpoints, modalityRef.current);
+    setForm((f) => ({ ...f, endpoints: rec }));
+  }, [open, editingId, catalogEndpoints]);
 
 
   /**
@@ -157,11 +186,20 @@ export function ModelDialog({
       // 切模态时必须换成对应结构：把 per_image 的矩阵留给 music，保存时会被
       // buildSpec 按 per_task 校验而拦住，运营看到的是"明明填了价却报缺价"。
       const specModality = mod === "image" || mod === "video" || mod === "music";
+      // 新建态切模态：端点值重置为新模态的策划集（v3 D2 拍板）。跨单/多形态
+      // 切换无特例 —— 值层面只是换一组 key，UI 形态从 catalog 运行时派生。
+      // 编辑态不动（存量声明是用户的事实）；目录未就绪时保持空数组，
+      // 由一次性预填 effect 在 catalog 到货后兜底。
+      const endpoints =
+        editingId === null && catalogEndpoints
+          ? recommendedEndpointsOf(catalogEndpoints, mod)
+          : f.endpoints;
       return {
         ...f,
         modality: mod,
         billing_mode: valid ? f.billing_mode : opts[0][0],
         spec: specModality ? emptySpec(modalitySpecKind(mod)) : f.spec,
+        endpoints,
       };
     });
   };
@@ -387,6 +425,7 @@ export function ModelDialog({
         // 不在这里补 `|| id`：补了库里就没有"未配置"这个状态了。
         upstream_model: binding.upstream.trim(),
         weight,
+        // 绑定即启用：人工路径没有第二开关，这是真相源（后端 toModelBinding 同口径）。
         enabled: true,
       };
     }
@@ -543,22 +582,6 @@ export function ModelDialog({
           </button>
         }
       >
-        {/* 渠道视图里编辑的是**全局**模型：不说明的话，"在这里改价"很容易被理解成
-            "只改当前渠道的价"（真正的渠道级配置是绑定自己的上游名/权重/启停）。 */}
-        {editingId && channel ? (
-          <p className="ms-note muted small">
-          模型与价格是全局的，对所有渠道一起生效；只想改本渠道的，用列表行里的「绑定设置」。
-        </p>
-        ) : null}
-        {/* 出厂来源：同 ID 模型可能由**另一个预设组**先建成（如 minimax-h3 由秘塔建、
-            Grsai 组只补绑定）。价目/能力留在先写组那一份，运营启用前要能看见是谁写的。
-            只读，不做任何自动对账或改价。 */}
-        {editingId && model?.preset_group ? (
-          <p className="ms-note muted small">
-            出厂来源：{model.preset_group.replace(/^builtin\./, "")}
-            （该模型的价目与能力由这个预设组写入；同 ID 的其他组只补绑定，不会覆盖它）
-          </p>
-        ) : null}
         <div className="form-grid">
           {/* 身份区：图标 + 名称同一行（左图右文），模型 ID 与供应商随后。
              不用 tip/hint：UI 契约门禁对 Tip/Hint 有基线棘轮，这里靠 placeholder 表达即可。 */}
@@ -621,17 +644,15 @@ export function ModelDialog({
               onChange={(e) => setForm((f) => ({ ...f, billing_mode: e.target.value as BillingMode }))}
             />
           </Field>
-          {/* 端点编辑器：闭集来自 schema 目录（后端 apidoc 是唯一真相源），
-              不预勾（空 = 按模态兜底、不进文档）。目录拉不到时不渲染勾选项、
-              也不提交 endpoints 键（D5：没有本地兜底，清空端点会静默让模型从文档消失）。 */}
-          <Field
-            label="端点"
-            span
-            tip="留空 = 运行时按模态兜底，但不会出现在接入文档里；勾选 = 该模型确实对外提供这些接口，文档与 /v1/models 据此生成"
-          >
+          {/* 端点编辑器（v3 双形态）：闭集、推荐集与说明文案都来自 schema 目录
+              （后端 apidoc 是唯一真相源，前端零端点常量）。新建自动填推荐集
+              （touched 后不覆盖）；目录拉不到时不渲染编辑器、也不提交 endpoints 键
+              （D5：没有本地兜底，清空端点会静默让模型从文档消失）。
+              Field 不再放 tip 长句：语义由摘要行警示态与行内问号气泡承载。 */}
+          <Field label="端点" span>
             {catalogEndpoints === null ? (
               <div className="ms-endpoints-empty muted small">
-                目录加载失败，端点暂不可编辑（其他字段可正常保存）
+                目录不可用，端点暂不可编辑（其他字段可正常保存）
                 <button type="button" className="btn btn-sm" onClick={() => void catalogQuery.refetch()}>
                   重试
                 </button>
@@ -642,7 +663,14 @@ export function ModelDialog({
                 capabilities={catalogQuery.data?.capabilities ?? []}
                 modality={form.modality}
                 value={form.endpoints}
-                onChange={(eps) => setForm((f) => ({ ...f, endpoints: eps }))}
+                onChange={(eps) => {
+                  // 任何用户驱动的端点修改（含「恢复推荐」）都置位 touched 门：
+                  // 此后 catalog refetch / 重试成功不再覆盖用户的显式选择。
+                  endpointsTouchedRef.current = true;
+                  setForm((f) => ({ ...f, endpoints: eps }));
+                }}
+                declaredCapabilities={editingId ? (model?.capabilities ?? []) : []}
+                inSale={editingId !== null && (model?.enabled ?? false)}
               />
             )}
           </Field>

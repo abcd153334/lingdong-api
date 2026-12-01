@@ -51,7 +51,6 @@ func BodyTapOf(ctx context.Context) BodyTap {
 // 而排障要看的是「字段结构」，不是几十 MB 的像素。
 const tapMaxBytes = 8 << 20
 
-
 // WrapTap 用 tap 包装 transport。
 //
 // 必须在 **Client 层**包装，不能在 transportFor 里：后者是进程级共享对象，

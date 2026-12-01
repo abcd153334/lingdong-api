@@ -110,9 +110,10 @@ export interface ModelForm {
   context_window: string;
   max_output_tokens: string;
   /**
-   * 端点声明（key 数组）。**不预勾**：默认留空（空 = 运行时按模态兜底、不进文档）。
+   * 端点声明（key 数组）。新建自动填**推荐集**（catalog 的 `recommended` 投影，
+   * touched 后不再覆盖）；空 = 运行时按模态兜底、不进文档（合法语义）。
    *
-   * 闭集在 apidoc（后端），前端不内置常量 —— 后端加端点、下拉没有，是两处真相源。
+   * 闭集与推荐集都在 apidoc（后端），前端不内置常量 —— 后端加端点、下拉没有，是两处真相源。
    */
   endpoints: string[];
   /**

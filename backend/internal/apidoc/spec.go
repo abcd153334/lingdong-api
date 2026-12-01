@@ -42,6 +42,15 @@ type SpecEndpoint struct {
 	SpecSupported bool
 	// UnsupportedReason 是不能进 DSL 的原因（展示给运营/AI，避免反复试错）。
 	UnsupportedReason string
+	// Recommended 表示「新建模型时是否默认预选」（策划集语义，来源 recommendedEndpoints）。
+	//
+	// 它只影响**前端初始化**：新建弹窗把推荐集填进 models.endpoints，
+	// 用户可以反选（touched 后不再覆盖）。它**不是**运行期语义——
+	// 兜底放行走 modalityDefaults，文档承诺看 models.endpoints 是否声明。
+	Recommended bool
+	// Desc 是一句话中文说明（给管理台端点勾选列表与 AI 上下文看）。
+	// 唯一来源是 Transport.Desc；写法约定见那边的注释。
+	Desc string
 }
 
 // specEndpointExcluded 是「有 EndpointKey 但不属于渠道可声明端点」的排除表。
@@ -75,6 +84,10 @@ func SpecEndpointTable() []SpecEndpoint {
 			// 同步端点才能桥接：它对外是同步合同，而上游只有"提交+查询"时，
 			// 由适配器在本次请求内等完。异步端点由平台任务队列轮询，不走桥接。
 			BridgeAllowed: e.t.Phase != PhaseSubmit,
+			// 预选策划集与通俗说明都从端点表派生，不手工维护第二份——
+			// 两份清单的结果必然是「改一处忘一处」，前端就会预选出已下线的端点。
+			Recommended: recommendedSet[e.t.EndpointKey],
+			Desc:        e.t.Desc,
 		}
 		if e.t.Multipart {
 			se.SpecSupported = false

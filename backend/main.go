@@ -127,7 +127,8 @@ func main() {
 			return fmt.Errorf("种子数据: %w", err)
 		}
 		// 出厂预设（现网导出的 5 组 + 代码策展的方舟组）：独立开关 LD_BUILTIN_PRESETS、
-		// 每组独立幂等标记，默认**全部停用 + 空密钥**，等运营填自己的密钥后再启用。
+		// 每组独立幂等标记，模型与渠道默认停用、渠道空密钥；出厂渠道上的绑定默认启用，
+		// 运营填密钥 + 启渠道 + 启模型三步即可用（绑定不需要再单独开）。
 		// 必须在 AutoMigrate / Seed 之后（依赖 vendors 与 models 表）。
 		if err := presets.Seed(gdb); err != nil {
 			return fmt.Errorf("内置厂商预设: %w", err)

@@ -40,6 +40,15 @@ export interface SchemaEndpoint {
   binary: boolean;
   spec_supported: boolean;
   reason?: string;
+  /**
+   * 新建模型时是否默认预选（后端 apidoc 策划集投影）。
+   *
+   * 只用于**一次性预填**（touched 后不再覆盖），不是运行期语义；
+   * 前端不内置推荐名单 —— 预选集只能来自这里，各写一份必然漂移。
+   */
+  recommended?: boolean;
+  /** 一句话中文说明（后端 apidoc Transport.Desc 投影，勾选行问号气泡用）。 */
+  desc?: string;
 }
 
 export interface SchemaCapability {

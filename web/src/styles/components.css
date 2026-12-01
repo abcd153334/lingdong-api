@@ -737,7 +737,6 @@ h3 {
    图标左边界才会与导航图标对齐到同一列（10+12）。 */
 .a-side .foot {
   flex: none;
-  padding: 8px 10px 12px;
   border-top: 1px solid var(--border);
 }
 /* 与 .nav-row 同高同字号：它是「一级跳转入口」，不是脚注 */
@@ -1937,14 +1936,19 @@ table.tbl {
 .form-item {
   margin-bottom: 16px;
 }
-.form-item label {
+/* 只管 Field 的字段标题：必须是直接子选择器。
+   用后代选择器 `.form-item label` 会命中 Field 里嵌套的每一个控件自带 label
+   （.checkbox-row / .switch 都是 label 元素），display:block + margin-bottom
+   会把「checkbox 与文字同行」的行拆成两行——模型端点编辑器整版破碎、
+   SwitchRow 多出 6px 底距，都是这条泄漏。 */
+.form-item > label {
   display: block;
   font-size: 13px;
   color: var(--t2);
   margin-bottom: 6px;
   font-weight: 500;
 }
-.form-item label .req {
+.form-item > label .req {
   color: var(--danger);
   margin-left: 2px;
 }
@@ -2361,7 +2365,7 @@ textarea {
   margin: -4px -6px -4px 0;
 }
 .dialog .dl-body {
-  padding: 20px;
+  padding: 0 20px;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
@@ -3324,6 +3328,7 @@ textarea {
 .balance-card .badge {
   background: rgba(255, 255, 255, 0.92);
   color: var(--primary-h);
+  margin-left: 10px;
 }
 .uc-stats {
   display: grid;
@@ -5833,7 +5838,7 @@ textarea.src {
 }
 .acct {
   display: grid;
-  grid-template-columns: 200px minmax(0, 1fr);
+  grid-template-columns: 180px minmax(0, 1fr);
   /* 隐式行默认 auto，会被内容 min-content 撑破容器 → 右栏滚动退化成「弹窗被撑高」 */
   grid-template-rows: minmax(0, 1fr);
   gap: 18px;
@@ -5858,10 +5863,7 @@ textarea.src {
   align-items: center;
   gap: 10px;
   min-width: 0;
-  padding-bottom: 12px;
-  /* 分隔线要顶到 rail 的右边框（负 margin + 等量 padding 只把线画宽，不改内容宽度） */
-  margin-right: -14px;
-  padding-right: 14px;
+  padding: 12px 0;
   border-bottom: 1px solid var(--border);
 }
 .uc-hero__avatar {

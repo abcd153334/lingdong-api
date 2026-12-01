@@ -58,7 +58,7 @@ const (
 	// 这是**编程错误**的计数器，正常恒为 0。它一旦非 0，就说明某条路径能跨用户
 	// 读任务；空 Scope 已从「不加条件」改成「拒绝」，这条曲线是用来抓漏改的调用点。
 	NameTaskScopeMissing = "task_scope_missing_total"
-	NameChannelFailures     = "channel_failures_total"
+	NameChannelFailures  = "channel_failures_total"
 	// NameChannelKeyUnusable 统计「渠道里有 key 但一把都用不了」的次数（按 reason 分档：
 	// empty / disabled / broken / mixed）。
 	//
@@ -177,7 +177,7 @@ const (
 	//
 	// 以前对账差异只写日志：没有指标就没有告警规则，资金异常只能靠人翻日志发现，
 	// 而"昨天有差异、今天没了"与"昨天到今天都没跑"在日志里长得一模一样。
-	NameBillingReconcileFundDiff = "billing_reconcile_fund_diff"
+	NameBillingReconcileFundDiff  = "billing_reconcile_fund_diff"
 	NameBillingReconcileWatchDiff = "billing_reconcile_watch_diff"
 	NameBillingReconcileTimestamp = "billing_reconcile_last_success_timestamp_seconds"
 )

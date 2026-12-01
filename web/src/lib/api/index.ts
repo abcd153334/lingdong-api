@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { apiClient, ApiError, DEFAULT_PAGE_SIZE, downloadCSV, upload, type PageQuery } from "@/lib/apiClient";
 import { apiUrl } from "@/lib/apiBase";
 import { setBillingConstants } from "@/lib/format";
@@ -168,6 +168,16 @@ export const queryKeys = {
   keys: ["portal", "keys"] as const,
   adminModels: (params: AdminModelsParams) => ["admin", "models", params] as const,
   adminModelsAll: ["admin", "models"] as const,
+  /**
+   * 绑定面板详情（整组 GET /admin/models/:id/bindings）。
+   *
+   * key 必须从这里派生，禁止再写字面量：历史上查询写的是
+   * `["admin","model-bindings",id]`，而失效注释却声称被 `adminModelsAll`
+   * 前缀覆盖（那个 key 从未存在），于是保存成功后缓存永不失效 ——
+   * 30s staleTime 内重开弹窗直接命中旧数据，观感就是"保存没生效"。
+   */
+  adminModelBindingsAll: ["admin", "model-bindings"] as const,
+  adminModelBindings: (id: string | null) => ["admin", "model-bindings", id] as const,
   adminVendors: ["admin", "vendors"] as const,
   /** 图标图库（内置 + 最近上传）；只在选择器里用 */
   adminIcons: ["admin", "icons"] as const,
@@ -873,11 +883,24 @@ export function useAdminModelsQuery(params: AdminModelsParams, enabled = true) {
   });
 }
 
+/**
+ * 绑定详情面板的缓存（`["admin","model-bindings",<id>]`）。
+ *
+ * 它是**模型 ∧ 渠道的联合读面**：`bindings` 来自两边、`fit` 按渠道 adapter
+ * 现算、`model.enabled` 决定能否全部解绑 —— 所以模型写与渠道写都必须失效它。
+ * 失效一个 inactive query 只标脏不发请求，代价为零；不失效的话，全局 30s
+ * staleTime 内重开弹窗会直接命中旧缓存，观感就是"保存成功了状态却没变"。
+ */
+function invalidateModelBindingDetail(queryClient: QueryClient) {
+  void queryClient.invalidateQueries({ queryKey: queryKeys.adminModelBindingsAll });
+}
+
 function useInvalidateCatalog() {
   const queryClient = useQueryClient();
   return () => {
     void queryClient.invalidateQueries({ queryKey: queryKeys.adminModelsAll });
     void queryClient.invalidateQueries({ queryKey: queryKeys.pricing });
+    invalidateModelBindingDetail(queryClient);
   };
 }
 
@@ -942,13 +965,24 @@ export function useDeleteAdminModelMutation() {
  * 绑定变更后的失效集合：模型目录（绑定数/可用性）+ 渠道列表（左栏"N 个模型"
  * 与删除拦截都读 `bound_models`）+ 门户定价（渠道数）。
  *
+ * 绑定详情**不在**这个集合里：保存成功时 PUT 响应是绑定集合的权威值，
+ * `useApplyModelBindingsMutation` 已经 `setQueryData` 直接回写（§6）——再失效
+ * 只会触发一次多余 refetch，还留下"回写前命中旧值"的窗口。但模型写与渠道写的
+ * 失效集合必须保留绑定详情（fit/渠道状态可能变化），见 `invalidateModelBindingDetail`。
+ *
  * 少失效渠道列表的表现是：解绑后左栏仍写着「3 个模型」，去删渠道又被后端 409。
  *
- * 与模型写操作共用同一条集合（见 `useInvalidateCatalogAndChannels`）：绑定数同时长在
- * 两边的行上，任何一边单独失效都会出现两张表各说一套。
+ * 与模型写操作共用 catalog/channels 两部分（绑定数同时长在两边的行上），但
+ * 不复用 `useInvalidateCatalogAndChannels` —— 那条链带着绑定详情失效，与本
+ * mutation 的回写策略冲突。
  */
 function useInvalidateBindings() {
-  return useInvalidateCatalogAndChannels();
+  const queryClient = useQueryClient();
+  return () => {
+    void queryClient.invalidateQueries({ queryKey: queryKeys.adminModelsAll });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.pricing });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.adminChannelsAll });
+  };
 }
 
 /**
@@ -967,14 +1001,22 @@ export interface ModelBindingsData {
 
 export function useModelBindingsQuery(modelId: string | null) {
   return useQuery({
-    queryKey: ["admin", "model-bindings", modelId],
+    queryKey: queryKeys.adminModelBindings(modelId),
     queryFn: ({ signal }) => apiClient.get<ModelBindingsData>(`/admin/models/${modelId}/bindings`, { signal }),
     enabled: modelId !== null,
   });
 }
 
-/** 整组保存绑定（唯一写入口）。version 是乐观锁 CAS。 */
+/**
+ * 整组保存绑定（唯一写入口）。version 是乐观锁 CAS。
+ *
+ * 保存成功后 PUT 响应**直接回写**绑定详情缓存（`setQueryData`）：响应里的
+ * version + bindings 就是服务端最终集合，回写后缓存即真相 —— 30s staleTime
+ * 窗口内重开弹窗立即正确，既没有"先命中旧值再等 refetch"的闪现，也没有一次
+ * 多余的 GET。catalog/channels/pricing 仍走失效（列表读面需要 refetch）。
+ */
 export function useApplyModelBindingsMutation() {
+  const queryClient = useQueryClient();
   const invalidate = useInvalidateBindings();
   return useMutation({
     mutationFn: ({
@@ -986,7 +1028,12 @@ export function useApplyModelBindingsMutation() {
       version: number;
       bindings: ModelBindingRow[];
     }) => apiClient.put<BindingSaveResult>(`/admin/models/${modelId}/bindings`, { version, bindings }),
-    onSuccess: invalidate,
+    onSuccess: (res, vars) => {
+      queryClient.setQueryData<ModelBindingsData>(queryKeys.adminModelBindings(vars.modelId), (prev) =>
+        prev ? { ...prev, model: { ...prev.model, version: res.version }, bindings: res.bindings } : prev,
+      );
+      invalidate();
+    },
   });
 }
 
@@ -1253,10 +1300,12 @@ function useInvalidateChannels() {
   const queryClient = useQueryClient();
   return () => {
     void queryClient.invalidateQueries({ queryKey: queryKeys.adminChannelsAll });
-    // adminModelsAll 是前缀键，已覆盖 ["admin","models",<id>,"bindings"]，无需另列
     void queryClient.invalidateQueries({ queryKey: queryKeys.adminModelsAll });
     void queryClient.invalidateQueries({ queryKey: queryKeys.pricing });
     void queryClient.invalidateQueries({ queryKey: queryKeys.adminAdapters });
+    // 渠道的状态/adapter 会改绑定面板的 fit 与「渠道已停用」标记，绑定详情
+    // 必须跟着失效（它不在 adminModelsAll 前缀下，见 invalidateModelBindingDetail）。
+    invalidateModelBindingDetail(queryClient);
   };
 }
 

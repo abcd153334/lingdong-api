@@ -229,6 +229,16 @@ type Transport struct {
 	// 「标了流式运行模式的端点必须真的支持流式」，判据只能来自契约。
 	// 按路径写白名单的话，新增流式端点时要么漏加（文档报错）要么乱加（文档骗人）。
 	Stream bool
+	// Desc 是一句话中文说明（给管理台端点勾选列表与 AI 上下文看）。
+	//
+	// 写法约定：只说清"这个接口干什么"，不堆术语；method/path 不进 desc
+	// —— 它们在 schema 目录里已有独立字段，重复就是两处维护。
+	//
+	// 只对声明了 EndpointKey 的端点必填（models.endpoints 可勾选的 14 个闭集键）；
+	// 其余端点（查询/元信息类）不填——它们不进勾选列表，写了也没有消费者。
+	// 非空守卫由测试保证（TestEndpointDescComplete），漏一条的表现是
+	// 管理台勾选行出现一个"没有解释的选项"，运营只能靠猜。
+	Desc string
 }
 
 // UpstreamVideoPollPath 是**上游**轮询路径（`{id}` 由适配器替换）。
@@ -254,15 +264,18 @@ var endpointTable = []endpointEntry{
 	{KindChatCompletions, Transport{
 		Path: "/v1/chat/completions", Method: "POST", EndpointKey: "chat/completions",
 		Dedicated: true, Modality: "chat", Phase: PhaseSync, Group: "lang",
+		Desc:   "对话补全，主流聊天接口",
 		Stream: true,
 	}},
 	{KindCompletions, Transport{
 		Path: "/v1/completions", Method: "POST", EndpointKey: "completions",
 		Dedicated: true, Modality: "chat", Phase: PhaseSync, Group: "lang",
+		Desc: "文本补全，旧版单轮接口",
 	}},
 	{KindResponses, Transport{
 		Path: "/v1/responses", Method: "POST", EndpointKey: "responses",
 		Modality: "chat", Phase: PhaseSync, Group: "lang",
+		Desc: "Responses 接口，新版对话与工具调用",
 		// 真流式：适配器按上游路径逐帧转发 SSE（PathStreamer），
 		// 终止语义是 response.completed 而不是 [DONE]。
 		Stream: true,
@@ -312,16 +325,19 @@ var endpointTable = []endpointEntry{
 	{KindEmbeddings, Transport{
 		Path: "/v1/embeddings", Method: "POST", EndpointKey: "embeddings",
 		Dedicated: true, Modality: "embedding", Phase: PhaseSync, Group: "vec",
+		Desc: "把文本变成向量，用于检索与聚类",
 	}},
 	{KindRerank, Transport{
 		Path: "/v1/rerank", Method: "POST", EndpointKey: "rerank",
 		Modality: "rerank", Phase: PhaseSync, Group: "vec",
+		Desc: "对候选结果按相关性重排",
 	}},
 
 	// ── 图片 ──
 	{KindImagesGenerations, Transport{
 		Path: "/v1/images/generations", Method: "POST", EndpointKey: "images/generations",
 		Modality: "image", Phase: PhaseSync, Group: "image",
+		Desc: "文生图",
 		// 图像是唯一「同一路径可同步可异步」的端点：`async:true` 时返回 200
 		// 任务对象，否则在请求内等到出图。CapabilityChecked 必须为 true ——
 		// 它是 `TaskEndpointKeys()` 的词表来源（见 task_endpoints.go）。
@@ -330,6 +346,7 @@ var endpointTable = []endpointEntry{
 	{KindImagesEdits, Transport{
 		Path: "/v1/images/edits", Method: "POST", EndpointKey: "images/edits",
 		Multipart: true, Modality: "image", Phase: PhaseSync, Group: "image",
+		Desc: "改图 / 图生图，需要上传原图",
 		// /v1/edits 是它的旧别名（同一能力、同一上游路径，历史上只发 JSON 体）。
 		// 不另开 Kind：同路径再开一个端点会让 models.endpoints、探针与文档判定
 		// 出现两套写法，而它们描述的是同一件事。
@@ -338,11 +355,13 @@ var endpointTable = []endpointEntry{
 	{KindImagesVariations, Transport{
 		Path: "/v1/images/variations", Method: "POST", EndpointKey: "images/variations",
 		Multipart: true, Modality: "image", Phase: PhaseSync, Group: "image",
+		Desc: "基于原图生成变体",
 	}},
 	// ── 视频 ──
 	{KindVideoSubmit, Transport{
 		Path: "/v1/video/generations", Method: "POST", EndpointKey: "video/generations",
 		Modality: "video", Phase: PhaseSubmit, Group: "video",
+		Desc:    "视频生成，提交后轮询取结果",
 		Aliases: []string{"/v1/videos"}, CapabilityChecked: true,
 		// 响应与错误体都是 new-api 的封套：这条路径本身就是它的协议面。
 		Protocol: wireformat.NewAPI,
@@ -366,20 +385,25 @@ var endpointTable = []endpointEntry{
 	{KindAudioSpeech, Transport{
 		Path: "/v1/audio/speech", Method: "POST", EndpointKey: "audio/speech",
 		Binary: true, Modality: "audio", Phase: PhaseSync, Group: "audio",
+		Desc: "文字转语音",
 	}},
 	{KindAudioTranscriptions, Transport{
 		Path: "/v1/audio/transcriptions", Method: "POST", EndpointKey: "audio/transcriptions",
 		Multipart: true, Modality: "audio", Phase: PhaseSync, Group: "audio",
+		Desc: "录音转文字",
 	}},
 	{KindAudioTranslations, Transport{
 		Path: "/v1/audio/translations", Method: "POST", EndpointKey: "audio/translations",
 		Multipart: true, Modality: "audio", Phase: PhaseSync, Group: "audio",
+		Desc: "语音翻译成英文文字",
 	}},
 
 	// ── 音乐 ──
 	{KindAudioMusic, Transport{
 		Path: "/v1/audio/music/generations", Method: "POST", EndpointKey: "audio/music/generations",
-		Modality: "music", Phase: PhaseSubmit, Group: "music", CapabilityChecked: true,
+		Modality: "music", Phase: PhaseSubmit, Group: "music",
+		Desc:              "音乐生成，提交后轮询",
+		CapabilityChecked: true,
 	}},
 	{KindAudioLyrics, Transport{
 		Path: "/v1/audio/lyrics", Method: "POST", EndpointKey: "audio/lyrics",
@@ -411,6 +435,7 @@ var endpointTable = []endpointEntry{
 	{KindModerations, Transport{
 		Path: "/v1/moderations", Method: "POST", EndpointKey: "moderations",
 		Modality: "moderation", Phase: PhaseSync, Group: "safe",
+		Desc: "内容安全审核",
 	}},
 
 	// ── 文件 ──
@@ -864,6 +889,42 @@ func DefaultEndpoints(modality string) []string {
 	copy(out, src)
 	return out
 }
+
+// recommendedEndpoints 是「新建模型时默认预选」的策划集（承诺语义）。
+//
+// 勾选 = 进接入文档、进 /v1/models、参与能力推断与绑定校验；
+// 留空 = 隐式兜底（运行期按 modalityDefaults 放行，文档不承诺）。
+// 与 modalityDefaults（兜底探针，"任一满足"）是**两种语义**，不合并、不互推：
+// 兜底集关心"渠道至少能承接什么"，预选集关心"文档应该承诺什么"。
+//
+// 关系由测试守（TestRecommendedEndpoints）：recommendedEndpoints[m] ⊆ DefaultEndpoints(m)
+// 且 ⊆ 可声明闭集（SpecEndpointTable）。每模态 ≥1 项，缺一项的表现是新建该模态模型时
+// 端点区一片空白，运营不知道该勾什么。
+//
+// 唯一刻意收窄：image 不预选 images/edits —— 兜底放行 ≠ 文档承诺，
+// 图生图需要渠道真实支持改图，把它预选进文档会让只支持文生图的模型
+// 在 /v1/models 里虚报一个端点，用户照文档调用就 400。
+var recommendedEndpoints = map[string][]string{
+	"chat":       {"chat/completions", "responses"},
+	"embedding":  {"embeddings"},
+	"rerank":     {"rerank"},
+	"moderation": {"moderations"},
+	"image":      {"images/generations"},
+	"video":      {"video/generations"},
+	"audio":      {"audio/speech", "audio/transcriptions"},
+	"music":      {"audio/music/generations"},
+}
+
+// recommendedSet 是 EndpointKey → 是否预选 的集合索引（由 recommendedEndpoints 单源构建）。
+var recommendedSet = func() map[string]bool {
+	m := make(map[string]bool)
+	for _, keys := range recommendedEndpoints {
+		for _, k := range keys {
+			m[k] = true
+		}
+	}
+	return m
+}()
 
 // NormalizeEndpoints 归一、去重、保序地处理一组端点写法（models.endpoints 的
 // 字符串数组形态）。这是端点写法的**唯一**归一实现：DeclaredEndpoints 与

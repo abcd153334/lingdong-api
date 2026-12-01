@@ -547,11 +547,11 @@ type BindingStat struct {
 	// Usable 是**可路由**的条数（启用绑定 ∩ 启用渠道 ∩ 两个 deleted_at）。
 	// 目录、启用闸门、绑定保存后的回显都用它。
 	Usable int64
-	// Total 是绑定行数（含停用渠道、含停用绑定）。
+	// Total 是绑定行数（含停用渠道；认领渠道上也可能有停用绑定）。
 	//
-	// 为什么必须单独给：出厂预设的绑定是停用的，Usable 恒 0；只看 Usable
-	// 时"从来没绑过"与"绑了但没启用"都是 0，列表只能显示同一个词，运营无法判断
-	// 该去建绑定还是去启用绑定。
+	// 为什么必须单独给：出厂渠道本身是停用的，Usable 恒 0；只看 Usable 时
+	// "从来没绑过"与"绑了但线路不可用"都是 0，列表只能显示同一个词，运营无法判断
+	// 该去建绑定还是去启用渠道。
 	Total int64
 }
 
@@ -571,8 +571,8 @@ func bindingStatsTx(tx *gorm.DB, modelIDs []string) (map[string]BindingStat, err
 	}
 	err := tx.Table("model_bindings AS b").
 		Select("b.model_id AS model_id, "+
-			"COUNT(*) FILTER (WHERE b.enabled AND c.status = ?) AS usable, COUNT(*) AS total",
-			model.ChannelStatusEnabled).
+			"COUNT(*) FILTER (WHERE "+model.UsableBindingClause+") AS usable, COUNT(*) AS total",
+			model.UsableBindingStatus()).
 		Joins("JOIN channels AS c ON c.id = b.channel_id AND c.deleted_at IS NULL").
 		Where("b.deleted_at IS NULL AND b.model_id IN ?", modelIDs).
 		Group("b.model_id").

@@ -54,4 +54,3 @@ func MigrateUsagesIdemKey(gdb *gorm.DB) error {
 	}
 	return nil
 }
-

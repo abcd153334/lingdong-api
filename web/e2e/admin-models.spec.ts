@@ -426,7 +426,7 @@ test.describe("S20 模型管理 · 管理台（契约级）", () => {
     // 状态列本身就是开关（不再是「启用/停用」徽标 + 行尾按钮两个入口）
     await page.locator(".tbl tbody tr", { hasText: "gpt-4o" }).getByTestId("model-toggle-gpt-4o").click();
     // 渠道视图里的停用是**全局**的：先确认"所有渠道一起下线"，
-    // 否则它会被理解成"只关本渠道"（关本渠道要用「绑定设置」里的绑定启停）。
+    // 否则它会被理解成"只关本渠道"（关本渠道要用「绑定设置」取消勾选该渠道）。
     const scope = page.getByRole("dialog", { name: "停用模型（全部渠道）" });
     await expect(scope).toBeVisible();
     await expect(scope).toContainText("所有渠道");

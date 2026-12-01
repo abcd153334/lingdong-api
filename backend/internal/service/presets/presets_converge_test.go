@@ -75,7 +75,7 @@ func TestSeedConvergesMissingEndpoints(t *testing.T) {
 // TestSeedConvergeSkipsRowsOwnedByAnotherGroup 守「不越界」。
 //
 // 共享 ID（同一模型 ID 出现在多个组）的出厂定义是**惰性**的：
-// 先写入的那组决定全局事实，后一组只补自己渠道的停用绑定。
+// 先写入的那组决定全局事实，后一组只补自己渠道的绑定。
 // 如果收敛不判 preset_group，duomi 的定义就会去改 metaso/grsai 的行 —— 两套价目互撞。
 func TestSeedConvergeSkipsRowsOwnedByAnotherGroup(t *testing.T) {
 	gdb := withPresetDB(t)

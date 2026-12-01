@@ -328,10 +328,12 @@ func onSaleQuery(ids []string) *gorm.DB {
 		q = q.Where("id IN ?", ids)
 	}
 	if catalogRequireBinding() {
-		sub := db.DB.Model(&model.ModelBinding{}).Select("1").
-			Joins("JOIN channels c ON c.id = model_bindings.channel_id AND c.deleted_at IS NULL").
-			Where("model_bindings.model_id = models.id AND model_bindings.enabled = ? AND c.status = ?",
-				true, model.ChannelStatusEnabled)
+		// 别名 b/c 与 model.UsableBindingClause 的约定一致：判据只有一份，
+		// 这里不再自己写 enabled/status/deleted_at 的组合。
+		sub := db.DB.Table("model_bindings AS b").Select("1").
+			Joins("JOIN channels AS c ON c.id = b.channel_id").
+			Where("b.model_id = models.id AND "+model.UsableBindingClause,
+				model.UsableBindingStatus())
 		q = q.Where("EXISTS (?)", sub)
 	}
 	return q

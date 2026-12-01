@@ -45,6 +45,43 @@ func TestCatalogEndpointsMatchAPIDoc(t *testing.T) {
 	}
 }
 
+// TestCatalogEndpointsRecommendedDesc 守预选集与通俗说明的目录投影（v3 方案 A1）。
+//
+// 前端的双形态端点编辑器完全依赖这两个字段：recommended 做一次性预选、
+// desc 做勾选行问号气泡。投影丢失或值漂移的表现不是报错，而是
+// 「新建模型不再预填推荐集」「勾选行没有解释」这类静默退化。
+func TestCatalogEndpointsRecommendedDesc(t *testing.T) {
+	cat := Build()
+	byModality := map[string][]string{}
+	for _, e := range cat.Endpoints {
+		// desc 必须非空且与 apidoc 契约一致（唯一来源是端点表，不允许多写一份）。
+		if strings.TrimSpace(e.Desc) == "" {
+			t.Fatalf("目录端点 %q 缺少 desc", e.Key)
+		}
+		if se, ok := apidoc.SpecEndpointByKey(e.Key); ok && se.Desc != e.Desc {
+			t.Fatalf("目录端点 %q 的 desc 与 apidoc 不一致：%q vs %q", e.Key, e.Desc, se.Desc)
+		}
+		if e.Recommended {
+			byModality[e.Modality] = append(byModality[e.Modality], e.Key)
+		}
+	}
+	// 8 个模态各有 ≥1 推荐，且 chat/image 的策划集按方案拍板锁定。
+	if len(byModality) != 8 {
+		t.Fatalf("预选集应覆盖 8 个模态，实际 %d：%v", len(byModality), byModality)
+	}
+	join := func(m string) string {
+		keys := byModality[m]
+		sort.Strings(keys)
+		return strings.Join(keys, ",")
+	}
+	if got := join("chat"); got != "chat/completions,responses" {
+		t.Fatalf("chat 预选集应恰为 {chat/completions, responses}，实际 %q", got)
+	}
+	if got := join("image"); got != "images/generations" {
+		t.Fatalf("image 预选集应恰为 {images/generations}，实际 %q", got)
+	}
+}
+
 // TestCatalogSpecPriceFieldsMatchBilling 守「计价格字段集 = 反射结构」。
 //
 // 这是本项目历史上最贵的一个 bug（P0-9）的守门用例：保存期有一个 12 键的

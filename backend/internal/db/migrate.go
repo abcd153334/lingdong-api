@@ -327,6 +327,13 @@ func RunMigrations(gdb *gorm.DB) error {
 	if err := MigrateUsagesIdemKey(gdb); err != nil {
 		return err
 	}
+
+	// M65：扶正出厂模型在停用空密钥渠道上的绑定（一次性，带 DataMigration 标记）。
+	// 必须在 presets.Seed/Adopt 之后（main.go 的调用顺序），这样新建渠道的绑定
+	// 已由 shouldEnableFactoryBinding 直接写对，本迁移只处理老库存量行。
+	if _, err := MigrateFactoryBindingEnable(gdb); err != nil {
+		return err
+	}
 	return nil
 }
 
