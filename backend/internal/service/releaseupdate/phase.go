@@ -2,6 +2,7 @@ package releaseupdate
 
 import (
 	"lingdong-api/internal/model"
+	"lingdong-api/internal/service/releasecheck"
 )
 
 // 对外阶段（管理台只认这一个字段，前端不再自己拼）。
@@ -74,12 +75,39 @@ type EvalInput struct {
 	UpdateAvailable bool
 	Active          *model.ReleaseUpdateJob
 	Last            *model.ReleaseUpdateJob
+	// CurrentVersion 是**正在运行的**版本（/api/health 的 version）。
+	// 用它判断"上一次的终态结论是否已经被后续更新覆盖"—— 没有它，一条陈旧的
+	// manual_required 会永久占据界面（真实事故：v2.5.0 的迁移型更新留下该状态，
+	// 之后升到 v2.7.0，界面仍显示"需要人工处理"，而服务完全正常）。
+	CurrentVersion string
 	// LatestTag 是清单里的最新 tag，用来判断"暂存的版本是否已被取代"。
 	LatestTag string
 	// Checked 表示"有过一次成功的检查结论"（本进程缓存或库里落库的快照）。
 	Checked bool
 	// ManifestPublishing 表示清单声明本次发布还在进行中。
 	ManifestPublishing bool
+}
+
+// lastRelevant 判断"上一次的终态结论"是否仍然适用于当前版本。
+//
+// 判据：目标版本不低于当前版本，即"这件事还没被后续更新覆盖"。
+// 版本不可比时保守返回 true —— 宁可多提醒一次，也不能悄悄吞掉一次真失败。
+//
+// 反面案例（本函数要修的就是它）：一次指向 v2.5.0 的更新留下 manual_required，
+// 系统随后升到 v2.7.0 且在正常运行；因为旧实现无条件让 Last 优先，界面永久
+// 显示"需要人工处理 / 停在中间状态"，而唯一的出路是改库。
+func lastRelevant(last *model.ReleaseUpdateJob, current string) bool {
+	if last == nil {
+		return false
+	}
+	if last.TargetTag == "" || current == "" {
+		return true
+	}
+	cmp, ok := releasecheck.Compare(last.TargetTag, current)
+	if !ok {
+		return true
+	}
+	return cmp >= 0
 }
 
 // View 是一次判定的结果：阶段 + 原因 + 进度。
@@ -126,7 +154,9 @@ func Evaluate(in EvalInput) View {
 	}
 
 	// 上一次的失败要先说：用户点过更新、它失败了，把界面切回"可更新"等于装作没发生。
-	if in.Last != nil {
+	//
+	// 但只对"还没被后续操作覆盖"的记录说 —— 见 lastRelevant。
+	if in.Last != nil && lastRelevant(in.Last, in.CurrentVersion) {
 		switch in.Last.Status {
 		case StatusFailed:
 			return View{Phase: PhaseFailed}

@@ -475,6 +475,7 @@ func buildReleasePayload(ctx context.Context, check bool) (gin.H, error) {
 		UpdateAvailable:    st.OK() && newer,
 		Active:             active,
 		Last:               last,
+		CurrentVersion:     id.Version,
 		LatestTag:          latestTag,
 		Checked:            checked,
 		ManifestPublishing: publishing,
