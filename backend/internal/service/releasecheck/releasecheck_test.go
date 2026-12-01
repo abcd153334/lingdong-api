@@ -293,6 +293,10 @@ func chainServer(t *testing.T) (*httptest.Server, *int32) {
 		switch r.URL.Path {
 		case "/bad":
 			w.WriteHeader(http.StatusServiceUnavailable)
+		case "/limited":
+			// 模拟 GitHub Contents API 的匿名限流：403 + JSON 说明。
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"message":"API rate limit exceeded"}`))
 		case "/good":
 			atomic.AddInt32(&goodHits, 1)
 			_, _ = w.Write([]byte(`{"schema":1,"latest":{"version":"v2.3.10"}}`))
@@ -400,5 +404,37 @@ func TestParseManifestContentsAPI(t *testing.T) {
 	// 壳里的其它字段（name/sha/…）不该影响判定。
 	if _, kind := parseManifest([]byte(`{"encoding":"base64","content":"%%%"}`)); kind != KindBadJSON {
 		t.Fatalf("解不开的 base64 应退回原文解析并判 bad_json，实际 %q", kind)
+	}
+}
+
+// TestChainFallsBackOnRateLimit 守住"实时源排第一"的代价必须被兜住。
+//
+// 链首是 Contents API（没有 CDN 缓存，发版后立刻可见），代价是匿名 60 次/小时/IP。
+// 限流命中时必须是"落到下一个源并成功"，而不是把 403 当成"检查更新失败"——
+// 那会让点了几次刷新的管理员以为版本发现坏了。
+func TestChainFallsBackOnRateLimit(t *testing.T) {
+	srv, goodHits := chainServer(t)
+	setManifestURL(t, "") // 空 = 用出厂候选链
+	setDefaultChain(t, srv.URL+"/limited", srv.URL+"/good")
+
+	s := newTestService(srv)
+	st := s.Check(context.Background(), true)
+	if !st.OK() {
+		t.Fatalf("限流后应回落到第二源，实际 kind=%q status=%d", st.ErrorKind, st.HTTPStatus)
+	}
+	if st.Source != srv.URL+"/good" {
+		t.Fatalf("Source 应为第二源，实际 %q", st.Source)
+	}
+	if len(st.Attempts) != 2 {
+		t.Fatalf("应记录两次尝试，实际 %d", len(st.Attempts))
+	}
+	if st.Attempts[0].HTTPStatus != http.StatusForbidden {
+		t.Fatalf("第一次尝试应记 403，实际 %+v", st.Attempts[0])
+	}
+	if st.Attempts[1].ErrorKind != KindNone {
+		t.Fatalf("第二次尝试应成功，实际 %+v", st.Attempts[1])
+	}
+	if n := atomic.LoadInt32(goodHits); n != 1 {
+		t.Fatalf("第二源应只被请求一次，实际 %d", n)
 	}
 }

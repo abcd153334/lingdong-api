@@ -155,20 +155,26 @@ func New() *Service {
 // "检查更新"永久失败，且没有任何自救手段。
 //
 // 顺序与取舍：
-//  1. raw 放第一位：发布流水线直写的源，内容最新、无缓存延迟；
-//  2. Contents API 第二位：内容与 raw 同步，raw 被挡但 api.github.com 可达时能立刻拿到
-//     新版本；匿名有速率限制，403 会自动落到下一个；
+//  1. Contents API 放第一位：它读的是仓库当前内容，**没有 CDN 缓存**。
+//     这是唯一能保证"发版后立刻看见"的源 —— 实测 raw 在清单写好后仍有约 16 分钟
+//     回旧版本（见下一条），而回落只发生在"失败"时，永远轮不到后面的源。
+//  2. raw 第二位：发布流水线直写、无速率限制，但**有十几分钟的 CDN 缓存**。
+//     它的定位是"限流后的兜底"：Contents API 匿名 60 次/小时/IP，
+//     403 时自动落到这里，最坏情况是晚十几分钟发现新版本。
 //  3. jsDelivr 两个边缘域名兜底：独立 CDN、国内可达性最好，代价是 `@branch` 有小时级
 //     缓存延迟 —— 作为最后一层完全可以接受（晚一点发现新版本，好过永远发现不了）。
+//
+// 为什么不是"raw 在前 + 发现陈旧再换源"：那需要引入"已知最新版本"这类跨请求状态，
+// 才能判断拿到的内容是否陈旧；而内容陈旧的判据本身又会与 LastGood 混淆。
+// 直接让实时的源排第一，判据只有一条（成功即采用），逻辑最简单。
 //
 // 必须都是**不重定向的直出地址**：抓取用 netguard 的禁重定向策略，
 // `github.com/.../releases/latest/download/...` 是 302，会被判成 http_status。
 var DefaultManifestURLs = []string{
-	"https://raw.githubusercontent.com/abcd153334/lingdong-api/release-manifest/release.json",
-	// Contents API：内容与 raw 同步（无 CDN 缓存），raw 被挡而 api 可达时能立刻拿到新版本。
-	// 代价是匿名调用有速率限制（403 时会自动落到后面的 jsDelivr），且响应是 base64 包装
-	// —— 由 parseManifest 的 unwrapContentsAPI 兼容。
+	// Contents API：实时（无 CDN 缓存），响应是 base64 包装 —— 由 parseManifest 的
+	// unwrapContentsAPI 兼容。匿名速率限制 60 次/小时/IP，403 时自动落到下一个源。
 	"https://api.github.com/repos/abcd153334/lingdong-api/contents/release.json?ref=release-manifest",
+	"https://raw.githubusercontent.com/abcd153334/lingdong-api/release-manifest/release.json",
 	"https://fastly.jsdelivr.net/gh/abcd153334/lingdong-api@release-manifest/release.json",
 	"https://gcore.jsdelivr.net/gh/abcd153334/lingdong-api@release-manifest/release.json",
 }
