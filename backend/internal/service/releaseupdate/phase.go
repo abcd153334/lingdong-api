@@ -39,10 +39,9 @@ const (
 
 // 不能更新的原因。与历史字段 `update.blocked_reason` 的取值逐字一致（旧前端还在读）。
 const (
-	ReasonNone           = ""
-	ReasonAlreadyRunning = "already_running"
-	ReasonNotConfigured  = "not_configured"
-	ReasonManifestError  = "manifest_error"
+	ReasonNone          = ""
+	ReasonNotConfigured = "not_configured"
+	ReasonManifestError = "manifest_error"
 	// ReasonManifestRegression：清单抓到了，但版本比本库见过的最高版本还旧。
 	// 多半是 CDN 缓存（实测 raw 源曾连续十几分钟回旧清单），也可能是清单被改回旧值。
 	// 绝不能当成"已是最新" —— 那等于把回退伪装成正常。
@@ -165,52 +164,49 @@ func Evaluate(in EvalInput) View {
 // （prepare 到 60、apply 从 65 起）。让前端按阈值换算，等于把脚本的里程碑
 // 再复制一份到浏览器里。这里按阶段切开，前端只画 0-100。
 func activeView(job *model.ReleaseUpdateJob, latestTag string) View {
-	switch job.Status {
-	case StatusStaged:
+	if job.Status == StatusStaged {
 		return View{
 			Phase:   PhaseReady,
 			Stage:   StageRestart,
 			Percent: 100,
 			Stale:   latestTag != "" && latestTag != job.TargetTag,
 		}
-	case StatusQueued, StatusFetching, StatusBuilding:
-		// 排队中的 apply 不属于"准备"：镜像早就下好了，它在等 agent 领取去重启。
-		if job.Status == StatusQueued && job.Mode == ModeApply {
-			return View{Phase: PhaseApplying, Stage: StageBackup, Percent: 0}
+	}
+	stage, pct := ProgressOf(job)
+	switch job.Status {
+	case StatusQueued:
+		// 排队中的 apply 不属于"准备"：镜像早就下好了，它在等执行器领取去重启。
+		if job.Mode == ModeApply {
+			return View{Phase: PhaseApplying, Stage: stage, Percent: pct}
 		}
-		stage, pct := ProgressOf(job)
+		return View{Phase: PhasePreparing, Stage: stage, Percent: pct}
+	case StatusFetching, StatusBuilding:
 		return View{Phase: PhasePreparing, Stage: stage, Percent: pct}
 	case StatusBackingUp, StatusSwitching, StatusRollingBack, StatusVerifying:
-		stage, pct := ProgressOf(job)
 		return View{Phase: PhaseApplying, Stage: stage, Percent: pct}
 	}
 	// 兜底：未知状态仍按"进行中"呈现，绝不显示成"已是最新"。
 	return View{Phase: PhasePreparing, Stage: StagePrepare}
 }
 
-// ProgressOf 把原始 progress（同一根 0-100 的刻度：prepare 到 60、apply 从 65 起）
-// 归一化到"当前阶段内的 0-100"。
+// ProgressOf 把原始 progress 归一化到"当前阶段内的 0-100"。
 //
-// 两处复用：/release 的快照与 /update/current 的 2 秒轮询。如果只在一处归一化，
-// 另一处就得让前端再换算一遍 —— 那正是要消掉的第二真相源。
+// 段边界只来自 BandOf（progress.go），本函数不写任何数字 —— 否则改常量无效、
+// 改这里没用，两处都算等于埋了第二个真相源。
 func ProgressOf(job *model.ReleaseUpdateJob) (stage string, percent int) {
-	p := int(job.Progress)
-	switch job.Status {
-	case StatusQueued, StatusFetching, StatusBuilding:
-		if job.Status == StatusQueued && job.Mode == ModeApply {
-			return StageBackup, 0
-		}
-		return StagePrepare, scale(p, 0, 60)
-	case StatusBackingUp:
-		return StageBackup, scale(p, 65, 75)
-	case StatusSwitching, StatusRollingBack:
-		return StageRestart, scale(p, 75, 90)
-	case StatusVerifying:
-		return StageVerify, scale(p, 90, 100)
-	case StatusStaged:
+	if job.Status == StatusStaged {
 		return StageRestart, 100
 	}
-	return StagePrepare, scale(p, 0, 60)
+	// 排队中的 apply：产物已就绪，它在等执行器领取，属备份段起点。
+	if job.Status == StatusQueued && job.Mode == ModeApply {
+		return StageBackup, 0
+	}
+	b := BandOf(job.Status)
+	if b.Stage == "" {
+		// 未知状态不猜段位：交给调用方兜底成"进行中"，而不是按 prepare 段硬换算。
+		return StagePrepare, 0
+	}
+	return b.Stage, scale(int(job.Progress), b.Lo, b.Hi)
 }
 
 // scale 把 [lo,hi] 区间内的原始进度映射到 0-100，并夹紧。

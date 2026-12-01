@@ -728,6 +728,49 @@ if (Test-Path $admCss) {
 Add-Check -Id 'X14' -Name 'admin-docs.css 给控件类写了 width（列宽必须来自父级 grid 轨道）' -Actual $x14.Count -Expect 0 -Samples $x14 `
   -Note '全局 input[type]{width:100%} 是 (0,1,1)，单类名 (0,1,0) 写 width 一定输；用 grid-template-columns 定列宽'
 
+# ---------- X15-X18 文案表必须覆盖后端枚举（防漂移） ----------
+# 背景：codes.go 的文件头一直声称"check-ui-contracts 会逐个校验 FAIL_HINT 覆盖了它"，
+# 但本脚本从来没有那段逻辑 —— 于是 deps_failed 缺文案、BLOCKED_HINT 缺
+# manifest_regression 都能一路合入，界面退化成"请查看服务器日志"。
+# 这四条把那句话变成真的断言：后端加一个枚举，这里不补文案就红。
+$ReleaseDir = Join-Path $SrcDir 'components/admin/release'
+$PhaseCopyTs = Get-Content -Raw -LiteralPath (Join-Path $ReleaseDir 'phaseCopy.ts') -Encoding UTF8
+$TypesTs = Get-Content -Raw -LiteralPath (Join-Path $SrcDir 'types/index.ts') -Encoding UTF8
+
+function Get-TsTableKeys([string]$Text, [string]$TableName) {
+  $m = [regex]::Match($Text, "$TableName\s*:\s*Record<[^>]*>\s*=\s*\{(?<body>[\s\S]*?)\n\};")
+  if (-not $m.Success) { return @() }
+  @([regex]::Matches($m.Groups['body'].Value, '(?m)^\s*([a-z][A-Za-z0-9_]*)\s*:') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
+}
+
+$CodesGo = Get-Content -Raw -LiteralPath (Join-Path $Root 'backend/internal/service/releaseupdate/codes.go') -Encoding UTF8
+$CodeValues = @([regex]::Matches($CodesGo, '(?m)^\s*Code[A-Za-z0-9]+\s*=\s*"([^"]+)"') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
+$FailKeys = @(Get-TsTableKeys $PhaseCopyTs 'FAIL_HINT')
+$x15 = @($CodeValues | Where-Object { $FailKeys -notcontains $_ })
+Add-Check -Id 'X15' -Name '失败码全部有前端文案（FAIL_HINT ⊇ codes.go 的 Code*）' -Actual $x15.Count -Expect 0 -Samples $x15 `
+  -Note '新增失败码必须同时补 phaseCopy.ts 的 FAIL_HINT'
+
+$PhaseGo = Get-Content -Raw -LiteralPath (Join-Path $Root 'backend/internal/service/releaseupdate/phase.go') -Encoding UTF8
+$ReasonValues = @([regex]::Matches($PhaseGo, '(?m)^\s*Reason[A-Za-z0-9]+\s*=\s*"([^"]*)"') | ForEach-Object { $_.Groups[1].Value } | Where-Object { $_ -ne '' } | Sort-Object -Unique)
+$BlockedKeys = @(Get-TsTableKeys $PhaseCopyTs 'BLOCKED_HINT')
+# unchecked / publishing 是独立 phase 的原因，不走 BLOCKED_HINT —— 其余必须有文案。
+$PhaseOnlyReasons = @('unchecked', 'publishing')
+$x16 = @($ReasonValues | Where-Object { $PhaseOnlyReasons -notcontains $_ -and $BlockedKeys -notcontains $_ })
+Add-Check -Id 'X16' -Name '不能更新的原因全部有文案（BLOCKED_HINT ⊇ Reason*）' -Actual $x16.Count -Expect 0 -Samples $x16 `
+  -Note '漏一个就退化成"暂时不能更新"，最危险的是 manifest_regression（清单回旧）'
+
+$PhaseUnion = [regex]::Match($TypesTs, 'export type ReleasePhase\s*=\s*(?<body>[\s\S]*?);').Groups['body'].Value
+$PhaseMembers = @([regex]::Matches($PhaseUnion, '"([a-z_]+)"') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
+$PhaseCopyKeys = @(Get-TsTableKeys $PhaseCopyTs 'PHASE_COPY')
+$x17 = @($PhaseMembers | Where-Object { $PhaseCopyKeys -notcontains $_ })
+Add-Check -Id 'X17' -Name '每个 phase 都有文案（PHASE_COPY ⊇ ReleasePhase）' -Actual $x17.Count -Expect 0 -Samples $x17
+
+$BlockedUnion = [regex]::Match($TypesTs, 'export type ReleaseBlockedReason\s*=\s*(?<body>[\s\S]*?);').Groups['body'].Value
+$BlockedMembers = @([regex]::Matches($BlockedUnion, '"([a-z_]+)"') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
+$x18 = @($ReasonValues | Where-Object { $BlockedMembers -notcontains $_ })
+Add-Check -Id 'X18' -Name '原因联合类型覆盖后端（ReleaseBlockedReason ⊇ Reason*）' -Actual $x18.Count -Expect 0 -Samples $x18 `
+  -Note '联合类型少了某个 reason，前端就拿不到该分支的按钮状态'
+
 # ---------- 汇总输出 ----------
 $failed = @($Results | Where-Object { $_.Status -eq 'FAIL' })
 $allPass = ($failed.Count -eq 0)

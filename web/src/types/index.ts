@@ -3268,13 +3268,17 @@ export interface ReleaseJob {
 /** 按钮被禁用的原因（前端只按它取文案，不重算规则） */
 export type ReleaseBlockedReason =
   | ""
-  | "already_running"
   | "not_configured"
   | "manifest_error"
+  // 清单抓到了但比见过的最高版本还旧（CDN 回旧 / 被改回）。最危险的一种，必须有独立文案。
+  | "manifest_regression"
   | "version_unparsable"
   | "no_update"
   | "agent_offline"
-  | "agent_outdated";
+  | "agent_outdated"
+  // 还没检查过 / 清单声明正在发布 —— 两者都不等于"已是最新"。
+  | "unchecked"
+  | "publishing";
 
 /**
  * 更新阶段。**唯一状态源**：后端 releaseupdate.Evaluate 给出，前端只做渲染。

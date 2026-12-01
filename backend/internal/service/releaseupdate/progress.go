@@ -39,3 +39,32 @@ const (
 	ProgVerifyStart int16 = 90
 	ProgDone        int16 = 100
 )
+
+// Band 是一段进度区间：某个状态下的原始进度落在哪一段、映射到哪个阶段名。
+type Band struct {
+	Stage string
+	Lo    int
+	Hi    int
+}
+
+// BandOf 是"状态 → 进度段"的**唯一**映射。
+//
+// 为什么必须集中在这里：phase.go 的 ProgressOf 曾经直接写字面量
+// `scale(p, 65, 75)`，与本文件的常量各说各的 —— 改常量对行为毫无影响，
+// 而读代码的人会以为改了有效。这是"同一事实两处表达"的典型症状。
+//
+// 返回零值（Stage == ""）表示"这个状态没有进度段"（未知状态），
+// 调用方必须兜底成"进行中"，绝不能悄悄显示成"已是最新"。
+func BandOf(status string) Band {
+	switch status {
+	case StatusQueued, StatusFetching, StatusBuilding:
+		return Band{Stage: StagePrepare, Lo: 0, Hi: int(ProgStageDone)}
+	case StatusBackingUp:
+		return Band{Stage: StageBackup, Lo: int(ProgBackupStart), Hi: int(ProgBackupDone)}
+	case StatusSwitching, StatusRollingBack:
+		return Band{Stage: StageRestart, Lo: int(ProgSwitchStart), Hi: int(ProgSwitchDone)}
+	case StatusVerifying:
+		return Band{Stage: StageVerify, Lo: int(ProgVerifyStart), Hi: int(ProgDone)}
+	}
+	return Band{}
+}

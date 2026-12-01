@@ -87,6 +87,8 @@ export const MANIFEST_ERROR: Record<string, string> = {
 export const BLOCKED_HINT: Record<string, string> = {
   not_configured: "先填写发布清单地址",
   manifest_error: "检查更新失败，见下方每个源的返回",
+  // 清单版本比见过的还旧：绝不能显示成"已是最新"，否则回退被伪装成正常。
+  manifest_regression: "发布清单的版本比已见过的更旧（疑似缓存回旧），已暂停更新",
   agent_offline: "更新程序没在运行，按执行器类型启动后重试",
   agent_outdated: "更新程序版本过旧，先升级再试",
   version_unparsable: "当前是内部构建版本，无法自动更新",
@@ -111,6 +113,7 @@ export const FAIL_HINT: Record<string, string> = {
   checkout_failed: "切换代码版本失败",
   preflight_failed: "环境检查没通过，按提示处理后再试",
   build_failed: "下载或构建更新包失败（检查服务器到镜像仓库的网络）",
+  deps_failed: "安装依赖失败（检查网络或镜像源）",
   backup_failed: "数据库备份失败，已中止（没有备份不升级）",
   disk_low: "磁盘空间不足（需要 12GB 以上），先清理旧镜像",
   switch_failed: "新版本启动失败，已自动回滚",

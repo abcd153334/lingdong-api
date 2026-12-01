@@ -232,7 +232,7 @@ func (s *Service) Sweep(ctx context.Context) error {
 		Updates(map[string]any{
 			"status":       StatusFailed,
 			"step":         "failed",
-			"progress":     100,
+			"progress":     ProgDone,
 			"failure_code": CodeAgentOffline,
 			"message":      "更新程序未响应（未安装或未启动），本次已作废，可重新提交",
 			"finished_at":  now,
@@ -247,7 +247,7 @@ func (s *Service) Sweep(ctx context.Context) error {
 		Updates(map[string]any{
 			"status":       StatusFailed,
 			"step":         "failed",
-			"progress":     100,
+			"progress":     ProgDone,
 			"failure_code": CodeAgentLost,
 			"message":      "更新程序失去联系，本次已中止；容器未被切换",
 			"finished_at":  now,
@@ -268,7 +268,7 @@ func (s *Service) Sweep(ctx context.Context) error {
 		Updates(map[string]any{
 			"status":       StatusFailed,
 			"step":         "stalled",
-			"progress":     100,
+			"progress":     ProgDone,
 			"failure_code": CodeAgentStalled,
 			"message":      "更新程序还在运行，但长时间没有进展，本次已中止；可重新提交",
 			"finished_at":  now,
@@ -282,7 +282,7 @@ func (s *Service) Sweep(ctx context.Context) error {
 		Updates(map[string]any{
 			"status":       StatusManualNeeded,
 			"step":         "interrupted",
-			"progress":     100,
+			"progress":     ProgDone,
 			"failure_code": CodeInterruptedDuringSwitch,
 			"message":      "在切换容器期间失去联系：服务可能停在新旧之间，请按 runbook 人工确认",
 			"finished_at":  now,
@@ -301,7 +301,7 @@ func (s *Service) sweepStaged(ctx context.Context, now time.Time) error {
 		Updates(map[string]any{
 			"status":       StatusCancelled,
 			"step":         "expired",
-			"progress":     100,
+			"progress":     ProgDone,
 			"failure_code": CodeStagedExpired,
 			"message":      "暂存的更新包已过期（超过 7 天未重启），需要重新下载",
 			"finished_at":  now,
@@ -401,7 +401,7 @@ func (s *Service) Discard(ctx context.Context, id uint64) error {
 		Updates(map[string]any{
 			"status":       StatusCancelled,
 			"step":         "discarded",
-			"progress":     100,
+			"progress":     ProgDone,
 			"message":      "已丢弃暂存的更新包",
 			"finished_at":  time.Now(),
 			"failure_code": "",
@@ -426,7 +426,7 @@ func (s *Service) Cancel(ctx context.Context, id uint64) error {
 			// 于是"取消一次"会让用户十分钟内重提被自己拦住，界面还显示"更新失败"。
 			"status":       StatusCancelled,
 			"step":         "cancelled",
-			"progress":     100,
+			"progress":     ProgDone,
 			"failure_code": CodeCancelled,
 			"message":      "已被管理员取消",
 			"finished_at":  time.Now(),

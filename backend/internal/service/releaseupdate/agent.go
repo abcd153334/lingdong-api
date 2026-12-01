@@ -128,7 +128,7 @@ func (s *Service) MarkStaged(ctx context.Context, id uint64, image string) error
 		Updates(map[string]any{
 			"status":            StatusStaged,
 			"step":              "staged",
-			"progress":          100,
+			"progress":          ProgDone,
 			"message":           "更新包已就绪，等待重启",
 			"staged_at":         time.Now(),
 			"step_at":           time.Now(),
@@ -166,7 +166,7 @@ func (s *Service) Finish(ctx context.Context, id uint64, in FinishInput) error {
 	updates := map[string]any{
 		"status":       in.Status,
 		"step":         in.Step,
-		"progress":     100,
+		"progress":     ProgDone,
 		"failure_code": in.Code,
 		"finished_at":  time.Now(),
 		"step_at":      time.Now(),
