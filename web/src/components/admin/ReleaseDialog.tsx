@@ -9,7 +9,7 @@ import {
   useReleaseDiscardMutation,
   useReleasePrepareMutation,
 } from "@/lib/api";
-import { isDevExecutor, useReleaseWatch } from "@/lib/useReleaseWatch";
+import { isDevExecutor, releaseConnOf, useReleaseWatch } from "@/lib/useReleaseWatch";
 import { APP_VERSION, claimReload } from "@/lib/version";
 import type { ReleaseJob, ReleasePhase } from "@/types";
 
@@ -45,6 +45,8 @@ function newRequestID(): string {
  */
 export function ReleaseDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const release = useReleaseWatch();
+  // 连接态：决定"重启中"那句话到底是"正在连"还是"后端没起来"。
+  const conn = releaseConnOf(release.error, release.dataUpdatedAt);
   const info = release.data;
   const phase: ReleasePhase = info?.phase ?? "preparing";
   const check = useReleaseCheckMutation();
@@ -338,7 +340,15 @@ export function ReleaseDialog({ open, onClose }: { open: boolean; onClose: () =>
           </div>
         ) : null}
         {phase === "applying" ? (
-          <div className="rel-note">服务重启中，恢复后页面会自动继续。</div>
+          conn === "givingUp" ? (
+            <div className="rel-err">
+              后端已经 3 分钟没有响应，可能没有成功启动。请检查更新执行器日志后重启服务。
+            </div>
+          ) : conn === "reconnecting" ? (
+            <div className="rel-note">服务重启中，正在重连…（连上后会自动继续）</div>
+          ) : (
+            <div className="rel-note">服务重启中，页面会随状态自动继续。</div>
+          )
         ) : null}
         {phase === "blocked" && info?.update.blocked_reason === "agent_outdated" ? (
           <div className="rel-note">{updaterOutdatedHint(info?.agent.executor)}</div>

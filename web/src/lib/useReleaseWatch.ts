@@ -26,10 +26,37 @@ export function useReleaseWatch() {
     queryFn: () => apiClient.get<ReleaseInfo>("/admin/system/release"),
     staleTime: 0,
     retry: 0,
-    refetchInterval: (query) => releasePollInterval(query.state.data?.phase),
+    // 失败时不能沿用"上一轮成功时的 phase"来决定间隔：后端正在重启，正是最需要
+    // 快速探测"回没回来"的时刻。这里改用错误态的分支，1s 撞一次；超过 3 分钟
+    // 仍失败才降速（避免一个死掉的环境把浏览器打满）。
+    refetchInterval: (query) => {
+      const { error, dataUpdatedAt } = query.state;
+      if (error) {
+        return Date.now() - dataUpdatedAt > releaseGiveUpMs ? 5_000 : 1_000;
+      }
+      return releasePollInterval(query.state.data?.phase);
+    },
     refetchOnWindowFocus: true,
     meta: { silent: true },
   });
+}
+
+/** 超过这么久还没收到过一次成功响应，就认为"后端没起来"，而不是"还没连上"。 */
+export const releaseGiveUpMs = 3 * 60_000;
+
+/**
+ * releaseConnOf 把 query 的两个错误/成功时间戳翻成一个可显示、可决策的连接态。
+ *
+ * 为什么需要它：界面上原来写着"恢复后页面会自动继续"，但那句话后面没有任何
+ * 机制 —— 一旦后端没起来（本地更新曾经因为判活误判留下 0 个进程），页面会
+ * 永远停在"重启中"，用户既不知道发生了什么，也没有动作可做。
+ * 有状态，才配谈"自动继续"。
+ */
+export type ReleaseConn = "connected" | "reconnecting" | "givingUp";
+
+export function releaseConnOf(error: unknown, dataUpdatedAt: number): ReleaseConn {
+  if (!error) return "connected";
+  return Date.now() - dataUpdatedAt > releaseGiveUpMs ? "givingUp" : "reconnecting";
 }
 
 /** 按 phase 决定下一轮轮询间隔（毫秒）。 */
