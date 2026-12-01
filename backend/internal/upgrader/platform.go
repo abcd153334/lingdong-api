@@ -181,7 +181,11 @@ func (p *Params) ExePath() string {
 // PrevExePath 是切换过程中的中间态：旧二进制先被改名到这里，再落新的。
 //
 // 它同时承担两个职责（因此不留第二份备份）：切换失败时回滚从这里取回，
-// 切换过程中崩溃时启动自检从这里恢复。
+// 替换过程中被 kill 时由启动自检（reconcileSelf）从这里恢复。
+//
+// 不承诺"原子"：`rename(exe→prev)` 与 `rename(staged→exe)` 之间存在一个
+// `exe` 路径缺失的窗口。原子性买不到（两次 rename 无法合并），能承诺的是
+// **任一时刻 `exe` 或 `.prev` 至少有一个可用** —— 这正是启动自检的依据。
 func (p *Params) PrevExePath() string { return p.ExePath() + ".prev" }
 
 // StageDir 存放 prepare 阶段编译出来的二进制。

@@ -108,7 +108,7 @@ func init() {
 
 // isDevLike 报告当前进程是否运行在开发/测试环境。
 //
-// 只用于**文案分流**（"装更新程序"该给 ld.sh 还是 dev-updater.ps1 的命令），
+// 只用于**文案分流**（"装更新程序"该给 ld.sh updater 还是 scripts/dev.ps1），
 // 不参与任何权限或安全判断 —— 那种判据必须落在服务端事实（执行器种类）上，
 // 而不是一个可以被改写的环境变量。
 func isDevLike() bool {

@@ -13,8 +13,9 @@ import (
 
 // 执行器种类。**一个枚举、两处使用**（任务行与心跳行），不要另起别名。
 //
-// agent：生产宿主机上的 ld-updater.sh，靠 Docker 完成拉镜像/切容器；
-// dev：本地开发机上的 dev-updater.ps1，靠 go build + 进程替换完成更新。
+// agent：生产宿主机上的 `lingdong-api updater`（systemd 常驻），靠 Docker 完成拉镜像/切容器；
+// dev：本地开发机上的 `lingdong-api updater`（由后端 supervise 拉起），
+// 靠 go build + 进程替换完成更新。
 //
 // 为什么必须落库：任务表是全局的（一个库一张表），而执行器是**按机器**的。
 // 不区分种类时，开发机的执行器会抢到生产任务 —— 那不是"更新错了版本"，

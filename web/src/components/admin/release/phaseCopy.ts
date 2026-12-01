@@ -93,32 +93,10 @@ export const BLOCKED_HINT: Record<string, string> = {
   no_update: "已经是最新版本",
 };
 
-/**
- * 「更新程序」的命令文案，按执行器分流（agent=生产 Docker，dev=本地脚本）。
- *
- * 为什么收进 phaseCopy：命令串是唯一文案的一部分，散在组件里会各写一份、
- * 改一处就漂移。这里给一个按 executor 取命令的入口，组件只传种类、不自己拼命令。
- */
-export function updaterCommand(executor: string | undefined, kind: "install" | "upgrade"): string {
-  if (executor === "dev") {
-    return "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev-updater.ps1";
-  }
-  // 缺省按生产 agent 处理（含 executor 未下发的老版本后端）。
-  return kind === "install" ? "sudo bash deploy/ld.sh updater" : "sudo bash deploy/ld.sh updater";
-}
-
-/** 更新程序离线时的一句话（按 executor 分流）。 */
-export function updaterOfflineHint(executor: string | undefined): string {
-  if (executor === "dev") {
-    return "本地更新器不在运行：在仓库根执行 scripts/dev-updater.ps1 后重试";
-  }
-  return "更新程序不在线：在部署机执行 sudo bash deploy/ld.sh updater 后重试";
-}
-
 /** 更新程序过旧时的一句话（按 executor 分流）。 */
 export function updaterOutdatedHint(executor: string | undefined): string {
   if (executor === "dev") {
-    return "本地更新器版本过旧：重新执行 scripts/dev-updater.ps1 升级后再试";
+    return "本地更新器版本过旧：重启 scripts/dev.ps1（它会用最新二进制重新拉起执行器）";
   }
   return "更新程序版本过旧：在部署机执行 sudo bash deploy/ld.sh updater 升级后再试";
 }
@@ -159,10 +137,6 @@ export function noteLinesOf(raw: string): string[] {
     .split(/\r?\n/)
     .map((s) => s.replace(/^[（(【\[]?[a-z]{2,10}(\([^)]*\))?!?\s*[:：]\s*/i, "").trim())
     .filter(Boolean);
-}
-
-export function cleanNote(raw: string): string {
-  return noteLinesOf(raw).join("\n");
 }
 
 export type Tone = "success" | "warning" | "danger" | "info";

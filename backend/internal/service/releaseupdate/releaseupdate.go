@@ -3,7 +3,7 @@
 // 职责边界（很重要）：
 //   - 它不执行任何命令，也不知道 docker/git 的存在；
 //   - 它只维护"有没有一条更新指令、走到哪一步、结果如何"；
-//   - 真正执行的是宿主机上的 ld-updater（deploy/agent），它直接读写这张表。
+//   - 真正执行的是宿主机上的更新执行器（`lingdong-api updater`），它直接读写这张表。
 //
 // 为什么状态必须落 PostgreSQL：更新会替换 backend 自己。若状态在进程内或 Redis，
 // 新容器起来后无法回答"上次更新到哪一步了"，管理员会看到一个空白弹窗，
@@ -23,7 +23,7 @@ import (
 	"lingdong-api/internal/service/audit"
 )
 
-// 状态机（与 deploy/agent/ld-updater.sh 的写入值逐字对应）。
+// 状态机（与执行器的写入值逐字对应；契约见 codes.go 与 agent.go）。
 const (
 	StatusQueued       = "queued"
 	StatusFetching     = "fetching"

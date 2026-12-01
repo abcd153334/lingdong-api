@@ -89,7 +89,7 @@ func withReleaseDB(t *testing.T) *gorm.DB {
 
 // seedAgent 写一条"刚刚上报"的心跳。
 //
-// 提交更新现在要求更新程序在线：用例没有心跳就等于"机器上没装 ld-updater"，
+// 提交更新现在要求更新程序在线：用例没有心跳就等于"机器上没装更新执行器"，
 // 任何合法提交都会被 409 挡下。这层前置必须显式造出来，不能让用例靠"先跳过校验"通过。
 func seedAgent(t *testing.T, gdb *gorm.DB) {
 	t.Helper()
@@ -207,7 +207,7 @@ func TestReleaseUpdateRejectsDowngrade(t *testing.T) {
 
 // 更新程序不在线时必须在提交那一刻拒绝，而不是入队 60 秒后判 agent_offline。
 func TestReleaseUpdateRejectsAgentOffline(t *testing.T) {
-	withReleaseDB(t) // 刻意不写心跳 = 机器上没有 ld-updater
+	withReleaseDB(t) // 刻意不写心跳 = 机器上没有更新执行器
 	c, w := releaseCtx(t, http.MethodPost, "/api/admin/system/release/update",
 		map[string]any{"target_tag": nextPatchVersion(Version), "request_id": "req-offline-01"})
 	AdminReleaseUpdate(c)

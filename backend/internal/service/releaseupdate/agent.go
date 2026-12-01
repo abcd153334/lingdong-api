@@ -23,7 +23,7 @@ import (
 //   - `status = queued`：只有排队中的任务可领（staged 要等管理员点重启）；
 //   - `executor = 本执行器种类`：开发机的执行器绝不领生产任务；
 //   - `target_host` 为空或等于本机：保证"点哪台更新哪台"。
-//     判空必须用 `COALESCE(target_host,'') = ''`：该列可空，而 `= ''` 遇到 NULL
+//     判空必须用 `COALESCE(target_host,”) = ”`：该列可空，而 `= ”` 遇到 NULL
 //     的结果是 NULL（不是 true）—— 手工 SQL 或旧数据写进 NULL 后，任务会永远
 //     躺在 queued 里没人领，且没有任何报错（Sweep 60s 后判 agent_offline）。
 //

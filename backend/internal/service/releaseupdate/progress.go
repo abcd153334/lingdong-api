@@ -16,11 +16,13 @@ package releaseupdate
 // 这里**只放原始值**。归一化、阶段名、夹紧全部归 phase.go，两处都算等于埋第二个真相源。
 const (
 	// 准备段（queued / fetching / building）。本地与生产都在这一段完成"把新版本准备好"。
-	ProgFetch      int16 = 15 // 已拉到远端 tag 列表
-	ProgCheckout   int16 = 20 // 已检出目标提交 / 已确认镜像 tag 存在
-	ProgPreflight  int16 = 25 // 体检通过（工作区、配置、磁盘）
-	ProgStageStart int16 = 30 // 开始干重活：本地编译 / 生产构建或拉镜像
-	ProgStageDone  int16 = 60 // 产物就绪（本地为 exe，生产为本地镜像）
+	//
+	// 只有两个里程碑：执行器把"检出/体检/构建"当作一个整体（Platform.Prepare），
+	// 中间不回调进度。曾经定义过 Checkout/Preflight/StageStart 三个更细的点，
+	// 但没有任何代码写它们 —— 死常量比"进度不够细"更糟：读代码的人会以为
+	// 这些里程碑真的会发生。
+	ProgFetch     int16 = 15 // 已开始准备（拉 tag 列表）
+	ProgStageDone int16 = 60 // 产物就绪（本地为 exe，生产为本地镜像）
 
 	// 备份段（backing_up）。
 	ProgBackupStart int16 = 65

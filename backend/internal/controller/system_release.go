@@ -125,7 +125,7 @@ func submitRelease(c *gin.Context, mode string) {
 	if agent == nil || time.Since(agent.SeenAt) >= agentOnlineWindow {
 		if isDevLike() {
 			response.FailDefMsg(c, errs.ReleaseUpdateBlocked,
-				"本地更新器不在运行：在仓库根执行 `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev-updater.ps1` 后重试")
+				"本地更新器不在运行：在仓库根执行 scripts/dev.ps1 即可（后端会自动拉起执行器），稍等几秒后重试")
 		} else {
 			response.FailDefMsg(c, errs.ReleaseUpdateBlocked,
 				"更新程序不在线（未安装或未启动）：在部署机执行 sudo bash deploy/ld.sh updater 后重试")
@@ -501,7 +501,7 @@ func buildReleasePayload(ctx context.Context, check bool) (gin.H, error) {
 			"node":    nodeName,
 			"mode":    conf.EnvConfig().NodeMode,
 			// env 让界面能说对"更新程序该去哪儿装"：生产是 ld.sh updater，
-			// 本地是 dev-updater.ps1。前端只按它选文案，不自己猜环境。
+			// 本地是 scripts/dev.ps1（后端 supervise 会自动拉起 updater）。前端只按它选文案，不自己猜环境。
 			"env": conf.EnvConfig().AppEnv,
 		},
 		"phase":         view.Phase,

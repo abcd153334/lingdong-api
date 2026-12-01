@@ -58,7 +58,7 @@ const (
 
 // AgentModeVersion 是支持"下载/重启分两步"的更新程序版本。
 //
-// 版本号是脚本里的整数（ld-updater.sh 的 AGENT_VERSION）。低于它的 agent 收到
+// 版本号是执行器心跳里的整数（AgentModeVersion）。低于它的执行器收到
 // prepare 任务会按老流程一路切到底 —— 用户以为只下载了，实际已经重启，所以必须挡住。
 const AgentModeVersion = 2
 

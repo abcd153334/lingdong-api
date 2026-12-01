@@ -211,19 +211,21 @@ fetch → 校验 tag → 查脏工作区 → 记回退镜像 → 磁盘检查
 进程替换」完成同样的两段式更新（下载与重启分开、失败自动回滚、旧二进制可秒回）。
 
 ```powershell
-# 在仓库根目录常驻一个本地更新执行器（每 5 秒领一次任务，写心跳到库）
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev-updater.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev.ps1
 ```
+
+**不需要另开窗口跑执行器**：后端启动时会以子进程方式拉起 `lingdong-api updater --kind dev`，
+它退出后按退避重启（成功切换后的退出会立刻用新二进制重启）。`LD_UPDATER=external` 可关闭自动拉起。
 
 与管理台里的「版本与更新」配对：生产环境靠 `ld.sh updater` 装的 agent 领取
 `executor=agent` 的任务，本地靠上面这个脚本领取 `executor=dev` 的任务，两者不互抢。
 
-约束（写进脚本头的硬规则）：
-- `APP_ENV` 必须是 `dev`/`test`，`DATABASE_URL` 必须指向本机（否则拒绝启动）；
-- 脏工作区默认拒绝更新，**不自动 stash**；构建在独立 `git worktree` 里做，失败时
-  工作区一个字节都不动；
-- 只用 `merge --ff-only` / `switch --detach`，禁止 `reset --hard` / `clean -fd` / `checkout -f`；
-- 回滚用备份的旧二进制（`C:\xm\tools\bin\lingdong-api.exe.prev`），不重新编译。
+约束：
+- `APP_ENV` 必须是 `dev`/`test`；生产形态（agent）不做本地 `.env` 兜底，避免误读开发配置；
+- 脏工作区拒绝更新，**不自动 stash**；构建在独立 `git worktree`（`.dev/build/<tag>`）里做，
+  失败时主工作区一个字节都不动；
+- 切换只能 `rename`（Windows 允许给运行中的 exe 改名，但不允许覆盖），`.prev` 是唯一备份；
+- 回滚用 `.prev` 里的旧二进制 + `checkout` 回切换前的 commit，不重新编译。
 
 ### D. 用自己的镜像
 
@@ -283,15 +285,15 @@ curl -sS http://127.0.0.1:8088/api/health?deep=1
 | `blocked_reason` | 怎么办 |
 |---|---|
 | `not_configured` | 清单地址被设成了 `off`（留空即用官方清单） |
-| `agent_offline` | 执行器没装或没起：`sudo bash deploy/ld.sh updater`，再 `systemctl status ld-updater` |
+| `agent_offline` | 执行器没装或没起：`sudo bash deploy/ld.sh updater`，再 `systemctl status lingdong-updater` |
 | `no_update` | 真的是最新版（`update_available=false`） |
 | `manifest_error` | 抓不到清单：看 `error_kind`（`blocked` = 非 https/内网、`http_status` = 404 或重定向、`timeout` = 出站被拦） |
 | `already_running` | 有一个任务在跑；排队中的可以取消，执行中的不行 |
 
 **点了「立即更新」之后什么都没发生？**
-先确认执行器还活着：`systemctl status ld-updater`。它停了任务会一直 `queued`，
+先确认执行器还活着：`systemctl status lingdong-updater`。它停了任务会一直 `queued`，
 60 秒后被后端判 `agent_offline`（弹窗里能看到这个失败码）。
-另一种情况是执行器版本比仓库旧：它会自己同步并重启（`journalctl -u ld-updater | grep 同步`
+另一种情况是执行器版本比仓库旧：升级应用后重跑 `ld.sh updater`（自升级的兜底）（日志见 `journalctl -u lingdong-updater`
 能看到），若日志里是"语法不通过，保留当前版本"，就说明仓库里那份有语法错，需要人工看。
 
 **一键更新中途失败，站点是好的吗？**

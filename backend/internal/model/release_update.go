@@ -8,7 +8,7 @@ import "time"
 // （Redis 是唯一跨副本状态源），而"管理员已经批准了一次更新"这件事不能因为
 // 缓存重启就消失；同时更新的状态必须在 backend 自己被替换重启后仍然可读。
 //
-// 状态由宿主机上的 ld-updater 写入，backend 只负责创建与读取 —— Web 进程始终拿不到
+// 状态由宿主机上的更新执行器（lingdong-api updater）写入，backend 只负责创建与读取 —— Web 进程始终拿不到
 // Docker 控制权，这是本设计的安全边界。
 type ReleaseUpdateJob struct {
 	ID uint64 `gorm:"primaryKey"`
@@ -33,7 +33,12 @@ type ReleaseUpdateJob struct {
 	// 出现"生产任务被开发机执行"的事故。claim 语句按它过滤，一列解决一类问题。
 	Executor string `gorm:"size:8;not null;default:agent"`
 	// TargetHost 是**投递目标**（空 = 任意一台）。执行的机器按自己的主机名过滤，
-	// 保证"点哪台更新哪台"；多副本场景下每台各自提交一次即可。
+	// 保证"点哪台更新哪台"。
+	//
+	// 注意：截至当前版本，`uq_release_update_active_v2` 仍是**全表唯一**（`((true))`），
+	// 所以"多副本各提交一次"还不成立 —— 全库同时只有一条进行中的更新。
+	// 按 host 维度的 `uq_release_update_active_v3` 已建但 v2 尚未删除（两段式切换）：
+	// 删掉 v2 之后，"每台机器各一个更新位"才真正生效。
 	TargetHost string `gorm:"size:128"`
 
 	Status   string `gorm:"size:24;not null"`
@@ -81,8 +86,12 @@ type ReleaseUpdateJob struct {
 	RequestedBy uint64     `gorm:"not null"`
 	RequestedAt time.Time  `gorm:"type:timestamptz;not null"`
 	StartedAt   *time.Time `gorm:"type:timestamptz"`
-	// LastHeartbeatAt 由 agent 的**后台子进程**每 10s 刷新。
-	// 必须是独立进程：构建要 3–8 分钟且是阻塞调用，主循环刷新不了。
+	// LastHeartbeatAt 由执行器的**独立 goroutine** 每 10s 刷新，且每次
+	// Advance/MarkStaged/Finish 也会顺带刷一次。
+	//
+	// 为什么是 goroutine 而不是子进程：Go 里构建是 `exec.Command` 阻塞，goroutine
+	// 不受影响（旧 shell 实现必须开子进程，因为 bash 是单线程的）。
+	// 判"有没有进展"看 StepAt，不看这里 —— 心跳只证明"进程还活着"。
 	LastHeartbeatAt *time.Time `gorm:"type:timestamptz"`
 	FinishedAt      *time.Time `gorm:"type:timestamptz"`
 

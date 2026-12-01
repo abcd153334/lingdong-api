@@ -23,9 +23,6 @@ type progressBand struct {
 
 var progressBands = []progressBand{
 	{"ProgFetch", ProgFetch, StatusFetching, 0, 60, StagePrepare},
-	{"ProgCheckout", ProgCheckout, StatusFetching, 0, 60, StagePrepare},
-	{"ProgPreflight", ProgPreflight, StatusFetching, 0, 60, StagePrepare},
-	{"ProgStageStart", ProgStageStart, StatusBuilding, 0, 60, StagePrepare},
 	{"ProgStageDone", ProgStageDone, StatusBuilding, 0, 60, StagePrepare},
 
 	{"ProgBackupStart", ProgBackupStart, StatusBackingUp, 65, 75, StageBackup},

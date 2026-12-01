@@ -7,9 +7,10 @@
 # 查五件事：
 #   1. 顶层只允许代码目录（.github/backend/web/deploy/scripts + 四个元信息文件）
 #   2. 明确的禁止路径（交付文档、厂商资料、原型、备份、第三方副本、内部基础设施）
-#      注：`scripts/dev*.ps1` 里只有 `dev-updater.ps1`（本地一键更新执行器）放行入库，
-#      其余 `dev.ps1` / `dev-db.ps1` / `dev-env.ps1` / `dev-up.ps1` 是本机开发脚本、
-#      含本地库口令取用方式，仍拒绝入库（DENY 里精确列举这四者，不再用宽泛的 dev* 通配）。
+#      注：本地开发脚本 `dev.ps1` / `dev-db.ps1` / `dev-env.ps1` / `dev-up.ps1` 含本机
+#      库口令取用方式，本应拒绝入库；`dev.ps1` 作为唯一的本地启动入口（后端会由它
+#      拉起更新执行器）是既有例外，DENY 里仍精确列举其余三者，不用宽泛的 dev* 通配。
+#      更新执行器已并入 `lingdong-api updater` 子命令，不再有 `dev-updater.ps1`。
 #   3. .md 只允许两类：
 #      a) 编译/测试必需（go:embed 的 skill、apidoc 夹具、根 README）；
 #      b) **部署文档**（deploy/README.md、deploy/edge/**、deploy/agent/**）——
