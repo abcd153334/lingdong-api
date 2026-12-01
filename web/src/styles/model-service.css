@@ -1,0 +1,900 @@
+/* ============================================================
+   模型服务（/admin/model-service）：适配器 → 渠道 → 模型
+   ------------------------------------------------------------
+   页面四面贴边、没有标题行。两处 `:has()` 是"逃逸"掉布局的默认内边距：
+   `.a-content` 原本是 `padding:24px; gap:var(--gap-lg)`，而这一页的左右两栏
+   必须顶到浏览器边缘、两栏各自滚动。
+   **`gap:0` 必须写**：现在流内只有一个子元素不会出错，但任何人加第二个兄弟节点
+   就会凭空多 18px，症状是"贴边突然不贴了"，极难定位到是这里。
+   为什么不直接复用 `.agent-ws`：高度策略同、滚动契约相反（助手只允许
+   `.agent-thread` 滚，本页两栏各自滚）。共用会把 `.ms-*` 塞进 X8 的 agent 白名单。
+   本文件只用 tokens.css 里**已定义**的变量（--card-2/--t2/--t3 在 tokens.css:41,51,52
+   都有定义，别再照抄"它们未定义"的旧说法）。
+
+   **左栏 = 200px 的适配器卡片，不是级联列表**（2026-11 改）：渠道不在栏里展开，
+   而是点卡片后在栏右缘浮出二级面板。200px 下卡片的可用宽度只有 159px
+   （200 − 列表 padding 20 − 卡片 padding 18），行 1 扣掉图标 26 + 间距 8 + 箭头 14
+   只剩约 109px ≈ 8 个汉字 —— 所以名称必须 ellipsis + title，且**行 1 不放任何徽标**，
+   全名放在浮层标题里。这是"卡片两行"这个形状的唯一原因，改宽度前先重算这串数。
+   ============================================================ */
+.a-layout:has(.ms-ws) {
+  height: 100vh;
+  height: 100dvh;
+  min-height: 0;
+}
+.a-content:has(> .ms-ws) {
+  padding: 0;
+  gap: 0;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.ms-ws {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  background: var(--card);
+  /* 抽屉（≤899）是页内 absolute 定位：没有这一行，它会相对初始包含块跑到视口左上 */
+  position: relative;
+}
+
+/* ---------------- 左栏 ---------------- */
+/* 几何（级联靠它读出来，动之前先算一遍）：
+     列表 padding-left 10 + 行 padding 12 = 22
+     适配器：caret(14) + gap(8) → 图标 x=44 → label x=70
+     渠道：  margin-left 11 + border 1 + padding-left 10 → 内容 x=44 → 图标 x=44 → name x=70
+   两级图标同一列、文字同一列 —— 这是"级联"与"两段无关列表"的唯一区别。 */
+.ms-rail {
+  /* 200px 是量出来的下限：再窄卡片名称只剩 5 个字，再宽就把模型表挤到 3 列 */
+  width: 200px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  /* 用 --bg 而不是 --card：右栏是白卡，左栏用页面底色区分层级（1px 线只是兜底）。
+     也正因为底色是 --bg，hover 必须用 --bg-2（"贴在 --bg 上的悬浮块"）：
+     --card-2 是贴在白卡上的浅块，在浅灰底上会比周围更白，看起来像被点亮。 */
+  background: var(--bg);
+  border-right: 1px solid var(--border);
+}
+/* 抽屉态才有（JS 只在 drawer 为真时渲染），桌面不存在这个节点 */
+.ms-rail__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px 4px;
+  flex-shrink: 0;
+}
+.ms-rail__title {
+  flex: 1;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--t1);
+}
+.ms-rail__list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+}
+.ms-rail__foot {
+  padding: 6px 10px 10px;
+  border-top: 1px solid var(--border);
+  flex-shrink: 0;
+}
+/* 底部动作是与列表同节奏的 ghost 行，不是实心主色块：
+   主色在本页只表示"选中"，第二个主色块会把它稀释掉。 */
+.ms-new {
+  width: 100%;
+  height: 40px;
+  padding: 0 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: 0;
+  background: transparent;
+  border-radius: var(--r-sm);
+  color: var(--t2);
+  font: inherit;
+  font-size: 13.5px;
+  cursor: pointer;
+  transition: 0.15s;
+}
+.ms-new:hover {
+  color: var(--t1);
+  background: var(--bg-2);
+}
+.ms-new:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
+
+/* 顶部固定区：「全部模型」入口 + 「适配器」小标题。**不随列表滚动** ——
+   它是默认视图的入口，滚动几屏之后还应该在同一个位置。 */
+.ms-rail__top {
+  flex-shrink: 0;
+  padding: 8px 8px 2px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.ms-all {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 40px;
+  padding: 0 9px;
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--t1);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  transition: 0.15s;
+}
+.ms-all:hover {
+  background: var(--bg-2);
+}
+.ms-all:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
+/* 选中 = "右栏正在看全部模型"。与卡片的 data-open（浮层开着）用同一种底，
+   但两者不会同时出现（浮层开着意味着没在全部模型视图），不构成歧义。 */
+.ms-all[aria-current="true"] {
+  background: var(--primary-bg);
+  border-color: var(--primary-bg);
+  color: var(--primary);
+}
+.ms-rail__label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 9px 4px;
+  font-size: 11px;
+  color: var(--t3);
+  letter-spacing: 0.06em;
+}
+.ms-rail__label::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--border);
+}
+.ms-rail__cards {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* 适配器卡片：两行 grid。
+   行 1 = 图标 / 名称 / `›`；行 2（跨 2-3 列）= 渠道数 · 内置|已停用。
+   间距 6px 必须明显大于旧的 1px 行距：卡片靠留白分组，不靠缩进。 */
+.ms-adp {
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr) 14px;
+  column-gap: 8px;
+  row-gap: 1px;
+  align-items: center;
+  width: 100%;
+  padding: 8px 9px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  color: var(--t1);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: 0.18s;
+}
+.ms-adp:hover {
+  background: var(--row-hover);
+  border-color: var(--border-h);
+}
+.ms-adp:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
+/* 浮层开着的那张卡：主色底 + 主色描边，与面板连成一体。 */
+.ms-adp[data-open] {
+  background: var(--primary-bg);
+  border-color: var(--primary);
+}
+/* 右栏正在看它下面的渠道：只吃主色文字，不抢实心底 ——
+   两个状态可能同时出现在两张卡上，都画成实心就分不出哪个是当前视图。 */
+.ms-adp[aria-current="true"] {
+  color: var(--primary);
+  font-weight: 600;
+}
+.ms-adp[aria-current="true"] .ms-adp__meta {
+  color: var(--primary);
+  opacity: 0.75;
+}
+.ms-adp__ico {
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: var(--card-2);
+  color: var(--t2);
+  overflow: hidden;
+}
+.ms-adp__ico .ent-icon {
+  width: 22px;
+  height: 22px;
+}
+.ms-adp__ico--warn {
+  background: var(--warning-bg);
+  color: var(--warning);
+}
+.ms-adp__name {
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ms-adp__chev {
+  justify-self: end;
+  color: var(--t3);
+}
+.ms-adp[data-open] .ms-adp__chev {
+  color: var(--primary);
+}
+.ms-adp__meta {
+  grid-column: 2 / -1;
+  display: flex;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--t3);
+  white-space: nowrap;
+  overflow: hidden;
+}
+.ms-adp__meta .is-off {
+  color: var(--warning);
+}
+/* 孤儿桶：虚线边框 + 警示图标，一眼区别于正常适配器（它不可"新建渠道"）。 */
+.ms-adp--orphan {
+  border-style: dashed;
+  border-color: var(--border-h);
+}
+
+/* ---------------- 渠道浮层（贴左栏右缘） ----------------
+   宽度 320 是量出来的：900px 视口下「200 栏 + 320 面板」还剩 380 给表格，
+   再宽表格就只剩两列。≤1179 收到 288，把 32px 还给表格。 */
+.ms-fly {
+  width: 320px;
+  /* `.pop--arrow` 默认四角 r-lg；这里左缘贴住左栏，必须压平 ——
+     否则上下两个圆角在栏边上各留一个缺口，"连成一体"就不成立。 */
+  border-radius: 0 var(--r-md) var(--r-md) 0;
+}
+.ms-fly__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 8px 9px 12px;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+.ms-fly__title {
+  min-width: 0;
+  font-size: var(--fs-md);
+  font-weight: 600;
+  color: var(--t1);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ms-fly__sub {
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--t3);
+  font-family: var(--mono);
+}
+.ms-fly__list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ms-fly__foot {
+  flex-shrink: 0;
+  padding: 8px;
+  border-top: 1px solid var(--border);
+}
+.ms-fly__foot .btn {
+  width: 100%;
+}
+/* 孤儿桶底部不是按钮而是一句说明：那里没有可建渠道的适配器 */
+.ms-fly__note {
+  margin: 0;
+  padding: 9px 10px;
+  border-radius: var(--r-sm);
+  background: var(--warning-bg);
+  color: var(--t2);
+  font-size: 11.5px;
+  line-height: 1.65;
+}
+
+/* 渠道卡片：名称 + 状态 / 地址 / 元信息。整张是按钮，内部只用 span。 */
+.ms-flych {
+  display: block;
+  width: 100%;
+  padding: 9px 10px;
+  background: var(--card-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: 0.15s;
+}
+.ms-flych:hover {
+  background: var(--row-hover);
+  border-color: var(--border-h);
+}
+.ms-flych:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
+.ms-flych[aria-current="true"] {
+  border-color: var(--primary);
+  background: var(--primary-bg);
+}
+.ms-flych__t {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.ms-flych__t b {
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ms-flych__t .tag {
+  flex-shrink: 0;
+}
+.ms-flych__url {
+  display: block;
+  margin-top: 3px;
+  font-size: 11px;
+  color: var(--t2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ms-flych__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--t3);
+}
+
+/* 抽屉钻取（≤899）：同一块地方换内容，不叠第二层 Sheet。 */
+.ms-drill__top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+.ms-drill__top b {
+  min-width: 0;
+  font-size: 12.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ms-drill__list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+.ms-rail__foot .ms-rail__new {
+  width: 100%;
+}
+
+/* 抽屉遮罩：页内绝对定位，**不用全局 .mask**（那是 fixed，会连 768–899 常驻的
+   全局侧栏一起蒙住，而抽屉本身被 .a-content{overflow:hidden} 裁在内容区里）。 */
+.ms-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 55;
+  background: rgba(9, 11, 18, 0.45);
+  backdrop-filter: blur(2px);
+}
+
+/* ---------------- 右栏 ---------------- */
+.ms-main {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--card);
+}
+/* 功能性工具条（不是标题行）：左侧是当前渠道，右侧是"只改绑定"的说明 */
+.ms-main__bar {
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+.ms-chanbar__id {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.ms-chanbar__id b {
+  font-size: var(--fs-md);
+}
+/* 渠道条上的官网页：22px 跟随小字，不参与四个动作按钮的排布（actions 已有 4 个） */
+.ms-chanbar__site {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--r-sm);
+  color: var(--t3);
+}
+.ms-chanbar__site:hover {
+  color: var(--primary);
+  background: var(--primary-bg);
+}
+.ms-chanbar__site:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+/* 渠道条上的图标动作（测试连通 / 删除）：与 btn-sm 同高 30px。
+   直接用 38px 的 .icon-btn 会把整条 bar 撑高，且与左边的 btn-sm 不在一条基线上。 */
+.ms-chanbar .icon-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+}
+.ms-chanbar .icon-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+  background: none;
+}
+.ms-chanbar .icon-btn--danger:hover {
+  color: var(--danger);
+  background: var(--danger-bg);
+}
+/* 开关与控制按钮之间的细分隔线：把「状态」和「动作」分成两段 */
+.ms-chanbar__sep {
+  width: 1px;
+  height: 18px;
+  background: var(--border);
+  margin: 0 2px;
+  flex-shrink: 0;
+}
+/* 动作行里的开关：开关行自带 12px 下边距，放进横排会把整行顶偏 */
+.row-acts .switch-row {
+  margin-bottom: 0;
+}
+/* 表格单元格里的开关（模型列表「状态」列）：同上去掉行距，否则每行都被撑高 12px，
+   行与行的高度开始不一致（有开关的行比没有的高）。 */
+.tbl .switch-row {
+  margin-bottom: 0;
+  justify-content: flex-start;
+}
+.ms-chanbar__note {
+  font-size: 11.5px;
+  opacity: 0.6;
+  margin-left: auto;
+}
+.ms-main__tools {
+  padding: 10px 14px 0;
+  flex-shrink: 0;
+}
+.ms-main__body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 10px 14px 14px;
+}
+
+/* 抽屉开关：桌面完全没有这个入口（左栏常驻），所以整块不占位 */
+.ms-rail-toggle {
+  display: none;
+}
+
+/* ---------------- 窄屏 ---------------- */
+/* 900px 下「200 左栏 + 剩余」只剩约 470px：单元格默认 14px 的左右内边距在 6 列上
+   要吃掉 168px，加上模型列的名称+ID 就会把「状态」挤到吸右操作列底下。收到 8px
+   能把 模型/绑定渠道/状态/操作 全部留在可视区内（表格本身仍是可横向滚的，兜底不变）。 */
+@media (max-width: 1023px) {
+  .ms-main .tbl th,
+  .ms-main .tbl td {
+    padding: 10px 8px;
+  }
+}
+
+@media (max-width: 1179px) {
+  /* 只收浮层，不收左栏：200px 已经是卡片能读的下限（见文件头算式） */
+  .ms-fly {
+    width: 288px;
+  }
+}
+/* ≤899 左栏变抽屉：两栏挤在 900px 以下时，300px 的导航会让模型表只剩 4 列。
+   断点必须与 lib/responsive.ts 的 RAIL_DRAWER_QUERY 逐字一致 —— JS 侧要靠它决定
+   inert / role / 焦点陷阱，两侧错开就是"抽屉打开了但键盘进不去"。 */
+@media (max-width: 899px) {
+  .ms-rail {
+    position: absolute;
+    inset: 0 auto 0 0;
+    z-index: 60;
+    width: 260px;
+    transform: translateX(-100%);
+    transition: transform 0.2s;
+    box-shadow: var(--sh-md);
+  }
+  .ms-ws[data-rail="open"] .ms-rail {
+    transform: none;
+  }
+  .ms-main {
+    /* 抽屉浮在上面，右栏必须占满 */
+    width: 100%;
+  }
+  .ms-rail-toggle {
+    display: inline-flex;
+  }
+}
+
+/* ---------------- 右栏内的附属块 ---------------- */
+/* 「绑定已有模型」的选择列表：一行一个按钮，整行可点。 */
+.bd-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 42vh;
+  overflow-y: auto;
+  margin-top: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+}
+.bd-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+.bd-item:last-child {
+  border-bottom: 0;
+}
+.bd-item:hover:not(:disabled) {
+  background: var(--row-hover);
+}
+.bd-item:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+/* ---------------- 编辑渠道抽屉 · 密钥池（平铺，不再开二级抽屉） ----------------
+   为什么是行列表而不是表格：抽屉内容宽只有 516px，4 列紧凑表也顶到 500+；
+   `data-p` 的列隐藏按**视口**算，对固定宽容器完全失效。而行结构可以让
+   「编辑带」横跨整行，且不受表格 ≤767px 卡片化那条规则影响。
+   滚动容器仍然是 `.dr-body`：这里**不写** overflow，否则移动端会出现嵌套滚动。 */
+.ms-keys {
+  margin-bottom: 8px;
+}
+.ms-keys__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 18px 0 8px;
+}
+.ms-keys__head .blk-title {
+  margin: 0;
+}
+.ms-keys__grow {
+  flex: 1;
+}
+.ms-keys__note {
+  margin: -2px 0 8px;
+}
+.ms-keys__acts {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.ms-keys__acts .btn-text {
+  margin-left: auto;
+}
+.ms-keys__add {
+  margin-bottom: 10px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--card-2);
+}
+.ms-keys__add .form-item {
+  margin-bottom: 10px;
+}
+.ms-keys__add .form-item:last-of-type {
+  margin-bottom: 0;
+}
+.ms-keys__warn {
+  margin-bottom: 8px;
+  padding: 8px 10px;
+  border-radius: var(--r-sm);
+  background: var(--danger-bg);
+  color: var(--danger);
+  font-size: 12.5px;
+}
+.ms-keys__list {
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--card);
+}
+.ms-key {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+}
+.ms-key:last-child {
+  border-bottom: 0;
+}
+.ms-key:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
+.ms-key__top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+/* 指纹 + 状态一组：窄屏（抽屉变底部 Sheet、内容 305px）时让状态徽标自己换行，
+   而不是把指纹压成「sk-」/「bbb…」/「2222」三行；开关与动作固定贴右不压缩，
+   否则第二把 key 多一个「重置冷却」就会把删除按钮挤出抽屉。 */
+.ms-key__id {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  flex: 1;
+  min-width: 0;
+}
+.ms-key__fp {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--t1);
+  font-family: var(--mono);
+  font-size: 12.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: left;
+  cursor: pointer;
+}
+.ms-key__fp:hover {
+  color: var(--primary);
+}
+.ms-key__fp.is-broken {
+  color: var(--t3);
+}
+.ms-key__end {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.ms-key__sub {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 3px;
+  font-size: 12.5px;
+  color: var(--t2);
+}
+.ms-key__band {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--card-2);
+}
+.ms-key__band .form-item {
+  margin-bottom: 10px;
+}
+.ms-key__band .row-acts {
+  justify-content: flex-end;
+}
+
+/* 模型弹窗顶部的口径说明（全局模型 / 全局价格）：常驻一行小字，不是 Hint ——
+   它讲的是"这次保存影响到谁"，属于必须留在明面的信息。 */
+.ms-note {
+  margin: 0 0 14px;
+  padding: 8px 10px;
+  border-radius: var(--r-sm);
+  background: var(--card-2);
+  line-height: 1.6;
+}
+
+/* ── 端点编辑器（模型弹窗）── */
+.ms-endpoints {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ms-ep-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.ms-ep-group__head {
+  font-weight: 600;
+  font-size: 12px;
+  color: var(--t3);
+  cursor: default;
+}
+.ms-ep-group--folded .ms-ep-group__head {
+  cursor: pointer;
+  list-style: none;
+}
+.ms-ep-group--folded summary::-webkit-details-marker {
+  display: none;
+}
+.ms-ep-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.ms-ep-ref {
+  color: var(--t3);
+}
+.ms-ep-stale {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 6px 0;
+}
+.ms-endpoints-empty {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* ── 统一复选行（Checkbox 组件）── */
+.checkbox-row {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 8px;
+  cursor: pointer;
+}
+.checkbox-row input {
+  margin-top: 2px;
+}
+.checkbox-row__text {
+  display: flex;
+  flex-direction: column;
+}
+.checkbox-row__label {
+  line-height: 1.4;
+}
+.checkbox-row__sub {
+  line-height: 1.3;
+}
+
+/* ── 绑定面板（整组 PUT）── */
+.ms-bind {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.ms-bind__list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ms-bind-row {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ms-bind-row--hl {
+  border-color: var(--primary);
+  background: var(--card-2);
+}
+.ms-bind-row__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.ms-bind-row__tags {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ms-bind-row__fields {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-left: 24px;
+}
+.ms-bind__error {
+  color: var(--danger);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+/* ── 列表内的文本按钮（可路由渠道列 / 本渠道列 / 概览 chip）── */
+.link-btn {
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  color: inherit;
+  text-align: left;
+  font: inherit;
+}
+.link-btn:hover {
+  text-decoration: underline;
+}
+.ms-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+.ms-summary__chip {
+  color: var(--primary);
+}
+.ms-model-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.ms-model-eps {
+  padding-left: 1px;
+  line-height: 1.3;
+}
+
+

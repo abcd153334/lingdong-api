@@ -1,0 +1,119 @@
+#!/usr/bin/env bash
+# 部署统一入口（v2.2.0）：日常只有一条命令 —— `bash deploy/ld.sh up`。
+#
+# 只做转发：任何"智能判断"都应该在具体脚本里，否则排障要读两处。
+
+set -euo pipefail
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# 编排文件：默认 docker-compose.yml。
+# 同一台机器要跑多套、或端口/网段要换时，用 COMPOSE_FILE 指到自己的文件；
+# scripts/*.sh 与 common.sh 都认这个变量（以前只有部分脚本认，最常用的 up/down 反而不认）。
+COMPOSE_FILE="${COMPOSE_FILE:-$DIR/docker-compose.yml}"
+
+usage() {
+  cat <<'EOF'
+用法：bash deploy/ld.sh <命令> [参数]
+
+  up [--pull]       启动（自动生成 .env；--pull 优先拉发布镜像，否则本地构建）
+  init              只生成/补全 deploy/.env（幂等，不覆盖已有值）
+  down              停止（保留卷与数据）
+  restart           重启应用容器（不重建、不改配置）
+  ps                容器状态
+  logs [服务]       跟踪日志（默认 backend）
+  health            浅探 + 深探
+  preflight         部署前体检
+  backup [参数]     备份（转给 scripts/backup.sh）
+  restore <参数>    恢复（转给 scripts/restore.sh）
+  upgrade <TAG>     切换版本（转给 scripts/upgrade.sh）
+  tag <TAG> [--pull]  构建并记录发布（转给 scripts/tag-release.sh）
+  updater [install|uninstall]  装/卸宿主机一键更新程序（需要 root）
+  config            校验编排文件
+EOF
+}
+
+case "${1-}" in
+  up)
+    shift
+    pull=0; args=()
+    for a in "$@"; do
+      case "$a" in
+        --pull) pull=1 ;;
+        *) args+=("$a") ;;
+      esac
+    done
+    # 没有 .env 就先造一个：3 个密钥自动生成，用户不需要手填任何值。
+    bash "$DIR/scripts/init-env.sh"
+    # 版本号：环境里给了 TAG 就用它，否则取当前 checkout 的**精确 tag**。
+    # 为什么必须做这一步：VERSION 经 -ldflags -X 注入二进制，/api/health.version
+    # 是「跑的是哪一版」的唯一判据。clone 到 tag 是标准部署姿势，若这里不推导，
+    # 发布出来的实例一律报 dev —— 回滚后没人分得清在跑什么。
+    if [ -z "${TAG:-}" ]; then
+      TAG="$(git -C "$DIR/.." describe --tags --exact-match 2>/dev/null || true)"
+      if [ -n "$TAG" ]; then
+        export TAG
+        echo "版本：$TAG（取自当前 checkout 的 tag）"
+      fi
+    fi
+    if [ "$pull" = "1" ]; then
+      # --pull 拉预构建镜像（几十秒）。拉不到就**自动退回本地构建**：
+      # 国内服务器访问 ghcr.io 时通时不通，在这里硬失败等于把用户堵在门外。
+      if ( cd "$DIR" && docker compose -f "$COMPOSE_FILE" pull backend ); then
+        ( cd "$DIR" && docker compose -f "$COMPOSE_FILE" up -d "${args[@]}" )
+      else
+        echo "⚠ 拉取预构建镜像失败（网络或仓库权限），改用本地构建" >&2
+        ( cd "$DIR" && docker compose -f "$COMPOSE_FILE" up -d --build "${args[@]}" )
+      fi
+    else
+      # 默认构建：验的是"这份 checkout 能不能跑"。镜像已存在时 Docker 会复用层缓存。
+      ( cd "$DIR" && docker compose -f "$COMPOSE_FILE" up -d --build "${args[@]}" )
+    fi
+    bash "$DIR/scripts/healthcheck.sh" --wait 180
+    # 记账：让 deploy/.release 与"正在跑的版本"一致。
+    # agent 用它回答"上一版是谁"（回退点）、upgrade.sh 用它打印回滚命令，
+    # 而它们只认 tag-release.sh 写的格式 —— `up` 是另一条起站路径，必须补这一步。
+    if [ -n "${TAG:-}" ]; then
+      bash "$DIR/scripts/tag-release.sh" "$TAG" --record-only >/dev/null 2>&1 \
+        || echo "⚠ 写 deploy/.release 失败（不影响运行；自动回退点会缺失）" >&2
+    fi
+    # 出厂口令是公开值，直接说清楚，不藏在日志或文件里。
+    port="$(sed -n 's/^APP_PORT=//p' "$DIR/.env" 2>/dev/null | tail -1)"
+    echo "  管理台: http://127.0.0.1:${port:-8088}   账号 admin / admin123（首个登录会被强制改密）"
+    ;;
+  init)        bash "$DIR/scripts/init-env.sh" ;;
+  down)
+    shift
+    # 不加 -t：让 compose 使用各服务的 stop_grace_period（默认 10s 会硬切在途请求）
+    ( cd "$DIR" && docker compose -f "$COMPOSE_FILE" down "$@" )
+    ;;
+  restart)     ( cd "$DIR" && docker compose -f "$COMPOSE_FILE" restart backend ) ;;
+  ps)          ( cd "$DIR" && docker compose -f "$COMPOSE_FILE" ps ) ;;
+  logs)
+    svc="${2:-backend}"
+    ( cd "$DIR" && docker compose -f "$COMPOSE_FILE" logs -f --tail=200 "$svc" )
+    ;;
+  health)      bash "$DIR/scripts/healthcheck.sh" "${@:2}" ;;
+  preflight)   bash "$DIR/scripts/preflight.sh" ;;
+  backup)      bash "$DIR/scripts/backup.sh" "${@:2}" ;;
+  restore)     bash "$DIR/scripts/restore.sh" "${@:2}" ;;
+  upgrade)     bash "$DIR/scripts/upgrade.sh" "${@:2}" ;;
+  tag)         bash "$DIR/scripts/tag-release.sh" "${@:2}" ;;
+  # 一键更新的执行者住在宿主机（要 git + docker 控制权），不在容器里也不在仓库里。
+  # 这里只负责把 --repo 填对：install.sh 的默认值是 /opt/lingdong/app，
+  # 而实际部署目录是 /opt/lingdong-api/app —— 让人记路径就是让人答错。
+  updater)
+    shift
+    repo="$(cd "$DIR/.." && pwd)"
+    case "${1-}" in
+      uninstall) bash "$DIR/optional/agent/install.sh" --uninstall ;;
+      ""|install) bash "$DIR/optional/agent/install.sh" --repo "$repo" ;;
+      # 其余参数原样透传（--interval 等）；用户自己给 --repo 会覆盖前面那个。
+      *) bash "$DIR/optional/agent/install.sh" --repo "$repo" "$@" ;;
+    esac
+    ;;
+  config)
+    ( cd "$DIR" && docker compose -f "$COMPOSE_FILE" config -q && echo "compose OK" )
+    ;;
+  ""|-h|--help) usage ;;
+  *) usage; exit 1 ;;
+esac

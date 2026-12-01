@@ -1,0 +1,309 @@
+import { useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
+import { Dialog, type DialogAction } from "@/components/common/Dialog";
+import { confirmDialog } from "@/components/common/ConfirmDialog";
+import { ApiError } from "@/lib/apiClient";
+import {
+  useAdminReleaseQuery,
+  useReleaseApplyMutation,
+  useReleaseCheckMutation,
+  useReleaseCurrentQuery,
+  useReleaseDiscardMutation,
+  useReleasePrepareMutation,
+} from "@/lib/api";
+import { APP_VERSION, claimReload } from "@/lib/version";
+import type { ReleaseJob, ReleasePhase } from "@/types";
+
+import { ReleaseHero } from "./release/ReleaseHero";
+import { ReleaseProgress } from "./release/ReleaseProgress";
+import { ReleaseVersionCard } from "./release/ReleaseVersionCard";
+import { BLOCKED_HINT, MANIFEST_ERROR, terminalView } from "./release/phaseCopy";
+
+/** 把清单地址压成 host：错误块要逐源列出，完整 URL 只是噪音。 */
+function sourceHost(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
+}
+
+function newRequestID(): string {
+  const c = globalThis.crypto;
+  if (c && typeof c.randomUUID === "function") return c.randomUUID();
+  return `req-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+/**
+ * 版本更新弹窗。
+ *
+ * 三条设计约束（也是这次重构的全部理由）：
+ * 1. **只认后端 phase**：前端不再维护 STAGES / TERMINAL / 进度阈值 —— 状态机只有一处；
+ * 2. **两段式**：下载完停在"已就绪"，重启由人点；下载期间可以关掉弹窗；
+ * 3. **刷新只由版本决定**：页面构建版本 ≠ 运行版本才刷，且每版只刷一次
+ *    （lib/version.ts）。旧实现拿客户端时间戳和服务端 finished_at 比大小，
+ *    时钟一偏就会"更新完刷一次、重开弹窗又刷一次"。
+ */
+export function ReleaseDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const release = useAdminReleaseQuery();
+  const info = release.data;
+  const phase: ReleasePhase = info?.phase ?? "preparing";
+  const current = useReleaseCurrentQuery(open);
+  const check = useReleaseCheckMutation();
+  const prepare = useReleasePrepareMutation();
+  const apply = useReleaseApplyMutation();
+  const discard = useReleaseDiscardMutation();
+  const [force, setForce] = useState(false);
+
+  const manifest = info?.manifest;
+  const staged = info?.staged;
+  const curVer = info?.current.version ?? APP_VERSION;
+  const latestVer = manifest?.latest?.version ?? "";
+  const notes = manifest?.latest?.notes ?? "";
+  const running = info?.running_tasks ?? 0;
+  const progress = current.data?.progress ?? info?.progress;
+
+  // ---- 刷新判据：版本不等 + 每版一次 ----
+  const serverVer = info?.current.version ?? "";
+  useEffect(() => {
+    if (!serverVer) return;
+    if (claimReload(APP_VERSION, serverVer)) window.location.reload();
+  }, [serverVer]);
+
+  // 打开弹窗时若清单超过 60 秒没刷新，静默补一次（服务端有 15s 冷却）。
+  const autoTried = useRef(false);
+  useEffect(() => {
+    if (!open || autoTried.current) return;
+    if (!manifest?.configured) return;
+    const at = manifest.checked_at ? Date.parse(manifest.checked_at) : 0;
+    if (at && Date.now() - at < 60_000) return;
+    autoTried.current = true;
+    check.mutate();
+  }, [open, manifest?.configured, manifest?.checked_at, check]);
+
+  useEffect(() => {
+    if (!open) setForce(false);
+  }, [open]);
+
+  const onDownload = async (tag: string) => {
+    if (!tag) return;
+    const ok = await confirmDialog({
+      title: `下载 ${tag}？`,
+      body: (
+        <div className="small">
+          <p>下载与校验在后台进行，可以关闭这个弹窗继续使用。</p>
+          <p>下载完成后会再询问你是否重启；重启前会自动备份数据库。</p>
+        </div>
+      ),
+      okText: "开始下载",
+    });
+    if (!ok) return;
+    prepare.mutate(
+      { target_tag: tag, request_id: newRequestID(), force },
+      {
+        onSuccess: () => toast.success("已开始下载"),
+        onError: (err) => {
+          const e = err as ApiError;
+          // 被"同版本刚失败过 / 降级"挡下时给一次显式强制机会；程序离线不给。
+          if (
+            e?.errorCode === "release_update_blocked" &&
+            !String(e.message ?? "").includes("更新程序")
+          ) {
+            setForce(true);
+          }
+          toast.error(e?.message || "提交失败");
+        },
+      },
+    );
+  };
+
+  const onApply = async (job: ReleaseJob | null) => {
+    if (!job) return;
+    const ok = await confirmDialog({
+      title: `重启并更新到 ${job.target_tag}？`,
+      body: (
+        <div className="small">
+          <p>会先备份数据库，再切换容器；服务中断约 1 分钟，期间页面可能断连。</p>
+          <p>新版本启动失败会自动退回原版本。</p>
+          {running > 0 ? <p>当前有 {running} 个任务在运行，重启会打断它们的连接。</p> : null}
+        </div>
+      ),
+      okText: "重启并更新",
+      okVariant: "danger",
+    });
+    if (!ok) return;
+    apply.mutate(job.id, {
+      onSuccess: () => toast.success("正在重启，请稍候"),
+      onError: (err) => toast.error((err as ApiError)?.message || "提交失败"),
+    });
+  };
+
+  const onDownloadNewer = async (jobId: number, tag: string) => {
+    const ok = await confirmDialog({
+      title: "丢弃已下载的更新包？",
+      body: <div className="small">丢弃后需要重新下载（几十秒到几分钟不等）。</div>,
+      okText: "丢弃并下载新版",
+      okVariant: "danger",
+    });
+    if (!ok) return;
+    discard.mutate(jobId, {
+      onSuccess: () => void onDownload(tag),
+      onError: (err) => toast.error((err as ApiError)?.message || "操作失败"),
+    });
+  };
+
+  const last = info?.update.last_job ?? null;
+  const term = phase === "failed" || phase === "rolled_back" || phase === "manual_required";
+  const termView = term && last ? terminalView(last) : null;
+
+  // 底部最多两个按钮：关闭 + 一个主行动。
+  const actions: DialogAction[] = [{ label: "关闭", onClick: onClose }];
+  if (phase === "available") {
+    actions.push({
+      label: prepare.isPending ? "提交中…" : "下载更新",
+      variant: "primary",
+      disabled: prepare.isPending || !latestVer,
+      onClick: () => void onDownload(latestVer),
+    });
+  } else if (phase === "ready") {
+    if (staged?.stale) {
+      actions.push({
+        label: "下载新版本",
+        variant: "primary",
+        disabled: discard.isPending,
+        onClick: () => void onDownloadNewer(staged.job_id, latestVer),
+      });
+    } else {
+      actions.push({
+        label: apply.isPending ? "正在重启…" : "重启并更新",
+        variant: "danger",
+        disabled: apply.isPending,
+        onClick: () => void onApply(current.data?.active ?? null),
+      });
+    }
+  } else if (phase === "preparing" || phase === "applying") {
+    actions.push({
+      label: phase === "preparing" ? "下载中…" : "正在重启…",
+      variant: "primary",
+      disabled: true,
+      onClick: () => {},
+    });
+  } else if (term) {
+    actions.push({
+      label: "重试",
+      variant: "primary",
+      disabled: prepare.isPending || !latestVer,
+      onClick: () => void onDownload(latestVer),
+    });
+  } else if (phase === "blocked" && manifest?.error_kind) {
+    actions.push({
+      label: check.isPending ? "检查中…" : "重新检查",
+      variant: "primary",
+      disabled: check.isPending,
+      onClick: () => check.mutate(),
+    });
+  }
+
+  // 首帧还没有快照：给一句"正在读取"，不要拿默认 phase 画出"正在准备更新" ——
+  // 那会让人以为已经在下东西了（旧实现的默认分支就有这个毛病）。
+  if (!info) {
+    return (
+      <Dialog open={open} onClose={onClose} title="版本更新" size="lg" actions={[{ label: "关闭", onClick: onClose }]}>
+        <div className="rel-body">
+          <div className="rel-note">{release.isError ? "连接中断，正在重试…" : "正在读取版本信息…"}</div>
+        </div>
+      </Dialog>
+    );
+  }
+
+  return (
+    <Dialog open={open} onClose={onClose} title="版本更新" size="lg" actions={actions}>
+      <div className="rel-body">
+        <ReleaseHero phase={phase} />
+
+        {term && termView ? (
+          <div className={termView.tone === "danger" ? "rel-err" : "rel-note"}>
+            <div>{termView.note ?? termView.title}</div>
+          </div>
+        ) : null}
+
+        {phase === "blocked" && info?.update.blocked_reason && !manifest?.error_kind ? (
+          <div className="rel-note">{BLOCKED_HINT[info.update.blocked_reason] ?? "暂时不能更新"}</div>
+        ) : null}
+
+        {/* 清单抓取失败的诊断：保留逐源结果（503 那次事故的教训，不能因重构丢掉） */}
+        {phase === "blocked" && manifest?.error_kind ? (
+          <div className="rel-err">
+            <div>
+              检查更新失败：{MANIFEST_ERROR[manifest.error_kind] ?? "未知原因"}
+              {manifest.http_status ? `（HTTP ${manifest.http_status}）` : ""}
+            </div>
+            {manifest.attempts && manifest.attempts.length > 1 ? (
+              <div className="rel-src">
+                {manifest.attempts.map((a) => (
+                  <span key={a.url}>
+                    <span className="mono">{sourceHost(a.url)}</span>
+                    {" · "}
+                    {a.error_kind ? (MANIFEST_ERROR[a.error_kind] ?? a.error_kind) : "成功"}
+                    {a.http_status ? `（HTTP ${a.http_status}）` : ""}
+                  </span>
+                ))}
+              </div>
+            ) : null}
+            {manifest.http_status && manifest.http_status >= 500 ? (
+              <div className="rel-note">
+                上游暂时不可用（不是配置错误）。备用源已自动尝试过，可稍后重试；长期如此请检查服务器的出站网络。
+              </div>
+            ) : null}
+            {manifest.attempts?.length === 1 && manifest.url ? (
+              <div className="rel-note">
+                当前用的是自定义地址（{sourceHost(manifest.url)}）。若它已废弃，到「系统配置 → 版本与更新」清空该项即可回到官方默认源。
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+
+        {phase === "preparing" && progress ? <ReleaseProgress progress={progress} /> : null}
+        {phase === "applying" && progress ? <ReleaseProgress progress={progress} /> : null}
+        {phase === "ready" ? (
+          <ReleaseProgress progress={progress ?? { stage: "restart", percent: 100 }} done />
+        ) : null}
+
+        <ReleaseVersionCard
+          current={curVer}
+          latest={latestVer || undefined}
+          notes={notes}
+          latestLabel={manifest?.latest_stale ? "上次检查到" : "最新版本"}
+        />
+
+        {phase === "available" ? (
+          <div className="rel-hint">
+            下载约需几十秒到几分钟（取决于镜像大小与网络），期间不影响使用。
+          </div>
+        ) : null}
+        {phase === "preparing" ? (
+          <div className="rel-hint">下载期间可以关闭弹窗；完成后侧栏会出现「已就绪」提示。</div>
+        ) : null}
+        {phase === "ready" && staged ? (
+          <div className="rel-hint">
+            已下载 {staged.tag}
+            {staged.stale
+              ? `，清单已有更新版本 ${latestVer}，建议改为下载新版。`
+              : "，随时可以重启安装。"}
+          </div>
+        ) : null}
+        {phase === "applying" ? (
+          <div className="rel-note">服务重启中，恢复后页面会自动继续。</div>
+        ) : null}
+        {phase === "blocked" && info?.update.blocked_reason === "agent_outdated" ? (
+          <div className="rel-note">
+            更新程序还没升级到支持「先下载、后重启」的版本：在部署机执行
+            <span className="mono"> sudo bash deploy/ld.sh updater </span>
+            升级后再试。
+          </div>
+        ) : null}
+        {force ? <div className="rel-warn">上次提交被拒绝了，再点一次将以「强制」提交。</div> : null}
+      </div>
+    </Dialog>
+  );
+}

@@ -1,0 +1,32 @@
+# 本地开发依赖（与生产编排完全隔离：独立项目名、容器名、网络、端口）。
+# 用途：只跑 PostgreSQL + Redis，后端用 `go run .` 直连，前端 `pnpm dev` 代理过去。
+name: lingdong-api-local
+services:
+  postgres:
+    image: postgres:16
+    container_name: ldapi-local-pg
+    environment:
+      POSTGRES_USER: lingdong
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      POSTGRES_DB: lingdong
+    ports: ["127.0.0.1:55432:5432"]
+    volumes: ["ldapi_pgdata:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U lingdong -d lingdong"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  redis:
+    image: redis:7
+    container_name: ldapi-local-redis
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:?}"]
+    ports: ["127.0.0.1:56379:6379"]
+    volumes: ["ldapi_redisdata:/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a $$REDIS_PASSWORD --no-auth-warning ping | grep -q PONG"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+volumes:
+  ldapi_pgdata:
+  ldapi_redisdata:
