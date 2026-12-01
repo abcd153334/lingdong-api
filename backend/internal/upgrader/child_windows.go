@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 )
 
 // createNoWindow 让子进程不弹控制台窗口。
@@ -40,22 +41,52 @@ func terminate(pid int) error {
 	cmd := exec.Command("taskkill", "/F", "/PID", strconv.Itoa(pid))
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
-	_ = cmd.Run() // 失败可能是"进程本来就不在了"，以存活检测为准
-	if processAlive(pid) {
-		return fmt.Errorf("无法结束进程 %d：%s", pid, strings.TrimSpace(stderr.String()))
+	runErr := cmd.Run() // 失败可能是"进程本来就不在了"，以存活检测为准
+
+	// taskkill /F 是**异步**的：命令返回时目标可能还没被真正回收。
+	// 原来这里只探测一次，而探测用的是"能否 OpenProcess" —— 已终止但未回收的
+	// 进程对象仍可被打开，于是"刚杀完"会被判成"杀不掉"。
+	// 线上症状：Switch 在第一步就失败，回滚在同一步再失败，机器上留下 0 个后端。
+	deadline := time.Now().Add(killWaitTimeout)
+	for time.Now().Before(deadline) {
+		if !processAlive(pid) {
+			return nil
+		}
+		time.Sleep(200 * time.Millisecond)
 	}
-	return nil
+	detail := strings.TrimSpace(stderr.String())
+	if detail == "" {
+		detail = "无 stderr"
+	}
+	return fmt.Errorf("无法结束进程 %d（taskkill: %v, %s）", pid, runErr, detail)
 }
 
-// processAlive 用 OpenProcess 判断进程是否还活着（不依赖本地化的报错文案）。
+// killWaitTimeout 是 taskkill 之后等进程**真正退出**的上限。
+//
+// 5s 的依据：taskkill /F 之后内核回收通常 <100ms；留 50 倍余量覆盖 Defender
+// 扫描与高负载。超过它仍未退出，才算"杀不掉"。
+const killWaitTimeout = 5 * time.Second
+
+// processAlive 判断进程是否**真的还在运行**。
+//
+// 判据必须是"进程对象是否已 signal"（WaitForSingleObject），而不是"能否打开它"：
+// 已终止未回收的进程仍可 OpenProcess 成功，用后者会把"刚杀掉"误判成"杀不掉"。
 func processAlive(pid int) bool {
-	const processQueryLimitedInformation = 0x1000
-	h, err := syscall.OpenProcess(processQueryLimitedInformation, false, uint32(pid))
+	const (
+		processQueryLimitedInformation = 0x1000
+		synchronize                    = 0x00100000
+		waitObject0                    = 0x00000000
+	)
+	h, err := syscall.OpenProcess(synchronize|processQueryLimitedInformation, false, uint32(pid))
+	if err != nil {
+		return false // 打不开 = 不存在
+	}
+	defer func() { _ = syscall.CloseHandle(h) }()
+	ev, err := syscall.WaitForSingleObject(h, 0)
 	if err != nil {
 		return false
 	}
-	_ = syscall.CloseHandle(h)
-	return true
+	return ev != waitObject0 // WAIT_TIMEOUT(258) 说明还活着
 }
 
 // findPIDByAddr 按监听地址反查 pid（netstat -ano）。

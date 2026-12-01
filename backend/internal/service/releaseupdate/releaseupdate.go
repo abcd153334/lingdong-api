@@ -301,6 +301,25 @@ func (s *Service) Sweep(ctx context.Context) error {
 		return err
 	}
 
+	// 切换/回滚阶段的"活着但没进展"：上面那条 stall 规则的白名单不含这两个状态，
+	// 而下面那条只看心跳。于是"执行器还在、心跳照刷、但 Switch 挂住"（taskkill 卡死、
+	// rename 被文件过滤驱动阻塞）时**两条规则都不命中** —— 前端会永远停在"重启中"。
+	// 这里补上，判据用 step_at，与心跳新鲜度组合，语义与通用 stall 一致。
+	if err := db.Model(&model.ReleaseUpdateJob{}).
+		Where("status IN ? AND COALESCE(step_at, started_at, requested_at) < ? AND COALESCE(last_heartbeat_at, started_at, requested_at) > ?",
+			[]string{StatusSwitching, StatusRollingBack},
+			now.Add(-stallTimeout), now.Add(-switchTimeout)).
+		Updates(map[string]any{
+			"status":       StatusManualNeeded,
+			"step":         "interrupted",
+			"progress":     ProgDone,
+			"failure_code": CodeInterruptedDuringSwitch,
+			"message":      "切换阶段长时间没有进展（执行器仍在运行）：服务可能停在新旧之间，请按 runbook 人工确认",
+			"finished_at":  now,
+		}).Error; err != nil {
+		return err
+	}
+
 	if err := db.Model(&model.ReleaseUpdateJob{}).
 		Where("status = ? AND COALESCE(last_heartbeat_at, started_at, requested_at) < ?",
 			StatusSwitching, now.Add(-switchTimeout)).

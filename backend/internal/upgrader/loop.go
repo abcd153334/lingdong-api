@@ -213,14 +213,14 @@ func (r *Runner) execute(ctx context.Context, job *model.ReleaseUpdateJob) (exit
 		"切换中：接口短暂不可用，通常几十秒，最长约 2 分钟")
 	if err := r.plat.Switch(ctx, st); err != nil {
 		return r.rollback(ctx, job, ref, epochBefore, backupPath,
-			codeOf(err, releaseupdate.CodeSwitchFailed), "新版本启动失败")
+			codeOf(err, releaseupdate.CodeSwitchFailed), "切换失败："+err.Error())
 	}
 
 	// 5) 校验："进程起来了"不等于"更新成功"，必须是**新版**且依赖可用。
 	r.advance(ctx, job, releaseupdate.StatusVerifying, "verify", releaseupdate.ProgVerifyStart, "校验版本与依赖")
 	if err := healthWait(ctx, r.p.HealthURL, st.Tag, healthTimeout); err != nil {
 		return r.rollback(ctx, job, ref, epochBefore, backupPath,
-			releaseupdate.CodeVerifyFailed, "新版本未通过健康检查")
+			releaseupdate.CodeVerifyFailed, "新版本未通过健康检查："+err.Error())
 	}
 
 	// 6) 数据纪元：变了说明期间跑过数据迁移，此时"能回滚"是个谎，必须说清楚。

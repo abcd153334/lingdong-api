@@ -198,8 +198,11 @@ func (d *devPlatform) Switch(ctx context.Context, st Stage) error {
 	}
 	pid, err := spawnBackend(d.p)
 	if err != nil {
-		return failSwitch(releaseupdate.CodeSwitchFailed, "启动新版本失败", err)
+		return failSwitch(releaseupdate.CodeSwitchFailed, "启动新版本失败："+err.Error(), err)
 	}
+	// 内存态必须同步：Rollback 会再走一次 stopAndWait，若它拿到的还是旧 pid，
+	// 杀的就是一个已经死掉的进程，新起的那个继续占着端口 → 端口永不释放 → 回滚必失败。
+	d.p.BackendPID = pid
 	writePID(d.p, pid)
 	return nil
 }
@@ -242,13 +245,14 @@ func (d *devPlatform) Rollback(ctx context.Context, job *model.ReleaseUpdateJob,
 func (d *devPlatform) stopAndWait() error {
 	if pid := backendPID(d.p); pid > 0 {
 		if err := stopBackend(pid); err != nil {
-			return failSwitch(releaseupdate.CodeSwitchFailed, "停止旧后端失败", err)
+			// 只记日志，不据此下结论：terminate 的"存活判据"是弱判据，
+			// 真正的判据是端口有没有释放（waitPortFree 的注释自己就是这么写的）。
+			// 在这里 return 会让强判据永远跑不到 —— 这正是"更新卡在第一步"的成因。
+			logger.L().Warn("停止后端进程返回错误，以端口释放为准",
+				zap.Int("pid", pid), zap.Error(err))
 		}
 	}
-	if err := waitPortFree(healthAddr(d.p), portFreeTimeout); err != nil {
-		return err
-	}
-	return nil
+	return waitPortFree(healthAddr(d.p), portFreeTimeout)
 }
 
 // swapExe 原子替换：exe → exe.prev，stage/<tag> → exe。
