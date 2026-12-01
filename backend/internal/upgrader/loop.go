@@ -318,6 +318,9 @@ func (r *Runner) rollback(ctx context.Context, job *model.ReleaseUpdateJob, ref 
 		} else {
 			detail += "，需连带恢复备份 " + backupPath
 		}
+		// 走到这里意味着**放弃了自动回滚**：容器可能停在新版本起不来的状态。
+		// 不说这一句，界面读起来像"更新已完成"，而站点可能是 502。
+		detail += "。服务当前可能不可用，请先 docker compose ps 确认"
 		r.finish(ctx, job, releaseupdate.FinishInput{
 			Status:          releaseupdate.StatusManualNeeded,
 			Step:            "epoch_changed",

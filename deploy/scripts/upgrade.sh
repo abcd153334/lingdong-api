@@ -127,6 +127,13 @@ else
   compose_tag "$TAG_ARG" up -d
 fi
 
+# compose up 对"容器建出来就崩"仍然返回 0。不在这里判一下，就要白等 120s
+# 健康检查才发现 —— 而那时外层命令预算已经烧掉一半，回滚窗口被挤压。
+sleep 2
+if [ "$APP_ONLY" = "1" ] && [ "$(docker inspect -f '{{.State.Running}}' lingdong-backend 2>/dev/null)" != "true" ]; then
+  die "后端容器未处于运行态（建出来即退出）—— 先看 docker logs lingdong-backend"
+fi
+
 log "等待健康（最多 120s）"
 # 必须带 --expect-version 与 --require-db —— 这是 healthcheck.sh 头部写明的约定，
 # 而调用点此前一直没传，等于把门禁做成了摆设：

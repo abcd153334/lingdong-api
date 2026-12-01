@@ -366,6 +366,15 @@ func (a *agentPlatform) Rollback(ctx context.Context, job *model.ReleaseUpdateJo
 		}
 	}
 
+	// 回滚必须**整体**回退：镜像与编排同源。
+	// 生产事故（2026-12-02）：一键更新失败后回滚，工作区还停在新 tag，
+	// 于是拿"新编排 + 旧镜像"重启 —— 编排里的 DB 地址/环境与旧镜像不匹配，
+	// 容器进崩溃循环，而库里的结论是 rollback_failed。
+	if err := a.checkout(ctx, wantVersion); err != nil {
+		logger.L().Warn("回滚前还原工作区失败，沿用当前编排（可能再次失败）",
+			zap.String("tag", wantVersion), zap.Error(err))
+	}
+
 	if err := a.bash(ctx, "upgrade.sh", rbTag,
 		"--expect-version", wantVersion, "--app-only", "--no-backup", "--no-preflight"); err != nil {
 		return failSwitch(releaseupdate.CodeRollbackFailed, "回滚切换也失败，请立即人工介入", err)

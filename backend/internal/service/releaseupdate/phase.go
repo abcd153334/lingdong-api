@@ -116,6 +116,8 @@ type View struct {
 	Reason  string
 	Stage   string
 	Percent int
+	// Indeterminate 为 true 表示这个阶段没有可信百分比，前端应显示"进行中"而不是数字。
+	Indeterminate bool
 	// Stale 只在 PhaseReady 时有意义：暂存的版本已经不是清单里的最新版本。
 	Stale bool
 }
@@ -203,17 +205,18 @@ func activeView(job *model.ReleaseUpdateJob, latestTag string) View {
 		}
 	}
 	stage, pct := ProgressOf(job)
+	indet := StageIndeterminate(stage)
 	switch job.Status {
 	case StatusQueued:
 		// 排队中的 apply 不属于"准备"：镜像早就下好了，它在等执行器领取去重启。
 		if job.Mode == ModeApply {
-			return View{Phase: PhaseApplying, Stage: stage, Percent: pct}
+			return View{Phase: PhaseApplying, Stage: stage, Percent: pct, Indeterminate: indet}
 		}
-		return View{Phase: PhasePreparing, Stage: stage, Percent: pct}
+		return View{Phase: PhasePreparing, Stage: stage, Percent: pct, Indeterminate: indet}
 	case StatusFetching, StatusBuilding:
-		return View{Phase: PhasePreparing, Stage: stage, Percent: pct}
+		return View{Phase: PhasePreparing, Stage: stage, Percent: pct, Indeterminate: indet}
 	case StatusBackingUp, StatusSwitching, StatusRollingBack, StatusVerifying:
-		return View{Phase: PhaseApplying, Stage: stage, Percent: pct}
+		return View{Phase: PhaseApplying, Stage: stage, Percent: pct, Indeterminate: indet}
 	}
 	// 兜底：未知状态仍按"进行中"呈现，绝不显示成"已是最新"。
 	return View{Phase: PhasePreparing, Stage: StagePrepare}

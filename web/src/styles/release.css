@@ -19,6 +19,7 @@
   display: flex;
   align-items: center;
   gap: 14px;
+  padding-top: 16px;
 }
 .rel-icon {
   flex: 0 0 auto;
@@ -95,6 +96,7 @@
   border-radius: 12px;
   background: var(--card-2);
   padding: 16px;
+  margin-bottom: 16px;
 }
 .rel-vrow {
   display: flex;
@@ -202,4 +204,22 @@
   .rel-card {
     padding: 14px;
   }
+}
+
+/* 不可观测阶段（正在切换 / 正在校验）的不确定条。
+   这两段没有真实百分比 —— 用一条往复的滑块表达"在动，但不知道还有多久"，
+   比一个恒定的 0% 更容易被正确理解。 */
+.rel-bar--indet > i {
+  width: 35% !important;
+  animation: rel-indet 1.2s ease-in-out infinite;
+}
+
+@keyframes rel-indet {
+  0% { margin-left: 0; }
+  50% { margin-left: 65%; }
+  100% { margin-left: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rel-bar--indet > i { animation-duration: 3s; }
 }

@@ -316,6 +316,12 @@ export function ReleaseDialog({ open, onClose }: { open: boolean; onClose: () =>
           <ReleaseProgress progress={progress ?? { stage: "restart", percent: 100 }} done />
         ) : null}
 
+        {info?.manifest?.same_build && latestVer && curVer && latestVer !== curVer ? (
+          <div className="rel-note">
+            当前代码已经是 {latestVer} 的提交，只是版本号自述为 {curVer}（本地构建常见），无需更新。
+          </div>
+        ) : null}
+
         <ReleaseVersionCard
           current={curVer}
           latest={latestVer || undefined}

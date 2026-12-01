@@ -68,3 +68,15 @@ func BandOf(status string) Band {
 	}
 	return Band{}
 }
+
+// StageIndeterminate 报告该阶段**是否存在可信的百分比**。
+//
+// 依据是现实，不是"我们想不想显示":
+//   - prepare 有 fetch(15) / build-done(60) 两个真实事件；
+//   - backup 有开始(65) / 完成(75)；
+//   - switching / verifying **一个中间值都没有**——Switch 是一次阻塞调用，
+//     而切换的对象正是 API 自己，浏览器在这段时间根本读不到后端。
+// 给不可观测的段画百分比，等于编一个数字让用户盯着看（曾经 0% 卡两分钟）。
+func StageIndeterminate(stage string) bool {
+	return stage == StageRestart || stage == StageVerify
+}

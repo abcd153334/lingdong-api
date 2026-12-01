@@ -259,10 +259,18 @@ describe("terminalView · 失败分档", () => {
     requested_at: "",
   };
 
-  it("data_epoch_changed 其实是成功，只是提示回退要带数据", () => {
-    const v = terminalView({ ...base, status: "manual_required", failure_code: "data_epoch_changed" });
+  it("成功但带迁移：status=success，语气体现在 message 里（不再走 manual_required）", () => {
+    // v2.8.2 起成功的迁移型更新写 StatusSuccess，terminalView 只认 status。
+    const v = terminalView({ ...base, status: "success", failure_code: "data_epoch_changed" });
     expect(v.tone).toBe("success");
-    expect(v.note).toMatch(/备份/);
+  });
+
+  it("manual_required + data_epoch_changed = 回滚被放弃，必须按危险处理", () => {
+    // 走到这里意味着切换失败后因"数据已迁移"放弃自动回滚，容器可能停在新版
+    // 起不来的状态。曾经它显示成绿色的"已完成"，而站点可能是 502。
+    const v = terminalView({ ...base, status: "manual_required", failure_code: "data_epoch_changed" });
+    expect(v.tone).toBe("danger");
+    expect(v.note).toMatch(/服务|确认|日志/);
   });
 
   it("rolled_back + rollback_result=ok 是警告而不是危险", () => {

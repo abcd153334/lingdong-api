@@ -66,8 +66,8 @@ export const PHASE_COPY: Record<ReleasePhase, { title: string; sub: string }> = 
 export const STAGE_LABEL: Record<ReleaseStage, string> = {
   prepare: "下载进度",
   backup: "备份进度",
-  restart: "切换进度",
-  verify: "校验进度",
+  restart: "正在切换",
+  verify: "正在校验",
 };
 
 /** 清单抓取失败的原因（与后端 releasecheck.Kind* 一一对应）。 */
@@ -160,7 +160,14 @@ export function terminalView(job: ReleaseJob): { tone: Tone; title: string; note
   }
   if (job.status === "manual_required") {
     if (code === "data_epoch_changed") {
-      return { tone: "success", title: "已完成", note: "数据已迁移，回退时要连备份一起恢复" };
+      // 成功路径从 v2.8.2 起写 success，不会再到这里。
+      // 走到这里说明是**回滚时**发现数据已迁移、放弃自动回滚 —— 容器可能停在
+      // 新版起不来的状态，必须按危险处理；原来它显示"已完成"（绿），是反向误导。
+      return {
+        tone: "danger",
+        title: "更新失败且未回滚",
+        note: job.message || "数据已迁移，无法只回退镜像；请确认服务是否在运行",
+      };
     }
     if (code === "interrupted_during_switch") {
       return {

@@ -412,9 +412,14 @@ func buildReleasePayload(ctx context.Context, check bool) (gin.H, error) {
 	// 工作）。所以 commit 不同时仍退回版本号比较；两者都不可比时才承认"判断不了"。
 	id := CurrentIdentity()
 	newer, comparable := false, false
+	sameBuild := false
 	if st.Latest != nil {
 		switch {
 		case id.Commit != "" && st.Latest.Commit != "" && strings.EqualFold(id.Commit, st.Latest.Commit):
+			// 同一份代码：判定"无需更新"是对的，但界面上会并排显示两个不同的
+			// 版本号（本地构建的 tag 自述落后于已构建的提交），用户无法判断要不要点。
+			// 把它作为显式事实下发，让界面能解释这层关系，而不是改判定去触发无意义的重装。
+			sameBuild = true
 			comparable, newer = true, false
 		default:
 			newer, comparable = releasecheck.IsNewer(st.Latest.Version, id.Version)
@@ -431,6 +436,7 @@ func buildReleasePayload(ctx context.Context, check bool) (gin.H, error) {
 		}
 	}
 	manifest["update_available"] = st.OK() && newer
+	manifest["same_build"] = sameBuild
 	// 清单抓到了，但当前版本不是版本号（本地 dev 构建）：这不是"没有更新"，
 	// 是"判断不了"。必须能区分，否则会显示成"已是最新"。
 	manifest["comparable"] = comparable
@@ -512,7 +518,8 @@ func buildReleasePayload(ctx context.Context, check bool) (gin.H, error) {
 		"running_tasks": running,
 	}
 	if view.Stage != "" {
-		payload["progress"] = gin.H{"stage": view.Stage, "percent": view.Percent}
+		payload["progress"] = gin.H{"stage": view.Stage, "percent": view.Percent,
+			"indeterminate": view.Indeterminate}
 	}
 	// staged 只对"已就绪"有意义：tag 取自任务行（不是清单），stale 说明清单已有更新版本。
 	if view.Phase == releaseupdate.PhaseReady && active != nil {

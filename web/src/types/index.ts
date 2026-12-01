@@ -3231,6 +3231,14 @@ export interface ReleaseManifest {
   /** 上面那份 `latest` 是什么时候抓到的（RFC3339，仅 latest_stale 时有） */
   latest_seen_at?: string;
   update_available: boolean;
+  /**
+   * 清单里的提交与当前运行的是**同一份代码**（只比对 git commit）。
+   *
+   * dev 构建常见：本地 tag 自述是 v2.8.1，但构建的提交已包含 v2.8.2 的内容。
+   * 此时判定"无需更新"是对的，界面必须解释这层关系，否则"v2.8.1 → v2.8.2
+   * 却显示已是最新"看起来像 bug。
+   */
+  same_build?: boolean;
   /** 当前版本是否是可比较的版本号（本地 dev 构建为 false） */
   comparable: boolean;
 }
@@ -3309,6 +3317,8 @@ export interface ReleaseProgress {
   stage: ReleaseStage;
   /** 已按当前阶段归一化到 0-100 */
   percent: number;
+  /** true = 无可信百分比（切换/校验），前端显示进行中而不是数字。后端判定，前端只渲染。 */
+  indeterminate?: boolean;
 }
 
 /** 已下载待重启的包（phase=ready 时才有） */
