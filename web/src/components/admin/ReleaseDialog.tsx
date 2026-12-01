@@ -263,6 +263,15 @@ export function ReleaseDialog({ open, onClose }: { open: boolean; onClose: () =>
           </div>
         ) : null}
 
+        {/* 更新**成功**但期间跑过数据迁移：status 是 success（不再显示成"需要人工处理"），
+            可"回退需连带恢复备份"这句话必须看得见，否则等于把警告丢了。 */}
+        {!term && last?.failure_code === "data_epoch_changed" && last.message ? (
+          <div className="rel-note">
+            <div>{last.message}</div>
+            {last.backup_path ? <div className="rel-sub">备份：{last.backup_path}</div> : null}
+          </div>
+        ) : null}
+
         {phase === "blocked" && info?.update.blocked_reason && !manifest?.error_kind ? (
           <div className="rel-note">{BLOCKED_HINT[info.update.blocked_reason] ?? "暂时不能更新"}</div>
         ) : null}

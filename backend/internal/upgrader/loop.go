@@ -228,26 +228,27 @@ func (r *Runner) execute(ctx context.Context, job *model.ReleaseUpdateJob) (exit
 	if epochErr != nil {
 		logger.L().Warn("更新后读取迁移指纹失败（结果仍记为成功）", zap.Error(epochErr))
 	}
+	// 走到这里说明更新**已经成功**：Switch 无错、healthWait 通过。
+	//
+	// 即使期间跑过数据迁移，也不该记成 manual_required —— 那样每次带迁移的成功
+	// 更新都会把界面切成"停在中间状态"，而服务完全正常（生产事故：v2.5.0 那次
+	// 留下的记录只能靠改库清掉）。用 success + 一个提示码表达
+	// "已完成，但回退要连带恢复备份"，语义才对。
+	finStep, finCode, finMsg := "success", "", "已更新到 "+st.Tag
 	if epochBefore != "" && epochAfter != "" && epochAfter != epochBefore {
-		r.finish(ctx, job, releaseupdate.FinishInput{
-			Status:          releaseupdate.StatusManualNeeded,
-			Step:            "epoch_changed",
-			Code:            releaseupdate.CodeDataEpochChanged,
-			Message:         "更新已完成，但期间执行了数据迁移；如需回退必须连带恢复备份（不能只回退镜像）",
-			RollbackResult:  "skipped",
-			DataEpochAfter:  epochAfter,
-			DataEpochBefore: epochBefore,
-		})
-		return true
+		finStep, finCode = "epoch_changed", releaseupdate.CodeDataEpochChanged
+		finMsg = "更新已完成，但期间执行了数据迁移；如需回退必须连带恢复备份（不能只回退镜像）"
 	}
 	if err := r.finish(ctx, job, releaseupdate.FinishInput{
 		Status:          releaseupdate.StatusSuccess,
-		Step:            "success",
-		Message:         "已更新到 " + st.Tag,
+		Step:            finStep,
+		Code:            finCode,
+		Message:         finMsg,
 		RollbackResult:  "skipped",
 		DataEpochAfter:  epochAfter,
 		DataEpochBefore: epochBefore,
-		BackupPath:      backupPath,
+		// 两条路径都要带备份路径：message 让人"连带恢复备份"，就得给得出恢复哪一份。
+		BackupPath: backupPath,
 	}); errors.Is(err, releaseupdate.ErrFenced) {
 		// 结论没写进库 → 不做镜像回收与自升级。机器已经是新版，但这一轮不算"记账成功"。
 		return true
