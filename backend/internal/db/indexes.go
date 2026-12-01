@@ -673,6 +673,32 @@ var indexes = []struct {
 		      WHERE status IN ('queued','fetching','building','backing_up','switching','verifying','rolling_back','staged')`,
 	},
 	{
+		// 每台机器一个更新位（v3）。**本版只建不删 v2**。
+		//
+		// 为什么不删 v2：EnsureIndexes 的顺序是"先 DROP obsolete、再 CREATE"，
+		// 同一次启动里"先删 v2 再建 v3"会留一段没有任何 active 约束的窗口；
+		// 多副本滚动启动时，已在服务的那台可能在窗口内插入两条 active，
+		// v3 就因重复数据 + required 建不出来 → 拒绝启动。
+		// 保留 v2 时两条索引同时生效（全局仍唯一）= 行为与今天完全一致，安全。
+		// 删除 v2 放在下一个版本（进 obsoleteIndexes），那时才真正放行"每台一个位"。
+		name:     "uq_release_update_active_v3",
+		required: true,
+		sql: `CREATE UNIQUE INDEX IF NOT EXISTS uq_release_update_active_v3
+		      ON release_update_jobs (COALESCE(NULLIF(target_host, ''), '*'))
+		      WHERE status IN ('queued','fetching','building','backing_up','switching','verifying','rolling_back','staged')`,
+	},
+	{
+		// 一台机器一行心跳。
+		//
+		// 没有它的后果不是"多几行"，而是选行选中了别人：提交时按这行取 Host 当
+		// 投递目标，本机领不到 → 60s 后失败，文案还说"未安装或未启动"。
+		// 部分索引（host <> ''）：现有实现允许 host 为空（历史行），它们不参与唯一性。
+		name:     "uq_release_agent_state_executor_host",
+		required: true,
+		sql: `CREATE UNIQUE INDEX IF NOT EXISTS uq_release_agent_state_executor_host
+		      ON release_agent_state (executor, host) WHERE host <> ''`,
+	},
+	{
 		// 幂等：网络重试 / 连点带同一个 request_id，靠唯一索引收敛到同一行。
 		name:     "uq_release_update_request",
 		required: true,
@@ -748,6 +774,20 @@ var obsoleteIndexes = []string{
 	// 会把「同一把钥用同一个键打另一个端点」折叠成同一次提交。
 	// 已换成 uq_tasks_idem_v2（多一列 idempotency_endpoint）。
 	"uq_tasks_idem",
+}
+
+// IndexSQL 按名字取一个索引的定义 SQL（不存在时 ok=false）。
+//
+// 存在的意义只有一个：让**测试**用真实定义去建库，而不是在 test 文件里再抄一份。
+// 抄一份的后果已经发生过 —— releaseupdate 与 controller 的集成用例各自维护了
+// 一份不含 'staged' 的旧谓词，于是"两条 active 插不进去"这件事从没被真正测过。
+func IndexSQL(name string) (sql string, ok bool) {
+	for _, idx := range indexes {
+		if idx.name == name {
+			return idx.sql, true
+		}
+	}
+	return "", false
 }
 
 func EnsureIndexes(gdb *gorm.DB) error {

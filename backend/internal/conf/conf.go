@@ -188,6 +188,20 @@ func cookieSecureMode() string {
 
 var current Env
 
+// LoadPath 先加载**指定路径**的 .env，再照常 Load。
+//
+// godotenv.Load 不覆盖已存在的环境变量，所以"先加载的那个文件优先" ——
+// 这正是需要的行为：更新执行器在 dev 形态下要读仓库里的 `backend/.env`
+// （本地库地址写在那里），而它的当前目录可能是仓库根。
+//
+// 只给执行器用。主程序永远读当前目录，避免生产误读仓库里的样例文件。
+func LoadPath(path string) Env {
+	if path != "" {
+		_ = godotenv.Load(path)
+	}
+	return Load()
+}
+
 // Load 读取 .env（若存在）与环境变量，缺失项取默认值，并缓存到全局供各组件读取。
 func Load() Env {
 	_ = godotenv.Load()

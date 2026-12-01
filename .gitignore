@@ -62,6 +62,9 @@ deploy/.release
 deploy/.release.history
 # 两段式更新的暂存标记：只描述"这台机器下载好了哪一版"，不是源码
 deploy/.release.staged
+# 回滚前的 .release 快照（执行器 Capture 时写、回滚后删）。必须忽略：
+# `git status --porcelain -uall` 会把未跟踪文件当脏工作区，下一次更新永久 dirty_worktree。
+deploy/.release.rollback-*
 
 # ---- 开发过程产物：保留在本地工作区，但不属于产品源码 ----
 # 本仓对外公开，这些目录含内部分析记录、基础设施细节与源码历史副本，

@@ -38,6 +38,11 @@ func AutoMigrate(gdb *gorm.DB) error {
 	} else {
 		LogAuthMigration2(rep)
 	}
+	// 心跳表按 (executor, host) 去重：紧随其后的 EnsureIndexes 要建**唯一**索引，
+	// 而它是 required —— 存量重复行会让索引建不出来，直接拒绝启动。
+	if err := MigrateReleaseAgentDedup(gdb); err != nil {
+		return err
+	}
 	if err := EnsureIndexes(gdb); err != nil {
 		return err
 	}

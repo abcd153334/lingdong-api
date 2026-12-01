@@ -90,6 +90,10 @@ const (
 	recentFailureWindow = 10 * time.Minute
 	// retention：任务表只留最近 200 条（每次提交时顺手清理）。
 	retention = 200
+	// stallTimeout：状态超过这么久没变，就认为执行器卡住了（心跳仍新鲜）。
+	// 15 分钟的依据：tag-release.sh 拉不到镜像时要本地构建，实测 3–8 分钟，
+	// 留一倍余量；再长就把"卡死"的发现时间拖到用户无法接受。
+	stallTimeout = 15 * time.Minute
 	// stagedTTL：暂存包最多占位 7 天。它占着唯一更新位，不回收的话，
 	// "下载完忘了重启"会让这台机器再也提交不了新版本（只能改库）。
 	stagedTTL = 7 * 24 * time.Hour
@@ -229,7 +233,7 @@ func (s *Service) Sweep(ctx context.Context) error {
 			"status":       StatusFailed,
 			"step":         "failed",
 			"progress":     100,
-			"failure_code": "agent_offline",
+			"failure_code": CodeAgentOffline,
 			"message":      "更新程序未响应（未安装或未启动），本次已作废，可重新提交",
 			"finished_at":  now,
 		}).Error; err != nil {
@@ -244,8 +248,29 @@ func (s *Service) Sweep(ctx context.Context) error {
 			"status":       StatusFailed,
 			"step":         "failed",
 			"progress":     100,
-			"failure_code": "agent_lost",
+			"failure_code": CodeAgentLost,
 			"message":      "更新程序失去联系，本次已中止；容器未被切换",
+			"finished_at":  now,
+		}).Error; err != nil {
+		return err
+	}
+
+	// 第四条：进程还活着，但长时间没有推进。
+	//
+	// 前三条都用 last_heartbeat_at 判死，而心跳恰恰在"进程活着但卡住"时最健康：
+	// docker build 卡在网络上、compose up 卡在拉镜像，主流程阻塞而心跳 goroutine
+	// 照刷 —— 前端 2 秒轮询永远没有终点。用 step_at 判"有没有进展"，
+	// 用 last_heartbeat_at 判"进程还在不在"，两者缺一不可。
+	if err := db.Model(&model.ReleaseUpdateJob{}).
+		Where("status IN ? AND COALESCE(step_at, started_at, requested_at) < ? AND COALESCE(last_heartbeat_at, started_at, requested_at) > ?",
+			[]string{StatusFetching, StatusBuilding, StatusBackingUp, StatusVerifying},
+			now.Add(-stallTimeout), now.Add(-switchTimeout)).
+		Updates(map[string]any{
+			"status":       StatusFailed,
+			"step":         "stalled",
+			"progress":     100,
+			"failure_code": CodeAgentStalled,
+			"message":      "更新程序还在运行，但长时间没有进展，本次已中止；可重新提交",
 			"finished_at":  now,
 		}).Error; err != nil {
 		return err
@@ -258,7 +283,7 @@ func (s *Service) Sweep(ctx context.Context) error {
 			"status":       StatusManualNeeded,
 			"step":         "interrupted",
 			"progress":     100,
-			"failure_code": "interrupted_during_switch",
+			"failure_code": CodeInterruptedDuringSwitch,
 			"message":      "在切换容器期间失去联系：服务可能停在新旧之间，请按 runbook 人工确认",
 			"finished_at":  now,
 		}).Error; err != nil {
@@ -277,7 +302,7 @@ func (s *Service) sweepStaged(ctx context.Context, now time.Time) error {
 			"status":       StatusCancelled,
 			"step":         "expired",
 			"progress":     100,
-			"failure_code": "staged_expired",
+			"failure_code": CodeStagedExpired,
 			"message":      "暂存的更新包已过期（超过 7 天未重启），需要重新下载",
 			"finished_at":  now,
 		}).Error
@@ -396,10 +421,13 @@ func (s *Service) Cancel(ctx context.Context, id uint64) error {
 	res := s.gdb.WithContext(ctx).Model(&model.ReleaseUpdateJob{}).
 		Where("id = ? AND status = ?", id, StatusQueued).
 		Updates(map[string]any{
-			"status":       StatusFailed,
+			// 必须是 cancelled 而不是 failed：两者都占"终态"，但 failed 会触发
+			// 同版本 10 分钟防抖（Submit 的判据是 status IN (failed, rolled_back)），
+			// 于是"取消一次"会让用户十分钟内重提被自己拦住，界面还显示"更新失败"。
+			"status":       StatusCancelled,
 			"step":         "cancelled",
 			"progress":     100,
-			"failure_code": "cancelled",
+			"failure_code": CodeCancelled,
 			"message":      "已被管理员取消",
 			"finished_at":  time.Now(),
 		})

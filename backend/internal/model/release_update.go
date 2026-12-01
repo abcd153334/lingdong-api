@@ -38,6 +38,12 @@ type ReleaseUpdateJob struct {
 
 	Status   string `gorm:"size:24;not null"`
 	Step     string `gorm:"size:32"`
+	// StepAt 是"最近一次推进"的时间，由执行器每次 Advance/MarkStaged/Finish 写入。
+	//
+	// 判死为什么不能只看 last_heartbeat_at：心跳证明的是"进程还活着"，
+	// 而进程活着但卡在 docker build / compose up 上时，心跳照样在刷 ——
+	// 用"证明活着"的字段判"没有进展"，逻辑上不可能成立。
+	StepAt   *time.Time `gorm:"type:timestamptz"`
 	Progress int16
 	// Mode 决定 agent 执行哪一段：
 	//   prepare —— 只下载/构建镜像并校验，结束时 status=staged（不备份、不切容器）；

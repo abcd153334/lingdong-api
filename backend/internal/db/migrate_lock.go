@@ -28,6 +28,16 @@ const migrateLockWait = 120 * time.Second
 // 滚动升级期间新旧版本会各锁各的（等于没锁）。
 const DocsWarmLockID int64 = 741923002
 
+// UpdaterLockID 是「一键更新执行器」的 advisory lock 编号。
+//
+// 一台机器只允许一个执行器：两个实例会各自领到一条任务，然后并发切同一台机器
+// （一个在备份、一个在换容器）。任务表的唯一索引只防"两条 active 并存"，
+// 防不住"两个执行者抢同一条" —— 那要靠这把锁。
+//
+// 仍然与迁移锁/预热锁不同号：执行器要长时间持锁（分钟级的构建），
+// 共号会把后端启动卡在执行器后面。
+const UpdaterLockID int64 = 741923003
+
 // TryAdvisoryLock 尝试获取一个会话级 advisory lock；拿不到立即返回 ok=false（不阻塞）。
 //
 // 用途：只允许一个实例做「全表重算」这类一次性工作（main.warmDocs）。

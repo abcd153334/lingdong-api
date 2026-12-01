@@ -130,9 +130,13 @@ export const FAIL_HINT: Record<string, string> = {
   rollback_failed: "回滚也失败了，请立即人工处理",
   agent_offline: "更新程序没在运行，本次已作废",
   agent_lost: "与更新程序失去联系，本次已中止",
+  agent_stalled: "更新程序还在，但长时间没有进展，本次已中止（可重试）",
   interrupted_during_switch: "重启过程中失去联系，请确认后台是否还能打开",
   data_epoch_changed: "数据已迁移，回退时要连备份一起恢复",
   staged_expired: "暂存的更新包已过期，需要重新下载",
+  // 包是好的，只是"已就绪"这个状态没写进库。重试通常能成，不必让人去翻日志。
+  staged_write_failed: "更新包已就绪但状态没记上，请重新点一次",
+  cancelled: "已取消，可以重新提交",
 };
 
 /**
@@ -161,6 +165,11 @@ export type Tone = "success" | "warning" | "danger" | "info";
 export function terminalView(job: ReleaseJob): { tone: Tone; title: string; note?: string } {
   const code = job.failure_code ?? "";
   if (job.status === "success") return { tone: "success", title: "已完成" };
+  // 取消不是失败：之前它写的是 status=failed，界面显示"更新失败 / 请查看服务器日志"，
+  // 而用户只是自己点了取消 —— 方向性错误比不显示更糟。
+  if (job.status === "cancelled") {
+    return { tone: "info", title: "已取消", note: "没有做任何变更，可以重新提交" };
+  }
   if (job.status === "manual_required") {
     if (code === "data_epoch_changed") {
       return { tone: "success", title: "已完成", note: "数据已迁移，回退时要连备份一起恢复" };

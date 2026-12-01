@@ -30,11 +30,17 @@ services:
       # 无默认值：缺了就拒绝启动，而不是静默使用公开的 lingdong/lingdong
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD 必须显式配置}
       POSTGRES_DB: ${POSTGRES_DB:-lingdong}
-    # 不发布宿主端口：库只在 compose 网络内可达。排障用
-    # `docker compose exec postgres psql -U lingdong -d lingdong`，
-    # 备份/恢复脚本走的也是 exec，不需要宿主 5432。
-    expose:
-      - "5432"
+    # 只发布到**回环**：库对宿主机以外的网络仍然不可达，本机多一个入口。
+    #
+    # 为什么需要它：一键更新的执行器是**宿主进程**（systemd 拉起的 lingdong-api updater），
+    # 它必须直接读写 release_update_jobs / 算 data_migrations 指纹。走
+    # `docker compose exec postgres psql` 也能做，但那条路要 exec 进容器 ——
+    # docker 出问题时连"把失败原因写回任务表"都做不到，而那时最需要它。
+    #
+    # 端口默认 55432 而不是 5432：宿主上常见的第二个 PG（或另一个 compose 项目）
+    # 往往已经占了 5432，撞端口的表现是 compose 起不来，而这里只需要一个不冲突的口子。
+    ports:
+      - "127.0.0.1:${PG_HOST_PORT:-55432}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:

@@ -37,6 +37,7 @@ import (
 	"lingdong-api/internal/service/stats"
 	"lingdong-api/internal/service/storage"
 	"lingdong-api/internal/service/verify"
+	"lingdong-api/internal/upgrader"
 	"lingdong-api/internal/worker"
 )
 
@@ -65,6 +66,16 @@ func httpReadTimeout() time.Duration {
 }
 
 func main() {
+	// 子命令分发必须排在 flag.Parse 之前：`updater --once` 的参数属于执行器，
+	// 交给主命令的 flag 集合去解析只会得到 "flag provided but not defined"。
+	//
+	// 为什么执行器是同一个二进制的一个子命令而不是第二个程序：它必须与后端**同源**。
+	// 拆开就会出现"执行器 v2.4 + 后端 v2.6"的组合，而更新协议本身在变
+	// （两段式 prepare/apply、失败码、进度刻度）—— 版本错配的表现是"更新卡住"。
+	if len(os.Args) > 1 && os.Args[1] == "updater" {
+		os.Exit(upgrader.Main(os.Args[2:]))
+	}
+
 	showVersion := flag.Bool("version", false, "打印版本号后退出")
 	flag.Parse()
 	if *showVersion {
@@ -348,6 +359,14 @@ func main() {
 		// 又高于 nginx 默认的 large_client_header_buffers（8k×4），不会误杀。
 		MaxHeaderBytes: 32 << 10,
 	}
+	// 本地开发：把更新执行器作为子进程拉起（生产由 systemd 常驻，不走这里）。
+	//
+	// 放在监听之前：执行器一启动就开始领任务，而它只碰 release_* 表 ——
+	// 那些表在监听之前已经迁移完，不会读到缺列。
+	// 它必须是**独立进程**：切换要杀掉后端并替换它的二进制，"新版起不来"时
+	// 得有人活着做回滚，进程内的 goroutine 做不到。
+	upgrader.Supervise(env)
+
 	go func() {
 		log.Info("HTTP 服务启动", zap.String("addr", env.ListenAddr), zap.String("env", env.AppEnv))
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {

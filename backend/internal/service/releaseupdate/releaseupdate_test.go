@@ -12,20 +12,25 @@ import (
 	"gorm.io/gorm"
 	gormlogger "gorm.io/gorm/logger"
 
+	"lingdong-api/internal/db"
 	"lingdong-api/internal/model"
 )
 
 const testSchema = "ld_test_release_update"
 
-// indexDDL 必须与 db/indexes.go 里 uq_release_update_* 的定义逐字一致。
-// 集成用例要验的正是"两条 active 插不进去"，没有这条索引等于没测。
-const indexDDL = `
-CREATE UNIQUE INDEX IF NOT EXISTS uq_release_update_active
-  ON release_update_jobs ((true))
-  WHERE status IN ('queued','fetching','building','backing_up','switching','verifying','rolling_back');
-CREATE UNIQUE INDEX IF NOT EXISTS uq_release_update_request
-  ON release_update_jobs (request_id);
-`
+// indexDDL 用**真实定义**建索引，不在测试里再抄一份谓词。
+//
+// 抄一份的后果已经发生过：这里曾维护着不含 'staged' 的旧谓词，于是"两条 active
+// 插不进去"这件事从没被真正测过 —— 索引定义变了，测试还绿着。
+func indexDDL(t *testing.T) string {
+	t.Helper()
+	active, ok := db.IndexSQL("uq_release_update_active_v2")
+	if !ok {
+		t.Fatal("db/indexes.go 里找不到 uq_release_update_active_v2")
+	}
+	return active + ";\n" +
+		`CREATE UNIQUE INDEX IF NOT EXISTS uq_release_update_request ON release_update_jobs (request_id);`
+}
 
 func withDB(t *testing.T) *gorm.DB {
 	t.Helper()
@@ -59,7 +64,7 @@ func withDB(t *testing.T) *gorm.DB {
 		&model.ReleaseSeen{}, &model.AdminAudit{}, &model.Task{}); err != nil {
 		t.Fatalf("迁移测试表失败: %v", err)
 	}
-	if err := gdb.Exec(indexDDL).Error; err != nil {
+	if err := gdb.Exec(indexDDL(t)).Error; err != nil {
 		t.Fatalf("建索引失败: %v", err)
 	}
 	t.Cleanup(func() {

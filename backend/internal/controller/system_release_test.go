@@ -24,13 +24,18 @@ import (
 
 const releaseTestSchema = "ld_test_release_ctrl"
 
-const releaseIndexDDL = `
-CREATE UNIQUE INDEX IF NOT EXISTS uq_release_update_active
-  ON release_update_jobs ((true))
-  WHERE status IN ('queued','fetching','building','backing_up','switching','verifying','rolling_back');
-CREATE UNIQUE INDEX IF NOT EXISTS uq_release_update_request
-  ON release_update_jobs (request_id);
-`
+// releaseIndexDDL 用 db/indexes.go 的**真实定义**建索引。
+//
+// 不从测试里抄谓词：抄的那份曾漏掉 'staged'，导致测试建出的约束比生产松。
+func releaseIndexDDL(t *testing.T) string {
+	t.Helper()
+	active, ok := db.IndexSQL("uq_release_update_active_v2")
+	if !ok {
+		t.Fatal("db/indexes.go 里找不到 uq_release_update_active_v2")
+	}
+	return active + ";\n" +
+		`CREATE UNIQUE INDEX IF NOT EXISTS uq_release_update_request ON release_update_jobs (request_id);`
+}
 
 func withReleaseDB(t *testing.T) *gorm.DB {
 	t.Helper()
@@ -64,7 +69,7 @@ func withReleaseDB(t *testing.T) *gorm.DB {
 		&model.AdminAudit{}, &model.Task{}); err != nil {
 		t.Fatalf("迁移失败: %v", err)
 	}
-	if err := gdb.Exec(releaseIndexDDL).Error; err != nil {
+	if err := gdb.Exec(releaseIndexDDL(t)).Error; err != nil {
 		t.Fatalf("建索引失败: %v", err)
 	}
 	prev := db.DB
