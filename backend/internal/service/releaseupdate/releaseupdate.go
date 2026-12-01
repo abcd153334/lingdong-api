@@ -94,6 +94,9 @@ const (
 	// 15 分钟的依据：tag-release.sh 拉不到镜像时要本地构建，实测 3–8 分钟，
 	// 留一倍余量；再长就把"卡死"的发现时间拖到用户无法接受。
 	stallTimeout = 15 * time.Minute
+	// retentionWindow：终态记录至少保留这么久才允许被 trim 回收。
+	// 依据：排障通常在一周内发生；30 天足够覆盖"更新后隔几天才发现问题"。
+	retentionWindow = 30 * 24 * time.Hour
 	// stagedTTL：暂存包最多占位 7 天。它占着唯一更新位，不回收的话，
 	// "下载完忘了重启"会让这台机器再也提交不了新版本（只能改库）。
 	stagedTTL = 7 * 24 * time.Hour
@@ -242,7 +245,7 @@ func (s *Service) Sweep(ctx context.Context) error {
 
 	if err := db.Model(&model.ReleaseUpdateJob{}).
 		Where("status IN ? AND COALESCE(last_heartbeat_at, started_at, requested_at) < ?",
-			[]string{StatusFetching, StatusBuilding, StatusBackingUp, StatusVerifying, StatusRollingBack},
+			[]string{StatusFetching, StatusBuilding, StatusBackingUp, StatusVerifying},
 			now.Add(-heartbeatTimeout)).
 		Updates(map[string]any{
 			"status":       StatusFailed,
@@ -250,6 +253,23 @@ func (s *Service) Sweep(ctx context.Context) error {
 			"progress":     ProgDone,
 			"failure_code": CodeAgentLost,
 			"message":      "更新程序失去联系，本次已中止；容器未被切换",
+			"finished_at":  now,
+		}).Error; err != nil {
+		return err
+	}
+
+	// rolling_back 必须单独判：这条路径上容器**已经**换成新版了（正在往回退）。
+	// 原来它与上面共用一句"容器未被切换 + 可再点一次"，会让人在一台
+	// "回滚死在半路"的机器上再跑一次更新。
+	if err := db.Model(&model.ReleaseUpdateJob{}).
+		Where("status = ? AND COALESCE(last_heartbeat_at, started_at, requested_at) < ?",
+			StatusRollingBack, now.Add(-heartbeatTimeout)).
+		Updates(map[string]any{
+			"status":       StatusFailed,
+			"step":         "failed",
+			"progress":     ProgDone,
+			"failure_code": CodeAgentLost,
+			"message":      "回滚过程中失去联系：容器可能停在新旧之间，请先确认服务状态再操作",
 			"finished_at":  now,
 		}).Error; err != nil {
 		return err
@@ -484,7 +504,12 @@ func (s *Service) byRequestID(ctx context.Context, requestID string) (*model.Rel
 // trim 保留最近 retention 条。不做定时任务：写入频率极低，顺手删最省事。
 func (s *Service) trim(ctx context.Context) {
 	var ids []uint64
+	// 只回收**已经结束且放得够久**的记录：
+	//   - finished_at IS NOT NULL：进行中的行正是唯一索引要占的位，删了会放开并发提交；
+	//   - finished_at < now-30d：刚发生的事故是排障现场（manual_required 尤其如此），
+	//     200 条一过就硬删，等于把"为什么这台机器状态不明"的证据丢掉。
 	if err := s.gdb.WithContext(ctx).Model(&model.ReleaseUpdateJob{}).
+		Where("finished_at IS NOT NULL AND finished_at < ?", time.Now().Add(-retentionWindow)).
 		Order("id DESC").Offset(retention).Limit(200).Pluck("id", &ids).Error; err != nil || len(ids) == 0 {
 		return
 	}
