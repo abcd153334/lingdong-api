@@ -30,6 +30,11 @@ var coreRe = regexp.MustCompile(`^v?([0-9]{1,9})\.([0-9]{1,9})\.([0-9]{1,9})$`)
 // commitRe 是提交号的形状（短号 7 位起）。
 var commitRe = regexp.MustCompile(`^[0-9a-f]{7,40}$`)
 
+// digestRe 是镜像摘要的形状（`sha256:` + 64 位小写十六进制）。
+//
+// 与 commitRe 放在一起：两者都是"清单里的标识字段"，形状校验只该有一处。
+var digestRe = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+
 // Version 是版本的数值三元组。
 type Version struct {
 	Major int64

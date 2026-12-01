@@ -248,6 +248,10 @@ func (r *Runner) execute(ctx context.Context, job *model.ReleaseUpdateJob) (exit
 		DataEpochBefore: epochBefore,
 		BackupPath:      backupPath,
 	})
+	// 回收旧镜像：只在成功之后（失败/回滚路径正需要它们）。
+	if pr, ok := r.plat.(imagePruner); ok {
+		pr.PruneImages(ctx)
+	}
 	// 账记完之后再把执行器自己换成新版。顺序不能反：先保证"这次更新成功"落库，
 	// 再去动正在运行的这个二进制 —— 换失败也不该让一次成功的更新显示成失败。
 	if u, ok := r.plat.(selfUpgrader); ok {

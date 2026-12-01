@@ -125,6 +125,14 @@ type selfUpgrader interface {
 	SelfUpgrade(ctx context.Context, st Stage) error
 }
 
+// imagePruner 是 Platform 的**可选**能力：回收不再需要的旧镜像。
+//
+// 只有生产有"镜像"这个概念（本地更新换的是一个 exe）。不回收的后果不是"多占几个 GB"，
+// 而是十几版之后撞上 disk_low，那时连回滚都可能因磁盘满而失败。
+type imagePruner interface {
+	PruneImages(ctx context.Context)
+}
+
 // Params 是执行器运行所需的全部环境事实，由 Main 从配置与平台推导后注入。
 type Params struct {
 	// Kind 是 releaseupdate.ExecutorDev / ExecutorAgent。

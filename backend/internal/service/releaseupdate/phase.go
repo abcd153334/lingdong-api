@@ -20,6 +20,13 @@ const (
 	PhaseFailed         = "failed"          // 上一次失败
 	PhaseRolledBack     = "rolled_back"     // 上一次自动回滚
 	PhaseManualRequired = "manual_required" // 需要人工处理
+	// PhaseUnchecked 还没有任何一次成功的检查结论（刚起、非 leader 副本、清单地址刚改）。
+	//
+	// 它必须与 PhaseIdle 分开：把"不知道"显示成"已是最新"，是这个功能里
+	// 最危险的一类静默错误 —— 方向恰好是"让人以为不需要升级"。
+	PhaseUnchecked = "unchecked"
+	// PhasePublishing 清单自己说"正在发布"（镜像可能还没推完）。
+	PhasePublishing = "publishing"
 )
 
 // 进度阶段（决定进度条旁的一句话，不参与任何判断）。
@@ -44,6 +51,9 @@ const (
 	ReasonNoUpdate           = "no_update"
 	ReasonAgentOffline       = "agent_offline"
 	ReasonAgentOutdated      = "agent_outdated"
+	// ReasonUnchecked 还没检查过；ReasonPublishing 清单显示正在发布。
+	ReasonUnchecked  = "unchecked"
+	ReasonPublishing = "publishing"
 )
 
 // AgentModeVersion 是支持"下载/重启分两步"的更新程序版本。
@@ -67,6 +77,10 @@ type EvalInput struct {
 	Last            *model.ReleaseUpdateJob
 	// LatestTag 是清单里的最新 tag，用来判断"暂存的版本是否已被取代"。
 	LatestTag string
+	// Checked 表示"有过一次成功的检查结论"（本进程缓存或库里落库的快照）。
+	Checked bool
+	// ManifestPublishing 表示清单声明本次发布还在进行中。
+	ManifestPublishing bool
 }
 
 // View 是一次判定的结果：阶段 + 原因 + 进度。
@@ -94,10 +108,22 @@ func Evaluate(in EvalInput) View {
 		return View{Phase: PhaseBlocked, Reason: ReasonManifestError}
 	}
 
+	// 清单说"正在发布"：镜像可能还没推完。它既不是"已是最新"也不是"可以更新"，
+	// 必须有独立表达 —— 否则发布窗口里界面显示"已是最新"，看起来像发版没生效。
+	if in.ManifestPublishing {
+		return View{Phase: PhasePublishing, Reason: ReasonPublishing}
+	}
+
 	// 清单退版本：先于"有没有更新"判断。若把它漏下去，`UpdateAvailable=false`
 	// 会让界面显示"已是最新"，而这正是回退最危险的伪装。
 	if in.ManifestRegressed {
 		return View{Phase: PhaseBlocked, Reason: ReasonManifestRegression}
+	}
+
+	// 从来没有一次成功的检查：刚启动、非 leader 副本、清单地址刚改过。
+	// 这时唯一正确的表达是"还没检查"，而不是"已是最新"。
+	if !in.Checked {
+		return View{Phase: PhaseUnchecked, Reason: ReasonUnchecked}
 	}
 
 	// 上一次的失败要先说：用户点过更新、它失败了，把界面切回"可更新"等于装作没发生。
@@ -112,14 +138,19 @@ func Evaluate(in EvalInput) View {
 		}
 	}
 
+	// 版本不可比（镜像自称 dev/unknown，或版本形状非法）必须先于 UpdateAvailable：
+	// `IsNewer` 在不可比时返回 (false,false)，UpdateAvailable 已经是 false，
+	// 把它写在下面那个 switch 里永远进不去 —— 于是 dev 镜像一律显示"已是最新"。
+	if !in.Comparable {
+		return View{Phase: PhaseBlocked, Reason: ReasonVersionUnparsable}
+	}
+
 	if in.UpdateAvailable {
 		switch {
 		case !in.AgentOnline:
 			return View{Phase: PhaseBlocked, Reason: ReasonAgentOffline}
 		case !in.AgentModeReady:
 			return View{Phase: PhaseBlocked, Reason: ReasonAgentOutdated}
-		case !in.Comparable:
-			return View{Phase: PhaseBlocked, Reason: ReasonVersionUnparsable}
 		}
 		return View{Phase: PhaseAvailable}
 	}

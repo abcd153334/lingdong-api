@@ -3285,6 +3285,8 @@ export type ReleaseBlockedReason =
 export type ReleasePhase =
   | "off"
   | "blocked"
+  | "unchecked"
+  | "publishing"
   | "idle"
   | "available"
   | "preparing"

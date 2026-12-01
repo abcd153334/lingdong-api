@@ -29,11 +29,6 @@ import (
 type devPlatform struct {
 	p   *Params
 	gdb *gorm.DB
-	// preHead 是**切换前**的提交，由 Capture 记录。
-	//
-	// 为什么存字段而不是只写库：Prepare 会把工作区切到目标 tag，切完再读 HEAD
-	// 就是新版本了；而失败时要还原到"切换前"，只能靠这一刻读到的值。
-	preHead string
 }
 
 // newDevPlatform 装配本地平台。
@@ -64,21 +59,10 @@ func (d *devPlatform) checkout(ctx context.Context, tag string) error {
 	return d.p.git(ctx, "checkout", "--detach", "refs/tags/"+tag)
 }
 
-// restoreCheckout 把工作区还原到切换前的提交（只告警，不返回错误）。
-func (d *devPlatform) restoreCheckout(ctx context.Context) {
-	if d.preHead == "" {
-		return
-	}
-	if err := d.p.git(ctx, "checkout", "--detach", d.preHead); err != nil {
-		logger.L().Warn("工作区检出还原失败（运行中的后端不受影响）",
-			zap.String("commit", d.preHead), zap.Error(err))
-	}
-}
-
 // Capture 记录回退点：旧二进制的路径 + **切换前**的提交。
 //
-// 必须在 git 检出之前调用 —— 它与 Agent 侧不同的地方就在这里：那边回退点是
-// 一个不会变的镜像 ID，这边是"代码 + 二进制"，而代码会被检出改掉。
+// 与 Agent 侧不同的是：那边回退点是一个不会变的镜像 ID，这边是"代码 + 二进制"，
+// 所以必须把 commit 一起记下来（回滚时用它把工作区拉回去）。
 func (d *devPlatform) Capture(ctx context.Context, job *model.ReleaseUpdateJob) (RollbackRef, error) {
 	commit, err := d.p.gitOut(ctx, "rev-parse", "HEAD")
 	if err != nil || commit == "" {
@@ -88,7 +72,6 @@ func (d *devPlatform) Capture(ctx context.Context, job *model.ReleaseUpdateJob) 
 		return RollbackRef{}, failStage(releaseupdate.CodeRollbackUnavailable,
 			"找不到正在运行的后端二进制 "+d.p.ExePath()+"（先跑一次 scripts/dev.ps1）", err)
 	}
-	d.preHead = commit
 	return RollbackRef{
 		Kind:  releaseupdate.RollbackKindFile,
 		Value: releaseupdate.FormatFileRef(d.p.ExePath(), commit),
@@ -117,41 +100,53 @@ func (d *devPlatform) Prepare(ctx context.Context, job *model.ReleaseUpdateJob) 
 	if err := checkDisk(d.p.DevDir, minFreeGBDev); err != nil {
 		return Stage{}, err
 	}
-	if err := d.checkout(ctx, job.TargetTag); err != nil {
-		return Stage{}, failStage(releaseupdate.CodeCheckoutFailed, "检出 "+job.TargetTag+" 失败", err)
-	}
-	done := false
-	defer func() {
-		if !done {
-			d.restoreCheckout(ctx)
-		}
-	}()
-
-	out, err := d.build(ctx, job.TargetTag)
+	// 在**独立 worktree** 里构建，不碰主工作区。
+	//
+	// 为什么：主工作区必须始终等于"正在运行的版本"。以前在活工作区里
+	// `git checkout` 目标 tag，构建失败就停在"代码是新版、跑的是旧版"，
+	// 而且 git 上没有任何痕迹说明这件事发生过；几小时后用户点重启，
+	// 用的还是那份被改过的工作区。
+	out, err := d.buildInWorktree(ctx, job.TargetTag)
 	if err != nil {
 		return Stage{}, err
-	}
-	done = true
-
-	// 只编译不切换：工作区要回到"正在运行的版本"，否则用户在几小时后点重启之前，
-	// 任何一次 `git status` / 手工 `go build` 用的都是新版本代码。
-	if job.Mode == releaseupdate.ModePrepare {
-		d.restoreCheckout(ctx)
 	}
 	return Stage{Tag: job.TargetTag, Commit: commit, Artifact: out}, nil
 }
 
-// build 编译目标版本到 stage 目录。
+// buildInWorktree 在一个临时的 git worktree 里编译目标版本。
 //
-// 版本号用 `-X` 注入目标 tag：/api/health 报的 Version 与"跑的到底是哪一版"
-// 必须能对上，否则切换后的健康校验只能退回"进程活着就算成功"。
-func (d *devPlatform) build(ctx context.Context, tag string) (string, error) {
+// 为什么用 worktree 而不是 `git checkout`：checkout 会改主工作区，而构建可能失败
+// （缺依赖、编译错、磁盘满）。失败后主工作区就停在目标 tag 上，"代码"与"正在跑的
+// 二进制"分叉，且没有任何提示。worktree 把这份风险关在一个用完就删的目录里。
+//
+// 只编译不切换：主工作区要等到 Switch（真正换二进制）之后才跟上目标版本 ——
+// 那时"工作区 = 运行版本"这条不变式才重新成立。
+func (d *devPlatform) buildInWorktree(ctx context.Context, tag string) (string, error) {
 	if err := os.MkdirAll(d.p.StageDir(), 0o755); err != nil {
 		return "", failStage(releaseupdate.CodeBuildFailed, "创建暂存目录失败", err)
 	}
+	wt := filepath.Join(d.p.DevDir, "build", tag)
+	// 上一次失败的残留会挡住 worktree add。
+	_ = os.RemoveAll(wt)
+	if err := os.MkdirAll(filepath.Dir(wt), 0o755); err != nil {
+		return "", failStage(releaseupdate.CodeBuildFailed, "创建构建目录失败", err)
+	}
+	if err := d.p.git(ctx, "worktree", "add", "--detach", wt, "refs/tags/"+tag); err != nil {
+		return "", failStage(releaseupdate.CodeBuildFailed,
+			"创建构建工作树失败（git worktree add）", err)
+	}
+	// 清理必须用 WithoutCancel：编译超时会把 ctx 取消，而那条路径上恰恰最需要清理，
+	// 否则 .dev/build/<tag> 会一直留着并挡住下一次同名构建。
+	defer func() {
+		cleanup := context.WithoutCancel(ctx)
+		if err := d.p.git(cleanup, "worktree", "remove", "--force", wt); err != nil {
+			logger.L().Warn("清理构建工作树失败（可手工 rm -rf）", zap.String("dir", wt), zap.Error(err))
+		}
+	}()
+
 	out := d.stagedExe(tag)
 	ld := fmt.Sprintf("-X 'lingdong-api/internal/controller.Version=%s'", tag)
-	err := d.p.run(ctx, d.p.BackendDir, d.goExe(), "build", "-trimpath", "-ldflags", ld, "-o", out, ".")
+	err := d.p.run(ctx, filepath.Join(wt, "backend"), d.goExe(), "build", "-trimpath", "-ldflags", ld, "-o", out, ".")
 	if err != nil {
 		return "", failStage(releaseupdate.CodeBuildFailed,
 			"编译失败（编译输出见 .dev/logs/updater.log 或终端）", err)

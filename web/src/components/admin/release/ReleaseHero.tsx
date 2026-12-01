@@ -6,6 +6,8 @@ import { PHASE_COPY } from "./phaseCopy";
 const ICON: Record<ReleasePhase, Parameters<typeof Icon>[0]["name"]> = {
   off: "gear",
   blocked: "help",
+  unchecked: "refresh",
+  publishing: "refresh",
   idle: "check",
   available: "download",
   preparing: "download",

@@ -55,6 +55,9 @@ type releaseInfo struct {
 	Commit  string
 	Image   string
 	ImageID string
+	// Previous 是"上一版"（.release 的 previous=），镜像回收必须保留它 ——
+	// 那是下一次回滚唯一可用的目标。
+	Previous string
 }
 
 // readKV 读一个 `key=value` 行格式的文件（.release / .release.staged / .env 同族）。
@@ -87,10 +90,11 @@ func (a *agentPlatform) releaseInfo() (releaseInfo, error) {
 		return releaseInfo{}, err
 	}
 	return releaseInfo{
-		Version: kv["version"],
-		Commit:  kv["commit"],
-		Image:   kv["image"],
-		ImageID: kv["image_id"],
+		Version:  kv["version"],
+		Commit:   kv["commit"],
+		Image:    kv["image"],
+		ImageID:  kv["image_id"],
+		Previous: kv["previous"],
 	}, nil
 }
 
@@ -503,6 +507,62 @@ func (a *agentPlatform) SelfUpgrade(ctx context.Context, st Stage) error {
 	logger.L().Info("执行器已替换为新版本（本进程退出后由 systemd 拉起新版）",
 		zap.String("self", self), zap.String("image", st.Artifact))
 	return nil
+}
+
+// PruneImages 回收旧镜像，只保留"还可能被用到"的几个。
+//
+// 为什么必须做：每版镜像 1–2GB，而磁盘阈值是 12GB（checks.go:19）。不回收的话
+// 十几次更新后必然撞上 `disk_low` —— 而那时连回滚都可能因为磁盘满而失败。
+// 旧 shell 实现有 prune_images，重写时漏了（审计发现的 B7）。
+//
+// 保留集合（缺一个都会出事）：
+//   - 当前版本：正在跑，删了 `docker tag` 都来不及；
+//   - .release 的 previous：下一次回滚的唯一目标；
+//   - staged_image：已下载、等用户点"重启并安装"，删了要重下几十分钟；
+//   - 最近 2 个 tag：给人手工排查/回退的余量。
+//
+// 只在**更新成功之后**调用：失败/回滚路径正需要旧镜像。
+func (a *agentPlatform) PruneImages(ctx context.Context) {
+	if a.p.DryRun {
+		logger.L().Info("DRY-RUN 将回收旧镜像")
+		return
+	}
+	rel, err := a.releaseInfo()
+	if err != nil || rel.Image == "" {
+		return
+	}
+	repo := repoOf(rel.Image)
+	out, err := a.p.output(ctx, "", "docker", "images", repo, "--format", "{{.Tag}}")
+	if err != nil || out == "" {
+		return
+	}
+	// 暂存镜像的 tag 也要保留（它可能不是当前版本）。
+	stagedTag := ""
+	if _, img, e := a.stagedImage(); e == nil && img != "" && repoOf(img) == repo {
+		if i := strings.LastIndex(img, ":"); i > 0 {
+			stagedTag = img[i+1:]
+		}
+	}
+	keep := map[string]bool{rel.Version: true, rel.Previous: true, "latest": true}
+	if stagedTag != "" {
+		keep[stagedTag] = true
+	}
+
+	// docker images 默认按创建时间倒序：前两个非保留项就是"最近两版"，留着。
+	spare := 2
+	for _, tag := range strings.Fields(out) {
+		if keep[tag] {
+			continue
+		}
+		if spare > 0 {
+			spare--
+			continue
+		}
+		if err := a.p.run(ctx, "", "docker", "rmi", repo+":"+tag); err != nil {
+			// 删不掉不是失败：镜像可能正被一个已停止的容器引用。
+			logger.L().Warn("回收旧镜像失败（不影响本次更新）", zap.String("tag", tag), zap.Error(err))
+		}
+	}
 }
 
 // ---- 小工具 ----

@@ -458,17 +458,26 @@ func buildReleasePayload(ctx context.Context, check bool) (gin.H, error) {
 
 	// 阶段判定只有一个入口（releaseupdate.Evaluate）：这里的 reason、phase、
 	// 进度与旧字段 `update.blocked_reason` 全部来自同一次判定，不各算一遍。
+	// "有没有过一次成功的检查"必须显式传：进程内缓存只在**跑过 worker 的副本**上有值。
+	// 不传的话，刚启动或非 leader 副本会一路掉到 idle「已是最新」——
+	// 而这三种"不知道"恰好是最容易被误读成"不需要升级"的。
+	checked := st.OK() || !st.LastGoodAt.IsZero()
+	// 清单自己声明"正在发布"：镜像可能还没推完，既不是最新也不是可更新。
+	publishing := st.Latest != nil && st.Latest.State == releasecheck.StatePublishing
+
 	view := releaseupdate.Evaluate(releaseupdate.EvalInput{
-		Configured:        st.Configured,
-		ManifestErr:       st.ErrorKind != releasecheck.KindNone,
-		ManifestRegressed: regressed,
-		Comparable:        comparable,
-		AgentOnline:       agentOnline,
-		AgentModeReady:    agentMode,
-		UpdateAvailable:   st.OK() && newer,
-		Active:            active,
-		Last:              last,
-		LatestTag:         latestTag,
+		Configured:         st.Configured,
+		ManifestErr:        st.ErrorKind != releasecheck.KindNone,
+		ManifestRegressed:  regressed,
+		Comparable:         comparable,
+		AgentOnline:        agentOnline,
+		AgentModeReady:     agentMode,
+		UpdateAvailable:    st.OK() && newer,
+		Active:             active,
+		Last:               last,
+		LatestTag:          latestTag,
+		Checked:            checked,
+		ManifestPublishing: publishing,
 	})
 
 	update := gin.H{

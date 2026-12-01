@@ -6,7 +6,6 @@ import { ApiError } from "@/lib/apiClient";
 import {
   useReleaseApplyMutation,
   useReleaseCheckMutation,
-  useReleaseCurrentQuery,
   useReleaseDiscardMutation,
   useReleasePrepareMutation,
 } from "@/lib/api";
@@ -48,7 +47,6 @@ export function ReleaseDialog({ open, onClose }: { open: boolean; onClose: () =>
   const release = useReleaseWatch();
   const info = release.data;
   const phase: ReleasePhase = info?.phase ?? "preparing";
-  const current = useReleaseCurrentQuery(open);
   const check = useReleaseCheckMutation();
   const prepare = useReleasePrepareMutation();
   const apply = useReleaseApplyMutation();
@@ -65,7 +63,12 @@ export function ReleaseDialog({ open, onClose }: { open: boolean; onClose: () =>
   const latestVer = manifest?.latest?.version ?? "";
   const notes = manifest?.latest?.notes ?? "";
   const running = info?.running_tasks ?? 0;
-  const progress = current.data?.progress ?? info?.progress;
+  // 进度**只有一个来源**（`/admin/system/release`）。
+  //
+  // 原来这里还有 `/update/current` 的轮询兜底：两个端点每 2 秒各打一次、
+  // 各自都跑一次 Sweep（每条 4 个 UPDATE），而进度是同一份数据 —— 多源合并
+  // 除了双倍写入没有任何收益，还会在两份数据短暂不一致时闪烁。
+  const progress = info?.progress;
 
   // ---- 刷新判据：版本不等 + 每版一次 ----
   // 生产（agent 执行器）更新成功后自动整页刷新，换掉旧 JS chunk；每版只刷一次。
@@ -199,7 +202,7 @@ export function ReleaseDialog({ open, onClose }: { open: boolean; onClose: () =>
         label: apply.isPending ? "正在重启…" : "重启并更新",
         variant: "danger",
         disabled: apply.isPending,
-        onClick: () => void onApply(current.data?.active ?? null),
+        onClick: () => void onApply(info?.update.active_job ?? null),
       });
     }
   } else if (phase === "preparing" || phase === "applying") {
