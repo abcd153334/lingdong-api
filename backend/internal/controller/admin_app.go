@@ -392,8 +392,8 @@ type adminAppKeyItem struct {
 	Username  string `json:"username"`
 	KeyPrefix string `json:"key_prefix"`
 	Status    int    `json:"status"`
-	// DisabledReason 让管理员一眼区分"我封的"与"系统判的闲置超期"：
-	// 前者要人工解锁或保持封禁，后者应用自己轮换一次就恢复了。
+	// DisabledReason 让管理员一眼看出禁用成因（2026-12-02 起唯一成因是
+	// admin_block，即"我封的"；闲置超期机制已随 M66 移除）。
 	// 不给的话，管理台只能看到一个笼统的"已禁用"，处置方式无从判断。
 	DisabledReason string   `json:"disabled_reason"`
 	Used           int64    `json:"used"`

@@ -33,7 +33,15 @@ sudo bash deploy/ld.sh updater status     # systemd 状态 + 库里最近心跳
 sudo bash deploy/ld.sh updater uninstall  # 卸载（任务表与备份不受影响）
 ```
 
-**升级应用后建议重跑一次 `ld.sh updater`**：执行器会自升级（切换成功后用新镜像里的 `/app/server` 替换自己，再由 systemd 拉起），但重装是最快的"确认版本对得上"的手段。
+**升级应用后通常不需要重装执行器**：切换成功后它会用新镜像里的 `/app/server` 原子替换自己（`rename`，不是"哈希比较"），再由 systemd 拉起。启动时只修一件事：上次替换中断留下的 `.next` / `.prev`。
+
+**只有一种情况必须重装**：`AgentModeVersion` 上调（协议版本变了）。此时旧执行器会被永久判成 `agent_outdated` —— 因为自升级的前提是"它认得新协议"。判据：
+
+```bash
+sudo bash deploy/ld.sh updater status    # 心跳里的协议版本应等于当前代码里的常量
+```
+
+拿不准时重跑一次 `sudo bash deploy/ld.sh updater` 也是安全的（幂等），它只是把"版本对得上"这件事变成确定的。
 
 ## 它怎么连数据库
 

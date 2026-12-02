@@ -35,8 +35,8 @@ bash deploy/ld.sh up        # 自动生成配置 → 起 3 个容器 → 等健�
 curl -fsS http://127.0.0.1:8088/api/health
 ```
 
-初始管理员口令只在首次启动打印一次：
-`docker compose -f deploy/docker-compose.yml logs backend | grep 初始口令`。
+初始管理员账号是 `admin`，出厂口令写在代码里（`admin123`），首次登录会强制改密；
+`bash deploy/ld.sh up` 结束时也会把它打印出来（不需要翻日志）。
 
 本机 `http://127.0.0.1:8088` 即可打开站点（管理员登录 → 首次强制改密 → 建渠道 → 建 KEY）。
 **这个 8088 是整套系统唯一的对外端口**，且只绑回环：对外服务要在它前面放一层终止 TLS 的入口，
@@ -56,12 +56,12 @@ curl -fsS http://127.0.0.1:8088/api/health
 | 场景 | 命令 |
 |---|---|
 | 起停 | `bash deploy/ld.sh up\|down\|restart` |
-| 升级 | `bash deploy/scripts/upgrade.sh <TAG>`（`--app-only` 只换应用镜像） |
-| 回滚 | `bash deploy/scripts/upgrade.sh <旧TAG> --no-backup`（`data_epoch` 变过须连带恢复备份） |
+| 升级 | `git checkout <TAG>` → `bash deploy/scripts/upgrade.sh <TAG> --app-only`（**必须先 checkout**：编排随 tag 变） |
+| 回滚 | `git checkout <旧TAG>` → `bash deploy/scripts/upgrade.sh <旧TAG> --app-only --no-backup`（`data_epoch` 变过须连带恢复备份；脚本不会替你判断） |
 | 备份 / 恢复 | `bash deploy/scripts/backup.sh` / `bash deploy/scripts/restore.sh` |
 | 健康检查 | `bash deploy/scripts/healthcheck.sh --expect-version <TAG> --require-db` |
 | 本地构建镜像 | `bash deploy/scripts/tag-release.sh <TAG>`（构建 + 记账，不推送） |
-| 一键更新代理 | `deploy/optional/agent/install.sh`（systemd 常驻，不挂 `docker.sock` 进 Web） |
+| 一键更新代理 | `bash deploy/ld.sh updater`（systemd 常驻，不挂 `docker.sock` 进 Web；直接跑 `install.sh` 需要手填仓库路径） |
 
 ## 开发与构建
 

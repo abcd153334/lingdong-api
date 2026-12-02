@@ -162,7 +162,12 @@ bash deploy/scripts/restore.sh deploy/backups/<时间戳>/xxx.dump \
 ### A. 命令行（适合脚本与无人值守）
 
 ```bash
-# 用发布镜像升级 / 回滚（推荐）：本地没有该 tag 会自动拉，拉不到会明确报错且不做任何变更
+# 升级前必须先把源码与编排切到目标 tag：
+#   upgrade.sh 用的是**工作区里的 docker-compose.yml**。不 checkout 会出现
+#   "镜像是新版、编排是旧版"—— 新加的环境变量/端口不会生效。脚本会警告，但不会替你切。
+git fetch --tags --force && git checkout <TAG>
+
+# 用发布镜像升级（推荐）：本地没有该 tag 会自动拉，拉不到会明确报错且不做任何变更
 bash deploy/scripts/upgrade.sh <TAG> --app-only
 
 # 自己构建（改了代码 / 离线）
@@ -170,13 +175,19 @@ bash deploy/scripts/tag-release.sh <TAG>       # 构建 + 记账到 deploy/.rele
 bash deploy/scripts/upgrade.sh <TAG> --app-only
 ```
 
-`upgrade.sh` 的顺序是：体检 → 备份（失败即中止）→ 只切应用容器 → 等健康并**核对版本 + 深探 DB**。
+`upgrade.sh` 的顺序是：**preflight（体检）→ 备份（失败即中止）→ 切换应用容器 → 等健康并核对版本 + 深探 DB**。
 失败会直接打印可执行的回滚命令。
 
-回滚：`bash deploy/scripts/upgrade.sh <上一版> --app-only`。
-若这一步提示 `data_epoch` 变了（跑过数据迁移），只回退镜像不够，必须连带恢复备份。
+**`--app-only` 不要省**：不带它会执行全量 `up -d`，一旦新 tag 改动了 postgres/redis 段，
+数据库容器会被重建（`upgrade.sh` 头部注释记录过这类事故）。
 
-### B. 管理台一键更新（先装一次执行器）
+回滚：先 checkout 上一版，再 `bash deploy/scripts/upgrade.sh <上一版> --app-only --no-backup`。
+
+**`upgrade.sh` 不会替你判断 `data_epoch` 是否变过** —— 它只读取并打印 `.release` 里的值。
+回滚前请自行确认有没有跑过数据迁移；跑过就必须连备份一起恢复（`restore.sh`），
+只回退镜像会得到「旧代码 + 新数据」。管理台的一键更新会自动比较，手工回滚不会。
+
+### B. 管理台一键更新（两段式：先下载，再重启）
 
 装一次就够了，之后在管理台点按钮：
 
@@ -185,27 +196,73 @@ sudo bash deploy/ld.sh updater              # 装（自动带上当前部署目�
 sudo bash deploy/ld.sh updater uninstall    # 卸（任务表与备份不受影响）
 ```
 
-**升级应用会连带升级执行器**：运行副本在 `/opt/lingdong/updater`（故意放在仓库之外，
-否则更新过程的 `checkout` 会改写正在执行的脚本），而仓库里的那份随升级一起变。两者
-哈希不一致时，agent 会在**启动时**或**一趟更新跑完之后**同步自己，然后退出让
-systemd 拉起新的一份 —— 正常情况不需要人工干预。语法检查没过会保留旧版本并打 WARN。
+侧栏顶部站名右侧点版本号 → 「版本与更新」。按钮是**两段**：
 
-侧栏顶部站名右侧点版本号 → 「版本与更新」。「立即更新」能不能点由后端判定，
-灰着时弹窗会直接写原因：清单没配 / 执行器离线 / 已是最新 / 有任务在跑 / 版本号不可比。
+| 步骤 | 按钮 | 实际动作 | 对服务的影响 |
+|---|---|---|---|
+| 1 | **下载更新** | 拉取/构建镜像，只写 `deploy/.release.staged` | 不改运行版本、不改回滚点、**不中断服务** |
+| 2 | **重启并更新** | 备份 → 切换 → 校验 → 比对 `data_epoch` → 回收旧镜像 | 接口中断约 1 分钟；失败自动回滚 |
 
-执行器的执行序列（失败自动回滚）：
+灰着时弹窗会直接写原因。真实原因码只有这些：
+
+`not_configured`（清单没配）/ `manifest_error`（清单抓不到）/ `manifest_regression`（清单回退到旧版本）/
+`version_unparsable`（版本号不可比）/ `no_update`（已是最新）/ `agent_offline`（执行器没在跑）/
+`agent_outdated`（执行器协议过旧）。
+
+"有任务在跑"**不在**这张表里 —— 它表现为 `preparing` / `ready` / `applying` 阶段，
+或在提交时返回 `releaseupdate_in_progress`。
+
+**执行器是怎么自升级的**：每次成功切换后，从新镜像 `docker cp /app/server` 再 `rename`
+原子替换自身（运行副本在 `/opt/lingdong/updater`，故意放在仓库之外 —— 否则更新的
+`checkout` 会改写正在执行的脚本）。**没有"哈希比较"这回事**；启动时只做一件事：
+修复上次替换中断留下的 `.next` / `.prev`。
+
+**什么时候必须重装执行器**：只有 `AgentModeVersion` 上调时。旧执行器会被永久判成
+`agent_outdated`（协议版本对不上，自升级的前提就不成立）。判据：
+
+```bash
+sudo bash deploy/ld.sh updater status   # 心跳里的协议版本应等于当前代码里的常量
+```
+
+正常升级成功后**不需要**人工重装。
+
+执行器的执行序列（两段，失败自动回滚）：
 
 ```
-fetch → 校验 tag → 查脏工作区 → 记回退镜像 → 磁盘检查
-→ checkout → 体检 → 准备镜像（优先拉预构建，拉不到才本地构建）
-→ 备份 → 只切应用容器 → 核对版本 + 深探 DB → 比对 data_epoch
+Prepare（下载段）
+  Capture 回退点 → 校验 tag/commit → 查脏工作区 → 磁盘检查
+  → checkout → preflight.sh → tag-release.sh --pull --stage
+  → 只写 .release.staged → 还原工作区
+
+Apply（切换段，用户点「重启并更新」后）
+  backup.sh → 再次 checkout → upgrade.sh --from-staged --app-only --no-backup --no-preflight
+  → 健康校验（版本 + 深探 DB）→ 比对 data_epoch → 回收旧镜像 → 自升级执行器
 ```
+
+### C. 版本号与发布
+
+`vMAJOR.MINOR.PATCH`：
+
+- **MAJOR**：破坏兼容（协议版本上调、数据迁移不可逆）
+- **MINOR**：新增功能，向后兼容
+- **PATCH**：修复
+
+打 tag 即发布：CI 构建多架构镜像 → 推 GHCR → 更新 `release-manifest` 分支。
+`tag-release.sh` 与 CI 必须接受同一形状 `^v[0-9]+\.[0-9]+\.[0-9]+$`。
+
+发布后 5 项验收：
+
+1. `deploy/.release` 的 `version` 与 `/api/health` 的 `version` 一致
+2. `bash deploy/scripts/healthcheck.sh --expect-version <TAG> --require-db` 通过
+3. 三个容器都是 `healthy`
+4. `data_epoch` 与升级前一致（不一致则已知情并备份在手）
+5. 抽一条真实请求（登录或一段对话）确认业务可用
 
 **发布清单**是"有没有新版本"的唯一来源。出厂默认指向官方清单，所以克隆部署的实例
 开箱即可检查更新；fork 后想跟自己的发布，在「系统配置 → 版本与更新」里换地址，
 填 `off` 则彻底关闭（连自动检查也不出站）。
 
-### C. 本地开发环境一键更新（无 Docker）
+### D. 本地开发环境一键更新（无 Docker）
 
 本机 `go run` / `pnpm dev` 的开发者，更新不需要容器：本地执行器用「git + go build +
 进程替换」完成同样的两段式更新（下载与重启分开、失败自动回滚、旧二进制可秒回）。
@@ -227,7 +284,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev.ps1
 - 切换只能 `rename`（Windows 允许给运行中的 exe 改名，但不允许覆盖），`.prev` 是唯一备份；
 - 回滚用 `.prev` 里的旧二进制 + `checkout` 回切换前的 commit，不重新编译。
 
-### D. 用自己的镜像
+### E. 用自己的镜像
 
 `ld.sh up` 与 `upgrade.sh` 默认拉 `ghcr.io/abcd153334/lingdong-api:<TAG>` 预构建镜像。
 想换成自己构建的，两种做法：

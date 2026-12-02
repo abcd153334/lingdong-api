@@ -51,14 +51,13 @@ func AdminKeyStatus(c *gin.Context) {
 		response.FailDef(c, errs.NotFound)
 		return
 	}
-	// 解禁时顺带刷新 last_used_at：禁用期间密钥不会产生使用记录，若禁用超过
-	// 闲置期（默认 180 天），解禁后首次请求仍会被「真闲置过期」判死 —— 解锁通道
-	// 就成了半截。刷新后由 Authenticate 的救回路径自动续期 expired_at，
-	// 不做第二次写入（保持 expired_at 只有 renewExpiredAt 一个写点）。
+	// 解禁时顺带刷新 last_used_at：仅作展示归一（禁用期间没有使用记录，
+	// 保留旧值会让"最近使用"展示成禁用前的远期时间）。托管密钥已无闲置过期
+	// 机制（M66 起），刷新不再影响任何时效判定。
 	//
-	// disabled_reason 与 status 必须同写（唯一判据见 model.APIKey.CanRotateRecover）：
-	//   - 禁用 → admin_block：管理台是**人**的判定，任何自助轮换都不得覆盖它；
-	//   - 启用 → 清空：恢复信任后，下一次轮换应按正常路径自愈。
+	// disabled_reason 与 status 必须同写：
+	//   - 禁用 → admin_block：管理台是**人**的判定，任何自助动作都不得覆盖它；
+	//   - 启用 → 清空：恢复信任。
 	updates := map[string]any{"status": *req.Status}
 	if *req.Status == int(apikey.KeyStatusEnabled) {
 		updates["last_used_at"] = time.Now()

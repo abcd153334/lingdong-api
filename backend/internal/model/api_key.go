@@ -56,8 +56,8 @@ type APIKey struct {
 	// DisabledReason 记录 status=2 的**成因**。
 	//
 	// 2026-12-02（M66）起只剩 admin_block 一种成因：闲置过期机制已整体移除，
-	// 重建了 `CanRotateRecover` 的场景不存在。字段保留的原因：管理台要能区分
-	// "人封的"与未来可能出现的新成因，且列上已有存量语义注释价值。
+	// 原有的 CanRotateRecover 白名单（expired 可自愈）随之删除。
+	// 字段保留的原因：管理台要能区分"人封的"与未来可能出现的新成因。
 	DisabledReason string         `gorm:"size:24;not null;default:''"`
 	CreatedAt      time.Time      `gorm:"type:timestamptz"`
 	UpdatedAt      time.Time      `gorm:"type:timestamptz"`
