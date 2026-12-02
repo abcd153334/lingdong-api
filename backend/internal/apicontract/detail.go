@@ -552,7 +552,7 @@ var details = map[string]Detail{
 			errCode("session_required", "本端点只接受登录会话票，API 密钥不可用"),
 			errCode("forbidden", "该应用已关闭自助签发（**只挡首次接入**；已持有密钥的轮换不受影响）"),
 			errCode("invalid_param", "请求体不是合法 JSON"),
-			errCode("key_rotate_busy", "该密钥正在被并发轮换，请稍后重试（响应不含明文）"),
+			errCode("key_rotate_busy", "另一个并发请求**已经完成**轮换并拿到新明文；你手里的旧明文（若在用）已作废。**不要重试**——先确认对方的分发已完成，或用 rotate=false 取回当前明文"),
 			errCode("key_rotate_blocked", "该钥已被平台封禁：轮换与明文回显都被拒绝，需要平台解锁"+
 				"；**409 而非 401** —— 你的登录会话是有效的，冲突在目标钥的状态上"),
 			errCode("service_unavailable", "平台未声明任何写权限点，或密钥密文无法解密（部署/存储问题）"),
@@ -601,7 +601,7 @@ var details = map[string]Detail{
 			errCode("unauthorized", "缺少凭证，或用的是会话票/自建 KEY（本端点只认应用托管密钥）"),
 			errCode("scope_denied", "凭证是一把**自建** API KEY，不是托管密钥"),
 			errCode("key_disabled", "该钥已被平台封禁，轮换不会解除；请停止重试并联系平台"),
-			errCode("key_rotate_busy", "另一个请求正在并发轮换同一把钥。**稍后重试**（当前钥已被上一请求作废）"),
+			errCode("key_rotate_busy", "另一个并发请求**已经完成**轮换并拿到新明文——你用来鉴权的这把旧明文已随之作废。**不要重试**：重试会在鉴权阶段 401；从对方的分发通道取新明文，或用会话票经签发端点（rotate=false）取回当前明文"),
 			errCode("invalid_api_key", "该钥已不存在（鉴权后到轮换前被拆除）"),
 			errCode("service_unavailable", "平台未声明任何写权限点，无法签发（部署配置问题）"),
 			errCode("rate_limited", "超过该钥的 RPM/并发上限"),

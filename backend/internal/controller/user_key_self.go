@@ -61,7 +61,7 @@ type hostedKeyHealth struct {
 	ID     uint64 `json:"id"`
 	Prefix string `json:"prefix"`
 	// Status / DisabledReason 在这里是**真实可读**的：自检走"只验明文"的鉴权
-	// （middleware.HostedKeyInspectAuth），被禁、过期、IP 不符的钥也能进来问原因。
+	// （middleware.HostedKeyInspectAuth），被封禁、IP 不符的钥也能进来问原因。
 	// 若自检也要求"先能用"，这两个字段就永远是 1 / 空串 —— 挂诊断的名义、
 	// 拿不到诊断的信息。
 	Status int `json:"status"`

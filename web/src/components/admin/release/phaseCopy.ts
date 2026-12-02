@@ -11,7 +11,7 @@ import type { ReleaseJob, ReleasePhase, ReleaseStage } from "@/types";
 export const PHASE_COPY: Record<ReleasePhase, { title: string; sub: string }> = {
   off: {
     title: "未启用更新检查",
-    sub: "到「系统配置 → 版本与更新」填写发布清单地址后即可检查更新。",
+    sub: "在上方「更新源」里填发布清单地址，保存后即可检查更新。",
   },
   blocked: {
     title: "暂时无法更新",

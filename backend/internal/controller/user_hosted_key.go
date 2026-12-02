@@ -153,9 +153,10 @@ func UserHostedKeyIssue(c *gin.Context) {
 		return
 	}
 
-	// 明文交付统一留痕（首签 / 轮换 / 回显共用 EventKeyIssue；
-	// 回显额外写 key.reveal 敏感审计，与门户自建钥 RevealKey 同一动作码 ——
-	// 事后追溯"谁在什么时候拿走过明文"只有这一张表可查）。
+	// 明文交付统一留痕：首签 / 轮换 / 回显共用 EventKeyIssue，且**每次**明文交付
+	// 都写 key.reveal 敏感审计（与门户自建钥 RevealKey 同一动作码）——
+	// 事后追溯"谁在什么时候拿走过明文"只有这一张表可查。
+	// 频度由端点限流（5 次/分钟）兜底，审计量可控。
 	if res.Plaintext != "" {
 		audit.RecordOrWarn(db.DB, uid, audit.ActionKeyReveal, "key",
 			strconv.FormatUint(res.Key.ID, 10),

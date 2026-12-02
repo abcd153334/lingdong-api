@@ -239,7 +239,7 @@ const (
 	// 那把钥 —— 用 401 表达会让浏览器端把"目标钥被封"当成"你的登录掉了"，
 	// 表现就是点一次轮换被踢回登录页。
 	CodeKeyRotateBlocked = "key_rotate_blocked"
-	CodeKeyRotateBusy    = "key_rotate_busy"   // 同一把托管密钥正在被并发轮换
+	CodeKeyRotateBusy    = "key_rotate_busy"   // 并发轮换已被另一请求抢先完成
 	CodeKeyLimitReached  = "key_limit_reached" // 单用户的 KEY 数量上限
 	CodeModelExists      = "model_exists"      // 模型 ID 已存在
 	// CodeModelConflict 是模型乐观锁冲突（面板整组保存 / 表单并发编辑）。
@@ -599,9 +599,13 @@ var (
 	SunoConflict       = Def{CodeSunoConflict, 409, "请求冲突"}
 	SunoRateLimited    = Def{CodeSunoRateLimited, 429, "请求过于频繁"}
 	SunoServerError    = Def{CodeSunoServerError, 500, "服务端异常"}
-	// KeyRotateBusy：并发轮换的保护。必须能重试，且**不能**返回任何明文 ——
-	// 返回一把已被覆盖的钥等于给调用方一个必然 401 的配置。
-	KeyRotateBusy = Def{CodeKeyRotateBusy, 409, "该密钥正在被轮换，请稍后重试"}
+	// KeyRotateBusy：并发轮换冲突。2026-12-02 起（无重叠窗口、无防抖间隔）它
+	// 只意味着一件事：**另一请求已经完成轮换并拿到了新明文**，你用来鉴权的
+	// 旧明文（若在用）已随之作废。因此**不能**返回任何明文（返回一把已被
+	// 覆盖的钥等于给调用方一个必然 401 的配置），也**不能**引导"稍后重试"：
+	// 重试要么在鉴权阶段就 401（带旧明文），要么作废对方刚交付的明文。
+	// 正确动作是等对方分发完成，或经签发端点（rotate=false）取回当前明文。
+	KeyRotateBusy = Def{CodeKeyRotateBusy, 409, "另一个请求已完成轮换并拿到新明文；请勿重试，先确认其分发已完成"}
 	// KeyRotateBlocked 是"目标钥被平台封禁"：409 而不是 401，因为调用方
 	// 带来的凭证（会话票）是有效的，冲突在资源状态上。语义上是**不可重试**的，
 	// 文案必须直接指向人工通道，否则应用会反复重试一个永远不会成功的动作。

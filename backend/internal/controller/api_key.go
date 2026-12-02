@@ -78,8 +78,8 @@ type keyItem struct {
 	AppName string `json:"app_name"`
 	// DisabledReason 是 status=2 的成因，决定用户看到什么文案、走哪条恢复路径：
 	//   admin_block = 平台处置（轮换不会解除，只能联系平台）
-	//   expired     = 闲置超期（轮换/门户操作即可恢复）
 	//   ""          = 启用中
+	// （expired = 闲置超期的成因已随 M66 移除，不再产生。）
 	DisabledReason string `json:"disabled_reason"`
 	// Scopes 只对托管密钥有意义（用户自建恒为空数组）。
 	Scopes              []string   `json:"scopes"`

@@ -221,3 +221,32 @@
 @media (prefers-reduced-motion: reduce) {
   .rel-bar--indet > i { animation-duration: 3s; }
 }
+
+/* 更新源那一行：输入框吃掉剩余宽度，右侧两个控件不换行。
+   375 下也不折行 —— 折行会让"保存"看起来像另一个功能。 */
+.rel-src {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 0 12px;
+}
+.rel-src input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.rel-src > .btn {
+  flex: none;
+}
+.rel-src__tip {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  color: var(--t3);
+  font-size: 11px;
+  line-height: 16px;
+  text-align: center;
+  cursor: help;
+  user-select: none;
+}

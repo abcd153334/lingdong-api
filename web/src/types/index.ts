@@ -557,8 +557,8 @@ export interface ApiKeyItem {
   /**
    * status=2 的成因，决定文案与恢复路径：
    * - `admin_block`：平台封禁，轮换不会解除
-   * - `expired`：闲置超期，轮换即可恢复
    * - 空串：启用中
+   * （`expired` 成因已随时限机制移除，M66 后不再产生。）
    */
   disabled_reason?: string;
   /** 该 KEY 的累计消费上限（微）；0 = 不限制 */

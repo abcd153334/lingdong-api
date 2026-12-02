@@ -17,7 +17,7 @@ import (
 // 收到 201 MiB —— 一个请求头就把整档防护关掉了。
 //
 // 现在的判据反向：默认小档，只有明确登记过的大体积入口才放开。
-//   - 上传类入口（/v1、/v1beta、/suno 全前缀 + 三个 /api multipart 端点）：
+//   - 上传类入口（/v1、/v1beta、/suno 全前缀 + 四个 /api multipart 端点）：
 //     UploadBodyCap（上传配置推导的 RequestCap，默认 201 MiB）。
 //     /v1 是网关转发入口，Ark 图片端点接受 b64 参考图（10 MB 图内联后 ≈13 MB），
 //     按 1 MiB 收会在业务校验前就拒掉合法请求。
@@ -43,11 +43,13 @@ var uploadPrefixes = []string{"/v1/", "/v1beta/", "/suno/"}
 // uploadExactPaths 是挂在 /api 下的 multipart 上传入口（精确匹配）。
 //
 // 已枚举全部 FormFile/ParseMultipartForm：file.go(/v1/files)、portal_file.go、
-// avatar.go、icon.go、video.go(/v1/video/*)、relay multipart(/v1/images/edits、/v1/audio/*)、
-// suno.go(/suno/*) —— 除这三条外都在前缀档里。
+// avatar.go（portal 与 user 两个面的头像端点）、icon.go、video.go(/v1/video/*)、
+// relay multipart(/v1/images/edits、/v1/audio/*)、suno.go(/suno/*) ——
+// 除下列四条外都在前缀档里。
 var uploadExactPaths = []string{
 	"/api/portal/files",
 	"/api/portal/me/avatar",
+	"/api/user/me/avatar",
 	"/api/admin/icons",
 }
 

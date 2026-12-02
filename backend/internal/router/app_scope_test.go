@@ -68,6 +68,8 @@ var appScopeDecl = map[string]scopeKind{
 	// ---- 仅会话票（hosted 密钥不可达）----
 	"POST /api/user/logout":                      scopeAccount,
 	"POST /api/user/password/change":             scopeAccount,
+	"POST /api/user/me/avatar":                   scopeAccount, // 头像属用户 PII，与 self 置空同一条边界
+	"DELETE /api/user/me/avatar":                 scopeAccount,
 	"POST /api/user/contact/code":                scopeAccount,
 	"POST /api/user/contact/bind":                scopeAccount,
 	"GET /api/user/redeems":                      scopeAccount,

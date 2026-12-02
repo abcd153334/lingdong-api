@@ -22,12 +22,14 @@ import (
 // 报错还是「文件超过单文件上限」。图标同理（icon.go 用自己的 MaxBytes）。
 const avatarBodyCap = upload.AvatarMaxBytes + uploadcfg.UploadOverhead
 
-// AvatarUpload 处理 POST /api/portal/me/avatar（multipart，字段名 file）。
+// 头像的**唯一写实现**：门户面（/api/portal/me/avatar，Cookie+CSRF）与开放面
+// （/api/user/me/avatar，仅会话票）共用这一份 —— 两个凭证面对同一动作的
+// 校验、编码、落库、响应形状必须完全一致，否则「同一个头像」在两个面表现不同。
 //
 // 头像**不落对象存储**：编码成 data URL 直接写 users.avatar，换头像就是覆盖同一个标量，
 // 没有孤儿对象、没有删除复核、也不依赖存储后端是否配置好。
-func AvatarUpload(c *gin.Context) {
-	uid := c.GetUint64("user_id")
+// 资料性自助变更，不写审计/事件（口径同 key.* 自助动作，api_key.go:460）。
+func avatarApply(c *gin.Context, uid uint64) {
 	if uid == 0 {
 		response.FailDef(c, errs.Unauthorized)
 		return
@@ -79,12 +81,11 @@ func AvatarUpload(c *gin.Context) {
 	response.OK(c, gin.H{"avatar_url": dataURL})
 }
 
-// AvatarDelete 处理 DELETE /api/portal/me/avatar：清空头像（前端回落默认头像）。
+// avatarClear 是删除头像的唯一实现：清空标量，前端/接入方回落默认头像。
 //
 // 返回 200 + `{avatar_url: ""}` 而不是 204：前端的 `parseResponse` 没有 204 分支，
 // 204 会被判成「HTTP 204」错误 —— 删除成功却弹失败提示。
-func AvatarDelete(c *gin.Context) {
-	uid := c.GetUint64("user_id")
+func avatarClear(c *gin.Context, uid uint64) {
 	if uid == 0 {
 		response.FailDef(c, errs.Unauthorized)
 		return
@@ -94,6 +95,31 @@ func AvatarDelete(c *gin.Context) {
 		return
 	}
 	response.OK(c, gin.H{"avatar_url": ""})
+}
+
+// AvatarUpload 处理 POST /api/portal/me/avatar（浏览器面：Cookie + CSRF）。
+func AvatarUpload(c *gin.Context) {
+	avatarApply(c, c.GetUint64("user_id"))
+}
+
+// AvatarDelete 处理 DELETE /api/portal/me/avatar（浏览器面）。
+func AvatarDelete(c *gin.Context) {
+	avatarClear(c, c.GetUint64("user_id"))
+}
+
+// UserAvatarUpload 处理 POST /api/user/me/avatar（开放面：仅会话票）。
+//
+// 与门户端点是**同一个动作的两个凭证面**：校验、编码、落库、响应形状完全一致。
+// API KEY（自建/托管）被 SessionTokenAuth 中间件自动拒为 403 session_required ——
+// 头像属于用户 PII，"应用密钥泄露不应升级为用户身份泄露"的边界与 self 的
+// avatar_url 置空（user_api.go）同一条线，不在 handler 里重复判定。
+func UserAvatarUpload(c *gin.Context) {
+	avatarApply(c, c.GetUint64("user_id"))
+}
+
+// UserAvatarDelete 处理 DELETE /api/user/me/avatar（开放面）。幂等：无头像时同样返回成功。
+func UserAvatarDelete(c *gin.Context) {
+	avatarClear(c, c.GetUint64("user_id"))
 }
 
 // avatarFailDefOf 把编码域哨兵映射为对外错误码。

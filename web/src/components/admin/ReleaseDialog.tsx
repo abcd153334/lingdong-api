@@ -3,11 +3,13 @@ import { toast } from "sonner";
 import { Dialog, type DialogAction } from "@/components/common/Dialog";
 import { confirmDialog } from "@/components/common/ConfirmDialog";
 import { ApiError } from "@/lib/apiClient";
+import { Input } from "@/components/common/Input";
 import {
   useReleaseApplyMutation,
   useReleaseCheckMutation,
   useReleaseDiscardMutation,
   useReleasePrepareMutation,
+  useSaveAdminConfigMutation,
 } from "@/lib/api";
 import { isDevExecutor, releaseConnOf, useReleaseWatch } from "@/lib/useReleaseWatch";
 import { APP_VERSION, claimReload } from "@/lib/version";
@@ -54,6 +56,25 @@ export function ReleaseDialog({ open, onClose }: { open: boolean; onClose: () =>
   const apply = useReleaseApplyMutation();
   const discard = useReleaseDiscardMutation();
   const [force, setForce] = useState(false);
+
+  // 更新源就地可改。它决定"要不要把线上换掉"，放在"看到有没有更新"的地方
+  // 比埋在「系统配置」里更贴近使用现场；null = 未编辑，跟随服务端值。
+  const saveSrc = useSaveAdminConfigMutation();
+  const [srcDraft, setSrcDraft] = useState<string | null>(null);
+  const srcValue = srcDraft ?? info?.manifest?.url ?? "";
+  const onSaveSrc = () => {
+    saveSrc.mutate(
+      { release_manifest_url: srcValue.trim() },
+      {
+        onSuccess: () => {
+          toast.success("已保存，正在按新地址检查");
+          setSrcDraft(null);
+          void release.refetch();
+        },
+        onError: (err) => toast.error((err as ApiError)?.message || "保存失败"),
+      },
+    );
+  };
 
   // 本地开发执行器（dev）：更新成功**不自动刷新** —— 前后端各自启动，整页刷新
   // 会打断本地 vite dev server 的 HMR。改为给一个显式"刷新页面"按钮（见底部动作区）。
@@ -253,6 +274,33 @@ export function ReleaseDialog({ open, onClose }: { open: boolean; onClose: () =>
       <div className="rel-body">
         <ReleaseHero phase={phase} />
 
+        <div className="rel-src">
+          <Input
+            aria-label="发布清单地址"
+            value={srcValue}
+            placeholder="更新源：留空用官方，填 off 关闭检查"
+            onChange={(e) => setSrcDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") onSaveSrc();
+            }}
+          />
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={saveSrc.isPending || srcValue === (info?.manifest?.url ?? "")}
+            onClick={onSaveSrc}
+          >
+            {saveSrc.isPending ? "保存中…" : "保存"}
+          </button>
+          <span
+            className="rel-src__tip"
+            title="留空 = 官方源；填 off = 不再检查更新。只接受 https 地址：清单决定把线上换成哪一版，明文链路可能被篡改。"
+            aria-label="更新源说明"
+          >
+            ?
+          </span>
+        </div>
+
         {term && termView ? (
           <div className={termView.tone === "danger" ? "rel-err" : "rel-note"}>
             {/* 优先后端的原话：它说的是这次更新**实际**发生了什么。
@@ -304,7 +352,7 @@ export function ReleaseDialog({ open, onClose }: { open: boolean; onClose: () =>
             ) : null}
             {manifest.attempts?.length === 1 && manifest.url ? (
               <div className="rel-note">
-                当前用的是自定义地址（{sourceHost(manifest.url)}）。若它已废弃，到「系统配置 → 版本与更新」清空该项即可回到官方默认源。
+                当前用的是自定义地址（{sourceHost(manifest.url)}）。若它已废弃，把上方「更新源」清空并保存即可回到官方默认源。
               </div>
             ) : null}
           </div>

@@ -327,8 +327,9 @@ func New() *gin.Engine {
 	// 的资金操作。CSRF() 内部对 GET/HEAD/OPTIONS 直接放行，所以整组挂不影响读端点。
 	portal := api.Group("/portal", middleware.UserAuth(), middleware.CSRF())
 	portal.GET("/me", controller.Me)
-	// 头像：唯一写入口。不落对象存储，编码成 data URL 直接写 users.avatar。
-	// 走门户会话（而非 /api/user/*）：换头像是「人」的操作，API 客户用不到。
+	// 头像（浏览器面）：不落对象存储，编码成 data URL 直接写 users.avatar。
+	// 实现在 controller.avatarApply/avatarClear —— 与开放面 /api/user/me/avatar
+	// 共用同一份（同一动作的两个凭证面，校验与响应形状必须一致）。
 	portal.POST("/me/avatar", controller.AvatarUpload)
 	portal.DELETE("/me/avatar", controller.AvatarDelete)
 
@@ -496,6 +497,14 @@ func New() *gin.Engine {
 	// 我的兑换记录（账户级账单视图，仅会话票）。
 	userSess.GET("/redeems", controller.UserRedeemList)
 	userSess.GET("/sessions", controller.ListSessions)
+	// 头像（开放面）：与门户 /api/portal/me/avatar 同一实现（avatarApply/avatarClear），
+	// 仅会话票 —— API KEY 被 SessionTokenAuth 自动拒，与 self 的 avatar_url 置空
+	// 同一条 PII 边界。独立 10/分/用户桶：解码+重采样是 CPU 重操作，与"读列表"
+	// 共用 300/分 太宽。
+	userSess.POST("/me/avatar",
+		middleware.RateLimitN(10, "user_avatar"), controller.UserAvatarUpload)
+	userSess.DELETE("/me/avatar",
+		middleware.RateLimitN(10, "user_avatar"), controller.UserAvatarDelete)
 	// 静态段先于 :id 注册（与门户组同一顺序，避免 gin 的兄弟节点冲突）。
 	userSess.POST("/sessions/revoke-all", controller.UserRevokeAllSessions)
 	userSess.POST("/sessions/:id/revoke", controller.UserRevokeSession)

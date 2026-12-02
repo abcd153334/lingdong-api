@@ -391,11 +391,13 @@ func RotateSelf(ctx context.Context, keyID uint64) (*HostedResult, error) {
 	return rotateHosted(ctx, &k)
 }
 
-// ErrRotateConflict 表示并发轮换超过了内部重试次数（同一密钥被两个请求同时换）。
+// ErrRotateConflict 表示并发轮换冲突：同一密钥的轮换已被另一个请求**抢先完成**，
+// 它已拿到新明文，本请求手里的旧明文随之作废。
 //
 // 必须显式报错而不是"随便返回一把"：调用方拿到明文后就会覆盖自己存的凭证，
-// 返回一把已经被覆盖的钥等于给它一个必然 401 的配置。
-var ErrRotateConflict = errors.New("apikey: 密钥正在被并发轮换，请重试")
+// 返回一把已经被覆盖的钥等于给它一个必然 401 的配置。对客文案同样**不能**
+// 引导"稍后重试"——重试要么鉴权 401（旧明文），要么作废对方刚交付的明文。
+var ErrRotateConflict = errors.New("apikey: 密钥轮换已被并发请求抢先完成")
 
 // ErrKeyGone 表示自举轮换时目标行已不存在（鉴权后到轮换前被拆除）。
 //

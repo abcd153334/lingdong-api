@@ -786,18 +786,19 @@ export interface HostedKeyResult {
     used: number;
     rpm_limit: number;
     /**
-     * 上一把明文的最后可用时间（轮换重叠窗口的终点）。
-     * null = 没有上一代可用（首次签发，或平台把窗口配成 0 = 立即失效）。
-     * 界面上必须提示这个时间：用户据此排期替换，而不是等应用突然 401。
+     * 恒为 `null`（2026-12-02 起轮换无重叠窗口，兼容保留字段）。
      */
     previous_expires_at: string | null;
   };
-  /** 空串表示没有新明文（命中已有密钥且未轮换），不得覆盖本地凭证。 */
+  /**
+   * 当前钥的实时明文：首次签发、已持有回显（`created=false`）、轮换都返回，成功时恒非空。
+   * 每次交付都会写 `key.reveal` 审计；取回是补救通道，接入方仍应在本地持久化凭证。
+   */
   plaintext: string;
 }
 
 /**
- * 轮换托管密钥：换新明文 + 续期有效期；技能上只在可自愈的禁用下解禁。
+ * 轮换托管密钥：换新明文；旧明文**立即失效**（无重叠窗口）。
  *
  * 不需要先拿到应用清单：`app_slug` 已随 `/portal/keys` 的每一行直出。
  * 曾经的实现要先查 `/portal/apps` 把 app_id 映射成 slug 才能轮换，于是
@@ -820,8 +821,8 @@ export function useRotateHostedKeyMutation() {
  * 与轮换是**同一个端点**：是否「首次」由服务端按库里有没有这把 `(app,user)` 判断，
  * 不由请求体声明（否则一个 `{rotate:true}` 就能绕过自助签发开关）。
  *
- * 已持有时服务端返回 `plaintext=""` + `created=false` —— 调用方**不能**把它当成
- * 成功并展示空密钥，那会让人以为"拿到了密钥"然后复制到配置里。
+ * 已持有时（`created=false`）服务端返回**同一把钥的实时明文**（不再是空串）——
+ * 明文常可取回是回显机制的契约行为，每次交付都写 `key.reveal` 审计。
  */
 export function useIssueHostedKeyMutation() {
   const qc = useQueryClient();

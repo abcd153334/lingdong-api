@@ -51,15 +51,3 @@ type hostedKeyIssueView struct {
 	// IssuedAt 是这把记录的签发时间（轮换不改它）。
 	IssuedAt time.Time `json:"issued_at"`
 }
-
-// secondsUntil 把"可空时间点"换成"距它还有多少秒"；nil 返回 nil。
-//
-// 负值是有意义的（已过期），不钳到 0：调用方据此区分
-// "还剩 3 秒"与"已经过期 3 天"，而钳零会让这两种情况长得一样。
-func secondsUntil(t *time.Time, now time.Time) *int64 {
-	if t == nil {
-		return nil
-	}
-	v := int64(t.Sub(now) / time.Second)
-	return &v
-}

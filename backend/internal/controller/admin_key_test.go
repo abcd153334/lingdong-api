@@ -128,7 +128,7 @@ func TestAdminKeyStatus_DisableThenEnable(t *testing.T) {
 		t.Fatalf("解禁应清空 disabled_reason，实际 %q", got.DisabledReason)
 	}
 	if got.LastUsedAt == nil || time.Since(*got.LastUsedAt) > time.Minute {
-		t.Fatalf("解禁必须刷新 last_used_at（否则仍被判闲置过期），实际 %v", got.LastUsedAt)
+		t.Fatalf("解禁必须刷新 last_used_at（否则「最近使用」展示成禁用前的远期时间），实际 %v", got.LastUsedAt)
 	}
 
 	var n int64
