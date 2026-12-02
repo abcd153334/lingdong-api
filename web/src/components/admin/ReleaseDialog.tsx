@@ -312,9 +312,8 @@ export function ReleaseDialog({ open, onClose }: { open: boolean; onClose: () =>
 
         {phase === "preparing" && progress ? <ReleaseProgress progress={progress} /> : null}
         {phase === "applying" && progress ? <ReleaseProgress progress={progress} /> : null}
-        {phase === "ready" ? (
-          <ReleaseProgress progress={progress ?? { stage: "restart", percent: 100 }} done />
-        ) : null}
+        {/* ready 不画进度条：重启还没开始，一个 100% 的条会被读成"马上就完成"，
+            而实际上它可能在等几小时。已就绪这件事由下面的文案表达。 */}
 
         {info?.manifest?.same_build && latestVer && curVer && latestVer !== curVer ? (
           <div className="rel-note">
