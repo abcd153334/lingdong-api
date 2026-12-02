@@ -3157,35 +3157,6 @@ export function downloadPluginDevDoc(): Promise<void> {
 
 /* ---------------- 版本与一键更新 ---------------- */
 
-/**
- * 版本状态（当前版本 / 清单 / 更新程序 / 进行中的任务）。
- *
- * `retry: 0` + 静默：它挂在侧栏上，每个后台页面都会渲染；
- * 让它成为"每页都报错一次的请求"会把真正的错误淹掉。
- * 这个接口**只读缓存**，不会出站抓清单（抓取在 `useReleaseCheckMutation`）。
- *
- * 轮询有两个职责，缺一不可：
- * ① 让侧栏红点自己出现（后端 worker 30 分钟刷一次缓存，前端不该更慢）；
- * ② 做 stale 任务的判死触发器 —— 这个接口内部会跑 `Sweep()`，弹窗关着时
- *    没人轮询 `current`，`switching` 超 180 秒的任务只能靠它转「需人工处理」。
- *
- * 首次拿不到数据时 15 秒重试一次：容器刚起或首屏 502 时，
- * 不该让版本区空白（那正好是"看不到更新"的观感）。
- *
- * 有数据后按 **60 秒** 轮询，不再用 5 分钟：更新完成后侧栏要在一分钟内
- * 跟上版本号与"已就绪/下载中"状态，否则用户会以为更新没生效。
- * 页面隐藏时 react-query 默认暂停轮询，切回来自动补一帧。
- */
-export function useAdminReleaseQuery() {
-  return useQuery({
-    queryKey: queryKeys.adminRelease,
-    queryFn: () => apiClient.get<ReleaseInfo>("/admin/system/release"),
-    staleTime: 30_000,
-    retry: 0,
-    refetchInterval: (query) => (query.state.data ? 60_000 : 15_000),
-    meta: { silent: true },
-  });
-}
 
 /** 强制检查一次（服务端有 15s 冷却；冷却内的连点不会重复出站）。 */
 export function useReleaseCheckMutation() {

@@ -516,7 +516,8 @@ var details = map[string]Detail{
 			path("slug", "应用标识"),
 			body("rotate", TypeBoolean, ReqOptional, "是否换成一把新密钥").
 				WithDefault("false").
-				WithNote("true 时立即签发新明文；**旧明文默认继续可用 72 小时**（平台可配，见响应 previous_expires_at），应用应在该窗口内完成替换").
+				WithNote("true 时立即签发新明文，**旧明文立即失效**（无重叠窗口）——" +
+					"必须先分发新钥、确认生效后再轮换；false 且已持有可用钥时返回**实时明文**（解密回显）").
 				WithExample(false),
 			body("name", TypeString, ReqOptional, "密钥备注名").
 				WithNote("只在首次签发时生效，轮换不改名").WithExample("生产环境"),
@@ -532,17 +533,18 @@ var details = map[string]Detail{
 			ret("key.rotated", TypeBoolean, "本次是否执行了轮换"),
 			ret("key.issued_at", TypeString, "密钥签发时间"),
 			ret("key.status", TypeInteger, "1 启用 / 2 禁用").
-				WithNote("2 有两种成因：`admin_block`（管理员封禁，轮换**不会**解禁）与闲置超期（轮换即恢复）"),
+				WithNote("2 的唯一成因是 `admin_block`（管理员封禁）：被封的钥**不**回显明文、轮换**不会**解禁"),
 			ret("key.expired_at", TypeString, "有效期").
-				WithNote("托管密钥按「闲置过期」判定：活跃使用会自动续期；`null` 表示不过期"),
+				WithNote("**恒为 `null`**：托管密钥永不过期（字段保留为兼容）"),
 			ret("key.amount_limit", TypeInteger, "消费上限（微）；0 = 不限制").
 				WithNote("顶额且余额充足时会自动上调，硬顶为账户余额"),
 			ret("key.used", TypeInteger, "该密钥累计消费（微）"),
 			ret("key.rpm_limit", TypeInteger, "每分钟请求上限；0 = 不限制"),
 			ret("key.previous_expires_at", TypeString, "上一把明文的最后可用时间（RFC3339）").
-				WithNote("轮换后旧钥的重叠窗口终点；`null` = 没有上一代可用（首次签发或窗口为 0）"),
+				WithNote("**恒为 `null`**：轮换无重叠窗口（旧明文轮换即失效），字段保留为兼容"),
 			ret("plaintext", TypeString, "密钥明文").
-				WithNote("**空串表示没有新明文**（命中已有密钥且未轮换）。绝不能用空串覆盖你存的凭证"),
+				WithNote("**恒非空**（可用钥）：首签 = 新明文；已持有 = 解密回显。" +
+					"每次明文交付都写 key.reveal 审计。取回是补救通道，接入方仍应在本地持久化凭证"),
 		},
 		Errors: []ErrCode{
 			errCode("app_not_found", "应用标识不存在；或应用已停用且你**尚未**持有该应用的密钥"+
@@ -551,20 +553,20 @@ var details = map[string]Detail{
 			errCode("forbidden", "该应用已关闭自助签发（**只挡首次接入**；已持有密钥的轮换不受影响）"),
 			errCode("invalid_param", "请求体不是合法 JSON"),
 			errCode("key_rotate_busy", "该密钥正在被并发轮换，请稍后重试（响应不含明文）"),
-			errCode("key_rotate_blocked", "该钥已被平台封禁，轮换无法解除，需要平台解锁（响应不含明文）"+
+			errCode("key_rotate_blocked", "该钥已被平台封禁：轮换与明文回显都被拒绝，需要平台解锁"+
 				"；**409 而非 401** —— 你的登录会话是有效的，冲突在目标钥的状态上"),
-			errCode("service_unavailable", "平台未声明任何写权限点，无法签发（部署配置问题）"),
+			errCode("service_unavailable", "平台未声明任何写权限点，或密钥密文无法解密（部署/存储问题）"),
 			errCode("internal_error", "服务端异常"),
 		},
 		ReqExample: map[string]any{"rotate": false, "name": "生产环境"},
 		RespExample: map[string]any{
 			"app": map[string]any{"id": 7, "slug": "default", "name": "默认应用"},
 			"key": map[string]any{
-				"id": 42, "prefix": "ld-abc123", "created": true, "rotated": false,
+				"id": 42, "prefix": "ld-abc123", "created": false, "rotated": false,
 				"issued_at": "2026-11-03T10:00:00Z", "status": 1,
-				"expired_at": "2027-05-02T10:00:00Z", "amount_limit": 100000000,
+				"expired_at": nil, "amount_limit": 100000000,
 				"previous_expires_at": nil,
-				"used":                0, "rpm_limit": 600,
+				"used":                5000000, "rpm_limit": 600,
 			},
 			"plaintext": "ld-abc123def456",
 		},
@@ -583,11 +585,12 @@ var details = map[string]Detail{
 			ret("key.scopes", TypeArray, "该密钥换到的权限点（契约 ∩ 平台策略）").
 				WithNote("平台关掉 billing:write 时，轮换后该权限点会被裁掉 —— 配置说不要就是不要"),
 			ret("key.status", TypeInteger, "1 启用 / 2 禁用").
-				WithNote("只在**可自愈**的禁用（闲置超期）下才会被恢复；管理员封禁直接返回 401 key_disabled，不返回明文"),
-			ret("key.expired_at", TypeString, "新的有效期（自本次轮换起重新拉满）"),
+				WithNote("2 的唯一成因是 `admin_block`（管理员封禁）：直接返回 401 key_disabled，不返回明文"),
+			ret("key.expired_at", TypeString, "有效期").
+				WithNote("**恒为 `null`**：托管密钥永不过期（字段保留为兼容）"),
 			ret("key.previous_expires_at", TypeString, "上一把明文的最后可用时间（RFC3339）").
-				WithNote("`null` = 没有上一代可用（窗口配成 0，或自救时原窗口已结束）。" +
-					"**多副本部署必须在它到点前把新明文分发到所有实例**"),
+				WithNote("**恒为 `null`**：轮换无重叠窗口（旧明文轮换即失效），字段保留为兼容。" +
+					"接入方必须在本地持久化凭证，丢了经 apps.hosted-key 重新取回"),
 			ret("key.amount_limit", TypeInteger, "消费上限（微）；0 = 不限制"),
 			ret("key.used", TypeInteger, "该密钥累计消费（微）"),
 			ret("key.rpm_limit", TypeInteger, "每分钟请求上限；0 = 不限制"),
@@ -598,17 +601,17 @@ var details = map[string]Detail{
 			errCode("unauthorized", "缺少凭证，或用的是会话票/自建 KEY（本端点只认应用托管密钥）"),
 			errCode("scope_denied", "凭证是一把**自建** API KEY，不是托管密钥"),
 			errCode("key_disabled", "该钥已被平台封禁，轮换不会解除；请停止重试并联系平台"),
-			errCode("key_rotate_busy", "10 分钟内已轮换过，或另一个请求正在并发轮换。**当前钥仍然有效，不要重试**"),
+			errCode("key_rotate_busy", "另一个请求正在并发轮换同一把钥。**稍后重试**（当前钥已被上一请求作废）"),
 			errCode("invalid_api_key", "该钥已不存在（鉴权后到轮换前被拆除）"),
 			errCode("service_unavailable", "平台未声明任何写权限点，无法签发（部署配置问题）"),
-			errCode("rate_limited", "超过该钥的 RPM/并发上限，或触发了自举轮换的频率限制"),
+			errCode("rate_limited", "超过该钥的 RPM/并发上限"),
 			errCode("internal_error", "服务端异常"),
 		},
 		RespExample: map[string]any{
 			"key": map[string]any{
 				"id": 42, "prefix": "ld-new789", "scopes": []any{"file:write", "task:write"},
-				"status": 1, "expired_at": "2027-05-02T10:00:00Z",
-				"previous_expires_at": "2026-11-06T22:30:00Z",
+				"status": 1, "expired_at": nil,
+				"previous_expires_at": nil,
 				"amount_limit":        100000000, "used": 5000000, "rpm_limit": 600,
 			},
 			"plaintext": "ld-new789abc",
@@ -620,22 +623,23 @@ var details = map[string]Detail{
 	"keys.health": {
 		Returns: []Return{
 			ret("server_time", TypeString, "服务器当前时间（RFC3339）").
-				WithNote("用它算窗口剩余，不依赖调用方本机时钟"),
+				WithNote("用它对齐服务器时间，不依赖调用方本机时钟"),
 			ret("key.id", TypeInteger, "密钥 ID"),
 			ret("key.prefix", TypeString, "密钥前缀"),
 			ret("key.status", TypeInteger, "1 启用 / 2 禁用").
-				WithNote("本端点只验明文、不看状态，所以**禁用/过期的钥也能查**它。这是它与数据端点的分界：它只解释原因，不放行任何调用"),
+				WithNote("本端点只验明文、不看状态，所以**被禁用的钥也能查**它。这是它与数据端点的分界：它只解释原因，不放行任何调用"),
 			ret("key.disabled_reason", TypeString, "禁用成因").
-				WithNote("`admin_block` = 平台封禁（轮换不会解除，需联系平台）；" +
-					"`expired` = 闲置超期（轮换即可恢复）；空串 = 启用中"),
+				WithNote("`admin_block` = 平台封禁（轮换不会解除，需联系平台）；空串 = 启用中。" +
+					"闲置超期机制已移除（2026-12-02 起），不会再出现 `expired`"),
 			ret("key.via_previous", TypeBoolean, "本次是否用**上一代明文**鉴权").
-				WithNote("true 且 `previous_expires_in_seconds` 为 `null` = 这一代已退役，必须换成新钥"),
-			ret("key.expired_at", TypeString, "有效期；`null` = 不过期"),
-			ret("key.expires_in_seconds", TypeInteger, "距有效期末尾的秒数；`null` = 不过期").
-				WithNote("服务端算好的相对值（不必处理时钟漂移）。**负值 = 已过期**，不钳到 0"),
+				WithNote("**恒为 `false`**：轮换无重叠窗口（字段保留为兼容）"),
+			ret("key.expired_at", TypeString, "有效期；**恒为 `null`**（托管密钥永不过期，字段保留为兼容）"),
+			ret("key.expires_in_seconds", TypeInteger, "距有效期末尾的秒数").
+				WithNote("**恒为 `null`**（字段保留为兼容）"),
 			ret("key.previous_expires_at", TypeString, "上一代明文的最后可用时间").
-				WithNote("非 `null` 表示**还在窗口期**，须在它到点前完成替换；窗口结束后回 `null`"),
-			ret("key.previous_expires_in_seconds", TypeInteger, "窗口剩余秒数；`null` = 不在窗口期"),
+				WithNote("**恒为 `null`**：轮换无重叠窗口，旧明文轮换即失效（字段保留为兼容）"),
+			ret("key.previous_expires_in_seconds", TypeInteger, "窗口剩余秒数").
+				WithNote("**恒为 `null`**（字段保留为兼容）"),
 			ret("key.scopes", TypeArray, "该密钥具备的权限点"),
 			ret("key.allow_ips", TypeArray, "IP 白名单；空数组 = 不限制").
 				WithNote("本端点**不校验 IP**，所以被 401 key_ip_denied 拒绝时也能查到这里，确认是不是白名单的问题"),
@@ -660,7 +664,7 @@ var details = map[string]Detail{
 			"key": map[string]any{
 				"id": 42, "prefix": "ld-abc123", "status": 1, "disabled_reason": "",
 				"via_previous": false,
-				"expired_at":   "2027-05-02T10:00:00Z", "expires_in_seconds": 15552000,
+				"expired_at":   nil, "expires_in_seconds": nil,
 				"previous_expires_at": nil, "previous_expires_in_seconds": nil,
 				"scopes": []any{"file:write", "task:write"}, "allow_ips": []any{},
 				"amount_limit": 100000000, "used": 5000000, "rpm_limit": 600,
@@ -1070,7 +1074,8 @@ var details = map[string]Detail{
 		},
 		Errors: []ErrCode{
 			errCode("not_found", "密钥不存在或不属于当前账号"),
-			errCode("hosted_key_managed", "该密钥由接入应用托管，平台不提供回显（丢了只能轮换）"),
+			errCode("hosted_key_managed", "该密钥由接入应用托管：门户不回显它的明文，" +
+				"接入方可用会话票调 apps.hosted-key（rotate=false）随时取回"),
 			errCode("session_required", "API 密钥不能回显 API 密钥"),
 		},
 		RespExample: map[string]any{"plaintext": "ld-abc123def456"},

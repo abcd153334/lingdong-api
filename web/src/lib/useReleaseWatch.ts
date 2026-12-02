@@ -9,7 +9,7 @@ import type { ReleaseInfo, ReleasePhase } from "@/types";
  * 侧栏与版本弹窗共用这一个 hook：两者挂的都是同一 queryKey，react-query 会把
  * 观察者去重成一次请求 —— 无论页面里出现多少个消费点，对外只有一条轮询链。
  *
- * 轮询间隔由 phase 驱动（旧的 `useAdminReleaseQuery` 固定 60s，导致弹窗关着时
+ * 轮询间隔由 phase 驱动（旧实现固定 60s，导致弹窗关着时
  * 侧栏最长 60 秒才跟上"下载完成/正在重启"，观感像更新没生效）：
  *   - preparing / applying：2s —— 变化最快，也是用户最焦虑；
  *   - available：30s —— 清单可能被别的管理员处理；
@@ -17,8 +17,8 @@ import type { ReleaseInfo, ReleasePhase } from "@/types";
  *   - 其余（idle/failed/…）：60s —— 保持现状。
  *
  * 注意：本 hook 不新开请求源，它复用 `queryKeys.adminRelease` 与
- * `useAdminReleaseQuery` 同一份缓存。凡是用本 hook 的地方，就该停用旧的
- * `useAdminReleaseQuery`，否则会出现两条不同间隔的轮询在抢同一个 key。
+ * 同一份缓存。凡是用本 hook 的地方，就该停用旧的
+ * 旧实现，否则会出现两条不同间隔的轮询在抢同一个 key。
  */
 export function useReleaseWatch() {
   return useQuery({

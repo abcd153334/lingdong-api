@@ -361,32 +361,33 @@ var catalog = []Endpoint{
 		Key: "apps.hosted_key", Group: GroupApp, Title: "签发应用托管密钥",
 		Method: "POST", Path: "/api/user/apps/:slug/hosted-key", Auth: AuthSession,
 		Media: MediaJSON,
-		Idempotency: "同一应用重复调用返回同一把密钥（plaintext 为空串）；" +
-			"rotate=true 才换新的：新明文立即生效，旧明文进入重叠窗口（默认 72h，可配 0–720），" +
-			"窗口内旧明文仍可用，也可用旧明文自救轮换（但窗口不延长）",
-		Notes: "**只认会话票**：明文只在首次签发/轮换时返回一次，平台不提供回显，丢了只能轮换。" +
+		Idempotency: "同一应用重复调用返回**同一把密钥及其实时明文**（rotate=false）；" +
+			"rotate=true 才换新的：新明文立即生效，**旧明文立即失效**（无重叠窗口）——" +
+			"必须先分发新钥、确认生效后再轮换",
+		Notes: "**只认会话票**：明文可随时经本接口取回（已持有可用钥时解密回显），" +
+			"每次明文交付都写 key.reveal 审计。" +
 			"应用停用只拒绝**首次签发**，已签发的密钥仍可用且仍可轮换；" +
-			"但平台管理员设置的封禁（disabled_reason=admin_block）轮换**不会**解除，需联系平台解锁",
+			"但平台管理员设置的封禁（disabled_reason=admin_block）**不**回显也**不会**被轮换解除，需联系平台解锁",
 	},
 	{
 		Key: "keys.self_rotate", Group: GroupAccount, Title: "自举轮换托管密钥",
 		Method: "POST", Path: "/api/user/key/rotate", Auth: AuthHostedKey,
 		Media: MediaJSON,
 		Idempotency: "**非幂等**：每次调用都生成新明文。" +
-			"同一把钥 10 分钟内重复调用返回 409 key_rotate_busy（当前钥仍有效，不要重试）",
+			"并发轮换由服务端 CAS 保护，冲突时返回 409 key_rotate_busy（稍后重试）",
 		Notes: "只认应用托管密钥（会话票一律 401、自建 KEY 一律 403）。" +
-			"用当前有效的钥换一把新的：新明文立即生效，旧明文进入重叠窗口；" +
-			"窗口期**旧钥也可调用**（自救），但窗口不延长。" +
+			"用当前有效的钥换一把新的：新明文立即生效，**旧明文立即失效**。" +
 			"**明文只返回给发起调用的实例** —— 多副本部署必须自行分发（配置中心/Secrets Manager）。",
 	},
 	{
 		Key: "keys.health", Group: GroupAccount, Title: "自检托管密钥",
 		Method: "GET", Path: "/api/user/key/health", Auth: AuthHostedKey,
 		Media: MediaJSON,
-		Notes: "只认应用托管密钥，且**只验明文、不判能否使用**：被平台封禁、闲置超期、" +
+		Notes: "只认应用托管密钥，且**只验明文、不判能否使用**：被平台封禁、" +
 			"来源 IP 不符的钥同样能查到，这正是它存在的意义 —— 回答\"为什么用不了\"。" +
 			"它**不放行任何数据调用**（同一把钥打数据端点仍按鉴权结果拒绝）。" +
-			"返回有效期剩余、重叠窗口剩余、禁用成因、IP 白名单、额度上限与账号状态；" +
+			"返回禁用成因、IP 白名单、额度上限与账号状态；" +
+			"有效期字段（expired_at / previous_expires_at）恒为 null（托管密钥永不过期，字段保留为兼容）；" +
 			"**没有 `healthy` 布尔**（那只是几个事实的再组合，会与事实漂移）。",
 	},
 
