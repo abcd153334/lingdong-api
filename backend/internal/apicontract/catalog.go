@@ -132,6 +132,24 @@ var catalog = []Endpoint{
 		Media: MediaJSON,
 		Notes: "余额字段是否下发取决于该 API KEY 的「允许查询账户额度」开关；会话票恒可见",
 	},
+	{
+		Key: "account.avatar_upload", Group: GroupAccount, Title: "上传当前账号头像",
+		Method: "POST", Path: "/api/user/me/avatar", Auth: AuthSession,
+		Media: MediaBinary,
+		Idempotency: "**非幂等**（覆盖式）：每次上传都覆盖当前头像，成功响应恒为最新 data URL",
+		Notes: "multipart/form-data，字段 `file`；PNG/JPEG/WebP，≤2MB。" +
+			"服务端居中裁切为 128×128 WebP（data URL ≤24KB），可直接 `<img src>`。" +
+			"仅会话票可用：API KEY 一律 403 session_required —— 头像属用户 PII，" +
+			"与 `GET /api/user/self` 对托管密钥恒下发空串是同一条边界。" +
+			"与门户端点（浏览器 Cookie 面）是同一实现，行为完全一致",
+	},
+	{
+		Key: "account.avatar_delete", Group: GroupAccount, Title: "删除当前账号头像",
+		Method: "DELETE", Path: "/api/user/me/avatar", Auth: AuthSession,
+		Media: MediaEmpty,
+		Idempotency: "幂等：无头像时同样返回成功",
+		Notes:       "删除后 `GET /api/user/self` 的 `avatar_url` 为空串，客户端回落默认头像",
+	},
 
 	// ---------------- 安全（仅会话票） ----------------
 	{
@@ -477,7 +495,9 @@ var notExposed = []NotExposed{
 	},
 	{
 		Method: "POST", Path: "/api/user/files", Title: "上传文件",
-		Reason: "上传是独立攻击面（配额、扫描、临时存储），本期请使用推理接口自带的文件参数",
+		Reason: "上传是独立攻击面（配额、扫描、临时存储），本期请使用推理接口自带的文件参数。" +
+			"例外：头像上传（`POST /api/user/me/avatar`）不受此限 —— 服务端转码为固定" +
+			"128×128 data URL 直接覆盖用户标量，不落对象存储、无配额与临时存储，攻击面已消解",
 	},
 	{
 		Title: "应用的新建、改名、停用、品牌与公告维护",

@@ -222,29 +222,26 @@
   .rel-bar--indet > i { animation-duration: 3s; }
 }
 
-/* 弹窗头部的更新源：与标题同高、一条线、不换行。
-   放在头部而不是正文 —— 它是"整个弹窗的前提"（源决定有没有更新），
-   不是某一步可以顺带操作的东西。 */
-.dl-head__extra .rel-src {
-  display: flex;
+/* 头部里的更新源：**复用** .dl-head__extra 自带的 flex 行，不再套一层容器。
+   多套一层就多一个"这一层有没有正确成为 flex 容器"的失败点 —— 上一版
+   正是因此排成了竖排（输入框一行、按钮一行、问号一行）。 */
+.dialog .dl-head__extra {
   align-items: center;
   gap: 6px;
-  flex: 1 1 auto;
-  min-width: 0;
-  max-width: 460px;
 }
-.dl-head__extra .rel-src input {
+.dl-head__extra .rel-upstream-input {
   flex: 1 1 auto;
   min-width: 0;
+  max-width: 420px;
   height: 28px;
   padding: 0 8px;
   font-size: 12px;
 }
-.dl-head__extra .rel-src > .btn {
+.dl-head__extra .rel-upstream-btn {
   flex: none;
   height: 28px;
 }
-.rel-src__tip {
+.rel-upstream-tip {
   flex: none;
   width: 16px;
   height: 16px;
