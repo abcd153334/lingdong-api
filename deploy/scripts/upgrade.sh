@@ -130,7 +130,8 @@ fi
 # compose up 对"容器建出来就崩"仍然返回 0。不在这里判一下，就要白等 120s
 # 健康检查才发现 —— 而那时外层命令预算已经烧掉一半，回滚窗口被挤压。
 sleep 2
-if [ "$APP_ONLY" = "1" ] && [ "$(docker inspect -f '{{.State.Running}}' lingdong-backend 2>/dev/null)" != "true" ]; then
+# 两种模式都要判：全量 `up -d` 同样可能"建出来就崩"，只是它还多带了 pg/redis。
+if [ "$(docker inspect -f '{{.State.Running}}' lingdong-backend 2>/dev/null)" != "true" ]; then
   die "后端容器未处于运行态（建出来即退出）—— 先看 docker logs lingdong-backend"
 fi
 
