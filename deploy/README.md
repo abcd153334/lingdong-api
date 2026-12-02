@@ -297,7 +297,7 @@ bash deploy/scripts/tag-release.sh v1.0.0
 LD_IMAGE=registry.example.com/you/lingdong-api
 ```
 
-镜像由 `deploy/Dockerfile` 单文件多阶段构建，前端静态资源 `go:embed` 进二进制，
+镜像由 `deploy/backend.Dockerfile` 单文件多阶段构建，前端静态资源 `go:embed` 进二进制，
 所以产出只有一个应用镜像（没有独立的 web 容器，也没有 nginx）。
 
 清单地址同样可以指向你自己的：管理台「系统配置 → 版本与更新」改地址，
@@ -336,22 +336,29 @@ curl -sS http://127.0.0.1:8088/api/health?deep=1
 口令存的是 bcrypt，从库里读不出原文。库还在就新建一个管理员重置（或从上一次备份恢复）；
 `down -v` 重建过库的话，下个启动会重新建 admin，又是 `admin123`。
 
-**「立即更新」按钮灰着？**
-按钮能不能点由后端判定，弹窗会写原因，按原因处理：
+**按钮灰着？**
+「下载更新」/「重启并更新」能不能点由后端判定，弹窗会写原因，按原因处理：
 
 | `blocked_reason` | 怎么办 |
 |---|---|
 | `not_configured` | 清单地址被设成了 `off`（留空即用官方清单） |
 | `agent_offline` | 执行器没装或没起：`sudo bash deploy/ld.sh updater`，再 `systemctl status lingdong-updater` |
+| `agent_outdated` | 执行器协议过旧（`AgentModeVersion` 上调过）：重跑 `sudo bash deploy/ld.sh updater` |
 | `no_update` | 真的是最新版（`update_available=false`） |
 | `manifest_error` | 抓不到清单：看 `error_kind`（`blocked` = 非 https/内网、`http_status` = 404 或重定向、`timeout` = 出站被拦） |
-| `already_running` | 有一个任务在跑；排队中的可以取消，执行中的不行 |
+| `manifest_regression` | 清单退回到比当前更旧的版本（CDN 缓存了旧文件）：检查清单地址的内容 |
+| `version_unparsable` | 有一侧版本号不是 `vX.Y.Z`：本地 dev 构建常见，见下方"同一提交不同 tag" |
 
-**点了「立即更新」之后什么都没发生？**
-先确认执行器还活着：`systemctl status lingdong-updater`。它停了任务会一直 `queued`，
+"有任务在跑"**不是** `blocked_reason` —— 它表现为 `preparing` / `ready` / `applying` 阶段，
+或提交时返回 `releaseupdate_in_progress`。
+
+**点了「重启并更新」之后什么都没发生？**
+先确认执行器还活着：`systemctl status lingdong-updater`。它停了，任务会一直 `queued`，
 60 秒后被后端判 `agent_offline`（弹窗里能看到这个失败码）。
-另一种情况是执行器版本比仓库旧：升级应用后重跑 `ld.sh updater`（自升级的兜底）（日志见 `journalctl -u lingdong-updater`
-能看到），若日志里是"语法不通过，保留当前版本"，就说明仓库里那份有语法错，需要人工看。
+
+如果日志（`journalctl -u lingdong-updater`）里是"语法不通过，保留当前版本"，
+说明仓库里那份执行器二进制有语法错，需要人工看 —— 正常情况下它会用新镜像里的
+`/app/server` 原子替换自己，不需要重装。
 
 **一键更新中途失败，站点是好的吗？**
 是。更新只在最后一步切容器，之前任何一步失败都会把检出恢复原样、容器与库都没动。
