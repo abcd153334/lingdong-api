@@ -270,36 +270,43 @@ export function ReleaseDialog({ open, onClose }: { open: boolean; onClose: () =>
   }
 
   return (
-    <Dialog open={open} onClose={onClose} title="版本更新" size="lg" actions={actions}>
+    <Dialog
+      open={open}
+      onClose={onClose}
+      title="版本更新"
+      size="lg"
+      actions={actions}
+      headExtra={
+          <div className="rel-src">
+            <Input
+              aria-label="发布清单地址"
+              value={srcValue}
+              placeholder="更新源：留空用官方，填 off 关闭检查"
+              onChange={(e) => setSrcDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") onSaveSrc();
+              }}
+            />
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={saveSrc.isPending || srcValue === (info?.manifest?.url ?? "")}
+              onClick={onSaveSrc}
+            >
+              {saveSrc.isPending ? "保存中…" : "保存"}
+            </button>
+            <span
+              className="rel-src__tip"
+              title="留空 = 官方源；填 off = 不再检查更新。只接受 https 地址：清单决定把线上换成哪一版，明文链路可能被篡改。"
+              aria-label="更新源说明"
+            >
+              ?
+            </span>
+          </div>
+      }
+    >
       <div className="rel-body">
         <ReleaseHero phase={phase} />
-
-        <div className="rel-src">
-          <Input
-            aria-label="发布清单地址"
-            value={srcValue}
-            placeholder="更新源：留空用官方，填 off 关闭检查"
-            onChange={(e) => setSrcDraft(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") onSaveSrc();
-            }}
-          />
-          <button
-            type="button"
-            className="btn btn-sm"
-            disabled={saveSrc.isPending || srcValue === (info?.manifest?.url ?? "")}
-            onClick={onSaveSrc}
-          >
-            {saveSrc.isPending ? "保存中…" : "保存"}
-          </button>
-          <span
-            className="rel-src__tip"
-            title="留空 = 官方源；填 off = 不再检查更新。只接受 https 地址：清单决定把线上换成哪一版，明文链路可能被篡改。"
-            aria-label="更新源说明"
-          >
-            ?
-          </span>
-        </div>
 
         {term && termView ? (
           <div className={termView.tone === "danger" ? "rel-err" : "rel-note"}>

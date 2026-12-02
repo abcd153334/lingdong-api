@@ -8,15 +8,12 @@ package router_test
 import (
 	"bytes"
 	"encoding/json"
-	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
-
-	"lingdong-api/internal/router"
 )
 
 // avatarUserDo 发一个 Bearer multipart 请求（开放面上传没有 JSON 体可走 doAPI）。
@@ -110,7 +107,7 @@ func TestUserAvatarRejectsAPIKeys(t *testing.T) {
 	r, token := setupUserAPI(t)
 
 	// 自建 KEY：SessionTokenAuth 自动拒（403 session_required），handler 不参与。
-	rec := postJSON(t, r, "/api/user/keys", map[string]any{"name": "k"}, token, "")
+	rec := doAPI(t, r, http.MethodPost, "/api/user/keys", token, map[string]any{"name": "k"})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("建 KEY 应 200，实际 %d %s", rec.Code, rec.Body.String())
 	}

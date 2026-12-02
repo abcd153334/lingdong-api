@@ -222,30 +222,37 @@
   .rel-bar--indet > i { animation-duration: 3s; }
 }
 
-/* 更新源那一行：输入框吃掉剩余宽度，右侧两个控件不换行。
-   375 下也不折行 —— 折行会让"保存"看起来像另一个功能。 */
-.rel-src {
+/* 弹窗头部的更新源：与标题同高、一条线、不换行。
+   放在头部而不是正文 —— 它是"整个弹窗的前提"（源决定有没有更新），
+   不是某一步可以顺带操作的东西。 */
+.dl-head__extra .rel-src {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin: 10px 0 12px;
-}
-.rel-src input {
+  gap: 6px;
   flex: 1 1 auto;
   min-width: 0;
+  max-width: 460px;
 }
-.rel-src > .btn {
+.dl-head__extra .rel-src input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  font-size: 12px;
+}
+.dl-head__extra .rel-src > .btn {
   flex: none;
+  height: 28px;
 }
 .rel-src__tip {
   flex: none;
-  width: 18px;
-  height: 18px;
+  width: 16px;
+  height: 16px;
   border-radius: 50%;
   border: 1px solid var(--border);
   color: var(--t3);
-  font-size: 11px;
-  line-height: 16px;
+  font-size: 10px;
+  line-height: 14px;
   text-align: center;
   cursor: help;
   user-select: none;
