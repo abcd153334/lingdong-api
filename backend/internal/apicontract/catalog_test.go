@@ -34,7 +34,9 @@ import (
 //	三条免凭证端点各自独立缓存策略，合成一条只能取最严的那个）
 //	插件数据 = 55（+apps.plugin_records：默认关闭的免凭证只读面，
 //	开不开由「安装级开关 + manifest 字段白名单」两个闸共同决定）
-const expectedRuleCount = 55
+//	统一头像 = 57（+account.avatar_upload/+account.avatar_delete：
+//	首个 multipart 端点，仅会话票，PII 边界与 self 的 avatar_url 置空一致）
+const expectedRuleCount = 57
 
 func TestRuleManifestSize(t *testing.T) {
 	if got := len(apicontract.Rules()); got != expectedRuleCount {

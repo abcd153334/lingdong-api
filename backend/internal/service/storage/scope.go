@@ -45,6 +45,10 @@ var secretScopes = []SecretScope{
 	{Key: "storage", Container: "channels"},
 	// 支付渠道：key / app_secret / api_v3_key / private_key / secret_key / webhook_secret。
 	{Key: "pay_channels", Array: true, Field: "params", NameField: "id"},
+	// 邮件通知：password 是顶层标量（email 是扁平对象，无子容器）。
+	{Key: "email"},
+	// 短信通知：access_key_id / access_key_secret / secret_id / secret_key。
+	{Key: "sms", Container: "channels"},
 }
 
 // SecretConfigKeys 返回「含凭据」的配置键（装载与保存两侧据此逐键处理）。
@@ -140,6 +144,16 @@ func secretTargets(s SecretScope, v any) []secretTarget {
 			out = append(out, secretTarget{label: label, obj: container})
 		}
 		return out
+	}
+	// 扁平对象（Container=="" 且非数组）：值本身就是凭据容器（如 email 的 password
+	// 是顶层标量）。不能走下面的 map 分支 —— 那个分支假设「每个元素都是对象」，
+	// 会跳过标量值，导致登记了 email 却不加密 password（假覆盖）。
+	if s.Container == "" {
+		m, ok := v.(map[string]any)
+		if !ok {
+			return nil
+		}
+		return []secretTarget{{label: s.Key, obj: m}}
 	}
 	m, ok := v.(map[string]any)
 	if !ok {

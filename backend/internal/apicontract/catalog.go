@@ -135,9 +135,9 @@ var catalog = []Endpoint{
 	{
 		Key: "account.avatar_upload", Group: GroupAccount, Title: "上传当前账号头像",
 		Method: "POST", Path: "/api/user/me/avatar", Auth: AuthSession,
-		Media: MediaBinary,
+		Media: MediaJSON,
 		Idempotency: "**非幂等**（覆盖式）：每次上传都覆盖当前头像，成功响应恒为最新 data URL",
-		Notes: "multipart/form-data，字段 `file`；PNG/JPEG/WebP，≤2MB。" +
+		Notes: "请求为 multipart/form-data，字段 `file`；PNG/JPEG/WebP，≤2MB。" +
 			"服务端居中裁切为 128×128 WebP（data URL ≤24KB），可直接 `<img src>`。" +
 			"仅会话票可用：API KEY 一律 403 session_required —— 头像属用户 PII，" +
 			"与 `GET /api/user/self` 对托管密钥恒下发空串是同一条边界。" +
@@ -146,7 +146,7 @@ var catalog = []Endpoint{
 	{
 		Key: "account.avatar_delete", Group: GroupAccount, Title: "删除当前账号头像",
 		Method: "DELETE", Path: "/api/user/me/avatar", Auth: AuthSession,
-		Media: MediaEmpty,
+		Media: MediaJSON,
 		Idempotency: "幂等：无头像时同样返回成功",
 		Notes:       "删除后 `GET /api/user/self` 的 `avatar_url` 为空串，客户端回落默认头像",
 	},

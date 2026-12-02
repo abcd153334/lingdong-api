@@ -354,6 +354,51 @@ var details = map[string]Detail{
 		TrialRisk: RiskSafe,
 	},
 
+	"account.avatar_upload": {
+		Params: []Param{
+			form("file", TypeFile, ReqRequired, "头像图片文件（multipart/form-data 字段）").
+				WithNote("PNG/JPEG/WebP，≤2MB；服务端居中裁切为 128×128 WebP 后入库，" +
+					"响应 `avatar_url` 即入库值，可直接 `<img src>`"),
+		},
+		Returns: []Return{
+			ret("avatar_url", TypeString, "当前头像（data URL）；与 `GET /api/user/self` 下发的同源"),
+		},
+		Errors: []ErrCode{
+			errCode("unauthorized", "缺少或无效的 Authorization: Bearer"),
+			errCode("session_required", "所用凭证是 API KEY（自建或托管）：头像仅会话票可用，" +
+				"请让用户登录后操作（PII 边界与 self 的 avatar_url 置空一致）"),
+			errCode("session_expired", "会话票已过期，请重新登录"),
+			errCode("file_missing", "请求不是 multipart/form-data 或缺 `file` 字段"),
+			errCode("file_empty", "文件内容为空"),
+			errCode("file_too_large", "文件超过 2MB（含超限后的 413 语义）"),
+			errCode("file_type_unsupported", "只支持 PNG / JPEG / WebP（svg/gif/bmp 一律拒）"),
+			errCode("invalid_param", "图片解析失败或编码后仍超限，请换一张"),
+		},
+		// multipart 端点的"请求示例"是字段占位：真实值是二进制文件，
+		// 试运行面板会以文件选择器呈现（<binary> 是 OpenAPI 的约定占位写法）。
+		ReqExample: map[string]any{"file": "<binary>"},
+		RespExample: map[string]any{
+			"avatar_url": "data:image/webp;base64,UklGRhIAAABXRUJQVlA4TAYAAAAvAAAAAAfQ//73v/+BiO/ClQ==",
+		},
+		TrialRisk:  RiskConfirm,
+		SessionWhy: WhySession,
+	},
+
+	"account.avatar_delete": {
+		Returns: []Return{
+			ret("avatar_url", TypeString, "恒为空串；客户端据此回落默认头像").
+				WithNote("不是 null：空串表示「确定没有头像」，null 会让接入方误判为字段缺失"),
+		},
+		Errors: []ErrCode{
+			errCode("unauthorized", "缺少或无效的 Authorization: Bearer"),
+			errCode("session_required", "所用凭证是 API KEY（自建或托管）"),
+			errCode("session_expired", "会话票已过期，请重新登录"),
+		},
+		RespExample: map[string]any{"avatar_url": ""},
+		TrialRisk:   RiskConfirm,
+		SessionWhy:  WhySession,
+	},
+
 	"apps.profile": {
 		Params: []Param{
 			path("slug", "应用标识（终端内置的那个串，不是应用名称）"),

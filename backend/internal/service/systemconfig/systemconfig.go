@@ -142,7 +142,11 @@ func Update(ctx context.Context, gdb *gorm.DB, adminID uint64, values map[string
 		if p, ok := prev[k]; ok {
 			prevV, _ = decode(p)
 		}
-		merged, err := json.Marshal(restoreSensitive(v, prevV, k))
+		restored, rerr := restoreSensitive(v, prevV, k)
+		if rerr != nil {
+			return rerr
+		}
+		merged, err := json.Marshal(restored)
 		if err != nil {
 			return errs.InvalidParam
 		}
@@ -584,13 +588,15 @@ func OrphanGroups(ctx context.Context, gdb *gorm.DB) []string {
 	return out
 }
 
-// StorageScheme 是配置页渲染云存储渠道表单所需的 schema。//
-// 字段第三项是「是否必填」的 "1"/"0"，与 storageSchemes 的原样形态一致 ——
-// 转成 bool 只会多一层可能出错的转换。
+// StorageScheme 是配置页渲染云存储渠道表单所需的 schema。
+//
+// Fields 每项四元组：[键, 标签, 是否必填("1"/"0"), 是否敏感("1"/"0")]。
+// 敏感位由 storage.IsCredentialField 派生，前端据此渲染密码框——前端不再
+// 自建「哪些字段是密文」的清单（第二真相源），只信后端下发。
 type StorageScheme struct {
 	ID     string      `json:"id"`
 	Name   string      `json:"name"`
-	Fields [][3]string `json:"fields"`
+	Fields [][4]string `json:"fields"`
 }
 
 // storageSchemeOrder 是配置页的展示顺序（本地磁盘在最前：它是默认值）。
@@ -607,11 +613,21 @@ func StorageSchemes() []StorageScheme {
 		if !ok {
 			continue
 		}
-		f := make([][3]string, len(fields))
-		copy(f, fields)
+		f := make([][4]string, len(fields))
+		for i, ff := range fields {
+			f[i] = [4]string{ff[0], ff[1], ff[2], bool01(storage.IsCredentialField(ff[0]))}
+		}
 		out = append(out, StorageScheme{ID: id, Name: SchemeLabel(id), Fields: f})
 	}
 	return out
+}
+
+// bool01 把 bool 转成 "1"/"0"（与 channelField 的必填位形态一致）。
+func bool01(b bool) string {
+	if b {
+		return "1"
+	}
+	return "0"
 }
 
 // SchemeLabel 返回渠道的中文名（错误文案用；未知值回落原值）。
@@ -634,6 +650,45 @@ func SchemeLabel(scheme string) string {
 var smsSchemes = map[string][]channelField{
 	"aliyun":  {{"access_key_id", "AccessKey ID", "1"}, {"access_key_secret", "AccessKey Secret", "1"}, {"sign_name", "短信签名", "1"}, {"template_code", "模板 CODE", "1"}},
 	"tencent": {{"secret_id", "SecretId", "1"}, {"secret_key", "SecretKey", "1"}, {"sdk_app_id", "SDK App ID", "1"}, {"sign_name", "短信签名", "1"}, {"template_id", "模板 ID", "1"}},
+}
+
+// SmsScheme 是配置页渲染短信渠道表单所需的 schema，形态与 StorageScheme 一致
+// （Fields 四元组末位是敏感位，由 storage.IsCredentialField 派生）。
+type SmsScheme struct {
+	ID     string      `json:"id"`
+	Name   string      `json:"name"`
+	Fields [][4]string `json:"fields"`
+}
+
+// SmsSchemes 返回短信渠道 schema（唯一真相源 = smsSchemes）。
+//
+// 与 StorageSchemes 同理：前端不维护第二份短信字段列表，只信后端下发。
+func SmsSchemes() []SmsScheme {
+	ids := []string{"aliyun", "tencent"}
+	out := make([]SmsScheme, 0, len(ids))
+	for _, id := range ids {
+		fields, ok := smsSchemes[id]
+		if !ok {
+			continue
+		}
+		f := make([][4]string, len(fields))
+		for i, ff := range fields {
+			f[i] = [4]string{ff[0], ff[1], ff[2], bool01(storage.IsCredentialField(ff[0]))}
+		}
+		out = append(out, SmsScheme{ID: id, Name: smsSchemeLabel(id), Fields: f})
+	}
+	return out
+}
+
+// smsSchemeLabel 返回短信渠道中文名（未知值回落原值）。
+func smsSchemeLabel(scheme string) string {
+	switch scheme {
+	case "aliyun":
+		return "阿里云短信"
+	case "tencent":
+		return "腾讯云短信"
+	}
+	return scheme
 }
 
 // checkChannelRequired 仅校验当前选中渠道的必填参数（级联保存语义）。

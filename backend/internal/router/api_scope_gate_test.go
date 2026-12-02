@@ -122,13 +122,14 @@ func TestContractMatchesUserAPIRoutes(t *testing.T) {
 // +apps.runtime（open）= 9/15/4/21（49）→ 应用级后台 = 10/15/4/21（50）。
 // 公开面三分：-apps.runtime，+apps.profile/+apps.notices/+apps.release = 12/15/4/21（52）。
 // 插件数据对外只读：+apps.plugin_records（open，默认关闭但不改变鉴权级别）= 13/15/4/21（53）。
+// 统一头像：+account.avatar_upload/+account.avatar_delete（均 session）= 13/15/4/23（55）。
 func TestDeclaredLevelDistribution(t *testing.T) {
 	got := apicontract.CountByAuth()
 	want := map[apicontract.Auth]int{
 		apicontract.AuthOpen:    13,
 		apicontract.AuthReader:  15,
 		apicontract.AuthWriter:  4,
-		apicontract.AuthSession: 21,
+		apicontract.AuthSession: 23,
 	}
 	for level, n := range want {
 		if got[level] != n {
@@ -145,7 +146,7 @@ func TestDeclaredLevelDistribution(t *testing.T) {
 //
 // 刻意重复一次而不是导出：两个包的期望值同时被改，才说明是真的有意变更；
 // 只改一处会红，这正是我们想要的摩擦。
-const expectedRuleCountForRouter = 53
+const expectedRuleCountForRouter = 55
 
 // TestAnonymousRejectedOnCredentialRequiredRoutes 无凭证访问 reader / session 端点必须 401。
 //

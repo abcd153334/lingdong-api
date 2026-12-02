@@ -16,45 +16,73 @@ const STORAGE_SCHEMES = [
     id: "s3",
     name: "S3 兼容",
     fields: [
-      ["endpoint", "Endpoint", "1"],
-      ["bucket", "Bucket", "1"],
-      ["access_key", "Access Key", "1"],
-      ["secret_key", "Secret Key", "1"],
-      ["region", "地域（默认 us-east-1）", "0"],
-      ["path_style", "Path Style（true 走路径寻址）", "0"],
+      ["endpoint", "Endpoint", "1", "0"],
+      ["bucket", "Bucket", "1", "0"],
+      ["access_key", "Access Key", "1", "1"],
+      ["secret_key", "Secret Key", "1", "1"],
+      ["region", "地域（默认 us-east-1）", "0", "0"],
+      ["path_style", "Path Style（true 走路径寻址）", "0", "0"],
     ],
   },
   {
     id: "minio",
     name: "MinIO",
     fields: [
-      ["endpoint", "Endpoint", "1"],
-      ["bucket", "Bucket", "1"],
-      ["access_key", "Access Key", "1"],
-      ["secret_key", "Secret Key", "1"],
-      ["region", "地域（默认 us-east-1）", "0"],
-      ["path_style", "Path Style（true 走路径寻址）", "0"],
+      ["endpoint", "Endpoint", "1", "0"],
+      ["bucket", "Bucket", "1", "0"],
+      ["access_key", "Access Key", "1", "1"],
+      ["secret_key", "Secret Key", "1", "1"],
+      ["region", "地域（默认 us-east-1）", "0", "0"],
+      ["path_style", "Path Style（true 走路径寻址）", "0", "0"],
     ],
   },
   {
     id: "oss",
     name: "阿里云 OSS",
     fields: [
-      ["endpoint", "Endpoint（如 oss-cn-hangzhou.aliyuncs.com）", "1"],
-      ["bucket", "Bucket", "1"],
-      ["access_key_id", "AccessKey ID", "1"],
-      ["access_key_secret", "AccessKey Secret", "1"],
+      ["endpoint", "Endpoint（如 oss-cn-hangzhou.aliyuncs.com）", "1", "0"],
+      ["bucket", "Bucket", "1", "0"],
+      ["access_key_id", "AccessKey ID", "1", "1"],
+      ["access_key_secret", "AccessKey Secret", "1", "1"],
     ],
   },
   {
     id: "cos",
     name: "腾讯云 COS",
     fields: [
-      ["region", "地域（如 ap-guangzhou）", "1"],
-      ["bucket", "Bucket（name-appid）", "1"],
-      ["secret_id", "SecretId", "1"],
-      ["secret_key", "SecretKey", "1"],
-      ["endpoint", "访问域名（可选，私有化/加速域名）", "0"],
+      ["region", "地域（如 ap-guangzhou）", "1", "0"],
+      ["bucket", "Bucket（name-appid）", "1", "0"],
+      ["secret_id", "SecretId", "1", "1"],
+      ["secret_key", "SecretKey", "1", "1"],
+      ["endpoint", "访问域名（可选，私有化/加速域名）", "0", "0"],
+    ],
+  },
+];
+
+/**
+ * 短信渠道 schema（GET /api/admin/config 的 `sms_schemes`），与
+ * backend/internal/service/systemconfig.SmsSchemes() 一致。
+ */
+const SMS_SCHEMES = [
+  {
+    id: "aliyun",
+    name: "阿里云短信",
+    fields: [
+      ["access_key_id", "AccessKey ID", "1", "1"],
+      ["access_key_secret", "AccessKey Secret", "1", "1"],
+      ["sign_name", "短信签名", "1", "0"],
+      ["template_code", "模板 CODE", "1", "0"],
+    ],
+  },
+  {
+    id: "tencent",
+    name: "腾讯云短信",
+    fields: [
+      ["secret_id", "SecretId", "1", "1"],
+      ["secret_key", "SecretKey", "1", "1"],
+      ["sdk_app_id", "SDK App ID", "1", "0"],
+      ["sign_name", "短信签名", "1", "0"],
+      ["template_id", "模板 ID", "1", "0"],
     ],
   },
 ];
@@ -245,6 +273,8 @@ async function stub(page: Page, opts: StubOptions = {}): Promise<string[]> {
             pay_channel_schemas: PAY_CHANNEL_SCHEMAS,
             // 云存储渠道 schema 的唯一真相源在后端（StorageSchemes），前端只负责渲染
             storage_schemes: STORAGE_SCHEMES,
+            // 短信渠道 schema 的唯一真相源在后端（SmsSchemes），与 storage_schemes 同构
+            sms_schemes: SMS_SCHEMES,
             // 进程里正在用的写入位置（storage.Effective）：与表单草稿值 storage.active 不同
             storage_effective: {
               active: "none", label: "本地磁盘", bucket: "", endpoint: "", writable: true,

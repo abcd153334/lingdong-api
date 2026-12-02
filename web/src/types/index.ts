@@ -2298,6 +2298,11 @@ export interface AdminConfigResult {
    */
   storage_schemes?: StorageScheme[];
   /**
+   * 短信渠道 schema（唯一真相源是后端 `systemconfig.smsSchemes`），与 storage_schemes 同理：
+   * 前端不维护第二份短信字段列表。
+   */
+  sms_schemes?: SmsScheme[];
+  /**
    * 当前**实际生效**的写入位置（后端 `storage.Effective()`）。
    *
    * 与 `config.storage.active` 不同：那个是表单草稿值，这个是进程里正在用的值。
@@ -2316,11 +2321,18 @@ export interface StorageEffective {
   writable: boolean;
 }
 
-/** 云存储渠道渲染 schema（fields = [键, 标签, 是否必填]） */
+/** 云存储渠道渲染 schema（fields = [键, 标签, 是否必填, 是否敏感]） */
 export interface StorageScheme {
   id: string;
   name: string;
-  fields: [string, string, string][];
+  fields: [string, string, string, string][];
+}
+
+/** 短信渠道渲染 schema（fields 四元组末位是敏感位，与 StorageScheme 同构） */
+export interface SmsScheme {
+  id: string;
+  name: string;
+  fields: [string, string, string, string][];
 }
 
 /** POST /api/admin/storage/test（探针结果；连通失败也返回 200） */

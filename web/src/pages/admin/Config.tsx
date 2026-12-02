@@ -7,6 +7,7 @@ import { Field } from "@/components/common/Field";
 import { sendCodeText } from "@/lib/sendCode";
 import { ApiError } from "@/lib/apiClient";
 import { Input } from "@/components/common/Input";
+import { SecretInput } from "@/components/common/SecretInput";
 import { MoneyInput } from "@/components/common/MoneyInput";
 import { PageHead } from "@/components/common/PageHead";
 import { PageTabs } from "@/components/common/PageTabs";
@@ -18,7 +19,7 @@ import { EntitySelect } from "@/components/common/EntitySelect";
 import { SwitchRow } from "@/components/common/SwitchRow";
 import { SiteLogo } from "@/components/common/SiteLogo";
 import { PayChannelsCard } from "@/components/admin/PayChannelsCard";
-import { PAY_METHOD_ITEMS, SECRET_KEYS } from "@/lib/payChannel";
+import { PAY_METHOD_ITEMS } from "@/lib/payChannel";
 import { CHANNEL_META } from "@/lib/contactChannel";
 import { getMoneyCtx, groupDiscountText, money2, ratioPercent } from "@/lib/money";
 import { FALLBACK_SCHEMAS } from "@/lib/payChannelSchema";
@@ -127,36 +128,11 @@ const EM_ENCRYPTIONS: [string, string][] = [
 type ChannelScheme = {
   id: string;
   name: string;
-  /** [键, 标签, 是否必填] */
-  fields: [string, string, boolean][];
+  /** [键, 标签, 是否必填, 是否敏感] */
+  fields: [string, string, boolean, boolean][];
 };
 
 /** 云存储渠道 schema 由后端下发（AdminConfigResult.storage_schemes），前端不再维护副本 */
-
-/** 短信渠道（必填项与后端 smsSchemes 一致） */
-const SMS_SCHEMES: ChannelScheme[] = [
-  {
-    id: "aliyun",
-    name: "阿里云短信",
-    fields: [
-      ["access_key_id", "AccessKey ID", true],
-      ["access_key_secret", "AccessKey Secret", true],
-      ["sign_name", "短信签名", true],
-      ["template_code", "模板 CODE", true],
-    ],
-  },
-  {
-    id: "tencent",
-    name: "腾讯云短信",
-    fields: [
-      ["secret_id", "SecretId", true],
-      ["secret_key", "SecretKey", true],
-      ["sdk_app_id", "SDK App ID", true],
-      ["sign_name", "短信签名", true],
-      ["template_id", "模板 ID", true],
-    ],
-  },
-];
 
 const MODALITY_CARDS: { key: Modality; label: string }[] = [
   { key: "chat", label: "文本对话" },
@@ -369,7 +345,12 @@ export function AdminConfigPage() {
   const storageSchemes: ChannelScheme[] = (data?.storage_schemes ?? []).map((s) => ({
     id: s.id,
     name: s.name,
-    fields: s.fields.map(([key, label, req]) => [key, label, req === "1"] as [string, string, boolean]),
+    fields: s.fields.map(([key, label, req, secret]) => [key, label, req === "1", secret === "1"] as [
+      string,
+      string,
+      boolean,
+      boolean,
+    ]),
   }));
   const storageActive: ChannelScheme = storageSchemes.find((s) => s.id === storage.active) ??
     storageSchemes[0] ?? { id: storage.active, name: storage.active, fields: [] };
@@ -380,7 +361,19 @@ export function AdminConfigPage() {
         .filter(Boolean)
         .join(" ")
     : "";
-  const smsActive = SMS_SCHEMES.find((s) => s.id === sms.active) ?? SMS_SCHEMES[0];
+  // 短信渠道 schema 同样由后端下发（systemconfig.SmsSchemes），与云存储同源同构。
+  const smsSchemes: ChannelScheme[] = (data?.sms_schemes ?? []).map((s) => ({
+    id: s.id,
+    name: s.name,
+    fields: s.fields.map(([key, label, req, secret]) => [key, label, req === "1", secret === "1"] as [
+      string,
+      string,
+      boolean,
+      boolean,
+    ]),
+  }));
+  const smsActive: ChannelScheme = smsSchemes.find((s) => s.id === sms.active) ??
+    smsSchemes[0] ?? { id: sms.active, name: sms.active, fields: [] };
 
   /* ------------------- 币种切换：金额口径的实时提示 -------------------
    *
@@ -1240,15 +1233,21 @@ export function AdminConfigPage() {
                   </Field>
                   {storageActive.fields.length > 0 ? (
                     <div className="form-grid">
-                      {storageActive.fields.map(([key, label, required]) => (
+                      {storageActive.fields.map(([key, label, required, secret]) => (
                         <Field key={key} label={label} req={required}>
-                          <input
-                            className="mono"
-                            type={SECRET_KEYS.has(key) ? "password" : "text"}
-                            autoComplete="off"
-                            value={storage.channels[storageActive.id]?.[key] ?? ""}
-                            onChange={(e) => setChannelParam("storage", storageActive.id, key, e.target.value)}
-                          />
+                          {secret ? (
+                            <SecretInput
+                              className="mono"
+                              value={storage.channels[storageActive.id]?.[key] ?? ""}
+                              onChange={(v) => setChannelParam("storage", storageActive.id, key, v)}
+                            />
+                          ) : (
+                            <Input
+                              className="mono"
+                              value={storage.channels[storageActive.id]?.[key] ?? ""}
+                              onChange={(e) => setChannelParam("storage", storageActive.id, key, e.target.value)}
+                            />
+                          )}
                         </Field>
                       ))}
                     </div>
@@ -1490,12 +1489,10 @@ export function AdminConfigPage() {
                         />
                       </Field>
                       <Field label="认证密码" req>
-                        <input
+                        <SecretInput
                           className="mono"
-                          type="password"
-                          autoComplete="off"
                           value={form.email.password}
-                          onChange={(e) => patch((f) => ({ ...f, email: { ...f.email, password: e.target.value } }))}
+                          onChange={(v) => patch((f) => ({ ...f, email: { ...f.email, password: v } }))}
                         />
                       </Field>
                       <Field label="发件人地址" req>
@@ -1564,21 +1561,27 @@ export function AdminConfigPage() {
                     )}
                     <Field label="短信渠道">
                       <SegmentedChips
-                        items={SMS_SCHEMES.map((s) => ({ key: s.id, label: s.name }))}
+                        items={smsSchemes.map((s) => ({ key: s.id, label: s.name }))}
                         value={sms.active}
                         onChange={(key) => patch((f) => ({ ...f, sms: { ...f.sms, active: key } }))}
                       />
                     </Field>
                     <div className="form-grid">
-                      {smsActive.fields.map(([key, label, required]) => (
+                      {smsActive.fields.map(([key, label, required, secret]) => (
                         <Field key={key} label={label} req={required}>
-                          <input
-                            className="mono"
-                            type={SECRET_KEYS.has(key) ? "password" : "text"}
-                            autoComplete="off"
-                            value={sms.channels[smsActive.id]?.[key] ?? ""}
-                            onChange={(e) => setChannelParam("sms", smsActive.id, key, e.target.value)}
-                          />
+                          {secret ? (
+                            <SecretInput
+                              className="mono"
+                              value={sms.channels[smsActive.id]?.[key] ?? ""}
+                              onChange={(v) => setChannelParam("sms", smsActive.id, key, v)}
+                            />
+                          ) : (
+                            <Input
+                              className="mono"
+                              value={sms.channels[smsActive.id]?.[key] ?? ""}
+                              onChange={(e) => setChannelParam("sms", smsActive.id, key, e.target.value)}
+                            />
+                          )}
                         </Field>
                       ))}
                     </div>

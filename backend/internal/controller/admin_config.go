@@ -60,6 +60,8 @@ func AdminConfigGet(c *gin.Context) {
 		// 云存储渠道 schema：与 pay_channel_schemas 同理，前端不维护第二份字段列表。
 		"storage_schemes":   systemconfig.StorageSchemes(),
 		"storage_effective": storageEffective(),
+		// 短信渠道 schema：同 storage_schemes，前端不维护第二份字段列表。
+		"sms_schemes": systemconfig.SmsSchemes(),
 		"pay_method_options": []gin.H{
 			{"value": string(payment.MethodWechat), "label": payment.MethodWechat.Label()},
 			{"value": string(payment.MethodAlipay), "label": payment.MethodAlipay.Label()},

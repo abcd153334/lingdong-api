@@ -157,17 +157,47 @@ func TestValidateAccepts(t *testing.T) {
 func TestMaskRoundTrip(t *testing.T) {
 	prev := map[string]any{"password": "old-secret", "nested": map[string]any{"secret_key": "old-key"}}
 	in := map[string]any{"password": Mask, "nested": map[string]any{"secret_key": Mask}, "plain": "keep"}
-	out, _ := restoreSensitive(in, prev, "email").(map[string]any)
-	if out["password"] != "old-secret" || out["plain"] != "keep" {
-		t.Fatalf("还原失败: %v", out)
+	out, _ := restoreSensitive(in, prev, "email")
+	outm := out.(map[string]any)
+	if outm["password"] != "old-secret" || outm["plain"] != "keep" {
+		t.Fatalf("还原失败: %v", outm)
 	}
-	if n, _ := out["nested"].(map[string]any); n["secret_key"] != "old-key" {
-		t.Fatalf("嵌套还原失败: %v", out["nested"])
+	if n, _ := outm["nested"].(map[string]any); n["secret_key"] != "old-key" {
+		t.Fatalf("嵌套还原失败: %v", outm["nested"])
 	}
 	// 原值不存在时置空（避免把占位符写进存储）。
-	out2, _ := restoreSensitive(map[string]any{"password": Mask}, map[string]any{}, "email").(map[string]any)
-	if out2["password"] != "" {
-		t.Fatalf("无原值时应置空: %v", out2["password"])
+	out2, _ := restoreSensitive(map[string]any{"password": Mask}, map[string]any{}, "email")
+	out2m := out2.(map[string]any)
+	if out2m["password"] != "" {
+		t.Fatalf("无原值时应置空: %v", out2m["password"])
+	}
+}
+
+// TestRestoreSensitiveRejectsPartialMask 敏感字段值含 Mask 但非精确相等（前端拼接残留）
+// 应报错拒绝保存，而不是把拼接值当全新明文落库。
+func TestRestoreSensitiveRejectsPartialMask(t *testing.T) {
+	cases := []string{
+		"******sk-new", // 前缀拼接
+		"sk-new******", // 后缀拼接
+		"******\n-----BEGIN", // 多行 PEM 拼接
+	}
+	for _, v := range cases {
+		_, err := restoreSensitive(map[string]any{"key": v}, map[string]any{"key": "old"}, "pay_channels")
+		if err == nil {
+			t.Fatalf("拼接值 %q 应报错，实际通过", v)
+		}
+	}
+	// 精确 Mask 仍还原旧值，不误伤。
+	out, err := restoreSensitive(map[string]any{"key": Mask}, map[string]any{"key": "old"}, "pay_channels")
+	if err != nil {
+		t.Fatalf("精确 Mask 不应报错: %v", err)
+	}
+	if got := out.(map[string]any)["key"]; got != "old" {
+		t.Fatalf("精确 Mask 应还原旧值，实际 %v", got)
+	}
+	// 非敏感字段值含 ****** 不受影响（例如正文里恰好有 6 个星号）。
+	if _, err := restoreSensitive(map[string]any{"content": "注意 ****** 分隔"}, nil, "announcements"); err != nil {
+		t.Fatalf("非敏感字段不应报错: %v", err)
 	}
 }
 
@@ -384,10 +414,14 @@ func TestRestoreSensitiveArrayReorderedById(t *testing.T) {
 		{"id":"ali","name":"虎皮椒支付宝","params":{"app_id":"ali-app","app_secret":"******"}},
 		{"id":"wx","name":"虎皮椒微信","params":{"app_id":"wx-app","app_secret":"******"}}
 	]`)
-	out := restoreSensitive(next, prev, "pay_channels").([]any)
+	out, err := restoreSensitive(next, prev, "pay_channels")
+	if err != nil {
+		t.Fatalf("还原不应报错: %v", err)
+	}
+	outa := out.([]any)
 
-	first := out[0].(map[string]any)["params"].(map[string]any)
-	second := out[1].(map[string]any)["params"].(map[string]any)
+	first := outa[0].(map[string]any)["params"].(map[string]any)
+	second := outa[1].(map[string]any)["params"].(map[string]any)
 	if first["app_secret"] != "secret-ali" {
 		t.Fatalf("调序后第一条密钥应为 secret-ali，实际 %v", first["app_secret"])
 	}
@@ -400,9 +434,13 @@ func TestRestoreSensitiveArrayReorderedById(t *testing.T) {
 func TestRestoreSensitiveNumericIDKeepsIndex(t *testing.T) {
 	prev := mustDecode(t, `[{"id":1,"password":"p1"},{"id":2,"password":"p2"}]`)
 	next := mustDecode(t, `[{"id":1,"password":"******"},{"id":2,"password":"******"}]`)
-	out := restoreSensitive(next, prev, "announcements").([]any)
-	if out[0].(map[string]any)["password"] != "p1" || out[1].(map[string]any)["password"] != "p2" {
-		t.Fatalf("数字 id 数组应按下标还原，实际 %v / %v", out[0], out[1])
+	out, err := restoreSensitive(next, prev, "announcements")
+	if err != nil {
+		t.Fatalf("还原不应报错: %v", err)
+	}
+	outa := out.([]any)
+	if outa[0].(map[string]any)["password"] != "p1" || outa[1].(map[string]any)["password"] != "p2" {
+		t.Fatalf("数字 id 数组应按下标还原，实际 %v / %v", outa[0], outa[1])
 	}
 }
 
@@ -410,9 +448,13 @@ func TestRestoreSensitiveNumericIDKeepsIndex(t *testing.T) {
 func TestRestoreSensitiveDuplicateIDFallsBack(t *testing.T) {
 	prev := mustDecode(t, `[{"id":"dup","password":"a"},{"id":"dup","password":"b"}]`)
 	next := mustDecode(t, `[{"id":"dup","password":"******"},{"id":"dup","password":"******"}]`)
-	out := restoreSensitive(next, prev, "pay_channels").([]any)
-	if out[0].(map[string]any)["password"] != "a" || out[1].(map[string]any)["password"] != "b" {
-		t.Fatalf("id 重复时应退回下标语义，实际 %v / %v", out[0], out[1])
+	out, err := restoreSensitive(next, prev, "pay_channels")
+	if err != nil {
+		t.Fatalf("还原不应报错: %v", err)
+	}
+	outa := out.([]any)
+	if outa[0].(map[string]any)["password"] != "a" || outa[1].(map[string]any)["password"] != "b" {
+		t.Fatalf("id 重复时应退回下标语义，实际 %v / %v", outa[0], outa[1])
 	}
 }
 
@@ -423,11 +465,15 @@ func TestRestoreSensitiveNewElementMaskEmptied(t *testing.T) {
 		{"id":"new","params":{"app_secret":"******"}},
 		{"id":"wx","params":{"app_secret":"******"}}
 	]`)
-	out := restoreSensitive(next, prev, "pay_channels").([]any)
-	if got := out[0].(map[string]any)["params"].(map[string]any)["app_secret"]; got != "" {
+	out, err := restoreSensitive(next, prev, "pay_channels")
+	if err != nil {
+		t.Fatalf("还原不应报错: %v", err)
+	}
+	outa := out.([]any)
+	if got := outa[0].(map[string]any)["params"].(map[string]any)["app_secret"]; got != "" {
 		t.Fatalf("新元素的 Mask 应置空，实际 %v", got)
 	}
-	if got := out[1].(map[string]any)["params"].(map[string]any)["app_secret"]; got != "secret-wx" {
+	if got := outa[1].(map[string]any)["params"].(map[string]any)["app_secret"]; got != "secret-wx" {
 		t.Fatalf("同 id 元素应保留原值，实际 %v", got)
 	}
 }

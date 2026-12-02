@@ -326,8 +326,20 @@ func TestRequestBodyPresenceMatchesParams(t *testing.T) {
 		if len(op.RequestBody.Content) == 0 {
 			t.Errorf("%s：requestBody 没有任何 content", e.Key)
 		}
-		if _, ok := op.RequestBody.Content["application/json"]; !ok {
-			t.Errorf("%s：requestBody 缺少 application/json", e.Key)
+		// form 参数（multipart 端点）声明 multipart/form-data；纯 body 参数声明
+		// application/json。两类都出现过才允许两种 content（当前只有头像上传是 multipart）。
+		var hasFormParam bool
+		for _, p := range e.Doc().Params {
+			if p.In == apicontract.InForm {
+				hasFormParam = true
+			}
+		}
+		want := "application/json"
+		if hasFormParam {
+			want = "multipart/form-data"
+		}
+		if _, ok := op.RequestBody.Content[want]; !ok {
+			t.Errorf("%s：requestBody 缺少 %s", e.Key, want)
 		}
 	}
 }

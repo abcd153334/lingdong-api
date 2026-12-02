@@ -69,7 +69,12 @@ func maskSensitive(v any) any {
 // 数组按**稳定 id**对齐而不是下标：前端支持卡片 ↑↓ 调序，按下标还原会让
 // 「虎皮椒微信」拿到「虎皮椒支付宝」的密钥 —— 表现是支付验签随机失败，
 // 而两边配置看起来都正常。
-func restoreSensitive(next, prev any, path string) any {
+//
+// 敏感字段值**包含** Mask 但**非精确相等**（如 `******sk-xxx`）是前端拼接残留：
+// 一旦落库，下次读取又会被整串打成 Mask，界面看似「已设置」实则密钥已损坏，
+// 且极难排查。这里直接拒绝保存（400），而不是猜意图截断 —— 精确等于 Mask 仍走
+// 还原，空串仍表示清空，两条正常路径不受影响。
+func restoreSensitive(next, prev any, path string) (any, error) {
 	switch t := next.(type) {
 	case map[string]any:
 		pm, _ := prev.(map[string]any)
@@ -88,13 +93,21 @@ func restoreSensitive(next, prev any, path string) any {
 				t[k] = ""
 				continue
 			}
+			// 拼接残留兜底：敏感字段值含 Mask 但非精确相等 → 拒绝保存。
+			if s, ok := val.(string); ok && s != "" && storage.IsCredentialField(k) && strings.Contains(s, Mask) {
+				return nil, bad(fmt.Sprintf("敏感字段「%s.%s」含占位符 %s，疑似前端拼接，请重新填写", path, k, Mask))
+			}
 			var pv any
 			if pm != nil {
 				pv = pm[k]
 			}
-			t[k] = restoreSensitive(val, pv, path+"."+k)
+			v2, err := restoreSensitive(val, pv, path+"."+k)
+			if err != nil {
+				return nil, err
+			}
+			t[k] = v2
 		}
-		return t
+		return t, nil
 	case []any:
 		pl, _ := prev.([]any)
 		byID := alignByID(pl)
@@ -108,11 +121,15 @@ func restoreSensitive(next, prev any, path string) any {
 			} else if pl != nil && i < len(pl) {
 				pv = pl[i]
 			}
-			t[i] = restoreSensitive(val, pv, fmt.Sprintf("%s[%d]", path, i))
+			v2, err := restoreSensitive(val, pv, fmt.Sprintf("%s[%d]", path, i))
+			if err != nil {
+				return nil, err
+			}
+			t[i] = v2
 		}
-		return t
+		return t, nil
 	default:
-		return next
+		return next, nil
 	}
 }
 

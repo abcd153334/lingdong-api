@@ -127,6 +127,7 @@ func TestUserAvatarRejectsAPIKeys(t *testing.T) {
 	}
 
 	// 托管密钥：同一道中间件，同样拒（PII 不因凭证升级而暴露）。
+	seedApp(t, "default")
 	rec = doAPI(t, r, http.MethodPost, "/api/user/apps/default/hosted-key", token, map[string]any{})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("签发托管密钥应 200，实际 %d %s", rec.Code, rec.Body.String())
