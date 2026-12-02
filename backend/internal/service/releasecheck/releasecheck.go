@@ -222,6 +222,20 @@ var shared = New()
 // ManifestURL 返回生效的**首个**清单地址（未配置走出厂默认，off 返回空串）。
 //
 // 只用于展示与兼容旧调用方。真正抓取必须用 manifestURLs()：它带候选链。
+// CustomManifestURL 返回**运营显式配置**的地址；空表示用的是官方默认源。
+//
+// 存在的理由和 ManifestURL 不同：ManifestURL 是"本次实际用哪个源"（含官方默认），
+// 适合排障与错误归属；而界面上的"更新源"输入框不该把官方地址暴露成可编辑的值 ——
+// 那会让人以为"官方源是我填的"，也容易在误改后不知道怎么回去。
+// 这里只回答"用户有没有设过自己的源"。
+func CustomManifestURL() string {
+	v := strings.TrimSpace(conf.System().String(ConfigKey, ""))
+	if v == "" || v == OffValue {
+		return ""
+	}
+	return v
+}
+
 func ManifestURL() string {
 	urls := manifestURLs()
 	if len(urls) == 0 {

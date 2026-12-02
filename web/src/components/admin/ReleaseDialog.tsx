@@ -61,7 +61,13 @@ export function ReleaseDialog({ open, onClose }: { open: boolean; onClose: () =>
   // 比埋在「系统配置」里更贴近使用现场；null = 未编辑，跟随服务端值。
   const saveSrc = useSaveAdminConfigMutation();
   const [srcDraft, setSrcDraft] = useState<string | null>(null);
-  const srcValue = srcDraft ?? info?.manifest?.url ?? "";
+  // **不回显任何源地址**：这一格是"覆盖官方源"的输入口，不是"当前源"的展示。
+  // 把官方地址填进来会让人以为那是他配的，误改后也不知道怎么回到官方源；
+  // 把自定义地址填进来则等于把它当默认值，容易在只想改一半时手滑清掉。
+  // 所以永远是空输入 + 一句状态提示。
+  const srcValue = srcDraft ?? "";
+  const srcCustom = info?.manifest?.custom === true;
+  const srcDirty = srcDraft !== null;
   const onSaveSrc = () => {
     saveSrc.mutate(
       { release_manifest_url: srcValue.trim() },
@@ -282,7 +288,9 @@ export function ReleaseDialog({ open, onClose }: { open: boolean; onClose: () =>
             className="rel-upstream-input"
             aria-label="发布清单地址"
             value={srcValue}
-            placeholder="更新源：留空用官方，填 off 关闭检查"
+            placeholder={
+              srcCustom ? "已自定义，输入新地址覆盖；清空后保存可恢复官方" : "留空 = 官方源；填 off = 关闭检查"
+            }
             onChange={(e) => setSrcDraft(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter") onSaveSrc();
@@ -291,7 +299,7 @@ export function ReleaseDialog({ open, onClose }: { open: boolean; onClose: () =>
           <button
             type="button"
             className="btn btn-sm rel-upstream-btn"
-            disabled={saveSrc.isPending || srcValue === (info?.manifest?.url ?? "")}
+            disabled={saveSrc.isPending || !srcDirty}
             onClick={onSaveSrc}
           >
             {saveSrc.isPending ? "保存中…" : "保存"}

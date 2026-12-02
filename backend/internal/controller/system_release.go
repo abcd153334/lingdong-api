@@ -363,6 +363,9 @@ func buildReleasePayload(ctx context.Context, check bool) (gin.H, error) {
 		"configured": st.Configured,
 		"url":        maskURL(releasecheck.ManifestURL()),
 		"error_kind": st.ErrorKind,
+		// custom 只说"用户有没有设过自己的源"，**不下发地址本身**：
+		// 界面上的输入框是"覆盖官方源"用的，不该把官方地址回显成可编辑的值。
+		"custom": releasecheck.CustomManifestURL() != "",
 	}
 	// 多源兜底必须可解释：管理员要能看出"这次到底是哪个源答的"。
 	// 成功时它是命中的源；全失败时它是最后一个尝试的源（配合下面的 attempts 才完整）。

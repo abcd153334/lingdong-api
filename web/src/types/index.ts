@@ -3239,6 +3239,8 @@ export interface ReleaseManifest {
    * 却显示已是最新"看起来像 bug。
    */
   same_build?: boolean;
+  /** 用户是否设过自己的发布源。true 时输入框不预填地址，只提示"已自定义"。 */
+  custom?: boolean;
   /** 当前版本是否是可比较的版本号（本地 dev 构建为 false） */
   comparable: boolean;
 }
