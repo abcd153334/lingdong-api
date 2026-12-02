@@ -40,7 +40,6 @@ var typeOverrides = map[string]bool{
 	errs.CodeUnauthorized:  true,
 	errs.CodeKeyExpired:    true,
 	errs.CodeKeyDisabled:   true,
-	errs.CodeKeyRetired:    true,
 	errs.CodeKeyIPDenied:   true,
 }
 

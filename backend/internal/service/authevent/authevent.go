@@ -66,24 +66,18 @@ const (
 	EventKeyAdminDisable = "auth.key_admin_disable"
 	EventKeyAdminEnable  = "auth.key_admin_enable"
 
-	// 托管密钥的自动生命周期事件（滑动续期 / 顶额自动提额）。
-	// 这两个是无感自愈动作的留痕：不记它们，"过期了为什么又能用""上限怎么变大了"
+	// 托管密钥的自动生命周期事件（顶额自动提额）。
+	// 这是不自动动作的留痕：不记它，"上限怎么变大了"
 	// 就无法与「自动策略」区分开，资金排查会缺一块拼图。
-	EventKeyAutoRenew   = "auth.key_auto_renew"
+	// 历史注：EventKeyAutoRenew / EventKeyAutoExpire（托管密钥自动续期 / 闲置失效）
+	// 已随时限机制移除（M66），事件与白名单同步删除。
 	EventKeyLimitRaised = "auth.key_limit_raised"
-	// EventKeyAutoExpire 是「真闲置超期」被落成禁用状态。
-	//
-	// 与 auto_renew 成对：一个是"还有救，续上"，一个是"确实没在用了，标记失效"。
-	// 不记它的后果是门户里突然出现一把"平台禁用"的钥，而没有任何事件能说明
-	// 这是系统判定而不是管理员动作。
-	EventKeyAutoExpire = "auth.key_auto_expire"
 
 	// EventKeySelfRotate 是接入方用**自己的托管密钥**换新明文（自举轮换）。
 	//
 	// 与 EventKeyIssue（门户签发/轮换）分开：前者是无人值守的自动动作，
 	// 后者背后有真人会话。混在一起时，"某天凌晨密钥被换了三次"会被误判成
-	// 有人登录平台操作过。detail 里的 via_prev 还能区分"用主钥换的"与
-	// "用窗口期旧钥自救换的"——后者说明某个实例没拿到上一条明文。
+	// 有人登录平台操作过。
 	EventKeySelfRotate = "auth.key_self_rotate"
 )
 
@@ -104,8 +98,7 @@ var allowedEvents = map[string]bool{
 	// API KEY 系列事件。KeyIssue/KeyRevoke 曾漏登记：controller 一直在写，
 	// Record 却全部拒绝丢弃（只留 ERROR 日志）—— 密钥安全事件零留痕的活缺陷。
 	EventKeyIssue: true, EventKeyRevoke: true,
-	EventKeyAutoRenew: true, EventKeyLimitRaised: true,
-	EventKeyAutoExpire:   true,
+	EventKeyLimitRaised:  true,
 	EventKeyAdminDisable: true, EventKeyAdminEnable: true,
 	EventKeySelfRotate: true,
 }

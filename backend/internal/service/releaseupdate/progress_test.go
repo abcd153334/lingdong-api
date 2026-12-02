@@ -132,3 +132,22 @@ func TestProgressOfStageHandoff(t *testing.T) {
 		}
 	}
 }
+
+// TestStageIndeterminate 锁住"哪些阶段没有可信百分比"。
+//
+// 这条不变式最危险的地方是：改坏了**永远不会报错** —— 前端只会重新显示一个
+// 恒定的 0%，用户以为卡死。切换（Switch 是阻塞调用，且切的就是 API 自己）
+// 与校验（通过/未通过是二元事件）都没有中间值，只能是"不确定"。
+func TestStageIndeterminate(t *testing.T) {
+	cases := map[string]bool{
+		StagePrepare: false, // 有 fetch(15) / build-done(60) 两个真实端点
+		StageBackup:  false, // 有开始(65) / 完成(75)
+		StageRestart: true,  // 无中间回传点
+		StageVerify:  true,  // 只有通过/未通过
+	}
+	for stage, want := range cases {
+		if got := StageIndeterminate(stage); got != want {
+			t.Errorf("StageIndeterminate(%q) = %v, want %v", stage, got, want)
+		}
+	}
+}

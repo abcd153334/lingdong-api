@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# push 前的快速门禁。
+#
+# 只跑 scripts/gates/run.sh --fast（跳过前端单测），几秒内出结果；
+# 它和 CI 用的是同一份清单，不存在"本地过了 CI 不过"。
+#
+# 启用（每台机器执行一次）：
+#   git config core.hooksPath .githooks
+#
+# 紧急绕过：git push --no-verify（请只用在你确知改动与更新链路无关时）
+bash "$(git rev-parse --show-toplevel)/scripts/gates/run.sh" --fast

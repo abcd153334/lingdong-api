@@ -76,14 +76,12 @@ var eventLabels = map[string]string{
 	EventMFAEnable:          "开启二次验证",
 	EventMFADisable:         "关闭二次验证",
 	EventBackupCodeUsed:     "使用备份码",
-	EventKeyIssue:           "签发 API KEY",
-	EventKeyRevoke:          "吊销 API KEY",
-	EventKeyAutoRenew:       "托管密钥自动续期",
-	EventKeyAutoExpire:      "托管密钥闲置失效",
-	EventKeyLimitRaised:     "托管密钥上限上调",
-	EventKeyAdminDisable:    "平台禁用 API KEY",
-	EventKeyAdminEnable:     "平台启用 API KEY",
-	EventKeySelfRotate:      "接入方自举轮换密钥",
+	EventKeyIssue:        "签发 API KEY",
+	EventKeyRevoke:       "吊销 API KEY",
+	EventKeyLimitRaised:  "托管密钥上限上调",
+	EventKeyAdminDisable: "平台禁用 API KEY",
+	EventKeyAdminEnable:  "平台启用 API KEY",
+	EventKeySelfRotate:   "接入方自举轮换密钥",
 }
 
 // Options 返回筛选器选项（按白名单顺序，避免 map 迭代导致下拉每次刷新都换序）。
@@ -95,7 +93,7 @@ func Options() []EventOption {
 		EventLoginMFARequired, EventLoginMFASuccess, EventLoginMFAFailed,
 		EventMFASetup, EventMFAEnable, EventMFADisable, EventBackupCodeUsed,
 		EventCaptchaFailed, EventRateLimited, EventInviteRejected, EventLockDegraded, EventAuthUnavailable,
-		EventKeyIssue, EventKeyRevoke, EventKeyAutoRenew, EventKeyAutoExpire, EventKeyLimitRaised,
+		EventKeyIssue, EventKeyRevoke, EventKeyLimitRaised,
 		EventKeyAdminDisable, EventKeyAdminEnable, EventKeySelfRotate,
 	}
 	out := make([]EventOption, 0, len(order))

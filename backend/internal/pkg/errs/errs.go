@@ -270,9 +270,8 @@ const (
 
 	// 网关域（S5，v2.0 §4.3.2 对外错误体 code）
 	CodeInvalidAPIKey       = "invalid_api_key"      // KEY 不存在/非法
-	CodeKeyExpired          = "key_expired"          // KEY 已过期
+	CodeKeyExpired          = "key_expired"          // KEY 已过期（自建 KEY 的显式有效期）
 	CodeKeyDisabled         = "key_disabled"         // KEY 已被禁用（可区分于不存在/非法）
-	CodeKeyRetired          = "key_retired"          // KEY 已被轮换取代（重叠窗口已结束）
 	CodeKeyIPDenied         = "key_ip_denied"        // 来源 IP 不在白名单
 	CodeInsufficientBalance = "insufficient_balance" // 余额/KEY 额度不足
 	CodeModelNotAllowed     = "model_not_allowed"    // 模型不在 KEY 白名单
@@ -632,10 +631,7 @@ var (
 	InvalidAPIKey = Def{CodeInvalidAPIKey, 401, "API KEY 无效"}
 	KeyExpired    = Def{CodeKeyExpired, 401, "API KEY 已过期"}
 	KeyDisabled   = Def{CodeKeyDisabled, 401, "API KEY 已被禁用"}
-	// KeyRetired 与 InvalidAPIKey 分开：前者是"该换钥了"（有序运维动作），
-	// 后者是"这个值根本不存在"（配置写错）。混在一起会让接入方排查方向完全跑偏。
-	KeyRetired          = Def{CodeKeyRetired, 401, "API KEY 已被轮换，请更新为新密钥"}
-	KeyIPDenied         = Def{CodeKeyIPDenied, 401, "来源 IP 不在白名单"}
+	KeyIPDenied   = Def{CodeKeyIPDenied, 401, "来源 IP 不在白名单"}
 	InsufficientBalance = Def{CodeInsufficientBalance, 402, "额度不足"}
 	ModelNotAllowed     = Def{CodeModelNotAllowed, 403, "该模型不在 API KEY 白名单"}
 	ModalityNotAllowed  = Def{CodeModalityNotAllowed, 403, "该模态不在 API KEY 白名单"}
@@ -828,7 +824,6 @@ var registry = map[string]Def{
 	ChannelConflict.Code: ChannelConflict,
 
 	InvalidAPIKey.Code: InvalidAPIKey, KeyExpired.Code: KeyExpired, KeyDisabled.Code: KeyDisabled,
-	KeyRetired.Code:          KeyRetired,
 	KeyIPDenied.Code:         KeyIPDenied,
 	InsufficientBalance.Code: InsufficientBalance, ModelNotAllowed.Code: ModelNotAllowed,
 	ModalityNotAllowed.Code: ModalityNotAllowed, EndpointUnsupported.Code: EndpointUnsupported,

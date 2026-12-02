@@ -534,16 +534,6 @@ var indexes = []struct {
 		sql:  `CREATE INDEX IF NOT EXISTS idx_api_keys_app ON api_keys (app_id, user_id) WHERE app_id > 0`,
 	},
 	{
-		// 轮换重叠窗口的查找索引：鉴权在 key_hash 命中失败后，还要按
-		// prev_key_hash 查一次（旧明文在窗口内仍可用）。
-		//
-		// 必须是部分索引：绝大多数行没有上一代（prev_key_hash 为空串），
-		// 全表索引会让每次轮换后的写入都维护大量无用键。
-		// 查询也必须带 prev_key_expires_at > now，否则退役钥会被长期命中。
-		name: "idx_api_keys_prev_hash",
-		sql:  `CREATE INDEX IF NOT EXISTS idx_api_keys_prev_hash ON api_keys (prev_key_hash) WHERE prev_key_hash <> ''`,
-	},
-	{
 		// uq_orders_client_no_v2 是**资金正确性 + 应用隔离**的硬依赖。
 		//
 		// 为什么在 v1 上加了 app_id：幂等号是「某个调用方对某笔充值的去重键」，
@@ -774,6 +764,10 @@ var obsoleteIndexes = []string{
 	// 会把「同一把钥用同一个键打另一个端点」折叠成同一次提交。
 	// 已换成 uq_tasks_idem_v2（多一列 idempotency_endpoint）。
 	"uq_tasks_idem",
+	// 托管密钥轮换重叠窗口的查找索引（2026-12-02 M66 随窗口机制移除）。
+	// 正常情况下 prev_key_hash 列被 DROP 时它随列消失；这里登记兜底，
+	// 覆盖"列删除失败/未跑迁移但代码已新"的中间态（DROP 幂等）。
+	"idx_api_keys_prev_hash",
 }
 
 // IndexSQL 按名字取一个索引的定义 SQL（不存在时 ok=false）。

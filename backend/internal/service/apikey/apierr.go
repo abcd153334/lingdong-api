@@ -26,8 +26,6 @@ func ErrDef(err error) (errs.Def, bool) {
 		return errs.ServiceUnavailable.WithMessage("认证服务暂时不可用，请稍后重试"), true
 	case errors.Is(err, ErrKeyExpired):
 		return errs.KeyExpired, true
-	case errors.Is(err, ErrKeyRetired):
-		return errs.KeyRetired, true
 	case errors.Is(err, ErrKeyDisabled):
 		return errs.KeyDisabled, true
 	case errors.Is(err, ErrRotateConflict):
@@ -35,6 +33,9 @@ func ErrDef(err error) (errs.Def, bool) {
 	case errors.Is(err, ErrKeyGone):
 		// 行已不存在：让调用方查自己的配置，而不是等平台解锁。
 		return errs.InvalidAPIKey, true
+	case errors.Is(err, ErrCipherUnreadable):
+		// 密文解不开 = 平台侧存储/加密配置损坏，不是调用方的错。
+		return errs.ServiceUnavailable.WithMessage("密钥明文暂不可取回，请联系平台处理"), true
 	case errors.Is(err, ErrNoHostedScopes):
 		// 契约里没有任何写端点 = 部署配置问题，不是调用方的错。
 		return errs.ServiceUnavailable, true

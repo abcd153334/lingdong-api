@@ -42,12 +42,6 @@ func IsKeyToken(s string) bool { return strings.HasPrefix(s, PlainPrefix) }
 var (
 	ErrKeyDisabled = errors.New("apikey: 密钥已禁用")
 	ErrKeyExpired  = errors.New("apikey: 密钥已过期")
-	// ErrKeyRetired 表示这把明文**曾经有效**，已被轮换取代且重叠窗口已结束。
-	//
-	// 必须与 invalid_api_key 分开：接入方看到"密钥无效"会去检查是不是抄错了、
-	// 是不是环境变量没注入；而真实原因只有一个 —— 该换新钥了。两者要做的
-	// 事完全不同，折成同一个码等于把一次有序的运维动作变成一次排障。
-	ErrKeyRetired = errors.New("apikey: 密钥已被轮换取代")
 	// ErrAuthUnavailable 表示认证依赖（数据库/写续期）不可用，**不是**凭证有问题。
 	//
 	// 必须与「密钥非法」分开：折成 401 invalid_api_key 会让接入方以为密钥失效，
@@ -95,38 +89,21 @@ func Decrypt(cipherText string) (string, error) {
 // Authenticate 按明文密钥查找并校验状态/有效期（供 S5 网关使用）。
 // Authenticate 按明文验证 API KEY，是 KEY 状态/过期的**唯一判定点**。
 //
-// 过期语义分两种：
-//   - 自建 KEY：硬过期，到期即拒，绝不续期（用户自己的凭证，自己负责轮换）。
-//   - 托管 KEY（hosted）：闲置过期——expired_at 到期时先看闲置基准
-//     COALESCE(last_used_at, created_at)，闲置未超 ExpireDays 就续期放行
-//     （应用在跑就永不过期，真闲置才失效）；ExpireDays<=0 表示过期功能整体关闭。
+// 过期语义只有一种：自建 KEY 的显式硬过期（expired_at 已过即拒，绝不续期，
+// 用户自己的凭证自己负责）。托管 KEY 永不过期（2026-12-02 起，M66 已清存量），
+// 轮换后旧明文立即失效 —— 一条 key_hash 查询就是全部，没有第二跳。
 //
-// 轮换窗口：主查询（key_hash）未命中时再按 prev_key_hash 查一跳 ——
-// 那是"上一代明文"，在 prev_key_expires_at 之前仍然有效。窗口判断在应用层做
-// （而不是写进 SQL 条件），为的是窗口结束后还能返回 key_retired 而不是
-// invalid_api_key：前者让接入方知道该换钥了，后者会让它去排查配置。
-//
-// 顺带节流落库 last_used_at（touchKey），并为临期托管密钥预续。
+// 顺带节流落库 last_used_at（touchKey）。
 func Authenticate(plain string) (*model.APIKey, error) {
 	now := time.Now()
 	h := Hash(plain)
 	var k model.APIKey
 	err := db.DB.Where("key_hash = ?", h).First(&k).Error
 	if err != nil {
-		if !errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, fmt.Errorf("%w: %v", ErrAuthUnavailable, err)
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, err // 查无此 KEY：调用方映射为「密钥非法」，语义正确
 		}
-		// 第二跳：按上一代明文查（轮换重叠窗口）。
-		err = db.DB.Where("prev_key_hash = ?", h).First(&k).Error
-		if err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return nil, err // 查无此 KEY：调用方映射为「密钥非法」，语义正确
-			}
-			return nil, fmt.Errorf("%w: %v", ErrAuthUnavailable, err)
-		}
-		if k.PrevKeyExpiresAt == nil || !k.PrevKeyExpiresAt.After(now) {
-			return nil, ErrKeyRetired
-		}
+		return nil, fmt.Errorf("%w: %v", ErrAuthUnavailable, err)
 	}
 	if err := checkUsable(&k, now); err != nil {
 		return nil, err
@@ -216,20 +193,10 @@ func AuthenticateWithUser(plain string) (*model.APIKey, *model.User, error) {
 	h := Hash(plain)
 	p, err := loadAuthPair("k.key_hash = ?", h)
 	if err != nil {
-		if !errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, nil, fmt.Errorf("%w: %v", ErrAuthUnavailable, err)
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, nil, err
 		}
-		// 第二跳同样走 JOIN：轮换窗口内仍要拿到用户，否则调用方还得再查一次。
-		p, err = loadAuthPair("k.prev_key_hash = ?", h)
-		if err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return nil, nil, err
-			}
-			return nil, nil, fmt.Errorf("%w: %v", ErrAuthUnavailable, err)
-		}
-		if p.Key.PrevKeyExpiresAt == nil || !p.Key.PrevKeyExpiresAt.After(now) {
-			return nil, nil, ErrKeyRetired
-		}
+		return nil, nil, fmt.Errorf("%w: %v", ErrAuthUnavailable, err)
 	}
 	if err := checkUsable(&p.Key, now); err != nil {
 		return nil, nil, err
@@ -238,54 +205,19 @@ func AuthenticateWithUser(plain string) (*model.APIKey, *model.User, error) {
 	return &p.Key, &p.User, nil
 }
 
-// checkUsable 是「拿到行之后」的全部判定：状态、过期、托管密钥的闲置续期。
+// checkUsable 是「拿到行之后」的全部判定：状态、过期（仅自建 KEY）。
 //
-// 抽出来给两条查询路径共用：各写一遍的话，迟早会出现"合并查询那条忘了续期"，
-// 症状是托管密钥在合并路径上永远过期（或永远不落 status=2）。
+// 抽出来给两条查询路径共用：各写一遍的话，迟早会出现"合并查询那条忘了判定"，
+// 症状是同一把钥在两条路径上得出不同的可用结论。
 func checkUsable(k *model.APIKey, now time.Time) error {
 	if k.Status != KeyStatusEnabled {
-		// 闲置超期也会落成 status=2（见 markExpired），但它不是"被封禁"：
-		// 一把钥因为太久没调用而被标记，处置动作是"在门户轮换一次"；而
-		// admin_block 的处置动作是"联系平台"。两者若共用一个码，应用会在
-		// 该找用户点轮换的时候被告知"去联系平台"，或者反过来。
-		//
-		// 这也是"码会变脸"的修法：改造前第一次请求返回 key_expired（当时还没落状态），
-		// 之后每次都是 key_disabled —— 同一个故障出现两种语义，排障文档对不上。
-		if k.DisabledReason == model.KeyDisabledExpired {
-			return ErrKeyExpired
-		}
+		// 托管密钥只会有 admin_block 一种禁用成因（闲置过期机制已随 M66 移除），
+		// 自建 KEY 的门户禁用不带 reason。处置动作统一是"联系平台/在门户解禁"。
 		return ErrKeyDisabled
 	}
+	// 显式硬过期：只有自建 KEY 可达（用户自己设的有效期，到期即拒、绝不续期）。
 	if k.ExpiredAt != nil && k.ExpiredAt.Before(now) {
-		if !k.IsHosted() {
-			return ErrKeyExpired
-		}
-		pol := hostedPolicyOf()
-		if pol.ExpireDays > 0 {
-			// 闲置判定基准与截止线：基准取 COALESCE(last_used_at, created_at)，
-			// 截止线 = now - ExpireDays。算一次、传下去 —— 落库谓词用**同一个**
-			// 截止线（`COALESCE(...) < cutoff`），不再各写一条等价不等式。
-			base := k.CreatedAt
-			if k.LastUsedAt != nil {
-				base = *k.LastUsedAt
-			}
-			cutoff := now.AddDate(0, 0, -pol.ExpireDays)
-			if base.Before(cutoff) {
-				// 真闲置超限：把"名存实亡"落成显式状态（status=2 + reason=expired）。
-				//
-				// 只判不写的话，门户会一直显示"启用中"，而应用每次调用都 401 ——
-				// 用户与运营都只能看到一条错误码，无法统计也无法解释。
-				// 写失败不影响本次判定（本次仍然拒绝），下次请求会重试。
-				markExpired(k, now, cutoff)
-				return ErrKeyExpired // 救回无意义
-			}
-			// 闲置未超限：续期放行。ahead=0 = 只对已过期的钥生效。
-			// 写库失败按 503 处理（fail-closed 且语义正确）——
-			// 不静默放行一把过期 KEY，也不让接入方误以为凭证失效。
-			if _, err := renewExpiredAt(k, now, pol, 0); err != nil {
-				return fmt.Errorf("%w: %v", ErrAuthUnavailable, err)
-			}
-		}
+		return ErrKeyExpired
 	}
 	return nil
 }
@@ -345,7 +277,7 @@ const (
 // 未来新增 kind 默认仍会被止血禁用（fail-closed），不会因为漏加枚举而留下漏网之鱼。
 //
 // 为什么托管密钥可以被改密豁免：密码泄露 ≠ 托管密钥泄露，两者威胁模型正交；
-// 托管密钥自有轮换 + 金额上限 + 有效期三重止损，误禁反而制造"应用断供且无法自愈"的死局。
+// 托管密钥自有轮换 + 金额上限双重止损，误禁反而制造"应用断供且无法自愈"的死局。
 // 管理员强制重置密码（账号认定失陷）仍然全禁，见 setPassword 的 revokeHosted 参数。
 func revokeKeysTx(tx *gorm.DB, uid uint64, includeHosted bool) (int64, error) {
 	q := tx.Model(&model.APIKey{}).

@@ -339,6 +339,13 @@ func RunMigrations(gdb *gorm.DB) error {
 	if _, err := MigrateFactoryBindingEnable(gdb); err != nil {
 		return err
 	}
+
+	// M66：托管密钥时限机制整体移除（恢复 expired 禁用行 / expired_at 清空 /
+	// DROP prev 列 / 策略 JSON 剔除废弃键）。必须在 AutoMigrate 之后：
+	// DROP COLUMN 需要列确实存在（IF EXISTS 幂等，新库直接跳过）。
+	if _, err := MigrateHostedKeySemantics(gdb); err != nil {
+		return err
+	}
 	return nil
 }
 

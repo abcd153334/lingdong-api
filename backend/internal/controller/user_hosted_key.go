@@ -25,6 +25,7 @@ import (
 	"errors"
 	"io"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -37,6 +38,7 @@ import (
 	"lingdong-api/internal/pkg/keyscope"
 	"lingdong-api/internal/pkg/response"
 	"lingdong-api/internal/service/apikey"
+	"lingdong-api/internal/service/audit"
 	"lingdong-api/internal/service/authevent"
 )
 
@@ -61,11 +63,12 @@ type hostedKeyReq struct {
 
 // UserHostedKeyIssue 处理 POST /api/user/apps/{slug}/hosted-key 与 /api/portal/apps/{slug}/hosted-key。
 //
-// 幂等契约：
-//   - 首次调用：返回一次性明文（`plaintext` 非空），此后平台**不再**提供回显；
-//   - 再次调用（rotate=false）：返回同一把密钥的元数据，`plaintext` 为空串；
-//   - rotate=true：新明文立即生效，旧明文进入重叠窗口（默认 72h，可配 0–720），
-//     窗口内旧明文仍可用（见 service/apikey 的窗口说明）。
+// 幂等契约（2026-12-02 起）：
+//   - 首次调用：生成新钥，`plaintext` 非空（created=true）；
+//   - 再次调用（rotate=false）：返回同一把密钥及其实时明文（解密回显），
+//     `created=false`；每次明文交付都写 admin_audit(action='key.reveal')；
+//   - rotate=true：新明文立即生效，**旧明文立即失效**（无重叠窗口）——
+//     接入方必须先分发新钥、确认生效后再轮换。
 //
 // 授权锚点是**库中是否存在这把钥**，不是请求体里的 rotate：
 //   - 无既有钥 = 首次接入 → 受应用停用与 allow_self_issue 双重约束；
@@ -150,35 +153,32 @@ func UserHostedKeyIssue(c *gin.Context) {
 		return
 	}
 
-	// 托管密钥是"应用能替用户花钱"的凭证，签发与轮换必须留痕。
+	// 明文交付统一留痕（首签 / 轮换 / 回显共用 EventKeyIssue；
+	// 回显额外写 key.reveal 敏感审计，与门户自建钥 RevealKey 同一动作码 ——
+	// 事后追溯"谁在什么时候拿走过明文"只有这一张表可查）。
+	if res.Plaintext != "" {
+		audit.RecordOrWarn(db.DB, uid, audit.ActionKeyReveal, "key",
+			strconv.FormatUint(res.Key.ID, 10),
+			gin.H{"key_prefix": res.Key.KeyPrefix, "kind": model.KeyKindHosted, "via": "hosted-key"})
+	}
 	recordKeyEvent(c, authevent.EventKeyIssue, res.Key.ID, map[string]any{
 		"kind": model.KeyKindHosted, "app_id": app.ID, "app_slug": app.Slug,
-		"rotate": res.Plaintext != "" && !res.Created,
-		// 重叠窗口记入审计：事后追溯"某次断服"时，能对上"是不是旧钥窗口用完了"。
-		"previous_expires_at": formatTimePtr(res.PreviousExpiresAt),
+		"rotate": req.Rotate && !res.Created,
 	})
 	response.OK(c, gin.H{
 		"app": gin.H{
 			"id": app.ID, "slug": app.Slug, "name": app.Name,
 		},
 		"key": hostedKeyIssueView{
-			hostedKeyView: newHostedKeyView(res.Key, res.PreviousExpiresAt),
+			hostedKeyView: newHostedKeyView(res.Key),
 			Created:       res.Created,
-			Rotated:       res.Plaintext != "" && !res.Created,
+			Rotated:       req.Rotate && !res.Created,
 			IssuedAt:      res.Key.CreatedAt,
 		},
-		// 空串表示"没有新明文"（命中已有密钥且未轮换）。
-		// 客户端必须据此决定是否覆盖自己存的凭证 —— 用空串覆盖会让应用永久失效。
+		// 2026-12-02 起恒非空（可用钥）：首签 = 新明文；已持有 = 解密回显。
+		// 停用钥走 409，不会到这里。客户端拿到非空明文即覆盖自己存的凭证。
 		"plaintext": res.Plaintext,
 	})
-}
-
-// formatTimePtr 把可空时间转成审计用的 RFC3339 字符串（nil 返回空串）。
-func formatTimePtr(t *time.Time) string {
-	if t == nil {
-		return ""
-	}
-	return t.Format(time.RFC3339)
 }
 
 // hostedAppItem 是「我已接入的应用」一行。

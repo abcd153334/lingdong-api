@@ -51,10 +51,6 @@ func SessionTokenAuth() gin.HandlerFunc { return userTokenAuth(false) }
 //     （同一用户在不同应用下各有一把托管密钥）；
 //   - 复用 UserTokenAuth（会话票也放行）等于让任意登录用户都能调自举轮换，
 //     把 allow_self_issue 这个开关绕过去。
-//
-// 顺带把"这次鉴权是否走了重叠窗口的第二跳"写进上下文（key_via_prev）。
-// 判定必须用**同一个** token 再算一次 Hash，而不是从 Authenticate 反推：
-// 后者只知道 k.PrevKeyHash 存在，不知道这次命中的是哪一代。
 func HostedKeyAuth() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		release, ok := attachHostedKey(c, false)
@@ -121,7 +117,6 @@ func attachHostedKey(c *gin.Context, inspect bool) (func(), bool) {
 		c.Set("api_key_record", k)
 		c.Set("user_id", k.UserID)
 		c.Set("key_id", k.ID)
-		c.Set("key_via_prev", k.PrevKeyHash != "" && apikey.Hash(token) == k.PrevKeyHash)
 		c.Set("auth_channel", "api-key")
 		return func() {}, true
 	}
@@ -137,7 +132,6 @@ func attachHostedKey(c *gin.Context, inspect bool) (func(), bool) {
 		response.FailDef(c, errs.ScopeDenied)
 		return func() {}, false
 	}
-	c.Set("key_via_prev", k.PrevKeyHash != "" && apikey.Hash(token) == k.PrevKeyHash)
 	return release, true
 }
 
