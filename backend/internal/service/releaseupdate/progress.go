@@ -32,7 +32,11 @@ const (
 	ProgSwitchStart int16 = 75
 	// ProgRollback 是回滚中。它与切换同段：回滚同样是一次"停新的、起旧的"。
 	// 取值在段内而不取 95：状态一旦变成 rolling_back，ProgressOf 只会在 [75,90] 里换算。
-	ProgRollback   int16 = 85
+	ProgRollback int16 = 85
+	// ProgSwitchDone 是切换段的**区间上界**，不是一个会被写入的里程碑：
+	// 切换期间没有任何中间回传点（Switch 是一次阻塞调用，而且切的就是 API 自己），
+	// 所以 [75,90] 这段永远不会被遍历 —— 它是给 scale() 用的边界，不是进度值。
+	// 前端因此把这一段呈现为"不确定进度"（StageIndeterminate），不显示百分比。
 	ProgSwitchDone int16 = 90 // 与 ProgVerifyStart 同值
 
 	// 校验段（verifying）。进程起来了不算成功，健康检查过了才算。

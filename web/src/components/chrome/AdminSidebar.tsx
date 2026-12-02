@@ -14,7 +14,7 @@ import { Icon } from "@/components/common/Icon";
 import { SiteLogo } from "@/components/common/SiteLogo";
 import { useOverlayBehavior } from "@/components/common/useOverlayBehavior";
 import { ReleaseDialog } from "@/components/admin/ReleaseDialog";
-import { useReleaseWatch } from "@/lib/useReleaseWatch";
+import { releaseAttention, useReleaseWatch } from "@/lib/useReleaseWatch";
 import { APP_VERSION } from "@/lib/version";
 
 export interface AdminSidebarProps {
@@ -66,12 +66,15 @@ export function AdminSidebar({ open, onClose }: AdminSidebarProps) {
   // chunk），以服务端为准 —— 真正的刷新由 lib/version.ts 的守卫决定。
   const version = release.data?.current.version ?? APP_VERSION;
   const phase = release.data?.phase;
-  /** 需要引起注意的状态：可更新 / 下载中 / 已就绪 / 正在重启 */
-  const attention = phase === "available" || phase === "preparing" || phase === "ready" || phase === "applying";
+  /** 需要引起注意的状态：可更新 / 被挡住但有新版 / 下载中 / 已就绪 / 正在重启。
+   *  判据在 useReleaseWatch.releaseAttention（与弹窗共用，避免两处漂移）。 */
+  const attention = releaseAttention(release.data);
   const verLabel =
     phase === "available"
       ? `当前 ${version}，有新版本，点击查看`
-      : phase === "ready"
+      : phase === "blocked" && release.data?.manifest?.update_available
+        ? `当前 ${version}，有新版本但暂时不能自动更新，点击查看原因`
+        : phase === "ready"
         ? `当前 ${version}，更新已就绪，点击重启`
         : phase === "preparing"
           ? `当前 ${version}，正在下载更新`

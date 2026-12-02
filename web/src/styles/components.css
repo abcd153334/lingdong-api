@@ -632,6 +632,48 @@ h3 {
   margin-left: auto;
   margin-right: 10px;
 }
+/* 版本号 chip 与"有更新"红点。
+   这两段样式曾在 presets 重构（7481c09）里被整段删除，而 revert（7b81667）
+   只恢复了 AdminSidebar.tsx —— 于是 <i className="a-side-dot" /> 是个 0×0 的
+   inline 元素，红点永远不可见，用户也就永远不知道有更新。 */
+.a-side-ver {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  max-width: 104px;
+  margin-left: 4px;
+  padding: 1px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: none;
+  color: var(--t3);
+  font-size: 11px;
+  line-height: 18px;
+  font-family: var(--mono);
+  white-space: nowrap;
+  cursor: pointer;
+  text-align: left;
+}
+.a-side-ver__text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.a-side-ver:hover {
+  color: var(--t1);
+  background: var(--card-2);
+}
+.a-side-ver:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+.a-side-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--danger);
+  flex: none;
+}
 .a-side .logo .dot {
   width: 28px;
   height: 28px;
@@ -2365,7 +2407,7 @@ textarea {
   margin: -4px -6px -4px 0;
 }
 .dialog .dl-body {
-  padding: 0 20px;
+  padding: 16px;
   flex: 1;
   min-height: 0;
   overflow-y: auto;

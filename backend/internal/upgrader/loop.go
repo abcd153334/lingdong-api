@@ -322,11 +322,12 @@ func (r *Runner) rollback(ctx context.Context, job *model.ReleaseUpdateJob, ref 
 		// 不说这一句，界面读起来像"更新已完成"，而站点可能是 502。
 		detail += "。服务当前可能不可用，请先 docker compose ps 确认"
 		r.finish(ctx, job, releaseupdate.FinishInput{
-			Status:          releaseupdate.StatusManualNeeded,
-			Step:            "epoch_changed",
-			Code:            releaseupdate.CodeDataEpochChanged,
-			Message:         detail,
-			RollbackResult:  "skipped",
+			Status:  releaseupdate.StatusManualNeeded,
+			Step:    "epoch_changed",
+			Code:    releaseupdate.CodeDataEpochChanged,
+			Message: detail,
+			// 不是"无需回滚"，是"该回滚但放弃了"——后果完全相反，不能共用 skipped。
+			RollbackResult:  "skipped_epoch_changed",
 			DataEpochAfter:  epochNow,
 			DataEpochBefore: epochBefore,
 			BackupPath:      backupPath,

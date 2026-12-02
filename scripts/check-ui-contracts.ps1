@@ -771,6 +771,21 @@ $x18 = @($ReasonValues | Where-Object { $BlockedMembers -notcontains $_ })
 Add-Check -Id 'X18' -Name '原因联合类型覆盖后端（ReleaseBlockedReason ⊇ Reason*）' -Actual $x18.Count -Expect 0 -Samples $x18 `
   -Note '联合类型少了某个 reason，前端就拿不到该分支的按钮状态'
 
+# ---------- X19 「有更新」红点必须有可渲染样式 ----------
+# 7481c09 删过整段 chip/dot CSS，7b81667 只 revert 了 TSX —— 于是
+# <i className="a-side-dot" /> 变成 0×0 的空元素：DOM 在、断言绿，用户永远看不见。
+# 「元素存在」不等于「看得见」，这条断言的是后者。
+$ComponentsCssText = Get-Content -Raw -LiteralPath (Join-Path $StyleDir 'components.css') -Encoding UTF8
+$DotRules = [regex]::Matches($ComponentsCssText, '(?m)^\.a-side-dot\s*\{([\s\S]*?)\}')
+$DotHasSize = $false
+foreach ($m in $DotRules) {
+  $body = $m.Groups[1].Value
+  if ($body -match 'width:[ ]*[1-9][0-9]*px' -and $body -match 'height:[ ]*[1-9][0-9]*px') { $DotHasSize = $true }
+}
+$x19 = if ($DotHasSize) { 0 } else { 1 }
+Add-Check -Id 'X19' -Name '「有更新」红点有可渲染样式（.a-side-dot 宽高 > 0）' -Actual $x19 -Expect 0 `
+  -Note '红点靠 CSS 画出来；样式丢了元素还在，但用户看不见'
+
 # ---------- 汇总输出 ----------
 $failed = @($Results | Where-Object { $_.Status -eq 'FAIL' })
 $allPass = ($failed.Count -eq 0)

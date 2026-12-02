@@ -86,3 +86,22 @@ export function isDevExecutor(info: ReleaseInfo | undefined): boolean {
   if (executor) return executor === "dev";
   return info?.current?.env === "dev" || info?.current?.env === "test";
 }
+
+/**
+ * 是否需要在这个入口提示"有更新 / 正在更新"。
+ *
+ * 侧栏红点与弹窗必须共用这一个判据：两处各写一份白名单，迟早出现
+ * "弹窗明确说有更新、侧栏却不亮"（blocked 就是这种：有新版但执行器离线）。
+ *
+ * 只表达"有新版 / 正在更新"。上次的成功或失败属于"结果"，
+ * 在弹窗里看，不占用这个入口 —— 否则红点会长期亮着，反而被忽视。
+ */
+export function releaseAttention(info: ReleaseInfo | undefined): boolean {
+  const phase = info?.phase;
+  if (!phase) return false;
+  if (phase === "available" || phase === "preparing" || phase === "ready" || phase === "applying") {
+    return true;
+  }
+  // 有新版却被挡住（更新程序离线/过旧）：仍然要让人知道该处理了。
+  return phase === "blocked" && info?.manifest?.update_available === true;
+}
