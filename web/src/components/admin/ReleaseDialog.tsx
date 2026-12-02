@@ -68,6 +68,17 @@ export function ReleaseDialog({ open, onClose }: { open: boolean; onClose: () =>
   const srcValue = srcDraft ?? "";
   const srcCustom = info?.manifest?.custom === true;
   const srcDirty = srcDraft !== null;
+  const srcInputRef = useRef<HTMLInputElement>(null);
+  // 打开弹窗时不要把光标放进「更新源」：它不是每次都要动的东西，
+  // 一进来就占住键盘，顺手敲回车就会白白保存一次配置。
+  // 用 setTimeout(0) 而不是直接 blur —— 有些浏览器/输入法是在挂载后才给焦点。
+  useEffect(() => {
+    if (!open) return;
+    const t = window.setTimeout(() => {
+      if (document.activeElement === srcInputRef.current) srcInputRef.current?.blur();
+    }, 0);
+    return () => window.clearTimeout(t);
+  }, [open]);
   const onSaveSrc = () => {
     saveSrc.mutate(
       { release_manifest_url: srcValue.trim() },
@@ -285,6 +296,7 @@ export function ReleaseDialog({ open, onClose }: { open: boolean; onClose: () =>
       headExtra={
         <>
           <Input
+            ref={srcInputRef}
             className="rel-upstream-input"
             aria-label="发布清单地址"
             value={srcValue}
