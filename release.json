@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "latest": {
+    "version": "v2.9.0",
+    "tag": "v2.9.0",
+    "published_at": "2026-12-02",
+    "notes": "feat: 密钥输入统一为 SecretInput；头像上传纳入 API 契约\nfix(web): 打开版本更新弹窗时不再把光标放进「更新源」\nfeat(web): 更新源改为「覆盖式输入」，不再回显任何源地址\nfix(web): 更新源改用独立类名，修复与 .rel-src 的样式冲突\nfix(web): 更新源移到弹窗头部（headExtra），按头部尺寸重排\nrefactor(web): 更新源从「系统配置」迁到版本更新弹窗顶部\nchore(web): 删除零调用的 useAdminReleaseQuery\ndocs: 修正 FAQ 段残留（立即更新按钮名 / already_running / deploy/Dockerfile）\ndocs: 按事实重写升级/发布说明，新增 CONTRIBUTING\ntest(gates): 建立唯一门禁清单，补 3 条缺失守卫\nfix(upgrader): 回滚前编排还原失败改为判失败；容器运行态检查覆盖两种模式",
+    "commit": "ab84c01cfe9a7fb3cd6c5bd6ae1df651dd6eec17",
+    "url": "https://github.com/abcd153334/lingdong-api/releases/tag/v2.9.0"
+  }
+}
