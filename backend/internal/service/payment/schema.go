@@ -110,7 +110,7 @@ type ChannelSchema struct {
 // 这四项都有推导或兜底，运营不需要也不应该在界面上填：
 //   - query_address / refund_address：从 pay_address 换文件名推导
 //     （xunhupay.go:328-342 / xunhupay_refund.go:156-197）；
-//   - return_url：留空回落 `{site.site_url}/topup`（order.go:580）；
+//   - return_url：留空回落 `{site.site_url}/topup`（order 包的 payURLs）；
 //   - callback_url：仅 epay 在 notifyURL 为空时兜底，生产链路从不读（epay.go:110-118）。
 //
 // **不能删结构体字段**：ChannelParams 没有 omitempty，保存时 json.Marshal 会

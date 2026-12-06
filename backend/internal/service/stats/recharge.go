@@ -27,7 +27,7 @@ var rechargeTypes = []string{
 // 为什么是 transactions 而不是 orders.amount_cent：
 //
 //  1. **赠送**。orders.amount_cent 是实付（分），而用户看到余额涨的是 credited
-//     （= 实付 + 套餐赠送，见 service/order/order.go 的 credit = base + Bonus）。
+//     （= 实付 + 套餐赠送，见 service/order 包的 credit = base + Bonus）。
 //     实测存在 amount_cent=100（1 元）对应 credited≈2 元的订单：用 amount_cent
 //     会让卡片写「本月充值 ¥1」而余额涨了 ¥2，「充值 − 消耗 ≈ 余额变化」永远不成立。
 //
