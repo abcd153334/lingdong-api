@@ -56,6 +56,16 @@ else
   ng "找不到备份，或备份晚于切换（backup=$backup_line compose=$compose_line）"
 fi
 
+# 5) 排空必须在备份之后、切换之前。
+#    顺序反了：备份期间新请求继续进来，排空等于没做；排空放在切换后则没有意义。
+drain_line=$(grep -n 'SCRIPT_DIR/drain\.sh' "$F" | head -1 | cut -d: -f1)
+if [ -n "$drain_line" ] && [ -n "$backup_line" ] && [ -n "$compose_line" ] \
+   && [ "$drain_line" -gt "$backup_line" ] && [ "$drain_line" -lt "$compose_line" ]; then
+  ok "drain 在备份之后、切换之前（backup=$backup_line drain=$drain_line compose=$compose_line）"
+else
+  ng "drain 缺失或顺序错误（backup=$backup_line drain=$drain_line compose=$compose_line）"
+fi
+
 if [ "$fail" -eq 0 ]; then
   printf 'upgrade.sh 契约检查通过\n'
 fi

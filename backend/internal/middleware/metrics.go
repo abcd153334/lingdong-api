@@ -3,12 +3,36 @@ package middleware
 import (
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/gin-gonic/gin"
 
 	"lingdong-api/internal/pkg/metrics"
 )
+
+// httpInflight 是当前在途业务 HTTP 请求数（单一真相源）。
+//
+// 不统计 /metrics 与 /api/health 自身：抓取与排空探针本身也会产生请求，
+// 计入会让 drain 永远看到至少 1，从而无法归零。
+var httpInflight atomic.Int64
+
+// HTTPInflight 返回当前在途业务 HTTP 请求数。
+func HTTPInflight() int64 { return httpInflight.Load() }
+
+// TrackInflight 统计在途请求（全局中间件，必须挂在 Recover 之后）。
+func TrackInflight() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		switch c.Request.URL.Path {
+		case "/metrics", "/api/health":
+			c.Next()
+			return
+		}
+		httpInflight.Add(1)
+		defer httpInflight.Add(-1)
+		c.Next()
+	}
+}
 
 // unmatchedEndpoint 是「没有命中任何注册路由」的端点标签值。
 //

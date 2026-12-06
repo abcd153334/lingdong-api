@@ -12,6 +12,7 @@ import (
 
 	"lingdong-api/internal/conf"
 	"lingdong-api/internal/db"
+	"lingdong-api/internal/middleware"
 	"lingdong-api/internal/pkg/errs"
 	"lingdong-api/internal/pkg/response"
 	"lingdong-api/internal/worker"
@@ -84,6 +85,9 @@ func Health(c *gin.Context) {
 		response.OK(c, body)
 		return
 	}
+	// inflight 只在深探下发：它是粗粒度负载数字（不含渠道/队列/密钥拓扑），
+	// 供发布排空判断；浅探保持只回五个部署事实，避免匿名端点成为负载探测面。
+	body["inflight"] = middleware.HTTPInflight()
 	// 2 秒上限：探针自己的超时必须小于编排层的 timeout，否则两者同时到点，
 	// 运维看到的是"探针超时"而不是"DB 不可用"。
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Second)

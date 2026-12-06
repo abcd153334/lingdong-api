@@ -43,10 +43,14 @@ type Def struct {
 
 // 指标名常量：**唯一权威清单**，调用方只允许用这些常量，避免字面量漂移。
 const (
-	NameGatewayRequests    = "gateway_requests_total"
-	NameGatewayLatency     = "gateway_latency_seconds"
-	NameTaskInflight       = "task_inflight"
-	NameTaskSettleFailures = "task_settle_failures_total"
+	NameGatewayRequests     = "gateway_requests_total"
+	NameGatewayLatency      = "gateway_latency_seconds"
+	NameTaskInflight        = "task_inflight"
+	NameHTTPInflight        = "http_inflight_requests"
+	NameWorkerLeader        = "worker_leader"
+	NameWorkerPollingPaused = "worker_polling_paused"
+	NameRedisReady          = "redis_ready"
+	NameTaskSettleFailures  = "task_settle_failures_total"
 	// NameTaskStatusUnmatched 统计「上游状态词不被认识」的次数（按 adapter 分档）。
 	//
 	// 为什么必须单独一条：不认识的状态此前一律按 running 处理，于是 status_map 少写一个值
@@ -188,6 +192,10 @@ var defs = map[string]Def{
 	NameGatewayRequests:     {TypeCounter, "网关请求总数（按路由模板与 HTTP 状态码）"},
 	NameGatewayLatency:      {TypeHistogram, "网关请求耗时分布（秒）"},
 	NameTaskInflight:        {TypeGauge, "处于 queued/running 的异步任务数"},
+	NameHTTPInflight:        {TypeGauge, "当前在途业务 HTTP 请求数（不含 /metrics 与 /api/health）"},
+	NameWorkerLeader:        {TypeGauge, "本实例是否持有 Worker leader 锁（1/0）"},
+	NameWorkerPollingPaused: {TypeGauge, "Worker 定时任务是否暂停（按 reason 分档；standby 节点恒为 1）"},
+	NameRedisReady:          {TypeGauge, "Redis 是否可用（1/0；连续失败 3 次才置 0）"},
 	NameTaskSettleFailures:  {TypeCounter, "异步任务结算失败次数（按失败环节）"},
 	NameTaskStatusUnmatched: {TypeCounter, "上游任务状态词未被识别的次数（按适配器）"},
 	NameChannelFailures:     {TypeCounter, "渠道级失败次数（仅计入渠道健康的失败）"},

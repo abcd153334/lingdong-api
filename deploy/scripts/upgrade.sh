@@ -6,6 +6,10 @@
 # 是最难发现的一类事故。
 #
 # 用法：bash deploy/scripts/upgrade.sh <TAG> [--no-backup] [--no-preflight] [--app-only]
+#                                          [--drain-wait N] [--no-drain]
+#
+# 默认会在备份之后、切换之前做一次短排空（60s）。图像密集型发布请先手动
+# `bash deploy/scripts/drain.sh --wait 960`，再用 `--no-drain` 切换（避免击穿 600s 命令预算）。
 
 source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/lib/compose.sh"
@@ -28,6 +32,8 @@ DO_BACKUP=1
 DO_PREFLIGHT=1
 APP_ONLY=0
 FROM_STAGED=0
+DO_DRAIN=1
+DRAIN_WAIT=60
 # 期望版本号默认等于 TAG。回滚时必须能分开：回退镜像的 tag 是 revert-<job>，
 # 而它跑出来的 /api/health.version 是 PREV_TAG（v2.2.6）。以前两者绑死，
 # 结果是"回滚切换成功、健康校验必失败"——回滚成了必然报错的一条路。
@@ -41,6 +47,9 @@ while [ $# -gt 0 ]; do
     # 备份仍然照做（默认 DO_BACKUP=1）：回滚必须恢复到"刚刚"，不是几小时前的下载时刻。
     --from-staged) FROM_STAGED=1; shift ;;
     --expect-version) EXPECT_VER="${2-}"; shift 2 ;;
+    # 默认 60s 短排空；超过 120s 会与 600s 命令预算冲突，长排空请手动执行 drain.sh。
+    --drain-wait) DRAIN_WAIT="${2-}"; shift 2 ;;
+    --no-drain) DO_DRAIN=0; shift ;;
     # 只切应用容器：`up -d` 不带服务名会重新评估 postgres/redis。
     # 新 tag 一旦改动了这两个服务的编排段落（加环境变量、换镜像），
     # docker 就会**重建数据库容器** —— 在有连接的情况下重建 PG 是纯风险，
@@ -113,6 +122,19 @@ if [ "$DO_BACKUP" = "1" ]; then
   bash "$SCRIPT_DIR/backup.sh" || die "备份失败，已中止升级（无备份不升级）"
 fi
 
+case "$DRAIN_WAIT" in
+  ''|*[!0-9]*) die "--drain-wait 必须是整数秒（收到：$DRAIN_WAIT）" ;;
+esac
+if [ "$DRAIN_WAIT" -gt 120 ]; then
+  die "--drain-wait 上限 120s（避免击穿 600s 命令预算）；长排空请先手动执行：bash deploy/scripts/drain.sh --wait $DRAIN_WAIT"
+fi
+if [ "$DO_DRAIN" = "1" ]; then
+  log "排空在途请求（最多 ${DRAIN_WAIT}s）"
+  if ! bash "$SCRIPT_DIR/drain.sh" --wait "$DRAIN_WAIT"; then
+    die "排空未完成，已中止升级（确认无长请求可加 --no-drain）"
+  fi
+fi
+
 prev=""
 if [ -f "$DEPLOY_DIR/.release" ]; then
   prev="$(grep -E '^previous=' "$DEPLOY_DIR/.release" | cut -d= -f2- || true)"
@@ -141,7 +163,7 @@ log "等待健康（最多 120s）"
 #   - 不带 --expect-version：`up -d` 没真正换掉镜像（或被同名旧镜像顶替）时旧进程照样 200，
 #     于是「已切到 vX」是个谎；真机上 v2.1.2 后端一直在崩溃重启，检查却报 PASS；
 #   - 不带 --require-db：把「能返回 200」当成「DB 真能用」。
-if bash "$SCRIPT_DIR/healthcheck.sh" --wait 120 --expect-version "$EXPECT_VER" --require-db; then
+if bash "$SCRIPT_DIR/healthcheck.sh" --wait 180 --expect-version "$EXPECT_VER" --require-db; then
   ok "已切到 $TAG_ARG"
 else
   warn "新版本未通过健康检查"

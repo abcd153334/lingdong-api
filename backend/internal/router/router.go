@@ -90,6 +90,8 @@ func New() *gin.Engine {
 	}
 	// Recover 必须最先：守卫里的任何 panic 都不该带走进程。
 	r.Use(middleware.Recover())
+	// 在途计数放在 Recover 之后：panic 展开时 defer 仍会减计数。
+	r.Use(middleware.TrackInflight())
 	// 纯 API 节点：在 CORS 之前裁剪对外面。
 	//
 	// 必须在注册任何路由之前调用 Use —— gin 的全局中间件只作用于**之后**注册的路由
@@ -181,19 +183,21 @@ func tasksAPIEnabled() bool {
 	}
 }
 
-// registerInflightGauge 注册 task_inflight 采集函数（只在 /metrics 开启时调用）。
+// registerInflightGauge 注册 task_inflight 与 http_inflight_requests 采集函数（只在 /metrics 开启时调用）。
 //
-// 必须是「抓取时查库」而不是「进程内计数」：内存计数在重启后归零，
+// task_inflight 必须是「抓取时查库」而不是「进程内计数」：内存计数在重启后归零，
 // 而库里 queued/running 的任务是真实存在的 —— 指标一旦长期偏离事实，告警就没人信了。
-//
 // 采集函数带 2s 超时：Prometheus 默认抓取超时 10s，一次慢查询不能把整个 /metrics 拖死。
-// 查询失败时 InflightCount 返回 0（而不是让整个抓取 500）：宁可少一条曲线，
-// 也不能因为一个采集器把网关的其它指标全带进黑洞。
+//
+// http_inflight_requests 则相反：它天然是进程内计数，读 middleware 的 atomic 即可（零查库）。
 func registerInflightGauge() {
 	metrics.RegisterGaugeFunc(metrics.NameTaskInflight, func() float64 {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		return float64(task.InflightCount(ctx))
+	})
+	metrics.RegisterGaugeFunc(metrics.NameHTTPInflight, func() float64 {
+		return float64(middleware.HTTPInflight())
 	})
 }
 

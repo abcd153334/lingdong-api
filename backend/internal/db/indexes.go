@@ -3,6 +3,7 @@ package db
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	"go.uber.org/zap"
 	"gorm.io/gorm"
@@ -763,6 +764,39 @@ type indexDef struct {
 	name     string
 	sql      string
 	required bool
+	// deferOnBigTable 为 true 时：表已有数据则启动期跳过创建，交由
+	// cmd/migrate -concurrent 预迁移（required 索引不受此限制）。
+	deferOnBigTable bool
+	table           string
+}
+
+// deferIndexesToPreMigrate 是大表性能索引的唯一清单（name -> table）。
+//
+// 只做"延后"，不复制 SQL：定义仍在 indexes 里，避免两份真相源。
+// required 索引（资金/幂等正确性）不会因表大而跳过。
+var deferIndexesToPreMigrate = map[string]string{
+	"idx_usages_pending":             "usages",
+	"idx_usages_user_created":        "usages",
+	"idx_usages_key_created":         "usages",
+	"idx_usages_model_created":       "usages",
+	"idx_orders_status_expire":       "orders",
+	"idx_orders_user_id":             "orders",
+	"idx_orders_user_pending":        "orders",
+	"idx_orders_query":               "orders",
+	"idx_orders_refunding":           "orders",
+	"idx_orders_package":             "orders",
+	"idx_tasks_poll":                 "tasks",
+	"idx_tasks_expire":               "tasks",
+	"idx_tasks_orphan":               "tasks",
+	"idx_tasks_reclaim":              "tasks",
+	"idx_tasks_recheck":              "tasks",
+	"idx_tasks_user_list":            "tasks",
+	"idx_tasks_key_list":             "tasks",
+	"uq_transactions_usage_ref":      "transactions",
+	"uq_transactions_order_recharge": "transactions",
+	"uq_transactions_order_refund":   "transactions",
+	"uq_transactions_register_bonus": "transactions",
+	"uq_tasks_idem_v2":               "tasks",
 }
 
 // allIndexes = 核心索引 + 应用模块索引。
@@ -772,7 +806,12 @@ type indexDef struct {
 func allIndexes() []indexDef {
 	out := make([]indexDef, 0, len(indexes)+len(appIndexes()))
 	for _, idx := range indexes {
-		out = append(out, indexDef{name: idx.name, sql: idx.sql, required: idx.required})
+		d := indexDef{name: idx.name, sql: idx.sql, required: idx.required}
+		if t, ok := deferIndexesToPreMigrate[idx.name]; ok {
+			d.deferOnBigTable = true
+			d.table = t
+		}
+		out = append(out, d)
 	}
 	for _, idx := range appIndexes() {
 		out = append(out, indexDef{name: idx.Name, sql: idx.SQL, required: idx.Required})
@@ -789,6 +828,23 @@ func EnsureIndexes(gdb *gorm.DB) error {
 		}
 	}
 	for _, idx := range allIndexes() {
+		// 大表性能索引：表已有数据时不在启动期建（普通 CREATE INDEX 会持 SHARE 锁）。
+		// required 索引不受延后约束 —— 资金/幂等正确性优先于启动速度；
+		// 但大表上缺失/INVALID 的 required 索引也不在这里硬建（会长时间锁表），
+		// 直接 fail-fast 并给出预迁移命令。
+		if idx.deferOnBigTable && idx.required && tableHasRows(gdb, idx.table) {
+			if valid, exists := indexValid(gdb, idx.name); !exists || !valid {
+				return fmt.Errorf("db: 关键索引 %s 缺失或 INVALID，且 %s 已有数据；请先执行 go run ./cmd/migrate -concurrent -apply",
+					idx.name, idx.table)
+			}
+			continue
+		}
+		if idx.deferOnBigTable && !idx.required && tableHasRows(gdb, idx.table) {
+			logger.L().Warn("大表索引已延后到预迁移（启动期不阻塞写入）",
+				zap.String("index", idx.name), zap.String("table", idx.table),
+				zap.String("command", "go run ./cmd/migrate -concurrent -apply"))
+			continue
+		}
 		if err := raw.Exec(idx.sql).Error; err != nil {
 			if isDuplicateData(err) {
 				if idx.required {
@@ -811,6 +867,126 @@ func EnsureIndexes(gdb *gorm.DB) error {
 		return err
 	}
 	return verifyIndexes(gdb)
+}
+
+// tableHasRows 判断表是否已有数据（用于决定大表索引是否延后）。
+//
+// 表名来自 deferIndexesToPreMigrate 的硬编码白名单，不拼接外部输入。
+// 查询失败时按"有数据"处理：宁可延后索引，也不要在启动期冒险持锁建索引。
+func tableHasRows(gdb *gorm.DB, table string) bool {
+	if table == "" || !gdb.Migrator().HasTable(table) {
+		return false
+	}
+	var exists bool
+	if err := gdb.Raw("SELECT EXISTS(SELECT 1 FROM " + table + ")").Scan(&exists).Error; err != nil {
+		logger.L().Warn("检查大表是否有数据失败，索引延后创建", zap.String("table", table), zap.Error(err))
+		return true
+	}
+	return exists
+}
+
+// ConcurrentIndexPlan 返回需要预迁移的大表索引名（只读）。
+func ConcurrentIndexPlan() []string {
+	out := make([]string, 0, len(deferIndexesToPreMigrate))
+	for _, idx := range allIndexes() {
+		if idx.deferOnBigTable {
+			out = append(out, idx.name)
+		}
+	}
+	return out
+}
+
+// EnsureIndexesConcurrent 以 CONCURRENTLY 创建大表索引（apply=false 只返回计划）。
+//
+// 复用 indexValid 的自愈语义：INVALID 索引先 DROP CONCURRENTLY 再重建。
+// required 索引失败返回错误（资金/幂等正确性），非 required 只告警。
+func EnsureIndexesConcurrent(gdb *gorm.DB, apply bool) ([]string, error) {
+	plan := ConcurrentIndexPlan()
+	if !apply {
+		return plan, nil
+	}
+	var errs []string
+	for _, idx := range allIndexes() {
+		if !idx.deferOnBigTable {
+			continue
+		}
+		if valid, exists := indexValid(gdb, idx.name); exists && !valid {
+			if err := gdb.Exec("DROP INDEX CONCURRENTLY IF EXISTS " + idx.name).Error; err != nil {
+				errs = append(errs, fmt.Sprintf("%s 删除失效索引失败: %v", idx.name, err))
+				continue
+			}
+		}
+		sql, ok := concurrentSQL(idx.sql)
+		if !ok {
+			errs = append(errs, idx.name+" 的定义不支持 CONCURRENTLY")
+			continue
+		}
+		if err := gdb.Exec(sql).Error; err != nil && !isAlreadyExists(err) {
+			if idx.required {
+				errs = append(errs, fmt.Sprintf("%s 创建失败: %v", idx.name, err))
+			} else {
+				logger.L().Warn("大表索引创建失败（下次重试）", zap.String("index", idx.name), zap.Error(err))
+			}
+			continue
+		}
+		if valid, exists := indexValid(gdb, idx.name); !exists || !valid {
+			msg := idx.name + " 创建后仍缺失或 INVALID"
+			if idx.required {
+				errs = append(errs, msg)
+			} else {
+				logger.L().Error(msg)
+			}
+		}
+	}
+	if len(errs) > 0 {
+		return plan, fmt.Errorf("db: 并发索引创建失败: %s", strings.Join(errs, "; "))
+	}
+	return plan, nil
+}
+
+// concurrentSQL 把普通 CREATE INDEX 定义转成 CONCURRENTLY 版本。
+//
+// 只接受本文件已知的两种前缀；其他形状直接报错，避免静默执行错误的 SQL。
+func concurrentSQL(sql string) (string, bool) {
+	switch {
+	case strings.HasPrefix(sql, "CREATE UNIQUE INDEX IF NOT EXISTS"):
+		return "CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS" +
+			strings.TrimPrefix(sql, "CREATE UNIQUE INDEX IF NOT EXISTS"), true
+	case strings.HasPrefix(sql, "CREATE INDEX IF NOT EXISTS"):
+		return "CREATE INDEX CONCURRENTLY IF NOT EXISTS" +
+			strings.TrimPrefix(sql, "CREATE INDEX IF NOT EXISTS"), true
+	}
+	return "", false
+}
+
+// VerifySchema 只读校验全部模型的表与列是否存在（不执行 DDL）。
+//
+// 供 cmd/migrate -verify 与 LD_SCHEMA_MIGRATE=off 使用；缺失项一次性汇总返回。
+func VerifySchema(gdb *gorm.DB) error {
+	var missing []string
+	for _, m := range models() {
+		if !gdb.Migrator().HasTable(m) {
+			missing = append(missing, fmt.Sprintf("缺少表 %T", m))
+			continue
+		}
+		stmt := &gorm.Statement{DB: gdb}
+		if err := stmt.Parse(m); err != nil {
+			return fmt.Errorf("db: 解析模型 %T 失败: %w", m, err)
+		}
+		for _, f := range stmt.Schema.Fields {
+			if f.DBName == "" {
+				continue
+			}
+			if !gdb.Migrator().HasColumn(m, f.DBName) {
+				missing = append(missing, fmt.Sprintf("%s.%s", stmt.Schema.Table, f.DBName))
+			}
+		}
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("db: schema 校验失败（缺表/缺列）: %s；请先执行 go run ./cmd/migrate -schema -apply",
+			strings.Join(missing, ", "))
+	}
+	return nil
 }
 
 // ensureNameUniques 为配置表建「同名列唯一」部分索引（先查重，有冲突则跳过 + WARN）。
@@ -857,7 +1033,15 @@ func duplicateNames(gdb *gorm.DB, table, column string) ([]string, error) {
 // required 索引缺失或 INVALID 时返回 error：CREATE INDEX IF NOT EXISTS 在
 // 「同名但定义不同」时也会静默跳过（见 idx_doc_groups_nav 的注释），
 // 只按名字建完就当成功，正是让安全约束悄悄消失的那条路。
-func verifyIndexes(gdb *gorm.DB) error {
+func verifyIndexes(gdb *gorm.DB) error { return verifyIndexesInternal(gdb) }
+
+// VerifyIndexesStrict 是只读校验：required 索引缺失/INVALID 返回错误。
+//
+// 非 required 索引（含按数据条件跳过的 nameUniqueTargets）只记日志：
+// 它们在旧库上可能本来就不存在，不能因此把 LD_SCHEMA_MIGRATE=off 钉死。
+func VerifyIndexesStrict(gdb *gorm.DB) error { return verifyIndexesInternal(gdb) }
+
+func verifyIndexesInternal(gdb *gorm.DB) error {
 	type target struct {
 		name     string
 		required bool
@@ -880,14 +1064,14 @@ func verifyIndexes(gdb *gorm.DB) error {
 		}
 		if valid == nil {
 			if t.required {
-				return fmt.Errorf("db: 关键索引 %s 缺失（创建被跳过或回滚），拒绝启动", t.name)
+				return fmt.Errorf("db: 关键索引 %s 缺失（创建被跳过或回滚）；请先执行 go run ./cmd/migrate -concurrent -apply", t.name)
 			}
 			logger.L().Error("索引缺失（创建被跳过或回滚）", zap.String("index", t.name))
 			continue
 		}
 		if !*valid {
 			if t.required {
-				return fmt.Errorf("db: 关键索引 %s 处于 INVALID 状态，需重建后启动", t.name)
+				return fmt.Errorf("db: 关键索引 %s 处于 INVALID 状态；请先执行 go run ./cmd/migrate -concurrent -apply", t.name)
 			}
 			logger.L().Error("索引处于 INVALID 状态，需重建", zap.String("index", t.name))
 		}

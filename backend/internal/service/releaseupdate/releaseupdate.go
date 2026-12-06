@@ -85,12 +85,13 @@ const (
 	// switchTimeout：切换窗口的判死阈值。**必须大于它要等待的脚本预算**。
 	//
 	// 依据（此前这里是 180s，比脚本预算还短，判死会先到）：
-	//   upgrade.sh 最坏路径 = 备份(pg_dump，大库几十秒) + compose up(几十秒)
-	//   + 内部健康校验最多 120s ≈ 180–240s，而 upgrader 给 bash 的命令超时是 300s。
-	//   阈值短于 300s 的唯一后果就是：脚本还在正常跑，库已经判"切换中断"并写
+	//   upgrade.sh 最坏路径 = 备份(pg_dump，大库几十秒) + 短排空(≤120s)
+	//   + compose up(几十秒) + 内部健康校验 180s ≈ 360–480s；
+	//   upgrader 给 bash 的命令超时是 600s。
+	//   阈值短于命令预算的唯一后果就是：脚本还在正常跑，库已经判"切换中断"并写
 	//   manual_required —— 而这正是"库说中断、机器已是新版"的来源之一。
-	// 取 360s：300s 预算 + 一分钟余量。宁可晚 3 分钟发现真卡死，也不能误判。
-	switchTimeout = 360 * time.Second
+	// 取 720s：600s 预算 + 两分钟余量。宁可晚发现真卡死，也不能误判。
+	switchTimeout = 720 * time.Second
 	// recentFailureWindow：同一个 tag 连续失败时的防抖窗口。
 	recentFailureWindow = 10 * time.Minute
 	// retention：任务表只留最近 200 条（每次提交时顺手清理）。

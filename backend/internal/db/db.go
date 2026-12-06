@@ -75,7 +75,32 @@ func InitRedis(addr, password string, dbIndex int) *redis.Client {
 		return client
 	}
 	redisReady.Store(true)
+	// 版本门槛：多字段 HSET 需要 Redis >= 4（MFA 挑战会失败）；推荐 7。
+	// 只告警不阻断：Redis 3.x 下其它功能仍可用，直接拒绝启动会把老部署钉死。
+	if info, ierr := client.Info(ctx, "server").Result(); ierr == nil {
+		if ver, major := redisVersionOf(info); major > 0 && major < 4 {
+			logger.L().Error("Redis 版本过低：多字段 HSET/MFA 会失败；最低 Redis 4，推荐 7",
+				zap.String("redis_version", ver))
+		}
+	}
 	return client
+}
+
+// redisVersionOf 从 INFO server 输出里取 redis_version 与大版本号。
+func redisVersionOf(info string) (string, int) {
+	for _, line := range strings.Split(info, "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "redis_version:") {
+			continue
+		}
+		v := strings.TrimSpace(strings.TrimPrefix(line, "redis_version:"))
+		major := 0
+		if i := strings.Index(v, "."); i > 0 {
+			major, _ = strconv.Atoi(v[:i])
+		}
+		return v, major
+	}
+	return "", 0
 }
 
 // RedisReady 表示 Redis 是否可用。

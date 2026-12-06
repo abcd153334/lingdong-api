@@ -40,7 +40,7 @@ const (
 	leaseEvery = 10 * time.Second
 	// healthTimeout 是切换后等新版本健康的预算。冷启动要建连接池、加载配置，
 	// 120s 足够；再长就把"新版起不来"的发现时间拖到用户无法接受。
-	healthTimeout = 120 * time.Second
+	healthTimeout = 180 * time.Second
 	// portFreeTimeout 是等旧进程释放监听端口的预算。
 	portFreeTimeout = 15 * time.Second
 )

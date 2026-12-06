@@ -219,6 +219,29 @@ func publishStatus(s Status) {
 	statusMu.Unlock()
 }
 
+// RegisterMetrics 注册 Worker 运行态 gauge（读 StatusSnapshot，单一真相源）。
+//
+// worker_polling_paused 带 reason 标签：standby 节点的 pause 恒为 true，
+// 告警必须叠加 worker_leader==1，否则每个备用节点都会永久误报。
+func RegisterMetrics() {
+	metrics.RegisterGaugeFunc(metrics.NameWorkerLeader, func() float64 {
+		if StatusSnapshot().Leader {
+			return 1
+		}
+		return 0
+	})
+	for _, reason := range []string{"redis_unavailable", "lost_leader", "stopped", "standby", ""} {
+		r := reason
+		metrics.RegisterGaugeFunc(metrics.NameWorkerPollingPaused, func() float64 {
+			s := StatusSnapshot()
+			if s.PollingPaused && s.Reason == r {
+				return 1
+			}
+			return 0
+		}, "reason", r)
+	}
+}
+
 // Manager 管理 Worker 生命周期、leader 选举与 Job 调度。
 type Manager struct {
 	instanceID string

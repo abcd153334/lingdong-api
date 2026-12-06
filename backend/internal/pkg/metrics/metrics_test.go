@@ -142,6 +142,7 @@ func TestUnknownMetricHasNoDuplicateSeries(t *testing.T) {
 func TestAllRegisteredMetricsHaveMeta(t *testing.T) {
 	for _, name := range []string{
 		NameGatewayRequests, NameGatewayLatency, NameTaskInflight, NameTaskSettleFailures,
+		NameHTTPInflight, NameWorkerLeader, NameWorkerPollingPaused, NameRedisReady,
 		NameTaskStatusUnmatched,
 		NameChannelFailures, NameUsageAnomaly, NameTaskPurgedTotal, NameTaskRetentionReport,
 		NameStorageBytes, NameStorageDiskFreeRate,

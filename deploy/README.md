@@ -187,8 +187,20 @@ bash deploy/scripts/tag-release.sh <TAG>       # 构建 + 记账到 deploy/.rele
 bash deploy/scripts/upgrade.sh <TAG> --app-only
 ```
 
-`upgrade.sh` 的顺序是：**preflight（体检）→ 备份（失败即中止）→ 切换应用容器 → 等健康并核对版本 + 深探 DB**。
+`upgrade.sh` 的顺序是：**preflight（体检）→ 备份（失败即中止）→ 短排空（默认 60s，最长 120s）
+→ 切换应用容器 → 等健康（180s）并核对版本 + 深探 DB**。
 失败会直接打印可执行的回滚命令。
+
+**图像密集型发布**：同步出图最长等 780–900s，短排空等不到它。此时先手动排空，再切换：
+
+```bash
+bash deploy/scripts/drain.sh --wait 960
+bash deploy/scripts/upgrade.sh <TAG> --app-only --no-drain
+```
+
+不要把 900s 长排空塞进一键更新：执行器给 `upgrade.sh` 的命令预算是 600s，
+超时会被判为切换中断。`drain.sh` 默认在旧版本没有 `inflight` 字段时失败；
+首次上线该功能时人工确认无长请求，再加 `--allow-missing`。
 
 **`--app-only` 不要省**：不带它会执行全量 `up -d`，一旦新 tag 改动了 postgres/redis 段，
 数据库容器会被重建（`upgrade.sh` 头部注释记录过这类事故）。

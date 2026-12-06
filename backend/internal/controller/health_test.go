@@ -60,6 +60,32 @@ func TestHealthIsMinimal(t *testing.T) {
 	}
 }
 
+// TestHealthDeepIncludesInflight 深探必须带在途数（排空脚本依赖它），浅探仍然只有五个键。
+func TestHealthDeepIncludesInflight(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest("GET", "/api/health?deep=1", nil)
+
+	Health(c)
+
+	var body struct {
+		Data map[string]any `json:"data"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatalf("响应不是合法 JSON：%v (%s)", err, w.Body.String())
+	}
+	if _, ok := body.Data["inflight"]; !ok {
+		t.Fatalf("深探缺少 inflight：%s", w.Body.String())
+	}
+	// 深探失败信封（DB/Redis 不可用）也必须带 inflight。
+	if w.Code != 200 {
+		if _, ok := body.Data["deps"]; !ok {
+			t.Fatalf("深探失败信封缺少 deps：%s", w.Body.String())
+		}
+	}
+}
+
 // TestAdminHealthKeepsDiagnostics 管理台健康检查保留 Worker 运行态。
 func TestAdminHealthKeepsDiagnostics(t *testing.T) {
 	gin.SetMode(gin.TestMode)

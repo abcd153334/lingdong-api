@@ -207,7 +207,7 @@ func TestSweepSwitchInterruptedNeedsManual(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	old := time.Now().Add(-10 * time.Minute)
+	old := time.Now().Add(-(SwitchTimeout() + time.Minute))
 	if err := gdb.Model(&model.ReleaseUpdateJob{}).Where("id = ?", job.ID).Updates(map[string]any{
 		"status": StatusSwitching, "started_at": &old, "last_heartbeat_at": &old,
 	}).Error; err != nil {

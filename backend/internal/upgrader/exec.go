@@ -28,6 +28,7 @@ import (
 const (
 	gitTimeout     = 120 * time.Second
 	buildTimeout   = 900 * time.Second
+	upgradeTimeout = 600 * time.Second
 	defaultTimeout = 300 * time.Second
 )
 
@@ -49,6 +50,11 @@ func (p *Params) timeoutFor(name string, args []string) time.Duration {
 		for _, a := range args {
 			if strings.HasSuffix(a, "tag-release.sh") {
 				return buildTimeout
+			}
+			// upgrade.sh 内含备份 + 短排空 + compose + 180s 健康等待，
+			// 300s 不够；600s 与 switchTimeout 720s 保持安全间距。
+			if strings.HasSuffix(a, "upgrade.sh") {
+				return upgradeTimeout
 			}
 		}
 	}

@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -21,6 +22,7 @@ import (
 	"lingdong-api/internal/controller"
 	"lingdong-api/internal/db"
 	"lingdong-api/internal/pkg/logger"
+	"lingdong-api/internal/pkg/metrics"
 	"lingdong-api/internal/pkg/siteurl"
 	"lingdong-api/internal/relay"
 	"lingdong-api/internal/router"
@@ -45,13 +47,30 @@ import (
 	"lingdong-api/internal/worker"
 )
 
-// httpShutdownBudget 是收到 SIGTERM 后等待在途 HTTP 请求的上限。
+// httpShutdownDefault 是收到 SIGTERM 后等待在途 HTTP 请求的默认上限。
 //
-// 30s 覆盖 chat / embedding 这类秒级请求；同步图像（应用侧最长等 780s）不可能靠
+// 30s 覆盖 chat / embedding 这类秒级请求；同步图像（应用侧最长等 780–900s）不可能靠
 // 调大预算解决 —— 那会让每次发布都要等十几分钟。长请求靠发布流程解决：
-// 先从 LB/Nginx 摘流、等在途请求落地，再发信号。
+// 先从 LB/Nginx 摘流、drain 等在途请求落地，再发信号。
 // 被切断的长请求按"客户端断开"处理：全额释放、不结算（见 deploy README 的断连口径）。
-const httpShutdownBudget = 30 * time.Second
+const httpShutdownDefault = 30 * time.Second
+
+// httpShutdownBudget 解析 LD_HTTP_SHUTDOWN_SEC（整数秒，1–120，默认 30）。
+//
+// 上限 120s：再长就会与 compose stop_grace_period 冲突；长请求应走 drain.sh。
+func httpShutdownBudget() time.Duration {
+	raw := os.Getenv("LD_HTTP_SHUTDOWN_SEC")
+	if raw == "" {
+		return httpShutdownDefault
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 1 || n > 120 {
+		logger.L().Warn("LD_HTTP_SHUTDOWN_SEC 非法，使用默认值",
+			zap.String("value", raw), zap.Duration("default", httpShutdownDefault))
+		return httpShutdownDefault
+	}
+	return time.Duration(n) * time.Second
+}
 
 // httpReadTimeout 解析 LD_HTTP_READ_TIMEOUT（秒，0=不设）。
 //
@@ -142,10 +161,27 @@ func main() {
 	// 日界自检：门户「今日/本月」由 LD_TZ 决定，而依赖 CURRENT_DATE 的旧查询走
 	// 数据库会话时区。两者偏移不一致时每天 00:00–08:00 的调用会归错日，且没有任何报错。
 	stats.CheckSessionTimezone(context.Background())
+	// LD_SCHEMA_MIGRATE=off：生产已预迁移时跳过阻塞 DDL，但仍执行数据迁移/种子/文档。
+	// 校验失败必须拒绝启动，避免带着旧表结构对外服务。
+	schemaMigrateOff := strings.EqualFold(strings.TrimSpace(os.Getenv("LD_SCHEMA_MIGRATE")), "off")
+	prepareStart := time.Now()
+	var migrateDur, seedDur, dataDur time.Duration
 	if err := db.WithMigrationLock(gdb, func() error {
-		if err := db.AutoMigrate(gdb); err != nil {
-			return fmt.Errorf("表结构迁移: %w", err)
+		if schemaMigrateOff {
+			if err := db.VerifySchema(gdb); err != nil {
+				return fmt.Errorf("schema 校验: %w", err)
+			}
+			if err := db.VerifyIndexesStrict(gdb); err != nil {
+				return fmt.Errorf("索引校验: %w", err)
+			}
+		} else {
+			t := time.Now()
+			if err := db.AutoMigrate(gdb); err != nil {
+				return fmt.Errorf("表结构迁移: %w", err)
+			}
+			migrateDur = time.Since(t)
 		}
+		seedStart := time.Now()
 		if err := db.Seed(gdb); err != nil {
 			return fmt.Errorf("种子数据: %w", err)
 		}
@@ -171,6 +207,8 @@ func main() {
 		if err := presets.ReconcileBuiltinMusicCapabilities(gdb); err != nil {
 			return fmt.Errorf("内置音乐能力校正: %w", err)
 		}
+		seedDur = time.Since(seedStart)
+		dataStart := time.Now()
 		// 支付相关数据迁移（幂等）：回填 orders.expire_at 与支付身份、关闭不可支付订单、
 		// 给存量库补齐 pay_channels 的 protocol 与虎皮椒渠道。必须在 LoadSystemConfig 之前，
 		// 否则补齐的渠道进不了内存镜像。
@@ -205,10 +243,17 @@ func main() {
 		if err := contractderive.BackfillMissing(gdb); err != nil {
 			log.Warn("补齐缺失模型契约失败（服务继续启动）", zap.Error(err))
 		}
+		dataDur = time.Since(dataStart)
 		return nil
 	}); err != nil {
 		log.Fatal("数据库准备失败（迁移/种子），拒绝启动", zap.Error(err))
 	}
+	log.Info("启动准备完成",
+		zap.Duration("prepare_total", time.Since(prepareStart)),
+		zap.Duration("migrate", migrateDur),
+		zap.Duration("seed", seedDur),
+		zap.Duration("data", dataDur),
+		zap.Bool("schema_migrate_off", schemaMigrateOff))
 	// system_config 必须在文档站准备**之前**加载：发布闸门要用站点域名白名单
 	// （`E_EXTERNAL_HOST` 允许的 host 来自这里），晚一步就会把合规的站内地址判成外链。
 	if cfg, err := db.LoadSystemConfig(gdb); err != nil {
@@ -253,6 +298,14 @@ func main() {
 
 	// Redis 不可用仅降级（限流与 leader 锁跳过），不阻断启动
 	db.InitRedis(env.RedisAddr, env.RedisPassword, env.RedisDB)
+	// Worker 运行态与 Redis 可用性指标：读既有快照/标志，不引入第二套状态。
+	worker.RegisterMetrics()
+	metrics.RegisterGaugeFunc(metrics.NameRedisReady, func() float64 {
+		if db.RedisReady() {
+			return 1
+		}
+		return 0
+	})
 
 	// 写入位置与指标：一条日志 + 两个抓取时指标，回答「现在到底写哪、能不能写」。
 	storage.LogEffective()
@@ -413,7 +466,7 @@ func main() {
 	// 新提交的任务只会被冻结、永远不会被推进，直到下一个实例接手
 	// （任务轮询节拍 5s，但 leader 锁要等 TTL 60s 过期，最迟约 90s）。
 	// 先停入口再排空后台，才是"不再产生新工作、把已有工作做完"。
-	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), httpShutdownBudget)
+	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), httpShutdownBudget())
 	defer shutdownCancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		log.Error("HTTP 服务关闭失败", zap.Error(err))

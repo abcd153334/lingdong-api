@@ -94,6 +94,9 @@ run bash deploy/scripts/check-env-coverage.sh
 step "compose 编排"
 run bash deploy/scripts/check-compose.sh
 
+step "超时不等式（stop_grace / shutdown / task drain）"
+run bash deploy/scripts/check-timeouts.sh
+
 step "版本一致性（制品自称 vs 源码）"
 run bash deploy/scripts/check-version.sh
 

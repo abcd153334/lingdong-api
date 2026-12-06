@@ -70,6 +70,9 @@ nginx/api.tls.conf.template        纯 API 节点（api 模式，域名根 404�
 
 应用进程本身**不设** `WriteTimeout`（`main.go` 里写明了原因：同步等图要 780s）。
 
+发布时先 `bash deploy/scripts/drain.sh --wait 960` 等在途请求归零，再切换容器；
+不要靠调大 `LD_HTTP_SHUTDOWN_SEC` 解决长请求（compose 的 stop_grace 会先到）。
+
 ### 2. `Host` 与 `X-Forwarded-Host` 各管一件事
 
 - `Host`：告诉上游"请求发给谁"。直连本系统时传 `$http_host`。

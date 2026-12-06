@@ -153,8 +153,9 @@ services:
       interval: 10s
       timeout: 6s
       retries: 6
-      # 启动期要跑迁移与文档对账，20s 常常不够（不够会被反复 kill 形成启动循环）
-      start_period: 60s
+      # 启动期要跑迁移/种子/文档对账；与集群保持同一档（180s），
+      # 不够会被反复 kill 形成启动循环。
+      start_period: 180s
     logging:
       driver: json-file
       options:
