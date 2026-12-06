@@ -478,7 +478,9 @@ func (s *Service) Continue(ctx context.Context, userID, orderID uint64) (*Create
 	if o.Status != model.OrderExpired {
 		return nil, errs.OrderNotPaid
 	}
-	if !customTopupEnabled() {
+	// 仅自定义金额续付受 custom_topup_enabled 约束；套餐续付沿用原单金额/额度，
+	// 不应被自定义充值开关拦截。
+	if o.PackageID == 0 && !customTopupEnabled() {
 		return nil, errs.CustomTopupDisabled
 	}
 	// 续付必须沿用**原单**的到账金额：它是下单时冻结的值，重算会让用户实付与
