@@ -205,7 +205,8 @@ bash deploy/scripts/upgrade.sh <TAG> --app-only --no-drain
 **`--app-only` 不要省**：不带它会执行全量 `up -d`，一旦新 tag 改动了 postgres/redis 段，
 数据库容器会被重建（`upgrade.sh` 头部注释记录过这类事故）。
 
-回滚：先 checkout 上一版，再 `bash deploy/scripts/upgrade.sh <上一版> --app-only --no-backup`。
+回滚：先 checkout 上一版，再 `bash deploy/scripts/upgrade.sh <上一版> --app-only --no-backup --no-drain`
+（当前版本不健康时排空必然失败，回滚必须能绕过它）。
 
 **`upgrade.sh` 不会替你判断 `data_epoch` 是否变过** —— 它只读取并打印 `.release` 里的值。
 回滚前请自行确认有没有跑过数据迁移；跑过就必须连备份一起恢复（`restore.sh`），

@@ -171,7 +171,7 @@ else
 
 立即回滚（二选一）：
   A. data_epoch 未变（本次只改了代码）：
-     TAG=${prev:-<上一版>} bash deploy/scripts/upgrade.sh ${prev:-<上一版>} --no-backup
+     TAG=${prev:-<上一版>} bash deploy/scripts/upgrade.sh ${prev:-<上一版>} --no-backup --no-drain
   B. data_epoch 已变（跑过数据迁移）：
      仅回退镜像不够，必须连带恢复升级前的备份（restore.sh 走 upgrade 前的快照）
 当前记录：data_epoch=${epoch_now:-unknown}
