@@ -375,7 +375,7 @@ func buildBillingUsage(kind endpointKind, up UsageInfo, est promptCompletionEst,
 	u, source, anomaly := ensureUsage(up, est, mode, observed, truncated, aborted)
 	// 请求侧的规格参数必须**整组**搬过来：漏一个就少一维留痕。
 	// 曾经这里只搬 ImageSpec/Quality/N，于是 ImageSpecExplicit 恒 false →
-	// billing.go 的 tier_mismatch 条件恒假、image_spec_source 恒空。
+	// billing 包的 tier_mismatch 条件恒假、image_spec_source 恒空。
 	carrySpecFields(&u, spec)
 	u.ImageN = spec.ImageN
 	u.AudioChars, u.RerankDocs = spec.AudioChars, spec.RerankDocs

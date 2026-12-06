@@ -3,7 +3,7 @@ package model
 // usages.status 的取值全集（唯一常量源）。
 //
 // 状态机：pending → settled（成功）/ released（失败或取消）/ rejected（预检拒绝，0 费）。
-// 改造前这些字面量散落在 billing.go、indexes.go 的部分索引、stats.go 的 WHERE 与
+// 改造前这些字面量散落在 billing 包、indexes.go 的部分索引、stats.go 的 WHERE 与
 // reconcile.go 的判据里，共 10+ 处；任何一处打错字都不会报错，只会让该状态的
 // 记录从统计与对账里静默消失。
 const (

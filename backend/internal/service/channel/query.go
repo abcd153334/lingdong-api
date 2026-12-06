@@ -315,12 +315,3 @@ func dropEmpty(in []string) []string {
 	}
 	return out
 }
-
-func indexOf(list []string, v string) int {
-	for i, x := range list {
-		if x == v {
-			return i
-		}
-	}
-	return -1
-}
