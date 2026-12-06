@@ -1,0 +1,320 @@
+/* ============================================================
+   头部系统（唯一头部语言：search/select/btn/token；四层 .ph→.pbar→.ptokens→内容）
+   ============================================================ */
+.ph {
+  display: flex;
+  align-items: baseline;
+  gap: var(--gap-md);
+  margin-bottom: var(--gap-md);
+}
+.ph-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: var(--gap-md);
+}
+.ph h1 {
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ph-desc {
+  color: var(--t3);
+  font-size: var(--fs-sm);
+  margin: 0;
+  min-width: 0;
+  /* 不再省略号截断：窄屏按需换行（原型 .ph-desc 单行语义由内容长度决定） */
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.ph-acts {
+  display: flex;
+  /* 行内元素高度不一致时（徽标 + 按钮）必须居中，否则默认 stretch 会把徽标拉成按钮高 */
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+/* 操作条左侧的状态说明（如系统配置「本页有未保存的改动」）：说明文字必须自己吃掉
+   左侧余量（margin-right:auto），否则会和按钮挤在一起。做成类而不是内联 style ——
+   页面层禁内联布局（门禁 M3）。 */
+.ph-acts-note {
+  margin-right: auto;
+  font-size: 12px;
+  color: var(--t3);
+}
+.pbar {
+  display: flex;
+  gap: var(--gap-sm);
+  align-items: center;
+  flex-wrap: wrap;
+  margin-bottom: var(--gap-md);
+}
+.pbar-fields {
+  display: contents;
+}
+.pfield {
+  display: contents;
+}
+.pfield-lb {
+  display: none;
+}
+.pbar input[type="search"],
+.pbar input[type="text"] {
+  height: var(--ctl-h-sm);
+  width: auto;
+  flex: 1 1 200px;
+  max-width: 340px;
+  min-width: 140px;
+  padding: 0 12px;
+}
+.pbar select {
+  height: var(--ctl-h-sm);
+  width: auto;
+  min-width: 110px;
+  max-width: 220px;
+  padding: 0 30px 0 12px;
+}
+/* 日期筛选：全局 input[type=date] 是 width:100%，在 .pbar 里会把每个日期撑成满行（旧实现的错行根因），
+   此处恢复成内联控件尺寸；同组两端的边框由 .pbar-range 统一承担。 */
+.pbar input[type="date"] {
+  height: var(--ctl-h-sm);
+  width: auto;
+  min-width: 0;
+  padding: 0 10px;
+  font-size: var(--fs-md);
+  font-variant-numeric: tabular-nums;
+}
+/* 时间范围组（开始 – 结束）：单一外框，避免两个 100% 宽的日期各占一行 */
+.pbar-range {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: var(--ctl-h-sm);
+  padding: 0 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--card);
+  transition: 0.15s;
+}
+.pbar-range:focus-within {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px var(--primary-bg);
+}
+.pbar-range input[type="date"] {
+  width: 124px;
+  height: 100%;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 0;
+  background: none;
+}
+/* 内层输入不再单独描边/聚焦环，由 .pbar-range:focus-within 统一表达 */
+.pbar-range input[type="date"]:focus,
+.pbar-range input[type="date"]:hover {
+  border: 0;
+  box-shadow: none;
+  outline: none;
+}
+.pbar-range .dash {
+  color: var(--t3);
+  font-size: var(--fs-sm);
+  line-height: 1;
+  user-select: none;
+}
+.pbar .acts {
+  display: flex;
+  gap: var(--gap-sm);
+  margin-left: auto;
+  /* 375px 下不得挤压头部：允许收缩到内容宽以下也不撑破容器 */
+  min-width: 0;
+}
+.pbar .acts .btn {
+  height: var(--ctl-h-sm);
+  padding: 0 14px;
+}
+/* 筛选条里的实体下拉：与同排搜索框/下拉同高同宽（.pbar 的控件整体矮 6px）。
+   用容器作用域而不是给 EntitySelect 加 size 参数：矮一截是**筛选条**的属性，
+   同一个组件放进弹窗表单里就该是标准高度。 */
+.pbar .esel {
+  height: var(--ctl-h-sm);
+  width: auto;
+  min-width: 130px;
+  max-width: 220px;
+}
+.pbar-trigger {
+  display: none;
+}
+.pbar-n {
+  position: relative;
+  display: none;
+}
+.ptokens {
+  display: none;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin: -6px 0 14px;
+}
+.pbar-chips {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+@media (max-width: 767px) {
+  .pbar-chips {
+    display: none;
+  }
+}
+.pbar-wrap.has-tokens .ptokens {
+  display: flex;
+}
+.ptoken {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  max-width: 220px;
+  padding: 0 9px;
+  border-radius: 999px;
+  background: var(--primary-bg);
+  border: 1px solid var(--primary);
+  color: var(--primary);
+  font-size: 12px;
+}
+.ptoken span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ptoken b {
+  font-weight: 400;
+  color: var(--t3);
+  font-size: 11.5px;
+  flex-shrink: 0;
+}
+.ptoken .x {
+  position: relative;
+  cursor: pointer;
+  font-weight: 700;
+  flex-shrink: 0;
+  background: none;
+  border: none;
+  padding: 0;
+  color: inherit;
+  font-size: inherit;
+}
+.ptoken-clear {
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: none;
+  color: var(--t3);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.ptoken-clear:hover {
+  color: var(--danger);
+  border-color: var(--danger);
+}
+/* 移动端筛选 Sheet（.filter-sheet 语义类，替代原型前缀 id 选择器） */
+.filter-sheet .pbar-fields {
+  display: block;
+}
+.filter-sheet .pfield {
+  display: block;
+  margin-bottom: 14px;
+}
+.filter-sheet .pfield-lb {
+  display: block;
+  font-size: 13px;
+  color: var(--t2);
+  margin-bottom: 6px;
+}
+.filter-sheet .pfield input,
+.filter-sheet .pfield select {
+  width: 100%;
+}
+
+/* ============================================================
+   代码块 / 空态 / 告警 / JSON
+   ============================================================ */
+.code-block {
+  background: #0d1117;
+  color: #c9d1d9;
+  border-radius: var(--r-md);
+  padding: 14px 16px;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  overflow-x: auto;
+  position: relative;
+  white-space: pre;
+  line-height: 1.6;
+}
+[data-theme="dark"] .code-block {
+  background: #0a0d13;
+  border: 1px solid var(--border);
+}
+.empty {
+  text-align: center;
+  padding: 48px 20px;
+  color: var(--t3);
+}
+.empty .icon {
+  font-size: 38px;
+  margin-bottom: 10px;
+  opacity: 0.5;
+  display: flex;
+  justify-content: center;
+}
+.empty .title {
+  font-size: 14.5px;
+  color: var(--t2);
+  margin-bottom: 6px;
+  font-weight: 500;
+}
+.empty .btn {
+  margin-top: 14px;
+}
+.alert-banner {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 12px 16px;
+  border-radius: var(--r-md);
+  margin-bottom: 18px;
+  font-size: 13px;
+  flex-wrap: wrap;
+}
+.alert-banner.warn {
+  background: var(--warning-bg);
+  border: 1px solid rgba(245, 158, 11, 0.3);
+  color: var(--warning);
+}
+.alert-banner.danger {
+  background: var(--danger-bg);
+  border: 1px solid rgba(239, 68, 68, 0.3);
+  color: var(--danger);
+}
+.alert-banner.info {
+  background: var(--info-bg);
+  border: 1px solid rgba(100, 116, 139, 0.3);
+  color: var(--info);
+}
+.json-view {
+  background: var(--card-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  padding: 12px;
+  font-family: var(--mono);
+  font-size: 12px;
+  white-space: pre-wrap;
+  word-break: break-all;
+  max-height: 300px;
+  overflow-y: auto;
+  color: var(--t2);
+}

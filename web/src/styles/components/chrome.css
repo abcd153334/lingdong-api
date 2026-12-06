@@ -1,0 +1,752 @@
+/* ============================================================
+   门户 chrome：玻璃顶栏 + 底部 Tab Bar
+   ============================================================ */
+.p-top {
+  height: var(--topbar-h);
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  background: var(--glass);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  padding: 0 clamp(16px, 4vw, 40px);
+  gap: 28px;
+}
+.p-logo {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 700;
+  font-size: 16px;
+  color: var(--t1);
+  flex-shrink: 0;
+}
+.p-logo .dot {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  background-image: var(--grad);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  font-size: 14px;
+  box-shadow: var(--sh-glow);
+}
+.p-logo .logo-img {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+}
+.p-nav {
+  display: flex;
+  gap: 4px;
+  flex: 1;
+  justify-content: center;
+}
+/* 导航项：图标 + 文字的血色块（hover / 选中同形态，见下）。不再需要 position:relative ——
+   原来只为那条绝对定位的渐变下划线服务，下划线已随「两态统一为色块」删除。 */
+.p-nav a {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 14px;
+  color: var(--t2);
+  font-size: 14px;
+  border-radius: var(--r-sm);
+  white-space: nowrap;
+  transition: 0.18s;
+}
+/* 图标与文字同色（lucide stroke=currentColor）：hover / 激活由上面的 color 统一带动 */
+.p-nav a svg {
+  flex-shrink: 0;
+}
+/* 图标是装饰，宽度不够时先让位：6 项带图标在 1024px 恰好占满导航可用宽度（实测余量 0），
+   站点名或余额一长就会把顶栏挤出横向滚动条；≥1200px（余量 174px）才展示，以下退回纯文字。 */
+@media (max-width: 1199px) {
+  .p-nav a svg {
+    display: none;
+  }
+}
+/* 两态共用同一种形态（同一个圆角色块），只让底色的所有者不同 —— 旧实现 hover 是
+   色块、选中是悬在下沿的渐变线，两套标记同时出现时「当前页」反而不像被选中。 */
+.p-nav a:hover {
+  color: var(--t1);
+  background: var(--primary-bg);
+}
+/* 选中 = 同一色块 + 主色文字（图标随 currentColor 一起变）。不加下划线：
+   与 `:hover` 同为「色块」这一种语言，和管理台侧栏 `.a-side .nav-item.active` 一致。
+   :hover 一并覆盖，否则悬停当前页会被上面的规则拽回 t1。 */
+.p-nav a.active,
+.p-nav a.active:hover {
+  color: var(--primary);
+  background: var(--primary-bg);
+  font-weight: 600;
+}
+.p-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+  /* 桌面靠 .p-nav 的 flex:1 撑开；≤767px 导航隐藏后必须靠自身 auto 外边距贴右，
+     否则动作组会紧贴 logo 挤在左侧（移动端顶栏错位的根因）。 */
+  margin-left: auto;
+}
+.balance-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--t1);
+  font-size: 13px;
+  cursor: pointer;
+  transition: 0.18s;
+  font-variant-numeric: tabular-nums;
+}
+.balance-pill:hover {
+  border-color: var(--primary);
+  color: var(--primary);
+  box-shadow: var(--sh-xs);
+}
+.balance-pill .mono {
+  font-weight: 600;
+}
+.icon-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  border-radius: var(--r-sm);
+  border: 1px solid transparent;
+  background: none;
+  color: var(--t2);
+  cursor: pointer;
+  transition: 0.18s;
+  flex-shrink: 0;
+}
+.icon-btn:hover {
+  color: var(--primary);
+  background: var(--primary-bg);
+}
+/* 触控命中区：视觉尺寸不变，用 ::after 居中扩展命中区至 ≥44×44（移动端验收基准） */
+.btn::after,
+.icon-btn::after,
+.tabs .tab::after,
+.pill-tabs .tab::after,
+.kbtn::after,
+.pager button::after,
+.ptoken .x::after,
+.pbar-n::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 100%;
+  height: 100%;
+  min-width: 44px;
+  min-height: 44px;
+  transform: translate(-50%, -50%);
+}
+/* 键盘焦点可见（S7）：统一 2px 主色描边；鼠标点击不出现 */
+.btn:focus-visible,
+.icon-btn:focus-visible,
+.tabs .tab:focus-visible,
+.pill-tabs .tab:focus-visible,
+.kbtn:focus-visible,
+.pbar-trigger:focus-visible,
+.pager button:focus-visible,
+.ptoken .x:focus-visible,
+.ptoken-clear:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+.switch input:focus-visible + i {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+/* 用户头像（全站唯一实现）：默认图随产物打包，尺寸只有 30/34/40 三档 */
+.u-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  overflow: hidden;
+  flex-shrink: 0;
+  /* 图片解码完成前是透明的：垫一层卡片底色，否则暗色主题会先闪一块亮 */
+  background: var(--card-2);
+}
+.u-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.u-avatar--sm {
+  width: 30px;
+  height: 30px;
+}
+.u-avatar--md {
+  width: 34px;
+  height: 34px;
+}
+.u-avatar--lg {
+  width: 40px;
+  height: 40px;
+}
+/* 顶栏头像按钮（点击展开用户菜单）：外观尺寸由内部 UserAvatar 决定 */
+.p-user-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  background: none;
+  border-radius: 50%;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.p-user {
+  position: relative;
+}
+.p-user .menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 8px);
+  /* 248px：面板头要放下「头像 + 用户名 + 角色徽标」，176px 会把名字挤成两行 */
+  width: 248px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  box-shadow: var(--sh-md);
+  padding: 6px;
+  display: none;
+  z-index: 60;
+}
+.p-user.open .menu {
+  display: block;
+  animation: popIn 0.16s;
+}
+.p-user .menu a,
+.p-user .menu button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 9px 11px;
+  border: none;
+  background: none;
+  color: var(--t2);
+  font-size: 13.5px;
+  border-radius: 8px;
+  cursor: pointer;
+  text-align: left;
+}
+.p-user .menu a:hover,
+.p-user .menu button:hover {
+  background: var(--primary-bg);
+  color: var(--primary);
+}
+.p-user .menu .sep {
+  height: 1px;
+  background: var(--border);
+  margin: 5px 8px;
+}
+/* 面板头：头像 + 用户名 + 角色徽标 / 邮箱 / 余额（三段元信息，不再只有两行文本） */
+.p-user-head {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 11px 8px;
+}
+.p-user-head__row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.p-user-head__id {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.p-user-head__line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.p-user-head__name {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--t1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.p-user-head__meta {
+  font-size: 12px;
+  color: var(--t3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.p-user-head__balance {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--t3);
+}
+.p-user-head__balance b {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--t1);
+}
+/* 头像选择器：点整块上传（触屏没有 hover，不能做成悬浮才出现入口） */
+.avatar-pick {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+.avatar-pick__btn {
+  position: relative;
+  /* inline-flex 而不是默认的 inline-block：行内盒会按行高把 40px 的头像撑成 46px 的按钮，
+     两栏布局里头像就会「看着比文字那一栏高 6px」 */
+  display: inline-flex;
+  padding: 0;
+  border: none;
+  background: none;
+  border-radius: 50%;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.avatar-pick__btn:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+.avatar-pick__badge {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--card);
+  border: 1px solid var(--border);
+  color: var(--t2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+/* 「移除」角标：右上角与「更换」角标（右下角）对称，不占横向空间 */
+.avatar-pick__remove {
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--card);
+  border: 1px solid var(--border);
+  color: var(--t2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.avatar-pick__remove:hover {
+  color: var(--danger);
+  border-color: var(--danger);
+}
+.p-main {
+  max-width: 1160px;
+  margin: 0 auto;
+  padding: 28px clamp(16px, 4vw, 40px) 40px;
+  width: 100%;
+  /* 与 .a-content 同一套节奏：门户页面的块间距也由容器给出，不再靠 .card 的 margin-bottom */
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-lg);
+}
+.p-foot {
+  max-width: 1160px;
+  margin: 0 auto;
+  padding: 0 clamp(16px, 4vw, 40px) 88px;
+  color: var(--t3);
+  font-size: 12px;
+  font-family: var(--mono);
+}
+/* 页脚次级链接行（文档 / 关于我们 / 用户协议）：与版权行同色，hover 才点亮 */
+.p-foot-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin-top: 6px;
+}
+.p-foot-links a {
+  color: inherit;
+  transition: 0.18s;
+}
+.p-foot-links a:hover {
+  color: var(--primary);
+}
+/* 页面级滚动条（overlay，自绘）：由 components/chrome/PageScrollbar 渲染，**不占布局**。
+   为什么不能用原生：占位滚动条会把视口宽度扣掉一个滚动条宽，顶栏/页脚右侧永远
+   缺一块，而任何内容（含 position:fixed）都画不进那一条（见 styles/app.css 的
+   滚动条区块）。视觉与内部容器的原生条同源：轨道 10px、拇指 6px（左右各留 2px）。 */
+.pg-sb {
+  position: fixed;
+  inset: 0 0 0 auto;
+  width: var(--sb-size);
+  /* 高于顶栏(40)、低于遮罩(50)：拇指浮在顶栏之上（顶栏现在铺满到屏幕右缘），
+     弹层打开时被遮罩自然盖住，不需要额外隐藏逻辑。 */
+  z-index: 45;
+  touch-action: none;
+  /* 默认不显示。启用条件（`scrollbar-width: none` 是否真的生效）写在
+     styles/app.css 的滚动条区块 —— 这里只负责这个层的几何与配色，
+     「页面条该不该出现」属于滚动条实现，两处各写一半必然漂移。 */
+  display: none;
+}
+.pg-sb-thumb {
+  position: absolute;
+  right: 2px;
+  width: calc(var(--sb-size) - 4px);
+  border-radius: 999px;
+  background: var(--sb-thumb);
+  will-change: transform;
+}
+/* 移动端由 PageScrollbar 直接不渲染（useMediaQuery），这里不写媒体查询 ——
+   媒体查询里的 `display:none` 特异性低于 `@supports` 里的 `:not([hidden])`，
+   写了也盖不住，反而让人误以为 CSS 在兜底。 */
+.p-tabbar {
+  display: none;
+}
+@keyframes popIn {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* ============================================================
+   管理台 chrome：侧栏 + 顶栏
+   ============================================================ */
+.a-layout {
+  display: flex;
+  min-height: 100vh;
+}
+.a-side {
+  width: 232px;
+  flex-shrink: 0;
+  background: var(--card);
+  border-right: 1px solid var(--border);
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  transition: 0.2s;
+}
+/* 头部一行：品牌 +（仅抽屉态）关闭按钮。
+   单独一层是因为 .a-side 是纵向 flex，按钮直接放进去会掉到 logo 下面一行。 */
+.a-side-head {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+.a-side .logo {
+  height: 64px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 18px;
+  font-weight: 700;
+  color: var(--t1);
+  flex-shrink: 0;
+}
+/* logo 只占内容宽度：版本 chip 紧跟站名，剩余空间全给 margin-left:auto 的关闭按钮。
+   min-width:0 必须保留 —— 站名过长时靠它触发 ellipsis，而不是把 chip 与关闭按钮挤出去。 */
+.a-side-head .logo {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+/* 站名过长时省略，而不是把关闭按钮挤出侧栏 */
+.a-side-head .logo .a-side-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* 关闭按钮只在抽屉态出现（≤767px 的媒体查询里放开）。
+   常驻侧栏没有「关闭」这回事，留着会是个点了没反应的按钮。 */
+.a-side-close {
+  display: none;
+  margin-left: auto;
+  margin-right: 10px;
+}
+/* 版本号 chip 与"有更新"红点。
+   这两段样式曾在 presets 重构（7481c09）里被整段删除，而 revert（7b81667）
+   只恢复了 AdminSidebar.tsx —— 于是 <i className="a-side-dot" /> 是个 0×0 的
+   inline 元素，红点永远不可见，用户也就永远不知道有更新。 */
+.a-side-ver {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  max-width: 104px;
+  margin-left: 4px;
+  padding: 1px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: none;
+  color: var(--t3);
+  font-size: 11px;
+  line-height: 18px;
+  font-family: var(--mono);
+  white-space: nowrap;
+  cursor: pointer;
+  text-align: left;
+}
+.a-side-ver__text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.a-side-ver:hover {
+  color: var(--t1);
+  background: var(--card-2);
+}
+.a-side-ver:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+.a-side-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--danger);
+  flex: none;
+}
+.a-side .logo .dot {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background-image: var(--grad);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  font-size: 13px;
+  box-shadow: var(--sh-glow);
+}
+.a-side .logo .logo-img {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+}
+.a-side nav {
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px 10px;
+}
+/* ── 侧栏是两级结构：同一套行骨架 + 两个角色 ────────────────────────────
+   层级**不能靠改字号表达**：组头压到 11px 时被判定「比菜单项小一圈、同一列像两种控件」；
+   也不能靠调淡 —— `--t3` 在本项目是**非语义色**（亮 2.5:1、暗 3.4:1，见 tokens.css 约定），
+   而分组名是语义文本，用它在暗色下几乎读不出来。
+   所以分两层拆开：**行的度量**只在这里声明一次（同规格从此是结构性的，不再靠两套
+   重复声明 + 一条几何断言维持）；**父子关系**由缩进 + 1px 导轨表达（.nav-sub），
+   组头只多一个 600 字重。两者不冲突：同规格约束的是同层之间，跨层由位置与边界区分。 */
+.a-side .nav-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 40px;
+  padding: 0 12px;
+  margin: 2px 0;
+  border-radius: var(--r-sm);
+  font-size: 13.5px;
+  color: var(--t2);
+  white-space: nowrap;
+  transition: 0.15s;
+}
+.a-side .nav-row:hover {
+  color: var(--t1);
+  background: var(--card-2);
+}
+/* 键盘焦点与全站 2px 主色环同一套；inset 是因为行贴着侧栏边缘，外扩会被裁掉 */
+.a-side .nav-row:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
+/* 分组开关：与菜单项**同尺寸**，只靠 600 字重 + 右侧折叠箭头表明「这是组、不是页」。
+   width/text-align 是 preflight 管不到的：button 不会像 div 那样撑满、文字默认居中。 */
+.a-side .nav-group {
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+  font-weight: 600;
+}
+/* 当前页就在这个被收起的分区里：只留一个字色提示（面包屑之外的第二眼） */
+.a-side .nav-group.on {
+  color: var(--primary);
+}
+.a-side .nav-caret {
+  margin-left: auto;
+  flex: 0 0 auto;
+  color: var(--t3);
+  transition: transform 0.15s ease;
+}
+/* 收起 → ▸；展开 → 向下（管理台与文档站共用同一套手势） */
+.a-side .nav-caret.closed {
+  transform: rotate(-90deg);
+}
+/* 组内容 = 缩进 + 1px 导轨，父子关系唯一的表达处。
+   导轨**必须挂在这里**（内容容器）而不是常驻的 .nav-sec：折叠靠 display:none，
+   导轨随内容一起消失；挂到外层会在收起后留下一条没有内容的竖线。
+   导轨是**容器边界**（--border、1px、与选中无关），与被禁掉的「选中态 3px 主色 inset 条」
+   是两件事，别在下次复审里当违规删掉。
+   缩进 19px（8 + 1 + 10）⇒ 子项文字左边界 68；≤1023px 档侧栏 200px 时文字可用 120px
+   （出现滚动条 110），最长项「AI 接入助手」约 82px，余量 28px —— 加菜单项先量宽度。 */
+.a-side .nav-sub {
+  margin-left: 8px;
+  padding-left: 10px;
+  border-left: 1px solid var(--border);
+}
+/* 折叠只加类、不移除节点：nav a 恒 15 条（计数断言与跳转后高亮都依赖它） */
+.a-side .nav-items.is-collapsed {
+  display: none;
+}
+/* 组间距必须明显大于「组头 ↔ 它的子项」（2px），否则邻近性反过来把层级糊掉 */
+.a-side .nav-sec + .nav-sec {
+  margin-top: 12px;
+}
+/* 高亮只靠底色 + 字色 + 字重，不画左侧竖条：
+   那条 3px inset 是后台模板的通用装饰，与全站其余选中态（页签胶囊、表格行）语言不一致。 */
+.a-side .nav-item.active {
+  color: var(--primary);
+  background: var(--primary-bg);
+  font-weight: 600;
+}
+/* 底栏固定行：对外文档入口 + 版本号。
+   横向内边距取 10（与 .a-side nav 的 `8px 10px` 同一条网格），链接自己再给 12，
+   图标左边界才会与导航图标对齐到同一列（10+12）。 */
+.a-side .foot {
+  flex: none;
+  border-top: 1px solid var(--border);
+}
+/* 与 .nav-row 同高同字号：它是「一级跳转入口」，不是脚注 */
+.a-side-doc {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 40px;
+  padding: 0 12px;
+  border-radius: var(--r-sm);
+  font-size: 13.5px;
+  color: var(--t2);
+  text-decoration: none;
+  transition: 0.15s;
+}
+.a-side-doc:hover {
+  color: var(--t1);
+  background: var(--card-2);
+}
+.a-side-doc:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
+.a-main {
+  flex: 1;
+  margin-left: 232px;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.a-top {
+  height: var(--topbar-h);
+  background: var(--card);
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 0 24px;
+  position: sticky;
+  top: 0;
+  z-index: 30;
+}
+.a-top .crumb {
+  font-size: 13px;
+  color: var(--t3);
+  font-weight: 400;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.a-top .crumb a {
+  color: var(--t3);
+}
+.a-top .crumb a:hover {
+  color: var(--primary);
+}
+.a-top .crumb .sep {
+  margin: 0 6px;
+  color: var(--border-h);
+}
+.a-top .crumb b {
+  color: var(--t1);
+  font-weight: 600;
+  font-size: 14px;
+}
+/* 动作组（公告/主题/用户）：恒贴右，不依赖面包屑宽度，桌面与移动一致 */
+.a-top .a-acts {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+  margin-left: auto;
+}
+.a-search {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--card-2);
+  color: var(--t3);
+  font-size: 13px;
+  min-width: 200px;
+}
+/* 管理台内容列：垂直节奏的唯一 owner（见同文件「页面列垂直节奏」段）。
+   .a-content 是 .a-main 的 flex 子项，内部的块级间距全部由下面的 gap 决定。 */
+.a-content {
+  padding: 24px;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-lg);
+}
+.a-burger {
+  display: none;
+}

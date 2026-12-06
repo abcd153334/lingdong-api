@@ -1,0 +1,128 @@
+/* ============================================================
+   通用组件样式层（S1 收口）
+   定位：prototype/assets/prototype.css 的「组件层」重写——
+   仅保留 Tailwind 无法表达的视觉原语（伪元素/过渡/媒体规则），
+   布局与间距一律由组件内的 Tailwind 工具类承担。
+   色值/圆角/阴影/字体全部取自 tokens.css 令牌；禁止业务侧硬编码。
+   相对原型的主动整改：
+     ① .switch 两套 DOM 合并为单一契约（尺寸 42×24，滑块对称）
+     ② 移动端筛选 Sheet 弃用 [id^="mSheetFilter"] 前缀选择器，改语义类 .filter-sheet
+     ③ 移除原型专属 .orb 与 #toast（toast 改由 sonner 承载）
+     ④ 移除内联 style 依赖（.switch-row 间距收口为类）
+   ============================================================ */
+
+/* ---------- 元素基线 ---------- */
+html {
+  -webkit-text-size-adjust: 100%;
+}
+a {
+  color: var(--primary);
+  text-decoration: none;
+}
+a:hover {
+  color: var(--primary-h);
+}
+::selection {
+  background: var(--primary-bg);
+}
+button {
+  font-family: inherit;
+}
+h1,
+h2,
+h3 {
+  line-height: 1.4;
+}
+.mono,
+.num {
+  font-variant-numeric: tabular-nums;
+}
+.mono {
+  font-family: var(--mono);
+}
+.muted {
+  color: var(--t3);
+}
+.small {
+  font-size: 12px;
+}
+.divider {
+  height: 1px;
+  background: var(--border);
+  margin: 16px 0;
+}
+/* 数据项悬停说明（气泡靠伪元素 attr 呈现，Tailwind 无法表达） */
+.tooltip {
+  position: relative;
+  cursor: help;
+  border-bottom: 1px dotted var(--t3);
+}
+.tooltip:hover::after {
+  content: attr(data-tip);
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 0;
+  background: var(--t1);
+  color: var(--bg);
+  padding: 5px 10px;
+  border-radius: 8px;
+  font-size: 11.5px;
+  white-space: nowrap;
+  z-index: 30;
+}
+/* 规则解释问号提示（多行气泡） */
+.tip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  margin-left: 4px;
+  border-radius: 50%;
+  color: var(--t3);
+  cursor: help;
+  position: relative;
+  vertical-align: -2px;
+  flex-shrink: 0;
+  transition: 0.15s;
+}
+.tip:not(:has(svg)) {
+  border: none;
+  background: none;
+}
+/* 触控命中去扩展到 ~44px：15×15 的问号在手机上几乎点不中。
+   伪元素不产生独立事件目标，点它等价于点问号。
+   上 25 / 下 4 / 左 14 / 右 4 —— 右边只扩 4px，否则会盖住 label 内的
+   labelExtra（如「已设置」Tag），让它的 title 悬停失效。 */
+.tip::before {
+  content: "";
+  position: absolute;
+  inset: -25px -4px -4px -14px;
+  border-radius: 50%;
+}
+.tip:hover,
+.tip:focus-visible,
+.tip.open {
+  color: var(--primary);
+  outline: none;
+}
+/* 气泡：由 Tip.tsx 通过 portal 渲染到 body（fixed + 视口夹取），
+   不用伪元素 —— 伪元素会被 .dl-body 这类滚动容器裁剪并撑出横向滚动条。
+   z-index 必须高于 .dialog/.drawer（60）、.mask（50）、sticky 保存条（25）。 */
+.tip-pop {
+  position: fixed;
+  z-index: 1200;
+  background: var(--t1);
+  color: var(--bg);
+  padding: 7px 11px;
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: normal;
+  text-align: left;
+  /* 视口再窄也要留 12px 边距，避免在 320px 屏幕上贴边 */
+  max-width: min(320px, calc(100vw - 24px));
+  box-shadow: var(--sh-md);
+  /* 气泡不可交互：它只承载文案，任何点击都该落到下面的元素上 */
+  pointer-events: none;
+}

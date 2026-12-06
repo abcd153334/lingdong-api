@@ -33,7 +33,16 @@ $Stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $ReportPath = Join-Path $ReportDir "ui-contracts-$Stamp.md"
 
 $PageFiles = @(Get-ChildItem -LiteralPath $PagesDir -Recurse -File -Filter *.tsx | Sort-Object FullName)
-$ComponentsCss = Get-Content -Raw -LiteralPath (Join-Path $StyleDir 'components.css') -Encoding UTF8
+# components.css 已拆为 components/*.css；所有扫描必须基于聚合文本，不能只读 barrel。
+$ComponentCssDir = Join-Path $StyleDir 'components'
+$ComponentCssFiles = @(Get-ChildItem -LiteralPath $ComponentCssDir -Filter *.css | Sort-Object Name)
+if ($ComponentCssFiles.Count -eq 0) {
+  Write-Host "styles/components/*.css not found: $ComponentCssDir" -ForegroundColor Red
+  exit 1
+}
+$ComponentsCss = ($ComponentCssFiles | ForEach-Object {
+  Get-Content -Raw -LiteralPath $_.FullName -Encoding UTF8
+}) -join "`n"
 $TokensCss = Get-Content -Raw -LiteralPath (Join-Path $StyleDir 'tokens.css') -Encoding UTF8
 
 $script:LineCache = @{}
@@ -571,9 +580,8 @@ Add-Check -Id 'X9' -Name '折叠块缺 aria-expanded（思考块 / 工具组）'
 # 只扫 dc-* 命名空间：它是文档站专属前缀；runp-* / api-* 与全站共用，
 # 混进来会逼着人写豁免（豁免一多，门禁就形同虚设）。
 $x10 = New-Object System.Collections.ArrayList
-$cssPath = Join-Path $SrcDir 'styles/components.css'
-if (Test-Path -LiteralPath $cssPath) {
-  $css = Get-Content -Raw -LiteralPath $cssPath -Encoding UTF8
+if ($ComponentCssFiles.Count -gt 0) {
+  $css = $ComponentsCss
   $defined = New-Object 'System.Collections.Generic.HashSet[string]'
   foreach ($m in [regex]::Matches($css, '\.(dc-[a-z0-9-]+)')) { [void]$defined.Add($m.Groups[1].Value) }
 
@@ -785,7 +793,7 @@ Add-Check -Id 'X18' -Name '原因联合类型覆盖后端（ReleaseBlockedReason
 # 7481c09 删过整段 chip/dot CSS，7b81667 只 revert 了 TSX —— 于是
 # <i className="a-side-dot" /> 变成 0×0 的空元素：DOM 在、断言绿，用户永远看不见。
 # 「元素存在」不等于「看得见」，这条断言的是后者。
-$ComponentsCssText = Get-Content -Raw -LiteralPath (Join-Path $StyleDir 'components.css') -Encoding UTF8
+$ComponentsCssText = $ComponentsCss
 $DotRules = [regex]::Matches($ComponentsCssText, '(?m)^\.a-side-dot\s*\{([\s\S]*?)\}')
 $DotHasSize = $false
 foreach ($m in $DotRules) {
@@ -795,6 +803,29 @@ foreach ($m in $DotRules) {
 $x19 = if ($DotHasSize) { 0 } else { 1 }
 Add-Check -Id 'X19' -Name '「有更新」红点有可渲染样式（.a-side-dot 宽高 > 0）' -Actual $x19 -Expect 0 `
   -Note '红点靠 CSS 画出来；样式丢了元素还在，但用户看不见'
+
+# ---------- X20 components.css 只含按序 @import ----------
+#
+# barrel 里一旦多出一条规则或顺序变化，cascade 就会悄悄改变；而规则本体在
+# components/*.css 里，扫描类名不会发现。这里把"唯一 barrel"也钉死。
+$BarrelPath = Join-Path $StyleDir 'components.css'
+$Barrel = Get-Content -Raw -LiteralPath $BarrelPath -Encoding UTF8
+$ExpectedImports = @(
+  'base.css', 'chrome.css', 'cards.css', 'controls.css', 'overlays.css', 'feedback.css',
+  'page-head.css', 'media.css', 'portal.css', 'auth.css', 'announcements.css', 'responsive.css',
+  'admin-config.css', 'prototype.css', 'details.css', 'icons.css'
+)
+$ActualImports = @([regex]::Matches($Barrel, '@import\s+"\./components/([^"]+\.css)"\s*;') |
+  ForEach-Object { $_.Groups[1].Value })
+$NonImport = @($Barrel -split "`r?`n" | Where-Object {
+  $t = $_.Trim()
+  $t -ne '' -and -not $t.StartsWith('@import')
+})
+$x20 = 0
+if (($ActualImports -join ',') -ne ($ExpectedImports -join ',')) { $x20++ }
+if ($NonImport.Count -gt 0) { $x20++ }
+Add-Check -Id 'X20' -Name 'components.css 只含按序 @import（分段顺序固定）' -Actual $x20 -Expect 0 `
+  -Note 'barrel 出现规则或顺序变化 = cascade 可能变；分段文件见 styles/components/'
 
 # ---------- 汇总输出 ----------
 $failed = @($Results | Where-Object { $_.Status -eq 'FAIL' })

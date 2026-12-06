@@ -1,0 +1,314 @@
+/* ============================================================
+   站点公告（S10 接数据）
+   门户与管理台**共用同一个实现**：顶栏铃铛 → 带尖角的锚定弹层（.ntp）。
+   两端没有第二套「整页」视图 —— 列表 DOM、已读上报、错误/空态只有一份。
+   ============================================================ */
+.nt-badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--danger);
+  color: #fff;
+  font-size: 10px;
+  line-height: 16px;
+  text-align: center;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.nt-tag {
+  font-size: 11px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+/* 公告弹层（门户顶栏铃铛）：头部 + 内部滚动列表。
+   宽度用 min() 而不是让 Popover 反算 —— 100vw 在这里等价于布局宽度，
+   前提是滚动条走 overlay（app.css 的 html{scrollbar-width:none}，门禁 X11/X13）。 */
+.ntp {
+  width: min(384px, calc(100vw - 16px));
+  border-radius: var(--r-lg);
+  animation: ntp-in 0.16s ease-out;
+  transform-origin: var(--pop-arrow-x, 24px) top;
+}
+.ntp.pop-above {
+  transform-origin: var(--pop-arrow-x, 24px) bottom;
+}
+@keyframes ntp-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.ntp-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+.ntp-ico {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  /* 与 .p-logo .dot / .logo-preview .dot 同一套品牌语言 */
+  background-image: var(--grad);
+  color: #fff;
+  box-shadow: var(--sh-glow);
+  flex-shrink: 0;
+}
+.ntp-tt {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  flex: 1;
+}
+.ntp-tt b {
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.3;
+  color: var(--t1);
+}
+.ntp-sub {
+  font-size: 12px;
+  color: var(--t3);
+  font-variant-numeric: tabular-nums;
+}
+/* 高度必须能被 max-height 压住：.pop 是 flex column，子项不给 min-height:0 就不会收缩，
+   列表会顶出面板（.pop--arrow 又关掉了外层裁剪）。 */
+.ntp-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  /* 外层不再裁剪，下圆角由滚动容器自己承担 */
+  border-radius: 0 0 var(--r-lg) var(--r-lg);
+}
+.ntp .notice-head {
+  padding: 13px 14px 13px 16px;
+}
+.ntp .notice-body {
+  padding: 0 16px 14px 34px;
+}
+.ntp .empty {
+  padding: 28px 16px;
+}
+/* 本次打开前就未读的条目：左侧主色竖条（打开即整组已读，靠它把「哪些是新的」留住） */
+.notice-item.is-new {
+  box-shadow: inset 3px 0 0 var(--primary);
+}
+.notice-list {
+  display: flex;
+  flex-direction: column;
+}
+.notice-item {
+  border-bottom: 1px solid var(--border);
+}
+.notice-item:last-child {
+  border-bottom: 0;
+}
+.notice-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  padding: 14px 4px;
+  border-radius: var(--r-sm);
+  cursor: pointer;
+  color: var(--t1);
+  text-align: left;
+  /* 真 <button>：把浏览器默认外观清掉，否则会多出一圈边框与系统字体 */
+  background: none;
+  border: 0;
+  font: inherit;
+}
+.notice-head:hover,
+.notice-item.open .notice-head {
+  background: var(--card-2);
+}
+.notice-head:hover .notice-tx {
+  color: var(--primary);
+}
+.notice-head:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+.notice-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-top: 7px;
+  flex-shrink: 0;
+}
+.notice-main {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+  flex: 1;
+}
+.notice-tx {
+  font-size: 14px;
+  line-height: 1.6;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  transition: color 0.15s;
+}
+/* 展开后摘要让位给正文，避免同一段文字出现两遍 */
+.notice-item.open .notice-tx {
+  display: none;
+}
+.notice-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.notice-meta time {
+  color: var(--t3);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.notice-caret {
+  color: var(--t3);
+  flex-shrink: 0;
+  margin-top: 4px;
+  transition: transform 0.18s;
+}
+.notice-item.open .notice-caret {
+  transform: rotate(90deg);
+}
+.notice-body {
+  padding: 0 4px 16px 28px;
+}
+.notice-extra {
+  margin-top: 10px;
+  padding: 10px 12px;
+  background: var(--card-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+}
+.notice-extra > b {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--t3);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.nt-adm-list {
+  display: flex;
+  flex-direction: column;
+  margin: 4px 0 10px;
+}
+.nt-adm-row {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 9px 2px;
+  border-bottom: 1px solid var(--border);
+}
+.nt-adm-row:last-child {
+  border-bottom: 0;
+}
+.nt-adm-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.nt-adm-tx {
+  display: -webkit-box;
+  -webkit-line-clamp: 1;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: 13px;
+}
+.nt-adm-meta {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--t3);
+}
+.nt-adm-ops {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.nt-md {
+  font-size: 13.5px;
+  line-height: 1.7;
+}
+.nt-md p {
+  margin: 6px 0;
+}
+.nt-md .nt-h1 {
+  font-size: 16px;
+  font-weight: 700;
+  margin: 10px 0 6px;
+}
+.nt-md .nt-h2 {
+  font-size: 14.5px;
+  font-weight: 700;
+  margin: 10px 0 6px;
+}
+.nt-md .nt-h3 {
+  font-size: 13.5px;
+  font-weight: 700;
+  margin: 8px 0 4px;
+}
+.nt-md ul {
+  margin: 6px 0;
+  padding-left: 20px;
+}
+.nt-md blockquote {
+  border-left: 3px solid var(--border-h);
+  padding: 2px 10px;
+  margin: 8px 0;
+  color: var(--t2);
+}
+.nt-md pre {
+  background: var(--card-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  padding: 10px 12px;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  overflow: auto;
+  margin: 8px 0;
+}
+.nt-md code {
+  font-family: var(--mono);
+  font-size: 12.5px;
+  background: var(--card-2);
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+.nt-md pre code {
+  background: none;
+  padding: 0;
+}
+.nt-md a {
+  color: var(--primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}

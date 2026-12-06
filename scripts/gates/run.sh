@@ -119,6 +119,9 @@ if [ "$MODE" != "backend" ]; then
 
     step "前端构建"
     run bash -c 'cd web && pnpm build'
+
+    step "前端产物体积"
+    run node scripts/check-bundle-size.mjs
   fi
 fi
 

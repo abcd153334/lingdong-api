@@ -1,0 +1,253 @@
+/* ============================================================
+   遮罩 / 抽屉（桌面右侧 ⇄ 移动底部 Sheet）/ 对话框 / 锚定浮层
+   ============================================================ */
+/* 锚定浮层（图标库、实体下拉）：由 Popover portal 到 body，坐标由
+   useAnchoredLayer 算好内联下发。层级用 --z-pop（高于 .dialog·.drawer 的
+   60、低于全屏预览 .lb 的 80）。
+   为什么不能就地 absolute：.dialog 带 transform，会成为 fixed/absolute 后代的
+   包含块并被 scale(.95) 二次缩放；塞进 .dl-body 又会被 overflow-y:auto 裁剪。
+   默认 visibility:hidden 是「两趟测量」的第一步：先隐形挂载量尺寸，再落坐标。 */
+.pop {
+  position: fixed;
+  z-index: var(--z-pop);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  visibility: hidden;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  box-shadow: var(--sh-md);
+  overflow: hidden;
+}
+/* 带尖角的锚定弹层（公告弹层）。
+   不能直接给 .pop 开 overflow:visible —— 图标库/实体下拉正是靠它裁剪圆角内容。
+   代价必须显式补：内层滚动容器自己承担下圆角（见 .ntp-list）。
+   尖角位置由 useAnchoredLayer 算好后用行内 --pop-arrow-x 下发（面板翻转时也由它
+   决定画在上沿还是下沿）；这里必须留一条声明，否则 X7「未定义 CSS 变量」会红。 */
+.pop--arrow {
+  --pop-arrow-x: 24px;
+  /* 尖角的纵向位置：只有 `prefer="right"`（左缘尖角）会写它，其余形态不读。
+     必须在这里给出定义 —— X7 要求每个自定义属性都有来源声明，靠 var() 的第二参数
+     兜底不算（门禁按声明名匹配）。 */
+  --pop-arrow-y: 20px;
+  overflow: visible;
+  border-radius: var(--r-lg);
+}
+.pop--arrow::before {
+  content: "";
+  position: absolute;
+  top: -6px;
+  left: var(--pop-arrow-x, 24px);
+  width: 10px;
+  height: 10px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  /* 只保留两条外侧边：旋转 45° 后正好是菱形的上半两条 */
+  border-right: 0;
+  border-bottom: 0;
+  transform: translateX(-50%) rotate(45deg);
+}
+.pop--arrow.pop-above::before {
+  top: auto;
+  bottom: -6px;
+  transform: translateX(-50%) rotate(225deg);
+}
+/* 尖角在左缘（`prefer="right"` 的二级导航面板）：纵向位置由 --pop-arrow-y 给，
+   默认值必须写进 var() 的兜底里 —— 自定义属性漏定义不会报错，尖角会静默消失。 */
+.pop--arrow-left::before {
+  top: var(--pop-arrow-y, 20px);
+  left: -6px;
+  transform: translateY(-50%) rotate(-45deg);
+}
+.pop:focus {
+  /* 面板自身 tabIndex=-1 只是为了让 Esc/焦点环工作，不该画出焦点框 */
+  outline: none;
+}
+.mask {
+  position: fixed;
+  inset: 0;
+  background: rgba(9, 11, 18, 0.5);
+  z-index: 50;
+  border: none;
+  padding: 0;
+  backdrop-filter: blur(2px);
+}
+.drawer {
+  position: fixed;
+  top: 0;
+  right: -580px;
+  width: 560px;
+  max-width: 94vw;
+  height: 100vh;
+  background: var(--card);
+  z-index: 60;
+  box-shadow: var(--sh-md);
+  /* 同 .dialog：关闭态移出无障碍树并避免截图重影（关闭时已移出视口右侧/下方） */
+  visibility: hidden;
+  /* 同 .dialog：visibility 的「停留」用时长表达（打开=0s 立即可聚焦，关闭=0.25s 覆盖淡出） */
+  transition: right 0.25s cubic-bezier(0.32, 0.72, 0.28, 1), bottom 0.25s cubic-bezier(0.32, 0.72, 0.28, 1), visibility 0s;
+  display: flex;
+  flex-direction: column;
+}
+.drawer:not(.open) {
+  transition: right 0.25s cubic-bezier(0.32, 0.72, 0.28, 1), bottom 0.25s cubic-bezier(0.32, 0.72, 0.28, 1), visibility 0.25s;
+}
+.drawer.open {
+  right: 0;
+  visibility: visible;
+  transition: right 0.25s cubic-bezier(0.32, 0.72, 0.28, 1), bottom 0.25s cubic-bezier(0.32, 0.72, 0.28, 1), visibility 0s;
+}
+.dialog {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%) scale(0.95);
+  width: 440px;
+  max-width: 92vw;
+  max-height: min(86vh, 720px);
+  display: flex;
+  flex-direction: column;
+  background: var(--card);
+  border-radius: var(--r-lg);
+  z-index: 60;
+  box-shadow: var(--sh-md);
+  opacity: 0;
+  /* 关闭态同时置 visibility:hidden：既移出无障碍树（role=dialog 不再暴露给读屏），
+     也避免 fullPage 截图把 opacity:0 的合成层一并绘出形成重影 */
+  visibility: hidden;
+  pointer-events: none;
+  /* 与 .drawer 同款动效曲线（S7 三件套统一）。
+     visibility 延迟只挂在「关闭态」(:not(.open))：打开瞬时必须是 visible，
+     否则打开动画期间子元素继承 hidden，初始聚焦（useOverlayBehavior）会落空（M14）。 */
+  transition: opacity 0.25s cubic-bezier(0.32, 0.72, 0.28, 1), transform 0.25s cubic-bezier(0.32, 0.72, 0.28, 1), visibility 0s;
+  border: 1px solid var(--border);
+}
+.dialog:not(.open) {
+  /* 关闭：先播完 opacity/transform 淡出，再切 hidden */
+  transition: opacity 0.25s cubic-bezier(0.32, 0.72, 0.28, 1), transform 0.25s cubic-bezier(0.32, 0.72, 0.28, 1), visibility 0.25s;
+}
+.dialog.open {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transform: translate(-50%, -50%) scale(1);
+  transition: opacity 0.25s cubic-bezier(0.32, 0.72, 0.28, 1), transform 0.25s cubic-bezier(0.32, 0.72, 0.28, 1), visibility 0s;
+}
+.dialog--lg {
+  width: 500px;
+}
+.dialog--wide {
+  width: 560px;
+}
+/* 主从两栏（供应商分组管理）：左列表 + 右详情同屏对照才谈得上「干净」。
+   760px 是 92vw 之内的定位宽度，≤767px 由文件末尾的媒体查询改成整屏 Sheet。 */
+.dialog--xl {
+  width: 760px;
+}
+/* 第二层弹窗（弹窗里再开弹窗）：必须高于第一层的 .mask(50) / .dialog(60)，
+   又低于全屏预览(80)与 toast(1200)。
+   目前唯一用户是「AI 接入助手弹窗」里的设置/文档/模型三个子弹窗：
+   它们若留在第一层，会被外层 `.dl-body` 的 overflow 裁掉。 */
+.mask.mask--l2 {
+  z-index: 65;
+}
+.dialog.dl--l2 {
+  z-index: 70;
+}
+.dialog .dl-head,
+.drawer .dr-head {
+  font-weight: 600;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+.dialog .dl-head {
+  padding: 16px 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.dialog .dl-head .dl-title {
+  min-width: 0;
+}
+/* 顶栏附加区（导航/页签）：占满标题与关闭之间的剩余宽度。
+   必须给 min-width:0，否则里面的 nowrap 页签条会把 `.dl-head` 顶宽，
+   而 `.dialog` 只有 max-width、没有 overflow —— 直接溢到边框外。 */
+.dialog .dl-head__extra {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  justify-content: flex-start;
+}
+/* 弹窗右上角关闭（默认不渲染，只有显式 closeButton 才出现） */
+.dialog .dl-close {
+  width: 30px;
+  height: 30px;
+  margin: -4px -6px -4px 0;
+}
+.dialog .dl-body {
+  padding: 16px;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.dialog .dl-foot {
+  padding: 14px 20px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  gap: 10px;
+  justify-content: flex-end;
+  flex-shrink: 0;
+}
+/* 页脚左侧附加动作（模型弹窗的「上游参考价」）：把辅助入口推到最左，保存类动作仍在右。 */
+.dialog .dl-foot__start {
+  margin-right: auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+/* 上游参考价面板：每个价格单元格 = 折算价 / 上游原价 / 填入（竖排、右对齐） */
+.price-ref-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+}
+.drawer .dr-head {
+  padding: 18px 22px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+/* 标题行：实体图标 + 文本。文本可截断，图标不缩（否则窄屏下图标先被压扁）。 */
+.dr-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+.dr-title-t {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.drawer .dr-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 22px;
+}
+.drawer .dr-foot {
+  padding: 14px 22px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  gap: 10px;
+  justify-content: flex-end;
+  flex-shrink: 0;
+}
+.confirm-body {
+  font-size: 13.5px;
+  color: var(--t2);
+}

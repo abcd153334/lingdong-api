@@ -1,0 +1,766 @@
+/* ============================================================
+   实体图标（EntityIcon）与图标选择器（IconPicker / IconGrid）
+
+   统一说明：模型 / 渠道 / 供应商 / 文档站成员表的图标**全部**走这三块，
+   不允许各页自己画方块或彩色圆点（改造前各页各画一个，同一供应商在
+   不同页面颜色/形状都不一样）。
+   ============================================================ */
+
+/* 图标砖：一律白底承载品牌 logo。
+   为什么不用透明底：多数厂商 logo 是深色/中性色且自带透明通道，
+   直接放在暗色卡片上会"融进背景"（OpenAI 的黑底 logo 尤其明显）。 */
+.ent-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  overflow: hidden;
+  padding: 2px;
+  box-sizing: border-box;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--brand-tile);
+}
+.ent-icon img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+.ent-icon--xs {
+  width: 18px;
+  height: 18px;
+  padding: 1px;
+  border-radius: 5px;
+  font-size: 10px;
+}
+.ent-icon--sm {
+  width: 24px;
+  height: 24px;
+  padding: 1px;
+  border-radius: 6px;
+  font-size: 11px;
+}
+.ent-icon--md {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  font-size: 13px;
+}
+.ent-icon--lg {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  font-size: 16px;
+}
+/* 首字占位：底色取实体品牌色（内联传入 --ent-icon-bg），无品牌色时用主色。
+   与图片模式的区别是去掉边框与白底 —— 文字块带白边会显得像"没加载出来的图"。 */
+.ent-icon--text {
+  border-color: transparent;
+  background: var(--ent-icon-bg, var(--primary));
+  color: #fff;
+  font-weight: 600;
+  line-height: 1;
+  user-select: none;
+}
+
+
+/* ---------- 图标砖选择器（触发） ---------- */
+/* 砖自己承担「当前图标长什么样」与「点我换」两件事：
+   之前是「图标 + 来源文字 + 选择按钮 + 清除按钮」并排四个元素，
+   在名字同一行里必然挤成一团，也是最难看得下去的一段。 */
+.ipick {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: var(--ctl-h);
+  height: var(--ctl-h);
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--card);
+  cursor: pointer;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.ipick:hover:not(:disabled),
+.ipick[aria-expanded="true"] {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px var(--primary-bg);
+}
+.ipick:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+/* 砖里的 ent-icon 撑满：外层已经是砖，内层再留一圈白边就成了「套了两层盒子」 */
+.ipick .ent-icon {
+  width: 100%;
+  height: 100%;
+  border: none;
+  background: transparent;
+}
+/* 右下角小角标：无图标是「+」，有图标是「笔」 —— 一眼看出这块砖可点 */
+.ipick-badge {
+  position: absolute;
+  right: -4px;
+  bottom: -4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  border: 1.5px solid var(--card);
+  background: var(--primary);
+  color: #fff;
+}
+.ipick-wrap {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+}
+.ipick-cap {
+  font-size: 10.5px;
+  color: var(--t3);
+  white-space: nowrap;
+}
+
+/* 身份行（左图右文）：图标砖固定 --ctl-h，输入框吃掉剩余宽度。
+   `min-width:0` 两处都要写：flex 子项默认 min-width:auto，
+   长模型 ID 会把输入框顶宽、把砖挤扁。 */
+.icon-name {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.icon-name input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* ---------- 供应商分组：主从两栏 ---------- */
+/* 760px 弹窗里 240 + 1fr：左栏只承担「选哪个」，右栏承担「改什么」。
+   两栏同一屏是这套交互成立的前提 —— 分成两步走就又回到"输入框里是别人的名字"。 */
+.vnd {
+  display: grid;
+  grid-template-columns: 240px 1fr;
+  gap: 14px;
+  min-height: 320px;
+}
+.vnd-side {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.vnd-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 280px;
+  max-height: 420px;
+  padding-right: 2px;
+  overflow-y: auto;
+}
+.vnd-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  padding: 7px 8px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+}
+.vnd-item:hover:not(:disabled) {
+  background: var(--card-2);
+}
+.vnd-item.is-on {
+  border-color: var(--primary);
+  background: var(--primary-bg);
+}
+.vnd-item:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+.vnd-item-main {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.vnd-item-name {
+  font-size: 13px;
+  color: var(--t1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.vnd-item-meta {
+  font-size: 11px;
+  color: var(--t3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.vnd-empty {
+  padding: 12px 8px;
+  font-size: 12.5px;
+  color: var(--t3);
+}
+.vnd-new {
+  width: 100%;
+}
+.vnd-main {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.vnd-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.vnd-label {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--t2);
+}
+.vnd-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.vnd-swatch {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 2px solid transparent;
+  border-radius: 50%;
+  cursor: pointer;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08);
+}
+/* 选中环用文字主色而不是白色：浅色色块上的白环看不见 */
+.vnd-swatch.is-on {
+  border-color: var(--t1);
+  box-shadow: none;
+}
+.vnd-color {
+  width: 30px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+  cursor: pointer;
+}
+.vnd-hex {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--t3);
+}
+.vnd-meta {
+  font-size: 12px;
+  color: var(--t3);
+}
+/* 动作行贴底：右栏内容长短不一，按钮位置必须稳定 */
+.vnd-acts {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: auto;
+  padding-top: 4px;
+}
+/* ≤720px：左栏变横向可滚动 chip 行，两栏压成一列 */
+@media (max-width: 720px) {
+  .vnd {
+    grid-template-columns: 1fr;
+    min-height: 0;
+  }
+  .vnd-list {
+    flex-direction: row;
+    gap: 6px;
+    min-height: 0;
+    max-height: none;
+    padding-bottom: 2px;
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
+  .vnd-item {
+    width: auto;
+    flex-shrink: 0;
+  }
+  .vnd-item-main {
+    max-width: 120px;
+  }
+}
+
+/* ---------- 图标库弹层内容 ---------- */
+/* 定位/层级/阴影/圆角由 .pop（Popover）统一给，这里只管内部排版 ——
+   两处各写一份 position:fixed 就是下一个「浮层跑到角落」的来源。 */
+.ipop {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  width: min(360px, calc(100vw - 16px));
+  min-height: 0;
+  overscroll-behavior: contain;
+}
+.ipop-head {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 10px 8px;
+  border-bottom: 1px solid var(--border);
+}
+.ipop-head .ipop-search {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+/* 唯一的滚动容器：滚动条挂在 .ipop 上会切掉圆角 */
+.ipop-body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  padding: 8px 10px 10px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.ipop-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ipop-sec-t {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--t3);
+}
+/* 固定 4 列：方向键上下移动按它算行距（见 IconLibrary 的 COLS） */
+.ipop-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+.ipop-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 7px 4px 5px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: var(--card-2);
+  cursor: pointer;
+}
+.ipop-cell:hover {
+  border-color: var(--border-h);
+  background: var(--card);
+}
+.ipop-cell.is-on {
+  border-color: var(--primary);
+  background: var(--primary-bg);
+}
+.ipop-cell-t {
+  max-width: 100%;
+  font-size: 10.5px;
+  color: var(--t2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ipop-empty {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 2px;
+  font-size: 12.5px;
+  color: var(--t3);
+}
+.ipop-retry {
+  margin-left: auto;
+  flex-shrink: 0;
+}
+.ipop-foot {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-top: 1px solid var(--border);
+}
+/* 文件选择器藏起来，由「上传图片」按钮代点：原生 file input 无法统一外观 */
+.ipop-file {
+  display: none;
+}
+
+/* ---------- 实体下拉（EntitySelect） ---------- */
+/* 触发器长得像输入框，但它是 button：原生 <select> 的 option 里放不了图标，
+   而模型/渠道这类选择恰恰是"靠图认"的（名字常常长到被截断）。 */
+.esel {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  height: var(--ctl-h);
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--card);
+  color: var(--t1);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.esel:hover:not(:disabled) {
+  border-color: var(--border-h);
+}
+.esel.is-open {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px var(--primary-bg);
+}
+.esel:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+/* 可搜索实体下拉（searchable）：外观与 .esel 完全一致，内部换成无边框输入框。
+   触发器就是输入框本身 —— 焦点永远落在**页面内**，而不是 portal 出去的面板里；
+   后者会被弹窗的焦点环与移动端 Sheet 抢走（Popover 的注释记的就是这个坑）。
+   边框/圆角/焦点环沿用 .esel，这里只把"按钮"还原成"输入框"。 */
+.esel--search {
+  cursor: text;
+}
+.esel-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  outline: none;
+}
+.esel-input::placeholder {
+  color: var(--t3);
+}
+.esel .ent-cell {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.esel-empty {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--t3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* 「全部 / 不限」项：它不是一个实体，所以既没有图标也不算占位
+   （占位是灰的 t3，会让人误以为"还没选"）。 */
+.esel-plain {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.esel-caret {
+  flex-shrink: 0;
+  color: var(--t3);
+  transition: transform 0.15s;
+}
+.esel-caret.is-open {
+  transform: rotate(180deg);
+}
+/* 面板本身由 .pop 给定位/阴影/圆角；这里只让列表成为唯一滚动容器 */
+.esel-pop {
+  width: auto;
+}
+.esel-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 4px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.esel-opt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: var(--r-sm);
+  color: var(--t2);
+  font-size: var(--fs-md);
+  cursor: pointer;
+}
+.esel-opt.is-active {
+  background: var(--bg-2);
+  color: var(--t1);
+}
+.esel-opt.is-on {
+  color: var(--primary);
+}
+.esel-opt-t {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.esel-opt-h {
+  flex-shrink: 0;
+  font-size: 11.5px;
+  color: var(--t3);
+}
+.esel-check {
+  flex-shrink: 0;
+  color: var(--primary);
+}
+.esel-none {
+  padding: 10px 8px;
+  font-size: 12.5px;
+  color: var(--t3);
+}
+/* 表格里「图标 + 文本」的行内组合（模型名、供应商名）。
+   不用 flex 工具类：页面层的 Tailwind 布局类被门禁禁掉（M4），
+   而每个用处各写一份 style 又会被 M3 拦。 */
+.ent-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  max-width: 100%;
+}
+.ent-cell-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---------- 统一媒资字段（MediaUploadField） ---------- */
+/* 官网图片 / 视频的唯一字段实现：紧凑缩略图 + 点击/拖拽上传 + 替换/移除/外链。
+   缩略图只用于确认对象，详情一律交给 MediaPreview 的大图/视频预览层。 */
+.media-field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--card-2);
+}
+.media-field__row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+.media-thumb {
+  position: relative;
+  flex: 0 0 120px;
+  width: 120px;
+  overflow: hidden;
+  border: 1px dashed var(--border-h);
+  border-radius: var(--r-sm);
+  background: var(--card);
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+.media-thumb:hover {
+  border-color: var(--primary);
+}
+.media-thumb.is-drag {
+  border-color: var(--primary);
+  background: var(--primary-bg);
+}
+.media-thumb--video,
+.media-thumb--wide {
+  aspect-ratio: 16 / 9;
+}
+.media-thumb--square {
+  flex-basis: 80px;
+  width: 80px;
+  aspect-ratio: 1 / 1;
+}
+.media-thumb__el {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+/* 空态：整块缩略图就是一个上传按钮 */
+.media-thumb__empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  width: 100%;
+  height: 100%;
+  padding: 6px;
+  border: none;
+  background: none;
+  color: var(--t3);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.media-thumb__empty:hover {
+  color: var(--primary);
+}
+.media-thumb__busy {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.45);
+  color: #fff;
+  font-size: 11.5px;
+}
+.media-field__meta {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.media-field__acts {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.media-field__value {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--t3);
+}
+.media-link {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+.media-link input {
+  flex: 1 1 140px;
+  min-width: 0;
+}
+
+/* ---------- 运营配置（应用管理 · 运营分区） ---------- */
+/* 应用包面板是 flush 的（padding:0），官网用内层 .page-tabs 自己补留白；
+   运营页没有内层页签，必须自己补，否则卡片贴住右栏边缘。 */
+.app-ops {
+  padding: 20px 20px 24px;
+}
+@media (max-width: 767px) {
+  .app-ops {
+    padding: 16px;
+  }
+}
+
+/* ---------- 官网配置（应用管理 · 官网分区） ---------- */
+/* 应用包面板取消宿主的 20px 内边距后，由官网自己提供上下留白；
+   这样吸附层能贴住滚动容器上沿，内容不会从顶部缝隙透出。 */
+.site-config {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.site-config .page-tabs {
+  gap: 0;
+}
+.site-config .page-tabs-bar {
+  position: sticky;
+  top: 0;
+  z-index: 21;
+  background: var(--card);
+  padding: 0 20px var(--gap-md);
+}
+/* 页签条只允许横向滚动：overflow-x:auto 会让 overflow-y 也变成 auto，
+   在 Windows 上长出一条无意义的竖向滚动条。 */
+.site-config .page-tabs-bar .tabs {
+  overflow-y: hidden;
+}
+/* 官网自己的内容留白（外层面板已 flush） */
+.site-config .page-tabs > .tab-panel {
+  padding: 0 20px 20px;
+}
+/* 每个页签底部独立的保存/还原动作 */
+.site-tab-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.site-tab-foot__hint {
+  margin-right: auto;
+  font-size: 12px;
+  color: var(--t3);
+  white-space: nowrap;
+}
+.site-tab-foot__hint.is-on {
+  color: var(--warning);
+}
+/* 列表条目：作品 / 教程 / 导航统一为「标题行 + 表单栅格」的卡片 */
+.site-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.site-item {
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--card-2);
+}
+.site-item--compact {
+  padding: 10px 12px;
+}
+.site-item__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.site-item__title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--t2);
+}
+.site-item__acts {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.site-item__acts .icon-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}

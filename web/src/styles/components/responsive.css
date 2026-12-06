@@ -1,0 +1,520 @@
+/* ============================================================
+   响应式（≥1024 桌面 / 768–1023 紧凑含 ≤920 档 / ≤767 移动）
+   ============================================================ */
+@media (max-width: 1023px) {
+  .a-side {
+    width: 200px;
+  }
+  .a-main {
+    margin-left: 200px;
+  }
+  .bento {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  /* 2 列网格里 span-4 会生成 2 条隐式列（内容能收缩才侥幸没溢出）；
+     趋势卡与最近调用都是整行，这里显式归一到 2 */
+  .bento .span-4 {
+    grid-column: span 2;
+  }
+  .grid-4,
+  .grid-3 {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  /* 断点归并（S7）：原 ≤920px 紧凑档并入本档——桌面导航 7 项（S29 加「文档」后）在
+     全宽无滚动条环境会横向溢出（768px 实测 27px），padding 10→7 每项省 6px（共 42px）收进。
+     S31 起导航为 6 项（文档移入页脚）、图标在 ≤1199px 已隐藏：768px 实测内容 332px /
+     可用 464px，余量 132px。 */
+  .p-top {
+    gap: 14px;
+    padding: 0 14px;
+  }
+  .p-nav {
+    gap: 0;
+  }
+  .p-nav a {
+    padding: 9px 7px;
+  }
+  .balance-pill {
+    padding: 0 10px;
+    gap: 5px;
+  }
+  /* 页签横滚 + 右缘渐隐（原在 ≤767 档）。提到 1023 是因为 768–1023 侧栏仍有 200px，
+     内容区只剩 520–776px：线性页签 7 项时最后一两项会折到第二行，看上去像多出一个分组。
+     横滚比折行更能表达「还有更多」。scroll-snap 让每次滑动停在整项上。
+     滚动条本身的隐藏样式统一在 app.css 的「滚动条」区块，别在这里补 scrollbar-*。 */
+  .tabs,
+  .pill-tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    max-width: 100%;
+    scroll-snap-type: x proximity;
+    mask-image: linear-gradient(90deg, #000 90%, transparent);
+    -webkit-mask-image: linear-gradient(90deg, #000 90%, transparent);
+  }
+  .tabs .tab,
+  .pill-tabs .tab {
+    flex-shrink: 0;
+    scroll-snap-align: start;
+  }
+  .pill-tabs {
+    padding-right: 10px;
+  }
+  /* 页头 768–1023 的纵向堆叠见下方独立媒体块（≤767 是移动端规则，不能混在一起） */
+}
+/* 页头：768–1023 时侧栏仍占 200px，内容区只剩 520–776px。h1 是 nowrap/ellipsis、
+   `.ph-main` 又是 `flex:1`（basis 0）—— 它会被压到「标题只剩两个字 + 省略号」，
+   而 `flex-wrap` 在这个 basis 下永远不会触发（假设尺寸是 0，一行永远装得下）。
+   所以这一档直接改成纵向堆叠：标题 + 说明占一行，动作区整体掉到下一行右对齐。
+   上限写到 767 之下：移动端（≤767）页头是「标题 + 紧凑按钮」单行，规则在 767 块里。 */
+@media (min-width: 768px) and (max-width: 1023px) {
+  .ph {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .ph-main {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+  }
+  .ph-acts {
+    justify-content: flex-end;
+  }
+}
+@media (max-width: 767px) {
+  /* 门户：顶部简化 + 底部 Tab（主题开关保留在顶栏，头像菜单无重复入口） */
+  .p-top,
+  .a-top {
+    height: var(--topbar-h);
+    padding: 0 14px;
+    gap: 10px;
+  }
+  /* 管理台顶栏在移动端只留页面标题，避免「管理台 / 仪…」这类截断 */
+  .a-top .crumb .a-crumb-root,
+  .a-top .crumb .sep {
+    display: none;
+  }
+  .p-logo span {
+    display: none;
+  }
+  .p-nav {
+    display: none;
+  }
+  .balance-pill .lbl {
+    display: none;
+  }
+  .balance-pill {
+    height: 32px;
+    padding: 0 11px;
+    font-size: 12px;
+  }
+  .p-user-btn .u-avatar {
+    width: 30px;
+    height: 30px;
+  }
+  .p-main {
+    padding: 18px 14px 90px;
+  }
+  /* 公告页：正文与摘要左对齐（去掉缩进），卡片内边距收紧 */
+  .notice-body {
+    padding-left: 0;
+  }
+  .notice-head {
+    padding: 12px 0;
+  }
+  .notice-tx {
+    font-size: 13.5px;
+  }
+  .p-foot {
+    padding-bottom: 120px;
+  }
+  .p-tabbar {
+    display: flex;
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 45;
+    background: var(--glass);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    border-top: 1px solid var(--border);
+    height: calc(60px + env(safe-area-inset-bottom, 0px));
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+  .p-tabbar a {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    color: var(--t3);
+    font-size: 10.5px;
+    min-height: 44px;
+  }
+  .p-tabbar a.active {
+    color: var(--primary);
+    font-weight: 600;
+  }
+  /* 抽屉 → 底部 Sheet */
+  .drawer {
+    top: auto;
+    right: 0;
+    bottom: -100vh;
+    width: 100%;
+    max-width: 100vw;
+    height: auto;
+    max-height: 88vh;
+    border-radius: 18px 18px 0 0;
+    /* 底部 Sheet 适配安全区（与 .dialog 同口径） */
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    transition: bottom 0.28s cubic-bezier(0.32, 0.72, 0.28, 1), visibility 0.28s;
+  }
+  .drawer.open {
+    bottom: 0;
+    transition: bottom 0.28s cubic-bezier(0.32, 0.72, 0.28, 1), visibility 0s;
+  }
+  .drawer::before,
+  .dialog::before {
+    content: "";
+    position: absolute;
+    top: 8px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 40px;
+    height: 4px;
+    border-radius: 2px;
+    background: var(--border-h);
+  }
+  .dr-head,
+  .dialog .dl-head {
+    /* 抓手条挂在 8–12px，抽屉与弹窗都要把标题让到同一档；
+       只补 .dr-head 会让两种弹层的标题一个 22px、一个 16px */
+    padding-top: 22px;
+  }
+  /* 表格 → 卡片 */
+  .table-wrap {
+    border: none;
+    overflow: visible;
+    background: none;
+  }
+  .tbl thead {
+    display: none;
+  }
+  .tbl,
+  .tbl tbody {
+    display: block;
+  }
+  .tbl tbody tr {
+    display: block;
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    padding: 6px 14px;
+    margin-bottom: 10px;
+    background: var(--card);
+  }
+  .tbl td {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    border: none;
+    padding: 8px 0;
+    text-align: right;
+  }
+  .tbl td::before {
+    content: attr(data-label);
+    color: var(--t3);
+    font-size: 12px;
+    text-align: left;
+    flex-shrink: 0;
+  }
+  /* 卡片化的单元格是 flex：子项的 min-width 默认是 auto，长串（模型 id / 文档 key）
+     不肯收缩，会把卡片顶出屏幕 —— 页面级横向滚动的常见来源，而单元格本身看不出异常。 */
+  .tbl td > * {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  /* 卡片是纵向堆叠：悬停反馈由**整卡**承载（tr 用同一个不透明表面色），
+     单元格一律透明 —— 否则每个 td 各画一块，卡片内会出现横向色条断层。 */
+  .tbl tbody tr:hover {
+    background: var(--row-hover);
+  }
+  .tbl tbody tr:hover td {
+    background: none;
+  }
+  /* ── 卡片态对表格适配规则的复位（顺序必须在本文件所有表格规则之后） ──
+     卡片是纵向堆叠、没有宽度压力：隐藏次要列等于「手机上数据不可达」，故一律恢复。 */
+  .tbl td[data-p="2"],
+  .tbl td[data-p="3"] {
+    display: flex;
+  }
+  /* 卡片态没有横向滚动，吸右只会让单元格错位；背景也要让位给 tr，
+     否则整卡高亮时「操作」那一行仍是白块（.is-pin 的 --card 会盖住 tr）。 */
+  .tbl .is-pin {
+    position: static;
+    border-left: none;
+    background: none;
+  }
+  /* 关键列的内层 min-width 是「表格态不许被压塌」的手段，卡片态必须放开，
+     否则长名称会把卡片顶出屏幕（inline style 只能用 !important 复位）。 */
+  .tbl td .t-card-min {
+    min-width: 0 !important;
+  }
+  .tbl td {
+    white-space: normal;
+  }
+  /* 触屏命中区：视觉 36 + 间距 8 = 44，::after 扩展到 44 后相邻命中区正好相接、不重叠
+     （e2e「命中区 ≥44×44 且互不遮挡」按这条断言） */
+  .t-acts {
+    gap: 8px;
+  }
+  .t-act {
+    width: 36px;
+    height: 36px;
+  }
+  .t-act::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    width: 100%;
+    height: 100%;
+    min-width: 44px;
+    min-height: 44px;
+  }
+  /* 管理台：汉堡抽屉 */
+  .a-side {
+    transform: translateX(-105%);
+    box-shadow: var(--sh-md);
+    transition: transform 0.22s;
+  }
+  .a-side.open {
+    transform: none;
+    /* 抽屉打开时须高于遮罩(z-index:50)，否则遮罩会拦截侧栏链接点击 */
+    z-index: 60;
+  }
+  /* 抽屉态才给关闭入口（键盘/读屏用户在焦点环里只有 Esc 可退，必须有可点的按钮） */
+  .a-side-close {
+    display: inline-flex;
+  }
+  .a-main {
+    margin-left: 0;
+  }
+  .a-burger {
+    display: inline-flex;
+  }
+  .a-search {
+    display: none;
+  }
+  .a-content {
+    padding: 16px 14px;
+  }
+  .bento,
+  .bento-3 {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .bento .span-2,
+  .bento .span-4 {
+    grid-column: span 2;
+  }
+  /* 四指标大卡在窄屏收内边距：仍保持 2×2（折成一列会有 4 行，比左侧资金卡高太多） */
+  .kpi-grid > .stat-card {
+    padding: 14px 16px;
+  }
+  /* 表单字号 16px 防 iOS 聚焦放大；触控目标提升 */
+  input[type],
+  input:not([type]),
+  select,
+  textarea {
+    font-size: 16px;
+  }
+  .btn {
+    height: var(--ctl-h);
+  }
+  .btn-sm {
+    height: 36px;
+  }
+  .icon-btn {
+    width: var(--ctl-h);
+    height: var(--ctl-h);
+  }
+  .key-line .icon-btn {
+    width: 40px;
+    height: 40px;
+  }
+  /* 命中区扩展后，相邻控件的视觉间距须 ≥ 扩展量，避免 ::after 相互遮挡误触 */
+  .chips {
+    gap: 12px;
+  }
+  .pager {
+    gap: 14px;
+  }
+  /* 头部系统移动端：单行入口（.ph + 触发条 + acts）+ 底部 sheet */
+  .ph {
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+  .ph h1 {
+    font-size: 17px;
+  }
+  .ph-desc {
+    display: none;
+  }
+  .ph-acts .btn,
+  .pbar .acts .btn {
+    height: var(--ctl-h);
+    padding: 0 12px;
+  }
+  .pbar {
+    margin-bottom: 10px;
+    flex-wrap: nowrap;
+  }
+  .pbar .pbar-fields {
+    display: none;
+  }
+  .pbar-trigger {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    height: var(--ctl-h);
+    padding: 0 14px;
+    border: 1px solid var(--border);
+    border-radius: var(--r-sm);
+    background: var(--card);
+    color: var(--t2);
+    font-size: 13.5px;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .pbar-n {
+    align-items: center;
+    justify-content: center;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 5px;
+    border-radius: 9px;
+    background: var(--primary);
+    color: #fff;
+    font-size: 11px;
+  }
+  .pbar-wrap.has-tokens .pbar-n {
+    display: inline-flex;
+  }
+  .filter-sheet .pfield input,
+  .filter-sheet .pfield select {
+    height: var(--ctl-h);
+    padding: 0 12px;
+  }
+  .filter-sheet .pfield select {
+    padding-right: 30px;
+  }
+  /* 统计卡条三列紧凑 */
+  .grid-3.stat-strip {
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+  }
+  .stat-strip .stat-card {
+    padding: 10px 12px;
+  }
+  .stat-strip .stat-card .value {
+    font-size: 16px;
+  }
+  .stat-strip .stat-card .sub {
+    display: none;
+  }
+  /* TAB 移动端横滚规则已上移到 ≤1023 档（768–1023 同样需要），这里只保留移动端补充。 */
+  /* dialog → 底部 Sheet（入场位移由 translate 承担，避免覆盖桌面 transform） */
+  .dialog {
+    top: auto;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: 100%;
+    max-width: 100vw;
+    max-height: 88vh;
+    border-radius: 18px 18px 0 0;
+    opacity: 1;
+    transform: none;
+    pointer-events: none;
+    translate: 0 100%;
+    transition: translate 0.28s cubic-bezier(0.32, 0.72, 0.28, 1), visibility 0.28s;
+  }
+  .dialog.open {
+    pointer-events: auto;
+    translate: 0 0;
+    transform: none;
+    opacity: 1;
+    transition: translate 0.28s cubic-bezier(0.32, 0.72, 0.28, 1), visibility 0s;
+  }
+  .dialog .dl-body {
+    padding-bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+  }
+  .dialog .dl-foot {
+    padding-bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+  }
+  .dialog .dl-foot .btn {
+    flex: 1;
+  }
+  /* 四个按钮在 375px 会互相压字（每个仅 76px，「上游参考价」需约 99px、「删除模型」需 86px）。
+     辅助入口独占一行，主操作在第二行等分 —— 不缩小字号、不截断文案。 */
+  .dialog .dl-foot--split {
+    flex-wrap: wrap;
+  }
+  .dialog .dl-foot--split .dl-foot__start {
+    flex: 1 0 100%;
+    margin-right: 0;
+  }
+  .dialog .dl-foot--split .dl-foot__start .btn {
+    width: 100%;
+  }
+  .grid-2,
+  .grid-3,
+  .grid-4 {
+    grid-template-columns: 1fr;
+  }
+  .kv-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .stat-card .value {
+    font-size: 19px;
+  }
+  .quick-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .balance-card .bv {
+    font-size: 29px;
+  }
+  .uc-stat .v {
+    font-size: 17px;
+  }
+}
+@media (max-width: 379px) {
+  .bento,
+  .bento-3,
+  .quick-grid {
+    grid-template-columns: 1fr;
+  }
+  .bento .span-2,
+  .bento .span-4 {
+    grid-column: span 1;
+  }
+  .kpi-grid > .stat-card {
+    padding: 12px 14px;
+  }
+}
+/* 断点回归原型（S7）：form-grid 超窄 359px 才降单栏（prototype.css @media(max-width:359px)） */
+@media (max-width: 359px) {
+  .form-grid {
+    grid-template-columns: 1fr;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation: none !important;
+    transition: none !important;
+  }
+}

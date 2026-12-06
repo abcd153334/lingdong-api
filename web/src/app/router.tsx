@@ -2,6 +2,7 @@ import {
   createRootRoute,
   createRoute,
   createRouter,
+  lazyRouteComponent,
   Outlet,
   redirect,
 } from "@tanstack/react-router";
@@ -15,35 +16,42 @@ import { Login } from "@/pages/Login";
 import { Register } from "@/pages/Register";
 import { AboutPage } from "@/pages/About";
 import { AgreementPage } from "@/pages/Agreement";
-import { DocsApp } from "@/docs/DocsApp";
 import { NotFound } from "@/pages/NotFound";
 import { RouteError, RoutePending } from "@/components/common/RouteError";
-import { Showcase } from "@/pages/Showcase";
-import { HomePage } from "@/pages/portal/Home";
-import { ModelsPage } from "@/pages/portal/Models";
-import { KeysPage } from "@/pages/portal/Keys";
-import { UsagePage } from "@/pages/portal/Usage";
-import { FilesPage } from "@/pages/portal/Files";
-import { TopupPage } from "@/pages/portal/Topup";
-import { SettingsPage } from "@/pages/portal/Settings";
 import { MfaSetup } from "@/pages/MfaSetup";
-import { AdminDashboardPage } from "@/pages/admin/Dashboard";
-import { AdminAccountPage } from "@/pages/admin/Account";
-import { AdminUsersPage } from "@/pages/admin/Users";
-import { AdminModelServicePage } from "@/pages/admin/ModelService";
-import { DocsAdmin as AdminDocWorkbenchPage } from "@/pages/admin/DocsAdmin";
-import { AdminAgentPage } from "@/pages/admin/Agent";
-import { AdminOrdersPage } from "@/pages/admin/Orders";
-import { AdminRedeemsPage } from "@/pages/admin/Redeems";
-import { AdminPackagesPage } from "@/pages/admin/Packages";
-import { AdminReconcilePage } from "@/pages/admin/Reconcile";
-import { AdminLogsPage } from "@/pages/admin/Logs";
-import { AdminTasksPage } from "@/pages/admin/Tasks";
-import { AdminConfigPage } from "@/pages/admin/Config";
-import { AdminAuditPage } from "@/pages/admin/Audit";
-import { AdminAuthEventsPage } from "@/pages/admin/AuthEvents";
-import { AdminAppsPage } from "@/pages/admin/Apps";
-import { AdminApiDocsPage } from "@/pages/admin/ApiDocs";
+
+// 懒加载页面：首屏主包只保留壳、布局与公开静态页。
+// 重依赖（recharts / Config 112KB / 文档工作台）随页面按需加载。
+const Showcase = lazyRouteComponent(() => import("@/pages/Showcase"), "Showcase");
+
+const HomePage = lazyRouteComponent(() => import("@/pages/portal/Home"), "HomePage");
+const ModelsPage = lazyRouteComponent(() => import("@/pages/portal/Models"), "ModelsPage");
+const KeysPage = lazyRouteComponent(() => import("@/pages/portal/Keys"), "KeysPage");
+const UsagePage = lazyRouteComponent(() => import("@/pages/portal/Usage"), "UsagePage");
+const FilesPage = lazyRouteComponent(() => import("@/pages/portal/Files"), "FilesPage");
+const TopupPage = lazyRouteComponent(() => import("@/pages/portal/Topup"), "TopupPage");
+const SettingsPage = lazyRouteComponent(() => import("@/pages/portal/Settings"), "SettingsPage");
+
+const AdminDashboardPage = lazyRouteComponent(() => import("@/pages/admin/Dashboard"), "AdminDashboardPage");
+const AdminAccountPage = lazyRouteComponent(() => import("@/pages/admin/Account"), "AdminAccountPage");
+const AdminUsersPage = lazyRouteComponent(() => import("@/pages/admin/Users"), "AdminUsersPage");
+const AdminModelServicePage = lazyRouteComponent(() => import("@/pages/admin/ModelService"), "AdminModelServicePage");
+const AdminDocWorkbenchPage = lazyRouteComponent(() => import("@/pages/admin/DocsAdmin"), "DocsAdmin");
+const AdminAgentPage = lazyRouteComponent(() => import("@/pages/admin/Agent"), "AdminAgentPage");
+const AdminOrdersPage = lazyRouteComponent(() => import("@/pages/admin/Orders"), "AdminOrdersPage");
+const AdminRedeemsPage = lazyRouteComponent(() => import("@/pages/admin/Redeems"), "AdminRedeemsPage");
+const AdminPackagesPage = lazyRouteComponent(() => import("@/pages/admin/Packages"), "AdminPackagesPage");
+const AdminReconcilePage = lazyRouteComponent(() => import("@/pages/admin/Reconcile"), "AdminReconcilePage");
+const AdminLogsPage = lazyRouteComponent(() => import("@/pages/admin/Logs"), "AdminLogsPage");
+const AdminTasksPage = lazyRouteComponent(() => import("@/pages/admin/Tasks"), "AdminTasksPage");
+const AdminConfigPage = lazyRouteComponent(() => import("@/pages/admin/Config"), "AdminConfigPage");
+const AdminAuditPage = lazyRouteComponent(() => import("@/pages/admin/Audit"), "AdminAuditPage");
+const AdminAuthEventsPage = lazyRouteComponent(() => import("@/pages/admin/AuthEvents"), "AdminAuthEventsPage");
+const AdminAppsPage = lazyRouteComponent(() => import("@/pages/admin/Apps"), "AdminAppsPage");
+const AdminApiDocsPage = lazyRouteComponent(() => import("@/pages/admin/ApiDocs"), "AdminApiDocsPage");
+
+// DocsApp 需要 nodeKey/endpointKey props，保留同步 wrapper 承载 props。
+const LazyDocsApp = lazyRouteComponent(() => import("@/docs/DocsApp"), "DocsApp");
 
 /* ============================================================
    路由骨架（S1）
@@ -178,7 +186,7 @@ const agreementRoute = createRoute({
 const docsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/docs",
-  component: () => <DocsApp />,
+  component: () => <LazyDocsApp />,
 });
 
 // 节点：落到它第一个接口（说明页节点直接渲染正文）。
@@ -187,7 +195,7 @@ const docsNodeRoute = createRoute({
   path: "/docs/$nodeKey",
   component: function DocsNodeRoute() {
     const { nodeKey } = docsNodeRoute.useParams();
-    return <DocsApp nodeKey={nodeKey} />;
+    return <LazyDocsApp nodeKey={nodeKey} />;
   },
 });
 
@@ -197,7 +205,7 @@ const docsEndpointRoute = createRoute({
   path: "/docs/$nodeKey/$endpointKey",
   component: function DocsEndpointRoute() {
     const { nodeKey, endpointKey } = docsEndpointRoute.useParams();
-    return <DocsApp nodeKey={nodeKey} endpointKey={endpointKey} />;
+    return <LazyDocsApp nodeKey={nodeKey} endpointKey={endpointKey} />;
   },
 });
 

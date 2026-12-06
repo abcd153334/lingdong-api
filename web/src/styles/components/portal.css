@@ -1,0 +1,807 @@
+/* ============================================================
+   门户专属组件
+   ============================================================ */
+.balance-card {
+  /* 22% 深色罩叠在 --grad 上：保留品牌紫的色相，把白字对比度从 4.2–4.5:1 拉到
+     5.7–6.1:1（13px 副文案 82% 白也过 4.5）。渐变两端太浅时，任何纯白都不到 AA。 */
+  background-image: linear-gradient(rgba(28, 18, 64, 0.22), rgba(28, 18, 64, 0.22)), var(--grad);
+  border-radius: var(--r-lg);
+  padding: 24px 26px;
+  color: #fff;
+  box-shadow: var(--sh-glow);
+  position: relative;
+  overflow: hidden;
+  /* 与右侧四指标大卡同高时，按钮要贴底而不是悬在中间 */
+  display: flex;
+  flex-direction: column;
+}
+.balance-card::before {
+  content: "";
+  position: absolute;
+  top: -60px;
+  right: -40px;
+  width: 200px;
+  height: 200px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.12);
+}
+.balance-card .bl {
+  font-size: 13px;
+  /* 不用 opacity 压暗：那会把徽标一起变半透明。分级交给 rgba */
+  color: rgba(255, 255, 255, 0.92);
+}
+.balance-card .bv {
+  font-size: 36px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+  margin: 4px 0 2px;
+  font-family: var(--mono);
+}
+.balance-card .bs {
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.92);
+  display: flex;
+  gap: 14px;
+  flex-wrap: wrap;
+  align-items: center;
+  /* 窄屏下这一段会换行，pretty 避免「补」这类单字尾行 */
+  text-wrap: pretty;
+}
+/* 卡内 .muted 原本继承 --t3（#9ca3af）——灰色压在紫底上只有 1.6:1，等于看不见。
+   紫底卡片里的「次要文字」只能是更淡的白，不能是灰。 */
+.balance-card .bs .muted {
+  color: rgba(255, 255, 255, 0.82);
+}
+.balance-card .bbtns {
+  margin-top: auto;
+  padding-top: 16px;
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.balance-card .bbtns .btn {
+  background: rgba(255, 255, 255, 0.94);
+  border: none;
+  color: var(--primary-h);
+  font-weight: 600;
+}
+.balance-card .bbtns .btn.ghost {
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+}
+/* 徽标与卡内白底按钮同一套语言（白底 + 主色字）：白底 20% 的白字只有 3.4:1 */
+.balance-card .badge {
+  background: rgba(255, 255, 255, 0.92);
+  color: var(--primary-h);
+  margin-left: 10px;
+}
+/* 余额卡内嵌累充进度：桌面端内部两栏，总高度不增加；≤900px 上下堆叠。 */
+.balance-card--tier {
+  display: grid;
+  grid-template-columns: minmax(240px, 0.85fr) minmax(0, 1.6fr);
+  gap: 24px;
+  align-items: center;
+}
+.balance-main {
+  min-width: 0;
+}
+.balance-progress {
+  min-width: 0;
+  position: relative;
+  z-index: 1;
+}
+.bp-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  flex-wrap: wrap;
+  /* 主标题 16px：这是卡内第二层级的信息（仅次于余额数字），14px 会被余额压得发虚 */
+  font-size: 16px;
+  line-height: 1.4;
+  color: rgba(255, 255, 255, 0.92);
+}
+.bp-title {
+  font-weight: 600;
+}
+.bp-title b {
+  font-weight: 700;
+}
+/* 右侧差额是辅助信息：比标题低一档，避免两段文字抢同一层级 */
+.bp-goal {
+  font-size: 14px;
+  font-weight: 400;
+  color: rgba(255, 255, 255, 0.86);
+}
+.bp-goal b {
+  font-weight: 600;
+}
+.bp-track {
+  position: relative;
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.22);
+  /* 左右留出半个标签宽：0% / 100% 的圆点不再贴边，其名称才能真正居中在点下方 */
+  margin: 14px 44px 12px;
+}
+/* 阈值密集时标签交错两行，会多吃 22px；把轨道下边距收窄换回来，卡高保持不变 */
+.bp--stagger .bp-track {
+  margin-bottom: 6px;
+}
+.bp-fill {
+  height: 100%;
+  border-radius: inherit;
+  background: #fff;
+  transition: width 0.3s ease;
+}
+.bp-dot {
+  position: absolute;
+  top: 50%;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.7);
+  background: rgba(28, 18, 64, 0.35);
+  transform: translate(-50%, -50%);
+}
+.bp-dot.on {
+  border-color: #fff;
+  background: #fff;
+}
+.bp-dot.cur {
+  box-shadow: 0 0 0 5px rgba(255, 255, 255, 0.22);
+}
+.bp-labels {
+  position: relative;
+  height: 48px;
+  /* 与轨道同边距：标签的 left% 与圆点的 left% 落在同一条坐标轴上 */
+  margin: 0 44px;
+}
+.bp-labels.stagger {
+  height: 60px;
+}
+.bp-label {
+  position: absolute;
+  top: 0;
+  /* 名称与圆点严格居中对齐（首尾标签也居中，不再整体左/右贴边） */
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  font-size: 13px;
+  line-height: 1.3;
+  color: rgba(255, 255, 255, 0.84);
+  text-align: center;
+  white-space: nowrap;
+}
+.bp-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 14px;
+  font-weight: 700;
+  color: #fff;
+}
+.bp-name svg {
+  /* 等级徽标按档位着色：最亮/最暖的一档是最高等级 */
+  filter: drop-shadow(0 1px 1px rgba(20, 12, 48, 0.35));
+  flex-shrink: 0;
+}
+.bp-ico--lv0 {
+  color: rgba(255, 255, 255, 0.78);
+}
+.bp-ico--lv1 {
+  color: #7dd3fc;
+}
+.bp-ico--lv2 {
+  color: #c4b5fd;
+}
+.bp-ico--lv3 {
+  color: #fbbf24;
+}
+.bp-value {
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.84);
+}
+.bp-label.cur .bp-value,
+.bp-label.next .bp-value {
+  color: rgba(255, 255, 255, 0.95);
+}
+.bp-label.lane1 {
+  top: 22px;
+}
+.bp-skeleton {
+  display: inline-block;
+  height: 10px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.18);
+}
+.bp-skeleton.w40 {
+  width: 40%;
+}
+.bp-skeleton.w28 {
+  width: 28%;
+}
+.bp-skeleton-track {
+  background: rgba(255, 255, 255, 0.18);
+}
+@media (max-width: 900px) {
+  .balance-card--tier {
+    grid-template-columns: minmax(0, 1fr);
+    align-items: start;
+    gap: 18px;
+  }
+}
+@media (max-width: 560px) {
+  /* 单行只够放一个标签：优先「下一档」，已达最高档时回落到当前档。
+     两个都显示会在 0%/20% 这种相邻点位上互相压字。 */
+  .bp-label {
+    display: none;
+  }
+  .bp-label.next {
+    display: flex;
+  }
+  .bp-labels:not(:has(.next)) .bp-label.cur {
+    display: flex;
+  }
+  /* 窄屏收窄两侧留白，给点位更多横向空间 */
+  .bp-track,
+  .bp-labels {
+    margin-left: 24px;
+    margin-right: 24px;
+  }
+}
+.uc-stats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+.uc-stat .k {
+  font-size: 12px;
+  color: var(--t3);
+}
+.uc-stat .v {
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--t1);
+  font-variant-numeric: tabular-nums;
+  margin-top: 2px;
+}
+a.uc-stat {
+  text-decoration: none;
+  color: inherit;
+}
+a.uc-stat:hover .v {
+  color: var(--primary);
+}
+.uc-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 0;
+  border-bottom: 1px solid var(--border);
+}
+.uc-row:last-child {
+  border-bottom: none;
+}
+.uc-row-main {
+  min-width: 0;
+  flex: 1;
+}
+.uc-row .rl {
+  font-size: 13.5px;
+  color: var(--t1);
+  font-weight: 500;
+}
+.uc-row .rs {
+  font-size: 12.5px;
+  color: var(--t3);
+  margin-top: 2px;
+}
+.uc-row .act {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.key-card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  padding: 18px 20px;
+  margin-bottom: 12px;
+  display: flex;
+  gap: 18px;
+  align-items: center;
+  flex-wrap: wrap;
+  transition: 0.18s;
+  box-shadow: var(--sh-xs);
+}
+.key-card:hover {
+  box-shadow: var(--sh-md);
+  transform: translateY(-1px);
+}
+.key-card.disabled {
+  opacity: 0.55;
+}
+.key-card .kc-main {
+  flex: 1;
+  min-width: 230px;
+}
+.key-card .kc-name {
+  font-weight: 600;
+  font-size: 14.5px;
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.key-card .kc-meta {
+  display: flex;
+  gap: 14px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--t3);
+  align-items: center;
+}
+.key-card .kc-quota {
+  min-width: 150px;
+}
+.key-card .kc-acts {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.key-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin: 3px 0 8px;
+}
+.key-line .kv-text {
+  font-family: var(--mono);
+  font-size: 12.5px;
+  color: var(--t2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+}
+.key-line .icon-btn {
+  width: 34px;
+  height: 34px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  flex-shrink: 0;
+}
+.key-line .icon-btn[disabled] {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+.quick-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+}
+.quick-grid a {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  align-items: flex-start;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  color: var(--t2);
+  font-size: 13px;
+  transition: 0.15s;
+}
+.quick-grid a:hover {
+  border-color: var(--primary);
+  color: var(--primary);
+  background: var(--primary-bg);
+  transform: translateY(-1px);
+}
+.quick-grid .qi {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: var(--primary-bg);
+  color: var(--primary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.usage-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 4px;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+  flex-wrap: wrap;
+}
+.usage-row:last-child {
+  border-bottom: none;
+}
+.usage-row .u-model {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.usage-row .u-model .name {
+  font-family: var(--mono);
+  font-size: 12.5px;
+  color: var(--t2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.usage-row .u-time {
+  color: var(--t3);
+  font-size: 12px;
+  font-family: var(--mono);
+}
+.model-card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  transition: 0.18s;
+  box-shadow: var(--sh-xs);
+  position: relative;
+}
+.model-card:hover {
+  box-shadow: var(--sh-md);
+  transform: translateY(-2px);
+}
+.model-card.dim {
+  opacity: 0.55;
+}
+.model-card .m-name {
+  font-weight: 600;
+  font-size: 14.5px;
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  padding-right: 24px;
+}
+/* 标题是中文名称，不能用等宽字体；模型 ID 单独一行用 mono */
+.model-card .m-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.model-card .m-id {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--t3);
+  min-width: 0;
+}
+.model-card .m-id code {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+/* 复制按钮复用 .icon-btn 的基础交互（hover / focus-visible / ::after 扩展点击区），只收尺寸 */
+.model-card .m-id .icon-btn {
+  width: 22px;
+  height: 22px;
+  flex: none;
+}
+.model-card .star {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  color: var(--warning);
+  font-size: 14px;
+}
+.model-card .desc {
+  color: var(--t3);
+  font-size: 12.5px;
+  min-height: 18px;
+}
+.model-card .ep-tags {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.model-card .ep-tags span {
+  background: var(--card-2);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 1px 8px;
+  font-size: 11px;
+  color: var(--t3);
+  font-family: var(--mono);
+}
+.model-card .price-rows {
+  font-size: 12.5px;
+  color: var(--t2);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  border-top: 1px dashed var(--border);
+  padding-top: 10px;
+}
+.model-card .price-rows .row {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+}
+/* 套餐卡（S1 合并原型 topup.html 的两处重复定义为单一契约；position:relative 为 .pkg-ribbon 锚点） */
+.pkg-card {
+  position: relative;
+  border: 1.5px solid var(--border);
+  border-radius: var(--r-lg);
+  padding: 20px 14px 16px;
+  text-align: center;
+  cursor: pointer;
+  transition: 0.18s;
+  background: var(--card);
+}
+.pkg-card:hover {
+  border-color: var(--primary);
+  transform: translateY(-2px);
+  box-shadow: var(--sh-md);
+}
+.pkg-card.sel {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px var(--primary-bg);
+}
+.pkg-card .amt {
+  font-size: 28px;
+  font-weight: 700;
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+.audit-item {
+  display: flex;
+  gap: 12px;
+  padding: 12px 4px;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
+.audit-item:last-child {
+  border-bottom: none;
+}
+.audit-item .a-time {
+  color: var(--t3);
+  font-size: 12px;
+  font-family: var(--mono);
+  min-width: 130px;
+}
+.audit-item .a-body {
+  flex: 1;
+  min-width: 240px;
+}
+.tx-row {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 12.5px;
+  flex-wrap: wrap;
+}
+.tx-row:last-child {
+  border-bottom: none;
+}
+.tx-row .t {
+  font-family: var(--mono);
+  color: var(--t3);
+  min-width: 130px;
+}
+.tx-row .amt {
+  font-family: var(--mono);
+  font-weight: 600;
+}
+
+/* ---------- S9 钱包页：套餐卡增强 / 收银台 / 成功态 / 换算输出 ---------- */
+.pkg-card .pkg-name {
+  font-size: 11.5px;
+  color: var(--t3);
+  letter-spacing: 0.08em;
+  margin-bottom: 6px;
+}
+.pkg-card .pkg-credit {
+  margin-top: 6px;
+  font-size: 13px;
+  color: var(--t2);
+}
+.pkg-card .p-detail {
+  display: flex;
+  gap: 12px;
+  justify-content: center;
+  flex-wrap: wrap;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border);
+  font-size: 12px;
+}
+.pay-sum {
+  background: var(--card-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.pay-channels {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.pay-ch {
+  /* grid：图标跨两行 + 右侧「方式名 / 渠道名」两行文本。
+     原来横向 flex 在 375px 双列下会被「微信支付 虎皮椒」撑破；
+     grid 的 minmax(0,1fr) 才能让长渠道名省略号收口。 */
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr);
+  column-gap: 9px;
+  align-items: center;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  padding: 9px 12px;
+  font-size: 13.5px;
+  color: var(--t2);
+  background: var(--card);
+  cursor: pointer;
+  transition: 0.15s;
+  text-align: left;
+  min-width: 0;
+}
+.pay-ch.on {
+  border-color: var(--primary);
+  background: var(--primary-bg);
+  color: var(--primary);
+  font-weight: 600;
+}
+.pc-ic {
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  font-weight: 700;
+  flex-shrink: 0;
+  background-image: var(--grad);
+  color: #fff;
+}
+
+/* 支付方式品牌图标（PayMethodIcon）：品牌色不随主题漂移，故写死 */
+.pay-ch-ic {
+  grid-row: 1 / span 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  border-radius: 8px;
+  color: #fff;
+  background: var(--t3);
+}
+.pay-ch-ic[data-brand="wechat"] {
+  background: #07c160;
+}
+.pay-ch-ic[data-brand="alipay"] {
+  background: #1677ff;
+}
+.pay-ch-ic[data-brand="other"] {
+  background: var(--primary-bg);
+  color: var(--primary);
+}
+/* 方式名：窄屏必须能省略号截断，否则溢出 */
+.pay-ch-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+.ok-result {
+  text-align: center;
+  padding: 8px 0 2px;
+}
+.ok-result > .blk-title {
+  font-size: 16px;
+  margin-top: 10px;
+}
+.ok-result > .small {
+  margin-top: 4px;
+}
+.pay-amt {
+  font-size: 20px;
+}
+
+/* 收银台二维码：固定尺寸避免图片加载后布局跳动；白底是扫码识别的硬要求（暗色主题也一样）。 */
+.pay-qr {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  text-align: center;
+}
+.pay-qr img {
+  width: 200px;
+  height: 200px;
+  object-fit: contain;
+  padding: 6px;
+  border-radius: var(--r-sm);
+  background: #fff;
+  border: 1px solid var(--border);
+}
+.pay-qr code {
+  max-width: 100%;
+  padding: 6px 8px;
+  border-radius: var(--r-sm);
+  background: var(--bg-2);
+  word-break: break-all;
+}
+.pay-qr .btn {
+  align-self: center;
+}
+.text-success {
+  color: var(--success);
+}
+.text-danger {
+  color: var(--danger);
+}
+.ok-mark {
+  width: 56px;
+  height: 56px;
+  margin: 6px auto 0;
+  border-radius: 50%;
+  background: var(--success);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 28px;
+  box-shadow: var(--sh-md);
+}
+.conv-out {
+  background: var(--primary-bg);
+  border: 1px dashed var(--primary);
+  border-radius: var(--r-sm);
+  padding: 10px 14px;
+  font-size: 13px;
+}
+.wallet-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 14px;
+}
+@media (min-width: 1024px) {
+  .wallet-grid {
+    grid-template-columns: 5fr 7fr;
+    align-items: start;
+  }
+}
+@media (max-width: 767px) {
+  .pkg-card .amt {
+    font-size: 19px;
+  }
+  /* 移动端套餐保持 2 列小卡（原型 topup.html：#pkgs 覆盖 grid-4 的单列降级；
+     平板沿用 .grid-4 的 ≤1023px 2 列，桌面 4 列） */
+  #pkg-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .pay-channels {
+    grid-template-columns: 1fr;
+  }
+}

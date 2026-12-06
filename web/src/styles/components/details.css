@@ -1,0 +1,786 @@
+/* ============================================================
+   调用记录详情抽屉（C1）
+   ============================================================ */
+/* 报文块加高：原始请求/响应通常 50–200 行，300px 里只能看到开头，
+   而"看开头"正是排障时最不需要的部分。 */
+.json-view--tall {
+  max-height: 460px;
+}
+
+/* ============================================================
+   调用记录详情（C1-R3）：摘要条 + 折叠分区 + 媒体预览
+   ============================================================ */
+
+/* 摘要条：一行结论（状态/模型/类型/耗时/金额），不用卡片底 —— 卡片会让
+   每个字段看起来同等重要，而这里只有前四个是结论。 */
+.cd-summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 0 0 14px;
+}
+.cd-summary .model {
+  font-family: var(--mono);
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--t1);
+  max-width: 60%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cd-sep {
+  width: 1px;
+  height: 14px;
+  background: var(--border);
+  margin: 0 2px;
+}
+.cd-id {
+  margin-left: auto;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--t3);
+  background: none;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  padding: 2px 8px;
+  cursor: pointer;
+}
+.cd-id:hover { color: var(--t1); border-color: var(--border-h); }
+
+/* 失败原因：左侧色条 + 可复制，不再单独占一个「概览」格 */
+.cd-fail {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  background: var(--danger-bg);
+  border-left: 3px solid var(--danger);
+  border-radius: var(--r-sm);
+  padding: 8px 10px;
+  margin-bottom: 14px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--t1);
+  word-break: break-all;
+}
+.cd-fail > span { flex: 1; min-width: 0; }
+
+/* 折叠分区 */
+.cd-sec { border-top: 1px solid var(--border); }
+.cd-sec-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 12px 0;
+  background: none;
+  border: 0;
+  cursor: pointer;
+  text-align: left;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--t1);
+}
+.cd-sec-head .sum {
+  margin-left: auto;
+  font-weight: 400;
+  font-size: 12px;
+  color: var(--t3);
+}
+.cd-caret {
+  display: inline-block;
+  font-size: 10px;
+  color: var(--t3);
+  transition: transform 0.15s ease;
+}
+.cd-caret.open { transform: rotate(90deg); }
+.cd-sec-body { padding: 0 0 14px; }
+
+/* 报文块 */
+.cd-payload { margin-bottom: 10px; }
+.cd-payload-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--t2);
+  margin-bottom: 6px;
+}
+.cd-payload-acts {
+  margin-left: auto;
+  display: flex;
+  gap: 6px;
+}
+.cd-payload .json-view { margin: 0; }
+/* 默认只露 6 行：一份 200 行的 JSON 会把它下面的扣费和排障区挤出屏幕 */
+.json-view--clamp {
+  max-height: 132px;
+  overflow: hidden;
+}
+
+/* 键值（排障区，两列对齐而不是卡片网格） */
+.cd-kv {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr);
+  gap: 4px 12px;
+  margin: 6px 0 10px;
+  font-size: 12.5px;
+}
+.cd-kv-row { display: contents; }
+.cd-kv .k { color: var(--t3); }
+.cd-kv .v { color: var(--t2); word-break: break-all; }
+.cd-longid { cursor: pointer; }
+.cd-longid:hover { color: var(--primary); }
+.cd-muted { color: var(--t3); font-size: 12px; margin-top: 6px; }
+
+/* 扣费明细 */
+.cd-charge-lead {
+  font-size: 13px;
+  color: var(--t1);
+  margin-bottom: 8px;
+}
+.cd-charge-body { margin-bottom: 4px; }
+.cd-charge-line {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  justify-content: space-between;
+  font-size: 12.5px;
+  padding: 3px 0;
+  color: var(--t2);
+}
+.cd-charge-line .v { font-family: var(--mono); }
+.cd-charge-line.is-total { color: var(--t1); font-weight: 600; }
+.cd-charge-rule { border-top: 1px dashed var(--border); margin: 8px 0; }
+.cd-warn {
+  margin-top: 8px;
+  padding: 6px 8px;
+  background: var(--warning-bg);
+  border-radius: var(--r-sm);
+  color: var(--t1);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+/* 媒体网格 */
+.cd-media-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.cd-media-item {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  padding: 0;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border);
+  background: var(--card-2);
+  overflow: hidden;
+  cursor: pointer;
+}
+.cd-media-item.is-static { cursor: default; }
+.cd-media-item img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.cd-media-ph {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 100%;
+  padding: 8px;
+  color: var(--t3);
+  font-size: 11.5px;
+  text-align: center;
+  line-height: 1.35;
+}
+.cd-media-kind { color: var(--t2); font-size: 12.5px; font-weight: 600; }
+
+/* 全屏预览层：z-index 必须高于 .drawer(60)，且自己管滚动锁 */
+.lb {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  flex-direction: column;
+  background: rgba(0, 0, 0, 0.88);
+  color: #fff;
+}
+.lb-head,
+.lb-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 16px;
+  font-size: 12.5px;
+  color: rgba(255, 255, 255, 0.86);
+}
+.lb-stage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 16px;
+}
+.lb-stage img,
+.lb-stage video {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+.lb-tip { color: rgba(255, 255, 255, 0.8); font-size: 13px; }
+/* 文本产物（歌词/JSON/日志）在预览层里按等宽块展示：宽度吃满、可滚动，
+   高度交给 .json-view--tall 的 460px。 */
+.lb-text {
+  max-width: 100%;
+  max-height: 60vh;
+  overflow: auto;
+  text-align: left;
+}
+.lb-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 30px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: var(--r-sm);
+  border: 1px solid rgba(255, 255, 255, 0.34);
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+  font-size: 12.5px;
+  cursor: pointer;
+  text-decoration: none;
+}
+.lb-btn:hover { background: rgba(255, 255, 255, 0.18); }
+
+@media (max-width: 767px) {
+  .lb-stage { padding: 0; }
+  .cd-media-grid { gap: 8px; }
+  .cd-kv { grid-template-columns: 76px minmax(0, 1fr); }
+}
+
+/* ============================================================
+   模型 API 文档编辑器（管理台 /admin/docs）
+   - 只提供「行内列表 / 键值对 / 预览」这三种文档站没有的排布；
+   - 其余（表单栅格、抽屉、按钮、徽标）全部复用既有语义类，避免再造一套视觉。
+   ============================================================ */
+
+.doce-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+/* 拦截 / 需复核 / 提示条：用警告底色，与错误态（.badge-danger）区分开 */
+.doce-guard {
+  border: 1px solid rgba(245, 158, 11, 0.32);
+  background: var(--warning-bg);
+  color: var(--t1);
+  border-radius: var(--r-sm);
+  padding: 8px 10px;
+  font-size: 12.5px;
+  line-height: 1.6;
+  margin-bottom: 12px;
+}
+
+.doce-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.doce-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Input 组件没有自己的类，靠父容器给宽度 */
+.doce-line > input { flex: 1; min-width: 0; }
+
+.doce-block {
+  border-top: 1px solid var(--border);
+  padding-top: 14px;
+  margin-top: 14px;
+}
+
+.doce-blockhead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+  font-weight: 600;
+}
+
+.doce-block > summary {
+  cursor: pointer;
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+
+.doce-keyrow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: start;
+  margin-bottom: 10px;
+}
+
+.doce-keyrow > div { min-width: 0; }
+.doce-keyrow textarea { margin-top: 4px; }
+
+.doce-addrow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.doce-addrow > select { flex: 1; min-width: 0; }
+
+.doce-example {
+  border: 1px dashed var(--border-h);
+  border-radius: var(--r-sm);
+  padding: 10px 12px 12px;
+  margin-bottom: 10px;
+  background: var(--card-2);
+}
+
+.doce-md {
+  max-height: 420px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--card-2);
+  color: var(--t1);
+  font-size: 12.5px;
+  line-height: 1.7;
+}
+
+.doce-list {
+  margin: 6px 0 0 18px;
+  color: var(--t2);
+  font-size: 12.5px;
+  line-height: 1.7;
+}
+
+@media (max-width: 767px) {
+  /* 移动端行内按钮换行：横向塞不下会让删除按钮缩到点不中 */
+  .doce-line { flex-wrap: wrap; }
+  .doce-addrow { flex-wrap: wrap; }
+}
+
+/* ============================================================
+   管理台·开放接口手册（三栏：目录 / 契约 / 参考）
+   ------------------------------------------------------------
+   为什么是自定义前缀 `adx-`：页面层禁止 Tailwind 工具类（M4 门禁），
+   而三栏布局是本页独有的；塞进通用类会让 `.grid-3` 这类公共件承担
+   一个只有一处在用的语义。
+
+   布局只用 CSS 变量与 grid，不写死颜色 —— 深色主题靠 tokens 自动跟随。
+   ============================================================ */
+.adx {
+  display: grid;
+  grid-template-columns: 236px minmax(0, 1fr) 300px;
+  gap: var(--gap-md);
+  align-items: start;
+}
+
+/* ---------- 左栏：目录 ---------- */
+.adx-nav {
+  position: sticky;
+  /* 顶栏 56px + 一点留白：吸顶后不能被 chrome 盖住 */
+  top: 68px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--card);
+  padding: 8px;
+  max-height: calc(100vh - 96px);
+  overflow-y: auto;
+}
+.adx-nav .adx-find {
+  margin-bottom: 8px;
+}
+.adx-grp {
+  margin-top: 10px;
+}
+.adx-grp:first-of-type {
+  margin-top: 2px;
+}
+.adx-grp > .h {
+  font-size: 11.5px;
+  color: var(--t3);
+  padding: 3px 8px 5px;
+  letter-spacing: 0.03em;
+}
+.adx-item {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  width: 100%;
+  padding: 6px 8px;
+  border: none;
+  background: none;
+  border-radius: 8px;
+  cursor: pointer;
+  text-align: left;
+  color: var(--t2);
+  transition: 0.12s;
+}
+.adx-item:hover {
+  background: var(--bg-2);
+}
+.adx-item.on {
+  background: var(--primary-bg);
+  color: var(--primary-h);
+}
+.adx-item .m {
+  flex: none;
+  width: 40px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--t3);
+}
+.adx-item.on .m {
+  color: var(--primary-h);
+}
+.adx-item .p {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--mono);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---------- 中栏：契约 ---------- */
+.adx-main {
+  min-width: 0;
+}
+.adx-head {
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--card);
+  padding: 14px 16px;
+  margin-bottom: var(--gap-md);
+}
+.adx-head .row1 {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-bottom: 9px;
+}
+.adx-head .ttl {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--t1);
+}
+.adx-path {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  color: var(--t1);
+  background: var(--bg-2);
+  padding: 6px 9px;
+  border-radius: 7px;
+  word-break: break-all;
+}
+.adx-m {
+  flex: none;
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 7px;
+  border-radius: 5px;
+  background: var(--info-bg);
+  color: var(--info);
+}
+.adx-m.get {
+  background: var(--success-bg);
+  color: var(--success);
+}
+.adx-m.post {
+  background: var(--primary-bg);
+  color: var(--primary);
+}
+.adx-m.put,
+.adx-m.patch {
+  background: var(--warning-bg);
+  color: var(--warning);
+}
+.adx-m.delete {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+/* 分节：参数 / 返回 / 失败码 / 示例 */
+.adx-sec {
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--card);
+  padding: 13px 16px 15px;
+  margin-bottom: var(--gap-md);
+}
+.adx-sec > .h {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.adx-sec > .h > b {
+  font-size: 13.5px;
+  color: var(--t1);
+}
+.adx-sec > .h > span {
+  font-size: var(--fs-sm);
+  color: var(--t3);
+}
+/* 参数表不是可点行：去掉 .tbl 的 hover 高亮（那会暗示"点得开"） */
+.adx-tbl tbody tr:hover td {
+  background: transparent;
+}
+.adx-tbl td {
+  vertical-align: top;
+}
+.adx-tbl .nm {
+  font-family: var(--mono);
+  font-size: 12.5px;
+  color: var(--t1);
+}
+.adx-tbl .ds {
+  color: var(--t2);
+  min-width: 180px;
+}
+.adx-tbl .ds .n {
+  display: block;
+  margin-top: 3px;
+  font-size: 12px;
+  color: var(--t3);
+}
+.adx-req {
+  font-size: 11.5px;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: var(--bg-2);
+  color: var(--t3);
+}
+.adx-req.on {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+.adx-req.cd {
+  background: var(--warning-bg);
+  color: var(--warning);
+}
+/* 枚举 / 默认值 / 约束：等宽小字，长列表自动折行 */
+.adx-meta {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+.adx-meta > code {
+  font-family: var(--mono);
+  font-size: 11px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--bg-2);
+  color: var(--t2);
+}
+
+/* ---------- 右栏：参考 ---------- */
+.adx-ref {
+  position: sticky;
+  top: 68px;
+  max-height: calc(100vh - 96px);
+  overflow-y: auto;
+}
+.adx-ref .adx-sec:last-child {
+  margin-bottom: 0;
+}
+.adx-ref .adx-sec {
+  padding: 12px 14px 13px;
+}
+.adx-kv {
+  display: flex;
+  gap: 8px;
+  padding: 5px 0;
+  font-size: 12.5px;
+  border-bottom: 1px dashed var(--border);
+}
+.adx-kv:last-child {
+  border-bottom: none;
+}
+.adx-kv > .k {
+  flex: none;
+  width: 74px;
+  color: var(--t3);
+}
+.adx-kv > .v {
+  flex: 1;
+  min-width: 0;
+  color: var(--t2);
+}
+.adx-ref .adx-lnk {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* ---------- 响应式：先收右栏，再收左栏 ---------- */
+@media (max-width: 1200px) {
+  .adx {
+    grid-template-columns: 220px minmax(0, 1fr);
+  }
+  .adx-ref {
+    position: static;
+    max-height: none;
+    grid-column: 1 / -1;
+  }
+}
+@media (max-width: 900px) {
+  .adx {
+    grid-template-columns: 1fr;
+  }
+  /* 窄屏：目录变成横向滚动条，不占一整屏 */
+  .adx-nav {
+    position: static;
+    max-height: none;
+    display: flex;
+    gap: 6px;
+    overflow-x: auto;
+    padding: 8px;
+  }
+  .adx-nav .adx-find,
+  .adx-grp > .h {
+    display: none;
+  }
+  .adx-grp {
+    display: flex;
+    gap: 6px;
+    margin: 0;
+  }
+  .adx-item {
+    width: auto;
+    flex: none;
+    border: 1px solid var(--border);
+  }
+  .adx-item .p {
+    max-width: 150px;
+  }
+}
+
+/* ---------- 开放接口·试运行（P7） ---------- */
+/* 「展开/收起」靠右：它是这一节的次要动作，不能和标题抢视线 */
+.adx-openbtn {
+  margin-left: auto;
+}
+.adx-acts {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin: 14px 0 12px;
+}
+/* 试运行的"密钥来源"下拉：与同排 .btn 同高，不写死宽度（列宽归容器） */
+.adx-sel {
+  height: var(--ctl-h);
+  min-width: 0;
+  max-width: 260px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--card);
+  color: var(--t1);
+  font-family: inherit;
+  font-size: 12.5px;
+}
+/* 试运行的「请求体」来源切换：表单 / JSON。与 .adx-acts 同一条水平线，窄屏可换行。 */
+.adx-trybar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 4px 0 8px;
+}
+.adx-trybar__lbl {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--t2);
+}
+.adx-trybar .sp {
+  flex: 1;
+}
+/* 手写 JSON 体写坏时的就地标红（不弹 toast：读者还在打字） */
+.ta--bad {
+  border-color: var(--danger);
+}
+.adx-err {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: var(--danger);
+}
+.adx-snippet {
+  margin-bottom: 12px;
+}
+.adx-resp {
+  margin-top: 4px;
+}
+.adx-resphead {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+/* 响应体换行而不是横向滚：错误体常常是一整行 JSON，横向滚动等于逼人拖拽读完 */
+.adx-respbody {
+  max-height: 420px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+/* ============================================================
+   DataNotice：门户侧「数据没加载出来」的常驻提示
+   —— 与 toast 的区别是它不自动消失（2026-10-29 审计 A-04）
+   ============================================================ */
+.data-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+  padding: 10px 14px;
+  border: 1px solid var(--warning);
+  border-radius: 10px;
+  background: var(--warning-bg);
+  color: var(--t1);
+  font-size: 13px;
+}
+.data-notice__text {
+  flex: 1 1 auto;
+  min-width: 0;
+}

@@ -1,0 +1,501 @@
+/* ============================================================
+   卡片 / 网格 / 统计
+   ============================================================ */
+.card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  padding: 22px;
+  /* 刻意**不带** margin-bottom：块间距由页面列（.a-content / .p-main 的 flex gap）唯一给出。
+     旧实现把 18px 挂在 .card 上，于是每出现一种新组合就要打一次补丁
+     （.card--flush / .bento>.card / .wallet-grid>.card / .cfg-grid>.card 全是为它让路），
+     而「栅格里放 flush 卡片」这种组合最终拿到的是 0 —— 卡片直接贴在一起。 */
+  box-shadow: var(--sh-xs);
+  transition: 0.18s;
+}
+.card.hoverable:hover {
+  transform: translateY(-1px);
+  box-shadow: var(--sh-md);
+}
+.card h3 {
+  font-size: 14.5px;
+  margin-bottom: 14px;
+  display: flex;
+  align-items: center;
+  /* 标题是裸文本节点 + `.sub` 两个 flex item：空间不足时（375px 实测「邀请返利」被压成
+     「邀请返 / 利」两行竖排）必须允许换行，让 sub 整体掉到下一行，而不是把汉字逐个折行。 */
+  flex-wrap: wrap;
+  gap: 8px;
+  color: var(--t1);
+}
+.card h3 .sub {
+  color: var(--t3);
+  font-size: 12px;
+  font-weight: 400;
+}
+/* 破坏性配置卡（数据保留这类「改了不可恢复」的分区）：用 danger 令牌描边 + 标题着色，
+   与普通卡区分开。颜色一律走 color-mix 派生，不引入新色值。 */
+.card--danger {
+  border-color: color-mix(in srgb, var(--danger) 42%, var(--border));
+}
+.card--danger > h3 {
+  color: var(--danger);
+}
+/* 卡片内相邻块的最小节奏：`<div class="grid">` 后面紧跟一段说明时，两者原本是 0 间距
+   （.grid 自身不带外边距）——「容量体检」的告警阈值脚注就贴在 kv 网格上。
+   这里给的是**下限**：显式更大的上边距（如 .blk-title 的 18px，本文件靠后）仍然生效，
+   块级外边距合并取大值。 */
+.card > * + * {
+  margin-top: var(--gap-md);
+}
+.card > .hint {
+  margin-top: 10px;
+}
+.bento {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 14px;
+}
+.bento-3 {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: repeat(3, 1fr);
+}
+.bento .span-2 {
+  grid-column: span 2;
+}
+.bento .span-4 {
+  grid-column: span 4;
+}
+.stat-card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  padding: 16px 18px;
+  box-shadow: var(--sh-xs);
+  transition: 0.18s;
+}
+.stat-card:hover {
+  transform: translateY(-1px);
+  box-shadow: var(--sh-md);
+}
+.stat-card .label {
+  color: var(--t3);
+  font-size: 12.5px;
+  margin-bottom: 6px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.stat-card .label svg {
+  width: 15px;
+  height: 15px;
+  color: var(--primary);
+}
+.stat-card .value {
+  font-size: 23px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
+.stat-card .sub {
+  color: var(--t3);
+  font-size: 12px;
+  margin-top: 4px;
+}
+/* 失败态：值已经是「—」，副文案要同时放文案与重试按钮，所以改 flex。 */
+.stat-card--error .value {
+  color: var(--t3);
+}
+.stat-card--error .sub {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.stat-card .sub .up {
+  color: var(--success);
+}
+.stat-card .sub .down {
+  color: var(--danger);
+}
+.grid {
+  display: grid;
+  gap: 14px;
+}
+/* 栅格自包含：.grid-N 独立可用（原型存在只写 grid-N 不写 .grid 的用法，缺 display 会塌成单列） */
+.grid-2 {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: repeat(2, 1fr);
+}
+.grid-3 {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: repeat(3, 1fr);
+}
+.grid-4 {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: repeat(4, 1fr);
+}
+/* ---- 应用管理卡片列表（/admin/apps）----
+   管理台唯一的「数据卡片列表」：每个应用一张卡，配置进弹窗。
+   栅格用 minmax(0,1fr) 而不是 1fr：长 slug / 长版本号会把列撑破。 */
+.app-grid {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.app-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding: 16px 18px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  transition: 0.18s;
+}
+.app-card:hover {
+  background: var(--row-hover);
+}
+.app-card-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.app-card-title {
+  min-width: 0;
+}
+.app-card-title .name {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--t1);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.app-card-title .slug {
+  font-size: 11px;
+  color: var(--t3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* 固定两行高度：卡片等高靠它，否则描述长短会让同一行的卡片参差 */
+.app-card-desc {
+  height: 36px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--t2);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.app-card-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  padding: 9px 0;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+.app-card-metrics > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.app-card-metrics b {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--t1);
+}
+.app-card-metrics span {
+  font-size: 11px;
+  color: var(--t3);
+}
+.app-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.app-card-foot .meta {
+  min-width: 0;
+  font-size: 11px;
+  color: var(--t3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.app-card-foot .acts {
+  display: flex;
+  gap: 6px;
+  flex: none;
+}
+/* 加载骨架：只占位，不显示「0 个应用」（那会被读成"应用丢了"） */
+.app-card--skeleton {
+  min-height: 186px;
+  justify-content: center;
+}
+.sk-line {
+  height: 12px;
+  border-radius: 6px;
+  background: var(--card-2);
+}
+.sk-line.w40 {
+  width: 40%;
+}
+.sk-line.w55 {
+  width: 55%;
+}
+.sk-line.w70 {
+  width: 70%;
+}
+/* 弹窗页签头：说明靠左、动作靠右 */
+.app-tab-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+/* 弹窗内的公告 / 版本行 */
+.app-list {
+  display: flex;
+  flex-direction: column;
+}
+.app-list-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 0;
+  border-bottom: 1px solid var(--border);
+}
+.app-list-row:last-child {
+  border-bottom: 0;
+}
+.app-list-row .main {
+  flex: 1;
+  min-width: 0;
+}
+.app-list-row .title {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--t1);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* ---------- 应用概览（名片 + 运行态 + 两栏） ----------
+   「在线」页签并入概览后（2026-11-20），这一段是概览页的全部版式：
+   名片 → 四格指标 → （趋势图 | 运行态）→ 维护 → 应用状态。 */
+.app-hero {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--card);
+}
+/* min-width:0 必须有：应用名/说明是长文本，flex:1 的默认 min-width:auto
+   会让它撑宽整行（弹窗宽度定死，多出来的部分直接顶出滚动容器）。 */
+.app-hero__main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.app-hero__name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.app-hero__title {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--t1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+/* 分隔不用「·」字符：窄屏折行时它会孤零零挂在行尾。改为纯间距 ——
+   slug 是等宽字体、后两项是正文，本来就分得开。 */
+.app-hero__meta {
+  display: flex;
+  align-items: center;
+  gap: 4px 12px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--t3);
+}
+.app-hero__desc {
+  font-size: 13px;
+  color: var(--t2);
+  overflow-wrap: anywhere;
+}
+.app-hero__acts {
+  display: flex;
+  gap: 8px;
+  flex: none;
+  flex-wrap: wrap;
+}
+/* 左=走势、右=当下。用 minmax(0,·) 而不是 1.7fr/1fr：`fr` 的最小尺寸是 auto，
+   图表 svg 的固有宽度会把右栏挤扁（与 .form-grid--3 同一个坑）。 */
+.app-overview-cols {
+  display: grid;
+  grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr);
+  gap: var(--gap-lg);
+  align-items: start;
+}
+/* 运行态指标行：标签左、等宽数值右，逐行底部分隔线。 */
+.run-list {
+  display: flex;
+  flex-direction: column;
+}
+.run-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 0;
+  border-bottom: 1px dashed var(--border);
+}
+.run-row:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+.run-row__lbl {
+  font-size: 12.5px;
+  color: var(--t3);
+  white-space: nowrap;
+}
+.run-row__val {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--t1);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.run-row__sub {
+  margin-left: 6px;
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--t3);
+}
+/* 应用状态（危险操作）：说明占满，按钮靠右；窄屏换行不挤成一团。 */
+.app-danger-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.app-danger-row__txt {
+  flex: 1 1 260px;
+  min-width: 0;
+  font-size: 12.5px;
+  color: var(--t3);
+}
+@media (max-width: 1023px) {
+  .app-overview-cols {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 767px) {
+  .app-hero {
+    flex-wrap: wrap;
+  }
+  .app-hero__acts {
+    width: 100%;
+  }
+  .app-hero__acts .btn {
+    flex: 1 1 auto;
+  }
+}
+/* 编辑应用信息（440px，≤767 变整屏 Sheet）：两列在 375px 下每格只剩 ~150px，
+   长 slug 会被截、名字也难改 —— 窄屏收回单列。只作用于本弹窗：
+   `.form-grid` 是全局栅格，别的弹窗有各自的取舍。 */
+@media (max-width: 767px) {
+  .dialog.app-edit-dialog .form-grid {
+    grid-template-columns: 1fr;
+  }
+}
+.maintenance-box {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 12px;
+}
+/* 表单底部动作区（右对齐）：页面/弹窗/抽屉共用 */
+.form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+@media (max-width: 1023px) {
+  .app-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 767px) {
+  .app-grid {
+    grid-template-columns: 1fr;
+  }
+  .app-list-row {
+    flex-wrap: wrap;
+  }
+}
+
+.kv-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+.kv {
+  background: var(--card-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  padding: 10px 12px;
+}
+/* 竖排的 kv 组：.kv 自身不带外边距（它原本只为 .kv-grid 设计），
+   直接堆叠会两两贴成一体、边框叠成双线。间距由容器给出。 */
+.kv-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-sm);
+}
+.kv .k {
+  font-size: 11.5px;
+  color: var(--t3);
+  margin-bottom: 3px;
+}
+.kv .v {
+  font-size: 13px;
+  font-family: var(--mono);
+  word-break: break-all;
+}
+.blk-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  margin: 18px 0 8px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+/* 区块标题作为容器首个节点时不额外留白（原型 admin-dashboard.html:39/40 margin-top:0） */
+.blk-title:first-child {
+  margin-top: 0;
+}
+.row-acts {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}

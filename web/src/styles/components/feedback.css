@@ -1,0 +1,252 @@
+/* ============================================================
+   toast（sonner 容器定位对齐原型 #toast 视觉位）/ 金额 / 进度 / 健康点
+   ============================================================ */
+.quota-unit {
+  display: inline-flex;
+  flex-direction: column;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+}
+.quota-unit .q {
+  font-family: var(--mono);
+  font-weight: 600;
+}
+.quota-unit .y {
+  font-size: 11.5px;
+  color: var(--t3);
+}
+.progress {
+  height: 7px;
+  background: var(--card-2);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+  min-width: 90px;
+}
+.progress i {
+  display: block;
+  height: 100%;
+  background-image: var(--grad);
+  border-radius: 6px;
+  transition: width 0.3s;
+}
+.progress i.warn {
+  background-image: none;
+  background-color: var(--warning);
+}
+.progress i.danger {
+  background-image: none;
+  background-color: var(--danger);
+}
+/* 表格内「进度条 + 百分比」同一单元格（原型 admin-dashboard.html:96 内联 flex 的收敛） */
+.share-cell {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.share-cell .progress {
+  flex: 1;
+  min-width: 60px;
+}
+.share-cell .mono {
+  flex-shrink: 0;
+}
+.health-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-right: 4px;
+}
+.health-dot.ok {
+  background: var(--success);
+}
+.health-dot.warn {
+  background: var(--warning);
+}
+.health-dot.bad {
+  background: var(--danger);
+}
+
+/* ============================================================
+   选项卡（线性 + 胶囊）/ 标签
+   ============================================================ */
+.tabs {
+  display: flex;
+  gap: 4px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 18px;
+  flex-wrap: wrap;
+}
+.tabs .tab {
+  position: relative;
+  padding: 9px 16px;
+  cursor: pointer;
+  color: var(--t2);
+  font-size: 13.5px;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  transition: 0.15s;
+  background: none;
+  border-top: none;
+  border-left: none;
+  border-right: none;
+}
+.tabs .tab:hover {
+  color: var(--primary);
+}
+.tabs .tab.active {
+  color: var(--primary);
+  border-bottom-color: var(--primary);
+  font-weight: 600;
+}
+.pill-tabs {
+  display: inline-flex;
+  gap: 4px;
+  padding: 4px;
+  background: var(--card-2);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  flex-wrap: wrap;
+}
+.pill-tabs .tab {
+  position: relative;
+  padding: 6px 15px;
+  cursor: pointer;
+  color: var(--t2);
+  font-size: 13px;
+  border-radius: 999px;
+  border: none;
+  background: none;
+  transition: 0.15s;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.pill-tabs .tab.active {
+  background: var(--card);
+  color: var(--primary);
+  font-weight: 600;
+  box-shadow: var(--sh-xs);
+}
+/* 页签内部布局：**两种变体都必须是一行**（图标 + 文字 + 计数）。
+   为什么不靠 button 的默认流式布局：`<svg>` 的计算 display 是 block（lucide 自带），
+   在块级按钮里图标会独占一行、文字掉到第二行 —— 胶囊被撑成 56×47 的正圆
+   （实测「编辑/预览」各占两行）。只在 <Tabs> 里加图标、忘了这条，就是这个后果。 */
+.tabs .tab,
+.pill-tabs .tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+}
+/* 图标自带右间距，不用 gap：`.tab-count`/`.tab-dot` 的 margin-left 已经在别处生效，
+   改成 gap 会让「文字 + 计数」的间距翻倍（12px）。 */
+.tab-ico {
+  flex: none;
+  margin-right: 6px;
+}
+.tab__txt {
+  white-space: nowrap;
+}
+/* ---------- 页签框架（PageTabs + Tabs 扩展） ----------
+   **块间距所有权**：页签内容列（.tab-panel）自己给 gap(--gap-lg)，与 .a-content /
+   .p-main 同一套节奏。旧实现把 18px 挂在 .page-tabs 上、面板是块级流，而 .card 早已
+   不带 margin-bottom —— 于是系统配置每一屏的卡片都是**贴身 0px**（实测 6 个页签全部
+   gaps=[0,0,…]），只剩跨块 14px 的页签条在撑着。
+   同理不能给 .page-tabs 再留 margin-bottom：它是页面列的 flex item，会被
+   `.a-content.a-content > *` 清零，留着只会让人以为间距来自这里。
+
+   注意：下方 .page-tabs-bar 的 sticky 依赖「祖先链无 overflow」。
+   当前 .a-layout / .a-main / .a-content 均无 overflow（唯一 overflow-y:auto 在 .a-side nav），
+   改这三处前先看验收项「页签条吸附」；否则 sticky 会静默失效。 */
+.page-tabs {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-md); /* 页签条 ↔ 面板：14px（比块间距紧一档，页签是导航不是内容） */
+  min-width: 0;
+}
+/* 页签条吸附：滚动时不跟着内容滚走（用户要「TAB 固定在顶上」）。
+   为什么吸附层是外层 .page-tabs-bar 而不是 .tabs 本身：
+   - 胶囊型是 inline-flex（宽度按内容），自身背景盖不满整行，滚动内容会从右侧透出；
+   - 线性型 `.tabs` 带 `margin-bottom` 且卡内也在用，改它的定位会波及卡内页签。
+   吸附层是块级满宽容器 → 一背景挡死两种变体，`variant` 变化时不需要再补规则。
+   top 必须是顶栏高度令牌：写死 64 会在移动端（52px）钻进顶栏下方。
+   z-index 低于 .a-top(30)/.p-top(40)，吸附后不会盖住顶栏。 */
+.page-tabs-bar {
+  position: sticky;
+  top: var(--topbar-h);
+  z-index: 20;
+  background: var(--bg);
+}
+/* 弹窗内的页签条：上面那套 sticky 是给「顶栏下方」的页面级页签设计的。
+   放进 .dl-body（padding 20px、背景是 --card）后，sticky 会停在距顶部
+   var(--topbar-h)=64px 的位置悬空，背景色也会漏出一条色带。
+   这里就地取消吸附 —— 注意 `static` 现在不只是权宜：定高的弹窗（如
+   .app-manage-dialog）把滚动权下沉到了 .tab-panel，页签条根本不在滚动容器里，
+   sticky 本来就不会生效。`background: transparent` 必须留着，
+   删掉会在 --card 底上刷出一条 --bg 色带。 */
+.dl-body .page-tabs-bar {
+  position: static;
+  top: auto;
+  background: transparent;
+  padding: 0;
+}
+/* 六个页签在 1080px（.app-manage-dialog）内放得下；≤767 弹窗变 Sheet 时必须能横滚，不能折行占两行 */
+.dl-body .page-tabs-bar .tabs {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+}
+/* 页签条在吸附层内不再自带下边距（间距由 .page-tabs 的 gap 给） */
+.page-tabs-bar > .tabs,
+.page-tabs-bar > .pill-tabs {
+  margin-bottom: 0;
+}
+/* 页签内容列：块间距的唯一 owner（卡片 / 栅格 / 保存条之间都是 18px） */
+.tab-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-lg);
+  min-width: 0;
+}
+/* 双写类名（0,2,0）与 `.a-content.a-content > *` 同理：这是面板的最终裁决，
+   不能被组件自带的 margin（如 .count-line 的 10px）按源码顺序推翻，
+   否则间距变成 18+10。 */
+.tab-panel.tab-panel > * {
+  margin-block: 0;
+}
+.tab-count {
+  margin-left: 6px;
+  font-size: 11px;
+  opacity: 0.7;
+  font-variant-numeric: tabular-nums;
+}
+/* 页签上的「未保存」小圆点（系统配置按页签保存）：纯视觉提示，必须 aria-hidden，
+   否则会混进 tab 的可访问名，`name: "站点"` 这类精确断言全部失配。 */
+.tab-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-left: 6px;
+  border-radius: 50%;
+  background: var(--primary);
+  vertical-align: middle;
+}
+.tabs .tab:disabled,
+.pill-tabs .tab:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.tabs .tab:disabled:hover {
+  color: var(--t2);
+}
+/* 胶囊单选（SegmentedChips）：全局防压扁，窄屏滚动容器内不变形 */
+.chips {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.chips > * {
+  white-space: nowrap;
+  flex-shrink: 0;
+}

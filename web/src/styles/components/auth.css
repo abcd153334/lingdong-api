@@ -1,0 +1,289 @@
+/* ============================================================
+   登录 / 注册
+   ============================================================ */
+.aurora {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  position: relative;
+  overflow: hidden;
+  background: var(--bg);
+}
+.aurora::before,
+.aurora::after {
+  content: "";
+  position: absolute;
+  border-radius: 50%;
+  filter: blur(90px);
+  opacity: 0.5;
+  pointer-events: none;
+}
+.aurora::before {
+  width: 480px;
+  height: 480px;
+  background: rgba(99, 102, 241, 0.35);
+  top: -140px;
+  left: -100px;
+}
+.aurora::after {
+  width: 420px;
+  height: 420px;
+  background: rgba(139, 92, 246, 0.28);
+  bottom: -120px;
+  right: -80px;
+}
+[data-theme="dark"] .aurora::before {
+  opacity: 0.22;
+}
+[data-theme="dark"] .aurora::after {
+  opacity: 0.18;
+}
+.auth-card {
+  width: 410px;
+  max-width: 94vw;
+  background: var(--glass);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  padding: 34px 32px;
+  box-shadow: var(--sh-md);
+  position: relative;
+  z-index: 1;
+}
+.auth-card .brand {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  justify-content: center;
+  margin-bottom: 8px;
+  font-size: 18px;
+  font-weight: 700;
+}
+.auth-card .brand .dot {
+  width: 36px;
+  height: 36px;
+  border-radius: 11px;
+  background-image: var(--grad);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  font-size: 16px;
+  box-shadow: var(--sh-glow);
+}
+.auth-card .brand .logo-img {
+  width: 36px;
+  height: 36px;
+  border-radius: 11px;
+}
+.auth-card .sub-title {
+  text-align: center;
+  color: var(--t3);
+  font-size: 13px;
+  margin-bottom: 26px;
+}
+.auth-card .btn-primary {
+  width: 100%;
+  height: var(--ctl-h);
+  font-size: 14.5px;
+  margin-top: 6px;
+}
+.auth-card .alt {
+  text-align: center;
+  font-size: 13px;
+  color: var(--t3);
+  margin-top: 18px;
+}
+.aurora .icon-corner {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  z-index: 2;
+}
+/* 输入框 + 右端内嵌段：全站唯一的内嵌机制。
+   图形验证码的图、发送验证码按钮、管理台测试发送按钮全部走这一套 ——
+   不要在页面里另写布局（各处不一致的根因就是各写各的）。
+
+   为什么是 flex 而不是绝对定位：右端段的宽度由文案决定
+   （「发送验证码」/「59s 后重发」/「测试发送」），绝对定位无法给 input
+   预算 padding-right，文案一变就盖住已输入的文字；flex 让两段天然不重叠，
+   倒计时换字时也只有右端段自己变宽，输入区不会被推挤。 */
+.code-row,
+.captcha-box {
+  display: flex;
+  align-items: stretch;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--card);
+  overflow: hidden;
+  transition: 0.15s;
+}
+.code-row:focus-within,
+.captcha-box:focus-within {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px var(--primary-bg);
+}
+/* 输入框让出外框：边框 / 圆角 / 背景归容器，它只负责打字 */
+.code-row > input,
+.captcha-box > input {
+  flex: 1;
+  min-width: 0;
+  height: calc(var(--ctl-h) - 2px);
+  padding: 0 13px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.code-row > input:focus,
+.captcha-box > input:focus {
+  /* 焦点态由容器的 :focus-within 表达；否则会画出内外两层发光 */
+  box-shadow: none;
+}
+/* 右端段：同高、左侧一条分隔线、右侧圆角跟随容器 */
+.code-row > .btn,
+.captcha-box > .captcha-swap {
+  flex: 0 0 auto;
+  align-self: stretch;
+  height: auto;
+  /* 固定最小宽：倒计时数字变化时按钮不抖、输入区不跳 */
+  min-width: 120px;
+  margin: 0;
+  padding: 0 14px;
+  border: 0;
+  border-left: 1px solid var(--border);
+  border-radius: 0;
+  background: var(--card-2);
+  color: var(--primary);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+.code-row > .btn:hover:not([disabled]),
+.captcha-box > .captcha-swap:hover:not(:disabled) {
+  border-color: transparent;
+  background: var(--primary-bg);
+}
+.code-row > .btn[disabled],
+.captcha-box > .captcha-swap:disabled {
+  /* 倒计时里要能读清「还剩几秒」，不能整块变淡 */
+  opacity: 1;
+  color: var(--t3);
+  background: var(--card-2);
+  cursor: default;
+  pointer-events: none;
+}
+/* 图形验证码：图固定 3:1（后端出 240×80），点图即换一张，没有独立按钮 */
+.captcha-box > .captcha-swap {
+  width: calc((var(--ctl-h) - 2px) * 3);
+  min-width: 0;
+  padding: 0;
+}
+.captcha-swap img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  /* 容器比例 = 出图比例，fill 既不留白也不变形 */
+  object-fit: fill;
+}
+.captcha-swap-tip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  font-size: 12px;
+  color: var(--t3);
+}
+.err-line {
+  color: var(--danger);
+  font-size: 12.5px;
+  margin: -6px 0 12px;
+  align-items: center;
+  gap: 6px;
+}
+.shake {
+  animation: shake 0.4s;
+}
+@keyframes shake {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  25% {
+    transform: translateX(-7px);
+  }
+  75% {
+    transform: translateX(7px);
+  }
+}
+
+/* ============================================================
+   站点品牌（Logo 图 / 上传预览）
+   ============================================================ */
+.logo-img {
+  object-fit: cover;
+  flex-shrink: 0;
+  border: 1px solid var(--border);
+  background: var(--card-2);
+}
+.logo-up {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.logo-preview {
+  width: 64px;
+  height: 64px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--card-2);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  overflow: hidden;
+}
+.logo-preview .dot {
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  background-image: var(--grad);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  font-size: 16px;
+  box-shadow: var(--sh-glow);
+}
+.logo-preview .logo-img {
+  width: 100%;
+  height: 100%;
+  border: none;
+  border-radius: inherit;
+}
+/* 标签图标预览：按真实观感收缩（浏览器里只有 16–32px），
+   与 64px 的品牌 Logo 同框时不会让人误以为要传一张大图。 */
+.logo-preview--icon {
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
+}
+.logo-preview--icon .dot {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  font-size: 14px;
+}
+.logo-up-ops {
+  flex: 1;
+  min-width: 180px;
+}
+.logo-up-ops .btn {
+  margin-right: 6px;
+}

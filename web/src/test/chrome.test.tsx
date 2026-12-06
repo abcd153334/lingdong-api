@@ -9,6 +9,7 @@ import {
 import { router as appRouter } from "@/app/router";
 import { ADMIN_NAV_COLLAPSED_KEY } from "@/lib/nav";
 import { NotFound } from "@/pages/NotFound";
+import { RouteError, RoutePending } from "@/components/common/RouteError";
 import { useAuthStore } from "@/stores/auth";
 
 /**
@@ -24,6 +25,9 @@ function renderAt(path: string, role: 0 | 1 = 0) {
     routeTree: appRouter.routeTree,
     history: createMemoryHistory({ initialEntries: [path] }),
     defaultNotFoundComponent: NotFound,
+    // 与生产 router 同口径：懒加载页面 suspend 时必须有 fallback 与错误边界。
+    defaultPendingComponent: RoutePending,
+    defaultErrorComponent: RouteError,
   });
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(

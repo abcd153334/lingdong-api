@@ -26,6 +26,21 @@ export default defineConfig({
       "@": fileURLToPath(new URL("./src", import.meta.url)),
     },
   },
+  build: {
+    rollupOptions: {
+      output: {
+        // 只拆稳定的大依赖：页面级 chunk 由路由懒加载负责。
+        // qrcode 已在 PayQRCode 里动态 import，不再单独分块。
+        manualChunks(id) {
+          const p = id.replace(/\\/g, "/");
+          if (/node_modules\/(react|react-dom|scheduler)\//.test(p)) return "react-vendor";
+          if (p.includes("node_modules/@tanstack/")) return "tanstack";
+          if (p.includes("node_modules/recharts/") || p.includes("node_modules/d3-")) return "charts";
+          return undefined;
+        },
+      },
+    },
+  },
   test: {
     // vitest 只跑 src 下的单测；e2e/ 由 Playwright 负责。
     include: ["src/**/*.{test,spec}.{ts,tsx}"],
