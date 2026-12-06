@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -88,7 +89,10 @@ func authFlowDB(t *testing.T) *gorm.DB {
 	return gdb
 }
 
-// authFlowRedis 初始化测试用 Redis（DB 15）；不可用则跳过用例。
+// authFlowRedis 初始化测试用 Redis（DB 15）。
+//
+// Redis >= 4 是多字段 HSET 的最低要求；Redis 3.x 会让 MFA 挑战写入失败，
+// 表现为 auth_unavailable。这里显式探测版本，缺 Redis / 版本过低时不伪装成业务错误。
 func authFlowRedis(t *testing.T) {
 	t.Helper()
 	addr := os.Getenv("LD_TEST_REDIS_ADDR")
@@ -96,12 +100,40 @@ func authFlowRedis(t *testing.T) {
 		addr = "127.0.0.1:6379"
 	}
 	prev := db.RDB
-	db.InitRedis(addr, "", 15)
+	cur := db.InitRedis(addr, "", 15)
+	restore := func() {
+		if cur != nil && cur != prev {
+			_ = cur.Close()
+		}
+		db.RDB = prev
+	}
 	if !db.RedisReady() {
-		if prev != nil {
-			db.RDB = prev
+		restore()
+		if os.Getenv("LD_REQUIRE_TEST_DSN") == "1" {
+			t.Fatalf("Redis 不可用（%s）：认证链路集成用例不允许跳过", addr)
 		}
 		t.Skip("Redis 不可用，跳过认证链路集成用例")
+	}
+	info, err := cur.Info(context.Background(), "server").Result()
+	if err != nil {
+		restore()
+		t.Fatalf("读取 Redis 版本失败: %v", err)
+	}
+	version := ""
+	for _, line := range strings.Split(info, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "redis_version:") {
+			version = strings.TrimPrefix(line, "redis_version:")
+			break
+		}
+	}
+	major := 0
+	if i := strings.Index(version, "."); i > 0 {
+		major, _ = strconv.Atoi(version[:i])
+	}
+	if major > 0 && major < 4 {
+		restore()
+		t.Fatalf("Redis 版本过低：%s（多字段 HSET 需要 Redis >= 4，推荐 7）", version)
 	}
 	t.Cleanup(func() {
 		if db.RDB != nil {

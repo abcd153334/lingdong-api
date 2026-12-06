@@ -16,10 +16,15 @@ func TestParamOfDB(t *testing.T) {
 	}
 	prev := db.DB
 	db.DB = gdb
+	cleanup := func() {
+		// Model 带软删除；必须 Unscoped，否则主键仍在，下一次 seed 会撞 models_pkey。
+		gdb.Unscoped().Where("model_id = ?", "param-tts").Delete(&model.ModelContract{})
+		gdb.Unscoped().Where("id = ?", "param-tts").Delete(&model.Model{})
+	}
+	cleanup()
 	t.Cleanup(func() {
 		db.DB = prev
-		gdb.Where("model_id = ?", "param-tts").Delete(&model.ModelContract{})
-		gdb.Where("id = ?", "param-tts").Delete(&model.Model{})
+		cleanup()
 	})
 
 	if err := gdb.Create(&model.Model{

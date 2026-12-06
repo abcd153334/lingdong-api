@@ -32,15 +32,53 @@ import (
 
 	"lingdong-api/internal/db"
 	"lingdong-api/internal/model"
+	"lingdong-api/internal/modelcontract"
 	"lingdong-api/internal/pkg/channelkeys"
 	"lingdong-api/internal/router"
 	"lingdong-api/internal/service/apikey"
+	"lingdong-api/internal/service/contract"
 	"lingdong-api/internal/service/pricing"
 
 	_ "lingdong-api/internal/relay/adapters"
 )
 
 const interopKey = "sk-interop-0123456789abcdef"
+
+// interopShapes 是各模态的最小契约 operation；非创作用于空契约行，保证进入目录。
+func interopShapes(modality string) []string {
+	switch modality {
+	case "chat":
+		return []string{"chat.completions"}
+	case "image":
+		return []string{"image.generate"}
+	case "video":
+		return []string{"video.submit"}
+	case "audio", "tts":
+		return []string{"audio.speech"}
+	default:
+		return nil
+	}
+}
+
+func seedInteropContract(t *testing.T, gdb *gorm.DB, modelID string, shapes ...string) {
+	t.Helper()
+	payload := contract.Payload{Operations: make([]modelcontract.OperationElement, 0, len(shapes))}
+	for _, shape := range shapes {
+		payload.Operations = append(payload.Operations, modelcontract.OperationElement{
+			Shape: modelcontract.ShapeID(shape),
+		})
+	}
+	raw, err := payload.Marshal()
+	if err != nil {
+		t.Fatalf("序列化契约 %s 失败: %v", modelID, err)
+	}
+	row := model.ModelContract{
+		ModelID: modelID, Version: 1, ContractHash: "interop", Payload: model.JSON(raw),
+	}
+	if err := gdb.Create(&row).Error; err != nil {
+		t.Fatalf("造契约 %s 失败: %v", modelID, err)
+	}
+}
 
 // interopRow 是每一格实测结果。
 type interopRow struct {
@@ -270,6 +308,7 @@ func interopEnv(t *testing.T) (string, *http.Client) {
 		if err := gdb.Select("*").Create(&models[i]).Error; err != nil {
 			t.Fatalf("造模型 %s 失败: %v", models[i].ID, err)
 		}
+		seedInteropContract(t, gdb, models[i].ID, interopShapes(models[i].Modality)...)
 		b := model.ModelBinding{ModelID: models[i].ID, ChannelID: ch.ID, UpstreamModel: models[i].ID,
 			Weight: 1, Priority: 1, Enabled: true}
 		if err := gdb.Select("*").Create(&b).Error; err != nil {
@@ -277,6 +316,7 @@ func interopEnv(t *testing.T) (string, *http.Client) {
 		}
 	}
 	pricing.InvalidatePricingCache()
+	contract.Invalidate()
 
 	gin.SetMode(gin.TestMode)
 	srv := httptest.NewServer(router.New())

@@ -15,6 +15,7 @@ import (
 	"lingdong-api/internal/conf"
 	"lingdong-api/internal/db"
 	"lingdong-api/internal/model"
+	"lingdong-api/internal/service/contract"
 	"lingdong-api/internal/service/pricing"
 )
 
@@ -47,7 +48,7 @@ func withCatalogDB(t *testing.T, schema string) *gorm.DB {
 		t.Fatalf("连接测试 schema 失败: %v", err)
 	}
 	if err := gdb.AutoMigrate(&model.Vendor{}, &model.Model{}, &model.ModelBinding{},
-		&model.Channel{}, &model.APIKey{}, &model.User{}); err != nil {
+		&model.Channel{}, &model.APIKey{}, &model.User{}, &model.ModelContract{}); err != nil {
 		t.Fatalf("迁移测试表失败: %v", err)
 	}
 	prev := db.DB
@@ -55,6 +56,7 @@ func withCatalogDB(t *testing.T, schema string) *gorm.DB {
 	pricing.InvalidatePricingCache()
 	t.Cleanup(func() {
 		pricing.InvalidatePricingCache()
+		contract.InvalidateLocal()
 		if sqlDB, err := gdb.DB(); err == nil {
 			_ = sqlDB.Close()
 		}
@@ -102,6 +104,9 @@ func seedCatalog(t *testing.T, gdb *gorm.DB) {
 		if err := gdb.Create(&models[i]).Error; err != nil {
 			t.Fatalf("造模型失败: %v", err)
 		}
+		if models[i].Enabled {
+			seedModelContract(t, gdb, models[i].ID, defaultShapesOf(models[i].Modality)...)
+		}
 	}
 	vendors := []model.Vendor{
 		{ID: "openai", Name: "OpenAI", Color: "#111", Icon: "builtin:openai-gpt", Priority: 1, Sort: 1, Builtin: true},
@@ -118,6 +123,7 @@ func seedCatalog(t *testing.T, gdb *gorm.DB) {
 	}
 	seedCatalogBindings(t, gdb)
 	pricing.InvalidatePricingCache()
+	contract.InvalidateLocal()
 }
 
 // seedCatalogBindings 给 4 个启用模型各挂一条启用绑定（渠道固定一条 openai）。

@@ -237,7 +237,7 @@ func TestProgressManualFlag(t *testing.T) {
 	gdb := withTestDB(t)
 	baseCfg(t)
 	u := seedUser(t, gdb, "default", true)
-	seedOrder(t, gdb, u.ID, 12000, model.OrderPaid)
+	seedOrder(t, gdb, u.ID, 1200, model.OrderPaid)
 
 	got := loadUser(t, gdb, u.ID)
 	p, err := BuildProgress(context.Background(), gdb, &got)

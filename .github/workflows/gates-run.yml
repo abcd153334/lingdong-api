@@ -1,0 +1,89 @@
+# 可复用门禁 workflow。
+#
+# gates.yml（分支/PR）与 docker.yml（tag 发布）都调用本文件：
+# - 保持“同一份清单”，避免两处各写一套；
+# - docker 的 publish 在同一个 workflow 内 needs 本文件，跨 workflow 不使用 needs。
+name: gates-run
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  gates:
+    runs-on: ubuntu-latest
+    services:
+      # 真库：否则集成用例会静默 skip，而 skip 不等于通过。
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: ldtest_ci
+        ports:
+          - 25432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+      # Redis 7：MFA 等多字段 HSET 需要 Redis >= 4。
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 12
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: 安装前端依赖
+        run: |
+          cd web
+          corepack enable
+          pnpm install --frozen-lockfile
+
+      - name: 跑门禁（唯一清单）
+        env:
+          LD_TEST_DSN: postgres://postgres:postgres@127.0.0.1:25432/ldtest_ci?sslmode=disable
+          LD_REQUIRE_TEST_DSN: "1"
+          LD_TEST_REDIS_ADDR: 127.0.0.1:6379
+        run: bash scripts/gates/run.sh
+
+  e2e-stub:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: 安装前端依赖
+        run: |
+          cd web
+          corepack enable
+          pnpm install --frozen-lockfile
+
+      - name: 安装 Playwright Chromium
+        working-directory: web
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Playwright 桩用例（排除真实后端联调）
+        working-directory: web
+        run: pnpm exec playwright test --grep-invert "S20 真实后端联调"

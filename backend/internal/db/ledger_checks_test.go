@@ -8,7 +8,11 @@ import (
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	gormlogger "gorm.io/gorm/logger"
+
+	"lingdong-api/internal/model"
 )
+
+const ledgerCheckSchema = "ld_test_ledger_checks"
 
 // TestLedgerCheckConstraints 锁死「资金列的非负约束真的在库里」。
 //
@@ -23,11 +27,33 @@ func TestLedgerCheckConstraints(t *testing.T) {
 		}
 		t.Skip("未设置 LD_TEST_DSN，跳过数据库集成用例")
 	}
-	gdb, err := gorm.Open(postgres.Open(dsn), &gorm.Config{
-		Logger: gormlogger.Default.LogMode(gormlogger.Silent),
-	})
+	silent := &gorm.Config{Logger: gormlogger.Default.LogMode(gormlogger.Silent)}
+	admin, err := gorm.Open(postgres.Open(dsn), silent)
 	if err != nil {
 		t.Fatalf("连接测试库失败: %v", err)
+	}
+	if err := admin.Exec("CREATE SCHEMA IF NOT EXISTS " + ledgerCheckSchema).Error; err != nil {
+		t.Fatalf("创建测试 schema 失败: %v", err)
+	}
+	sep := "?"
+	if strings.Contains(dsn, "?") {
+		sep = "&"
+	}
+	gdb, err := gorm.Open(postgres.Open(dsn+sep+"search_path="+ledgerCheckSchema), silent)
+	if err != nil {
+		t.Fatalf("连接测试 schema 失败: %v", err)
+	}
+	t.Cleanup(func() {
+		if sqlDB, err := gdb.DB(); err == nil {
+			_ = sqlDB.Close()
+		}
+		_ = admin.Exec("DROP SCHEMA IF EXISTS " + ledgerCheckSchema + " CASCADE").Error
+		if sqlDB, err := admin.DB(); err == nil {
+			_ = sqlDB.Close()
+		}
+	})
+	if err := gdb.AutoMigrate(&model.User{}, &model.Usage{}, &model.Transaction{}, &model.Order{}); err != nil {
+		t.Fatalf("迁移测试表失败: %v", err)
 	}
 
 	EnsureLedgerCheckConstraints(gdb)

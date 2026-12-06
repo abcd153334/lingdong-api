@@ -44,7 +44,7 @@ func withBindingDB(t *testing.T) *gorm.DB {
 	if err != nil {
 		t.Fatalf("连接测试 schema 失败: %v", err)
 	}
-	if err := gdb.AutoMigrate(&model.Model{}, &model.ModelBinding{}, &model.Channel{}); err != nil {
+	if err := gdb.AutoMigrate(&model.Model{}, &model.ModelBinding{}, &model.Channel{}, &model.ModelContract{}); err != nil {
 		t.Fatalf("迁移测试表失败: %v", err)
 	}
 	prev := db.DB

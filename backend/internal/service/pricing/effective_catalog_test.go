@@ -2,16 +2,57 @@ package pricing
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
+
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
+	gormlogger "gorm.io/gorm/logger"
 
 	dbpkg "lingdong-api/internal/db"
 	"lingdong-api/internal/model"
 	"lingdong-api/internal/testutil"
 )
 
+const pricingTestSchema = "ld_test_pricing_catalog"
+
+func openPricingDB(t *testing.T) *gorm.DB {
+	t.Helper()
+	dsn := testutil.DSN(t)
+	silent := &gorm.Config{Logger: gormlogger.Default.LogMode(gormlogger.Silent)}
+	admin, err := gorm.Open(postgres.Open(dsn), silent)
+	if err != nil {
+		t.Fatalf("连接测试库失败: %v", err)
+	}
+	if err := admin.Exec("CREATE SCHEMA IF NOT EXISTS " + pricingTestSchema).Error; err != nil {
+		t.Fatalf("创建测试 schema 失败: %v", err)
+	}
+	sep := "?"
+	if strings.Contains(dsn, "?") {
+		sep = "&"
+	}
+	gdb, err := gorm.Open(postgres.Open(dsn+sep+"search_path="+pricingTestSchema), silent)
+	if err != nil {
+		t.Fatalf("连接测试 schema 失败: %v", err)
+	}
+	t.Cleanup(func() {
+		if sqlDB, err := gdb.DB(); err == nil {
+			_ = sqlDB.Close()
+		}
+		_ = admin.Exec("DROP SCHEMA IF EXISTS " + pricingTestSchema + " CASCADE").Error
+		if sqlDB, err := admin.DB(); err == nil {
+			_ = sqlDB.Close()
+		}
+	})
+	if err := gdb.AutoMigrate(&model.Channel{}, &model.Model{}, &model.ModelBinding{}, &model.Vendor{}); err != nil {
+		t.Fatalf("迁移测试表失败: %v", err)
+	}
+	return gdb
+}
+
 func TestCatalogUsesEffectiveBillingForMedia(t *testing.T) {
-	gdb := testutil.Open(t)
+	gdb := openPricingDB(t)
 	prev := dbpkg.DB
 	dbpkg.DB = gdb
 	InvalidatePricingCache()

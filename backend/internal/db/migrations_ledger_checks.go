@@ -61,7 +61,12 @@ func EnsureLedgerCheckConstraints(gdb *gorm.DB) {
 		var row struct {
 			Convalidated bool
 		}
-		err := gdb.Raw(`SELECT convalidated FROM pg_constraint WHERE conname = ?`, c.name).Scan(&row).Error
+		err := gdb.Raw(`
+			SELECT c.convalidated
+			FROM pg_constraint c
+			JOIN pg_class t ON t.oid = c.conrelid
+			JOIN pg_namespace n ON n.oid = t.relnamespace
+			WHERE c.conname = ? AND n.nspname = current_schema()`, c.name).Scan(&row).Error
 		if err != nil {
 			logger.L().Warn("账务约束检查失败（本次跳过）",
 				zap.String("constraint", c.name), zap.Error(err))
@@ -72,8 +77,14 @@ func EnsureLedgerCheckConstraints(gdb *gorm.DB) {
 		}
 		// 不存在时 Scan 出零值（false），与"存在但未校验"同分支：交给下面的 ADD 判定。
 		var exists bool
-		if err := gdb.Raw(`SELECT EXISTS(SELECT 1 FROM pg_constraint WHERE conname = ?)`, c.name).
-			Scan(&exists).Error; err != nil {
+		if err := gdb.Raw(`
+			SELECT EXISTS(
+				SELECT 1
+				FROM pg_constraint c
+				JOIN pg_class t ON t.oid = c.conrelid
+				JOIN pg_namespace n ON n.oid = t.relnamespace
+				WHERE c.conname = ? AND n.nspname = current_schema()
+			)`, c.name).Scan(&exists).Error; err != nil {
 			continue
 		}
 		if !exists {

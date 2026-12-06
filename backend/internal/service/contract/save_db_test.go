@@ -18,10 +18,15 @@ func TestSaveVersionAndFactsDB(t *testing.T) {
 	}
 	prev := db.DB
 	db.DB = gdb
+	cleanup := func() {
+		// Model 带软删除；必须 Unscoped，否则主键仍在，下一次 seed 会撞 models_pkey。
+		gdb.Unscoped().Where("model_id = ?", "db-image").Delete(&model.ModelContract{})
+		gdb.Unscoped().Where("id = ?", "db-image").Delete(&model.Model{})
+	}
+	cleanup()
 	t.Cleanup(func() {
 		db.DB = prev
-		gdb.Where("model_id = ?", "db-image").Delete(&model.ModelContract{})
-		gdb.Where("id = ?", "db-image").Delete(&model.Model{})
+		cleanup()
 	})
 
 	perImage := int64(100000)

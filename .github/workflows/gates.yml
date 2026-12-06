@@ -1,64 +1,15 @@
-# 门禁流水线。
+# 分支 / PR 门禁。
 #
-# **不加 needs，也不阻塞发版** —— 这是刻意的。
-# 门禁刚建立时通常不稳定（docker 依赖、集成用例需要 postgres、前端依赖安装），
-# 一旦它因环境问题红了，`needs: gates` 会让"打个 tag 也发不出镜像"，
-# 把「防误改」变成「防发版」。
-#
-# 先并行跑 2–3 次确认稳定，再给 docker.yml 的 publish 加 needs。
-#
-# 所有具体命令都在 scripts/gates/run.sh 里，本文件只负责"在什么环境、什么时机跑它"。
+# 唯一命令清单在 scripts/gates/run.sh；本文件只负责触发与调用可复用 workflow。
+# tag 发布由 docker.yml 触发，并在同一个 workflow 内 needs gates，避免跨 workflow needs。
 name: gates
 
 on:
   push:
+    branches: ["**"]
   pull_request:
   workflow_dispatch:
 
 jobs:
   gates:
-    runs-on: ubuntu-latest
-    services:
-      # 提供真库：否则集成用例会静默 skip，而 skip 不等于通过。
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: ldtest_ci
-        ports:
-          - 25432:5432
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 12
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: backend/go.mod
-          cache-dependency-path: backend/go.sum
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "20"
-
-      - name: 安装前端依赖
-        run: |
-          cd web
-          if [ -f pnpm-lock.yaml ]; then
-            corepack enable && pnpm install --frozen-lockfile
-          elif [ -f package-lock.json ]; then
-            npm ci --no-audit --no-fund
-          else
-            npm install --no-audit --no-fund
-          fi
-
-      - name: 跑门禁（唯一清单）
-        env:
-          LD_TEST_DSN: postgres://postgres:postgres@127.0.0.1:25432/ldtest_ci?sslmode=disable
-          LD_REQUIRE_TEST_DSN: "1"
-        run: bash scripts/gates/run.sh
+    uses: ./.github/workflows/gates-run.yml

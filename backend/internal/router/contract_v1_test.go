@@ -36,7 +36,7 @@ func contractV1Env(t *testing.T) (*gin.Engine, *model.APIKey, *gorm.DB) {
 	authFlowRedis(t)
 	if err := gdb.AutoMigrate(&model.Task{}, &model.File{},
 		&model.Model{}, &model.Channel{}, &model.ModelBinding{}, &model.Usage{},
-		&model.Vendor{}); err != nil {
+		&model.Vendor{}, &model.ModelContract{}); err != nil {
 		t.Fatalf("迁移 /v1 所需表失败: %v", err)
 	}
 	u := model.User{Username: "contract-v1", Status: 1}

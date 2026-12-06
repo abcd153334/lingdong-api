@@ -5,6 +5,7 @@
 # 且依赖 goproxy.cn 与 npm 镜像可达）。有了预构建镜像，部署退化成「拉 → 起」。
 #
 # 本文件不在部署路径上：它只在 GitHub 侧跑，失败不影响用户。
+# 发布镜像前会先跑 gates-run.yml；门禁未通过不会推送镜像。
 name: docker
 
 on:
@@ -27,7 +28,13 @@ permissions:
   packages: write
 
 jobs:
+  # 发布前必须过门禁：同一个 workflow 内的 needs 才有效。
+  # 可复用 workflow 内部包含 gates 与 e2e-stub 两个 job，调用方 job 会等待它们全部完成。
+  gates:
+    uses: ./.github/workflows/gates-run.yml
+
   publish:
+    needs: gates
     runs-on: ubuntu-latest
     steps:
       # 需要完整 tag 与提交历史：默认 notes 要列出「上一版以来」的改动，

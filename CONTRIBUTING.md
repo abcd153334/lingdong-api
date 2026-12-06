@@ -3,11 +3,12 @@
 ## 提交前
 
 ```bash
-bash scripts/gates/run.sh --fast     # 快速门禁（跳过前端单测）
-bash scripts/gates/run.sh            # 全量（含 tsc + vitest）
+bash scripts/gates/run.sh --fast     # 快速：build/vet/静态/前端 tsc
+bash scripts/gates/run.sh            # 全量（CI 同源，需 LD_TEST_DSN）
+powershell -File scripts/verify.ps1  # 本地全量（run.sh + Playwright）
 ```
 
-提交前必须本地运行 `scripts/verify.ps1`；CI 门禁清单将在步骤 2 补齐全量 Go 测试与 UI 契约。
+唯一命令清单是 `scripts/gates/run.sh`；`verify.ps1` 只负责定位 Git Bash、设置 DSN、调用它并补跑 Playwright。
 
 ## commit message
 
