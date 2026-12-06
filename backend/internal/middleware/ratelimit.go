@@ -66,6 +66,29 @@ func RateLimitN(limit int, bucket string) gin.HandlerFunc {
 	return rateLimitWith(limit, bucket, false)
 }
 
+// RateLimitNotify 是支付回调专用高阈值限流：按 IP 计数、Redis 不可用时放行。
+//
+// 回调端点刻意不挂全站 60rpm 限流（共享出口 IP 会触发 429，网关按失败重试形成风暴），
+// 但完全不限流会暴露验签/解析的 CPU 攻击面。这里用远高于单渠道正常量的阈值，
+// 并按 IP 计数；阈值可通过系统配置 pay_notify_rpm 调整。
+func RateLimitNotify() gin.HandlerFunc {
+	return rateLimitWith(payNotifyRPM(), "pay_notify", false)
+}
+
+const defaultPayNotifyRPM = 600
+
+func payNotifyRPM() int {
+	raw, ok := conf.System().Get("pay_notify_rpm")
+	if !ok {
+		return defaultPayNotifyRPM
+	}
+	var rpm int
+	if err := json.Unmarshal(raw, &rpm); err != nil || rpm <= 0 {
+		return defaultPayNotifyRPM
+	}
+	return rpm
+}
+
 // RateLimitPublic 按契约声明的公开面策略挂限流（按 IP 计数）。
 //
 // 两条约束同时在这里落地：
