@@ -155,7 +155,7 @@ export function AdminRedeemsPage() {
   const exportResult = async () => {
     if (!result) return;
     try {
-      await exportAdminRedeems({ batch: result.batch });
+      await exportAdminRedeems({ batch: result.batch, reveal: 1 });
       toastOk("已开始下载 CSV");
     } catch (err) {
       toastErr(err instanceof ApiError ? err.message : "导出失败，请稍后重试");

@@ -2166,6 +2166,8 @@ export function exportAdminAuthEvents(params: AdminAuthEventsParams) {
 export interface AdminRedeemsParams extends PageQuery {
   batch?: string;
   status?: string;
+  /** 1 = 显式导出明文（仅生成后发放使用），服务端会写审计 */
+  reveal?: number;
 }
 
 export interface RedeemGenerateBody {

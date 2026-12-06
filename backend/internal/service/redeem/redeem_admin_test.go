@@ -113,7 +113,7 @@ func TestGenerateAndList(t *testing.T) {
 	if err != nil {
 		t.Fatalf("列表失败: %v", err)
 	}
-	if usedTotal != 1 || usedItems[0].Code != "USED-IN-B-BATCH" || usedItems[0].UsedBy == nil {
+	if usedTotal != 1 || usedItems[0].Code != MaskCode("USED-IN-B-BATCH") || usedItems[0].UsedBy == nil {
 		t.Fatalf("已用筛选不符: total=%d items=%+v", usedTotal, usedItems)
 	}
 
@@ -124,7 +124,7 @@ func TestGenerateAndList(t *testing.T) {
 	if err != nil {
 		t.Fatalf("列表失败: %v", err)
 	}
-	if expTotal != 1 || expItems[0].Code != "EXPIRED-ONE-XX" || expItems[0].Status != StatusExpired {
+	if expTotal != 1 || expItems[0].Code != MaskCode("EXPIRED-ONE-XX") || expItems[0].Status != StatusExpired {
 		t.Fatalf("过期筛选不符: total=%d items=%+v", expTotal, expItems)
 	}
 
@@ -192,6 +192,15 @@ func TestDeleteBatch(t *testing.T) {
 	// 空集：不报错、不产生变更
 	if deleted, skipped, err = svc.DeleteBatch(ctx, nil); err != nil || deleted != 0 || skipped != 0 {
 		t.Fatalf("空集应为空操作: deleted=%d skipped=%d err=%v", deleted, skipped, err)
+	}
+}
+
+func TestMaskCode(t *testing.T) {
+	if got := MaskCode("LD-ABCDEFGHJKLMNPQRSTUVWXYZ"); got != "LD-****-****-WXYZ" {
+		t.Fatalf("脱敏格式不符: %s", got)
+	}
+	if got := MaskCode("AB"); got != "****" {
+		t.Fatalf("短码应整体脱敏: %s", got)
 	}
 }
 

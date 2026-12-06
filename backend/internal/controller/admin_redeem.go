@@ -155,13 +155,19 @@ func AdminRedeemDelete(c *gin.Context) {
 }
 
 // AdminRedeemExport 处理 GET /api/admin/redeems/export：按当前筛选导出 CSV（无数据返回空表头）。
+// 默认导出脱敏码；只有显式 reveal=1 才导出明文，并写审计。
 func AdminRedeemExport(c *gin.Context) {
 	in := redeemListInputOf(c)
 	in.Limit = redeemExportLimit
-	items, err := redeem.New(db.DB).ExportRows(c.Request.Context(), in, redeemExportLimit)
+	reveal := c.Query("reveal") == "1"
+	items, err := redeem.New(db.DB).ExportRows(c.Request.Context(), in, redeemExportLimit, reveal)
 	if err != nil {
 		response.FailDef(c, errs.Internal)
 		return
+	}
+	if reveal {
+		audit.RecordOrWarn(db.DB, c.GetUint64("user_id"), audit.ActionRedeemExport, "redeem_code", in.Batch,
+			gin.H{"batch": in.Batch, "status": in.Status, "count": len(items)})
 	}
 	name := fmt.Sprintf("redeem-codes-%s.csv", time.Now().Format("20060102-150405"))
 	writeCSV(c, name, redeem.CSV(items))

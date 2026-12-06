@@ -82,6 +82,7 @@ const (
 
 	ActionRedeemGenerate = "redeem.generate"
 	ActionRedeemDelete   = "redeem.delete"
+	ActionRedeemExport   = "redeem.export"
 
 	// 充值套餐（后台配置）。update 的 detail 必带 before/after 的价格与赠送额度：
 	// 改价是资金敏感操作，只记「谁改了哪个套餐」无法事后追责。
@@ -215,7 +216,7 @@ var AllowedActions = []string{
 	ActionOrderRefund, ActionOrderRefundConfirm, ActionOrderManualCredit, ActionOrderClose,
 	ActionAffiliateBackfill,
 
-	ActionRedeemGenerate, ActionRedeemDelete,
+	ActionRedeemGenerate, ActionRedeemDelete, ActionRedeemExport,
 
 	ActionPackageCreate, ActionPackageUpdate, ActionPackageStatus, ActionPackageDelete,
 

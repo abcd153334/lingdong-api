@@ -70,10 +70,28 @@ type Item struct {
 	CreatedAt time.Time  `json:"created_at"`
 }
 
-// ViewOf 把表行投影为视图（含派生状态）。
+// MaskCode 是管理台/用户侧展示用的脱敏码：保留 LD- 前缀与末 4 位。
+// 明文只在生成响应与显式导出中返回。
+func MaskCode(code string) string {
+	if len(code) < 8 {
+		return "****"
+	}
+	return code[:3] + "****-****-" + code[len(code)-4:]
+}
+
+// ViewOf 把表行投影为视图（含派生状态）；列表一律脱敏。
 func ViewOf(rc model.RedeemCode, now time.Time) Item {
+	return viewOf(rc, now, MaskCode(rc.Code))
+}
+
+// viewOfFull 仅供显式“导出明文”使用，调用方必须先做权限/审计。
+func viewOfFull(rc model.RedeemCode, now time.Time) Item {
+	return viewOf(rc, now, rc.Code)
+}
+
+func viewOf(rc model.RedeemCode, now time.Time, code string) Item {
 	return Item{
-		ID: rc.ID, Code: rc.Code, Batch: rc.Batch, Amount: rc.Amount,
+		ID: rc.ID, Code: code, Batch: rc.Batch, Amount: rc.Amount,
 		Status: StatusOf(rc, now), UsedBy: rc.UsedBy, UsedAt: rc.UsedAt,
 		ExpiresAt: rc.ExpiresAt, CreatedAt: rc.CreatedAt,
 	}
@@ -193,7 +211,8 @@ func (s *Service) List(ctx context.Context, in ListInput) ([]Item, int64, error)
 }
 
 // ExportRows 按筛选条件取导出数据（不超过 limit 行，导出不参与分页）。
-func (s *Service) ExportRows(ctx context.Context, in ListInput, limit int) ([]Item, error) {
+// reveal=false 时返回脱敏码；只有管理员显式请求明文导出时才传 true。
+func (s *Service) ExportRows(ctx context.Context, in ListInput, limit int, reveal bool) ([]Item, error) {
 	var rows []model.RedeemCode
 	q := s.db.WithContext(ctx).Model(&model.RedeemCode{})
 	if in.Batch != "" {
@@ -213,7 +232,11 @@ func (s *Service) ExportRows(ctx context.Context, in ListInput, limit int) ([]It
 	}
 	items := make([]Item, 0, len(rows))
 	for _, r := range rows {
-		items = append(items, ViewOf(r, now))
+		if reveal {
+			items = append(items, viewOfFull(r, now))
+		} else {
+			items = append(items, ViewOf(r, now))
+		}
 	}
 	return items, nil
 }
@@ -361,7 +384,7 @@ func (s *Service) ListByUser(ctx context.Context, uid uint64, offset, limit int)
 	items := make([]OwnedItem, 0, len(rows))
 	for _, rc := range rows {
 		items = append(items, OwnedItem{
-			ID: rc.ID, Code: rc.Code, Amount: rc.Amount, Batch: rc.Batch,
+			ID: rc.ID, Code: MaskCode(rc.Code), Amount: rc.Amount, Batch: rc.Batch,
 			UsedAt: rc.UsedAt, ExpiresAt: rc.ExpiresAt,
 		})
 	}
