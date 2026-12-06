@@ -1,0 +1,302 @@
+package apicontract
+
+var detailTasksFilesStorage = map[string]Detail{
+	// ==================== 任务（4 条） ====================
+	//
+	// 对照：controller/portal_task.go（PortalTaskList / PortalTaskGet /
+	// PortalTaskCancel / PortalTaskContentAtForAPI）+ service/task/portal.go（PortalItem）。
+
+	"tasks.list": {
+		Params: []Param{
+			query("status", TypeString, ReqOptional, "按任务状态过滤").
+				WithNote("传未知值不会报错（作为普通筛选值处理，结果为空）"),
+			query("model", TypeString, ReqOptional, "按模型名精确过滤"),
+			query("key_id", TypeInteger, ReqOptional, "按密钥过滤").
+				WithNote("不是正整数返回 400"),
+			query("page", TypeInteger, ReqOptional, "页码，从 1 开始").WithDefault("1").WithExample(1),
+			query("page_size", TypeInteger, ReqOptional, "每页条数").WithDefault("20").WithExample(20),
+		},
+		Returns: append([]Return{
+			ret("total", TypeInteger, "总条数"),
+			ret("page", TypeInteger, "当前页码"),
+			ret("page_size", TypeInteger, "每页条数"),
+		}, portalTaskReturns("items[].")...),
+		Errors: []ErrCode{
+			errCode("invalid_param", "key_id 非数字，或分页越界"),
+			errCode("unauthorized", "缺少或无效的凭证"),
+		},
+		RespExample: map[string]any{
+			"total": 12, "page": 1, "page_size": 20,
+			"items": []any{map[string]any{
+				"id": taskIDExample, "object": "task", "model": "suno-v4", "modality": "music",
+				"status": "succeeded", "kind": "music", "progress": 100,
+				"created_at": 1762318830, "error": nil, "contents": []any{},
+				"usage":   map[string]any{"images": 0, "seconds": 0, "ref_images": 0},
+				"frozen":  500000,
+				"settled": 500000,
+			}},
+		},
+		TrialRisk: RiskSafe,
+		// Sortable 是**唯一**的白名单来源：handler 据此校验、文档据此渲染
+		// 可选值、OpenAPI 据此生成 enum。加字段时只改这里。
+		Sortable: []string{"created_at"},
+	},
+
+	"tasks.detail": {
+		Params: []Param{
+			path("id", "任务 ID（`task_` 前缀，原样回传）"),
+		},
+		Returns: portalTaskReturns(""),
+		Errors: []ErrCode{
+			errCode("invalid_param", "id 不是 `task_` 前缀的合法任务号"),
+			errCode("not_found", "任务不存在或不属于当前账号"),
+			errCode("unauthorized", "缺少或无效的凭证"),
+		},
+		RespExample: map[string]any{
+			"id": taskIDExample, "object": "task", "model": "suno-v4", "modality": "music",
+			"status": "succeeded", "kind": "music", "progress": 100,
+			"created_at": 1762318830, "completed_at": 1762318992, "error": nil,
+			"contents": []any{map[string]any{
+				"index": 0, "url": "https://api.example.com/api/user/tasks/" + taskIDExample + "/contents/0",
+				"content_type": "audio/mpeg", "bytes": 3145728, "kind": "audio",
+			}},
+			"usage":   map[string]any{"images": 0, "seconds": 0, "ref_images": 0},
+			"frozen":  500000,
+			"settled": 500000,
+		},
+		TrialRisk: RiskSafe,
+	},
+
+	"tasks.content": {
+		Params: []Param{
+			path("id", "任务 ID（`task_` 前缀，原样回传）"),
+			path("index", "产物序号，从 0 开始；取自 tasks.detail 的 contents[].index"),
+		},
+		Errors: []ErrCode{
+			errCode("invalid_param", "id 或 index 不是整数"),
+			errCode("not_found", "任务不存在或不属于当前账号"),
+			errCode("task_not_terminal", "任务尚未结束，产物还不存在"),
+			errCode("range_not_satisfiable", "Range 头超出产物长度"),
+			errCode("unauthorized", "缺少或无效的凭证"),
+		},
+		TrialRisk: RiskSafe,
+		// 成功时是字节流（真实 MIME + nosniff + 支持 Range 206）；
+		// 失败时是 JSON 信封。调用方必须按 Content-Type 分流。
+	},
+
+	"tasks.cancel": {
+		Params: []Param{
+			path("id", "任务 ID（`task_` 前缀，原样回传）"),
+		},
+		// 取消返回**整个任务对象**（不是 {id,status} 摘要）：客户端不该为
+		// "取消成功" 再写一个解析分支。status 恒为 canceled，其余字段原样回显。
+		Returns: portalTaskReturns(""),
+		Errors: []ErrCode{
+			errCode("invalid_param", "id 不是 `task_` 前缀的合法任务号"),
+			errCode("not_found", "任务不存在或不属于当前账号"),
+			errCode("task_not_cancelable", "任务已开始执行或已结束，无法取消"),
+			errCode("scope_denied", "所用凭证没有 task:write 权限"),
+		},
+		RespExample: map[string]any{
+			"id": taskIDExample, "object": "task", "model": "kling-v3", "modality": "video",
+			"status": "canceled", "kind": "video", "progress": 100,
+			"created_at": 1762318830, "error": nil, "contents": []any{},
+			"usage":   map[string]any{"images": 0, "seconds": 5, "ref_images": 0},
+			"frozen":  0,
+			"settled": 0,
+		},
+		TrialRisk:     RiskConfirm,
+		ScopeEnforced: true,
+	},
+
+	// ==================== 文件（2 条） ====================
+	//
+	// 对照：controller/portal_file.go（PortalFileList / PortalFileDelete）
+	// + service/upload（ListFilter / Item / Delete）。
+	//
+	// 注意 PortalFileDelete 的返回是 `c.Status(204)` —— **真的没有响应体**，
+	// 不是 `{"code":0}`。文档若写成 200 有 data，生成的 SDK 会去解一个空 body。
+
+	"files.list": {
+		Params: []Param{
+			query("key_id", TypeInteger, ReqOptional, "按密钥过滤").
+				WithNote("不是正整数返回 400").WithExample(42),
+			query("page", TypeInteger, ReqOptional, "页码，从 1 开始").WithDefault("1").WithExample(1),
+			query("page_size", TypeInteger, ReqOptional, "每页条数").WithDefault("20").WithExample(20),
+		},
+		Returns: []Return{
+			ret("total", TypeInteger, "总条数"),
+			ret("page", TypeInteger, "当前页码"),
+			ret("page_size", TypeInteger, "每页条数"),
+			ret("items[].id", TypeString, "文件 ID（字符串，不是数字）"),
+			ret("items[].filename", TypeString, "原始文件名"),
+			ret("items[].safe_name", TypeString, "落盘安全名"),
+			ret("items[].size_bytes", TypeInteger, "字节数"),
+			ret("items[].content_type", TypeString, "MIME 类型"),
+			ret("items[].url", TypeString, "直链").
+				WithNote("域名由平台配置决定，不要用响应里的 Host 推断"),
+			ret("items[].key_id", TypeInteger, "上传时所用的密钥 ID"),
+			ret("items[].key_name", TypeString, "密钥备注名"),
+			ret("items[].created_at", TypeString, "上传时间"),
+			ret("items[].expires_at", TypeString, "过期时间").
+				WithNote("过期后列表里不再出现，删除也按「不存在」处理"),
+			ret("items[].remaining_seconds", TypeInteger, "剩余可用秒数"),
+		},
+		Errors: []ErrCode{
+			errCode("invalid_param", "key_id 非数字，或分页越界"),
+			errCode("unauthorized", "缺少或无效的凭证"),
+		},
+		RespExample: map[string]any{
+			"total": 2, "page": 1, "page_size": 20,
+			"items": []any{map[string]any{
+				"id": "f_abc123", "filename": "ref.png", "size_bytes": 20480,
+				"content_type": "image/png", "remaining_seconds": 86000,
+			}},
+		},
+		TrialRisk: RiskSafe,
+		// Sortable 是**唯一**的白名单来源：handler 据此校验、文档据此渲染
+		// 可选值、OpenAPI 据此生成 enum。加字段时只改这里。
+		Sortable: []string{"created_at", "size"},
+	},
+
+	"files.delete": {
+		Params: []Param{
+			path("id", "文件 ID（字符串形态）"),
+		},
+		Errors: []ErrCode{
+			errCode("file_not_found", "文件不存在、已过期，或不属于当前账号"),
+			errCode("scope_denied", "所用凭证没有 file:write 权限"),
+		},
+		TrialRisk:     RiskConfirm,
+		ScopeEnforced: true,
+		// 成功是 **204 无响应体**（不是 `{"code":0}`），失败才是 JSON 信封。
+		// 这条由 catalog 的 Media=empty 表达，不声明 Returns、不标 NoData。
+	},
+
+	// ==================== 长期存储（5 条） ====================
+	// 对照：controller/longterm_file.go + service/upload/longterm.go。
+	// 容量/有效期来自 group_discount；压缩/类型/单文件上限复用 uploads 配置。
+	"storage.upload": {
+		Params: []Param{
+			form("file", TypeFile, ReqRequired, "原文件（multipart/form-data 字段）").
+				WithNote("允许的后缀与单文件上限由系统「文件上传」配置决定；图片会按同一配置压缩"),
+		},
+		Returns: []Return{
+			ret("id", TypeString, "文件 ID（字符串，不是数字）"),
+			ret("filename", TypeString, "落库文件名").
+				WithNote("压缩改变格式时后缀会同步变化（如 .png → .jpg）"),
+			ret("safe_name", TypeString, "落盘安全名"),
+			ret("size_bytes", TypeInteger, "实际写入存储的字节数（压缩后）"),
+			ret("content_type", TypeString, "MIME 类型").WithNote("由后缀派生，不信任客户端上传的 Content-Type"),
+			ret("url", TypeString, "直链").WithNote("统一为平台 /sf/{id}/{name}，由平台代理读取并校验过期"),
+			ret("key_id", TypeInteger, "上传时所用的密钥 ID；会话票上传为 0"),
+			ret("key_name", TypeString, "密钥备注名"),
+			ret("created_at", TypeString, "上传时间"),
+			ret("expires_at", TypeString, "过期时间").WithNote("由上传时用户所在分组的有效期决定，改组不重算"),
+			ret("remaining_seconds", TypeInteger, "剩余可用秒数"),
+		},
+		Errors: []ErrCode{
+			errCode("storage_disabled", "当前用户分组未分配长期存储"),
+			errCode("storage_quota_exceeded", "写入后超过分组容量上限"),
+			errCode("file_too_large", "超过单文件上限"),
+			errCode("file_type_unsupported", "扩展名/魔数不在允许范围内"),
+			errCode("file_empty", "文件内容为空"),
+			errCode("file_missing", "未携带 file 字段"),
+			errCode("storage_unavailable", "存储服务暂时不可用"),
+			errCode("storage_not_configured", "平台尚未配置存储位置"),
+			errCode("storage_backend_missing", "记录所在的存储后端已不可用"),
+			errCode("scope_denied", "所用凭证没有 file:write 权限"),
+		},
+		RespExample: map[string]any{
+			"id": "01J...", "filename": "photo.jpg", "safe_name": "photo.jpg",
+			"size_bytes": 204800, "content_type": "image/jpeg",
+			"url":    "https://cdn.example.com/longterm/42/01J.../photo.jpg",
+			"key_id": 7, "key_name": "网页应用A",
+			"expires_at": "2027-12-05T10:00:00Z", "remaining_seconds": 31536000,
+		},
+		ReqExample:    map[string]any{"file": "<binary>"},
+		TrialRisk:     RiskConfirm,
+		ScopeEnforced: true,
+	},
+	"storage.list": {
+		Params: []Param{
+			query("key_id", TypeInteger, ReqOptional, "按密钥过滤").
+				WithNote("不是正整数返回 400"),
+			query("page", TypeInteger, ReqOptional, "页码，从 1 开始").WithDefault("1"),
+			query("page_size", TypeInteger, ReqOptional, "每页条数").WithDefault("20"),
+		},
+		Returns: []Return{
+			ret("total", TypeInteger, "总条数"),
+			ret("page", TypeInteger, "当前页码"),
+			ret("page_size", TypeInteger, "每页条数"),
+			ret("items[].id", TypeString, "文件 ID"),
+			ret("items[].filename", TypeString, "落库文件名"),
+			ret("items[].safe_name", TypeString, "落盘安全名"),
+			ret("items[].size_bytes", TypeInteger, "字节数（压缩后）"),
+			ret("items[].content_type", TypeString, "MIME 类型"),
+			ret("items[].url", TypeString, "直链"),
+			ret("items[].key_id", TypeInteger, "上传时所用的密钥 ID"),
+			ret("items[].key_name", TypeString, "密钥备注名"),
+			ret("items[].created_at", TypeString, "上传时间"),
+			ret("items[].expires_at", TypeString, "过期时间"),
+			ret("items[].remaining_seconds", TypeInteger, "剩余可用秒数"),
+		},
+		Errors: []ErrCode{
+			errCode("invalid_param", "key_id 非数字，或分页越界"),
+			errCode("unauthorized", "缺少或无效的凭证"),
+		},
+		TrialRisk: RiskSafe,
+		Sortable:  []string{"created_at", "size"},
+	},
+	"storage.get": {
+		Params: []Param{
+			path("id", "文件 ID（字符串形态）"),
+		},
+		Returns: []Return{
+			ret("id", TypeString, "文件 ID"),
+			ret("filename", TypeString, "落库文件名"),
+			ret("safe_name", TypeString, "落盘安全名"),
+			ret("size_bytes", TypeInteger, "字节数（压缩后）"),
+			ret("content_type", TypeString, "MIME 类型"),
+			ret("url", TypeString, "直链"),
+			ret("key_id", TypeInteger, "上传时所用的密钥 ID"),
+			ret("key_name", TypeString, "密钥备注名"),
+			ret("created_at", TypeString, "上传时间"),
+			ret("expires_at", TypeString, "过期时间"),
+			ret("remaining_seconds", TypeInteger, "剩余可用秒数"),
+		},
+		Errors: []ErrCode{
+			errCode("file_not_found", "文件不存在、已过期，或不属于当前账号"),
+		},
+		TrialRisk: RiskSafe,
+	},
+	"storage.delete": {
+		Params: []Param{
+			path("id", "文件 ID（字符串形态）"),
+		},
+		Errors: []ErrCode{
+			errCode("file_not_found", "文件不存在、已过期，或不属于当前账号"),
+			errCode("storage_unavailable", "存储服务暂时不可用，记录已保留"),
+			errCode("storage_backend_missing", "记录所在的存储后端已不可用，请联系管理员"),
+			errCode("scope_denied", "所用凭证没有 file:write 权限"),
+		},
+		TrialRisk:     RiskConfirm,
+		ScopeEnforced: true,
+		// 成功 204 无响应体，不声明 Returns。
+	},
+	"storage.usage": {
+		Returns: []Return{
+			ret("enabled", TypeBoolean, "当前分组是否分配了长期存储"),
+			ret("group", TypeString, "用户当前分组"),
+			ret("quota_mb", TypeInteger, "分组容量上限（MB）").WithNote("未分配时为 0"),
+			ret("retention_days", TypeInteger, "分组有效期（天）").WithNote("未分配时为 0"),
+			ret("used_bytes", TypeInteger, "未过期文件的在存字节数"),
+			ret("remaining_bytes", TypeInteger, "剩余可用字节数").WithNote("未分配或已超限时为 0"),
+			ret("file_count", TypeInteger, "未过期文件数"),
+		},
+		Errors: []ErrCode{
+			errCode("unauthorized", "缺少或无效的凭证"),
+		},
+		TrialRisk: RiskSafe,
+	},
+}

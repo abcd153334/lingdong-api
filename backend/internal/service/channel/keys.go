@@ -529,3 +529,25 @@ func enabledCountOf(plains []string, meta channelkeys.MetaMap) int {
 	}
 	return n
 }
+
+// EncryptKeys 把密钥明文池加密为 Fernet token 数组（落 channels.keys）。
+//
+// 唯一实现在 pkg/channelkeys；这里保留薄包装，是为了让创建/更新/提案应用
+// 三条写路径都只面对 channel 包，不必各自 import 加解密。
+func EncryptKeys(keys []string) (model.JSON, error) { return channelkeys.Encrypt(keys) }
+
+// DecryptKeys 返回**解密成功**的密钥明文（不含启用态过滤）。
+//
+// 为什么不过滤启用态：调用方（AI 上下文、dry-run、连通性测试）有的只
+// Select 了 keys 列、没取 key_meta，按启用态过滤会得到"看起来全启用"的
+// 错误结果。需要"可用数"时用 EnabledKeyCount，它显式要求在完整行上调用。
+func DecryptKeys(raw model.JSON) []string {
+	res := channelkeys.Decrypt(raw)
+	out := make([]string, 0, len(res.Entries))
+	for _, e := range res.Entries {
+		if e.OK() {
+			out = append(out, e.Plain)
+		}
+	}
+	return out
+}
