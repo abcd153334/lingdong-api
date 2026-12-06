@@ -116,7 +116,6 @@ func seedDocsV7(t *testing.T, gdb *gorm.DB, status string) (string, string) {
 	if err := gdb.Create(&model.Model{
 		ID: "kling-v1", DisplayName: "KLING 1.0", Vendor: "kling", Modality: "video",
 		BillingMode: model.BillingModeCall, Enabled: true,
-		Endpoints: model.MustJSON([]string{"video/generations"}),
 	}).Error; err != nil {
 		t.Fatalf("建模型失败: %v", err)
 	}

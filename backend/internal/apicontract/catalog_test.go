@@ -32,9 +32,15 @@ import (
 //	应用级后台 = 52（+apps.runtime：唯一的无凭证端点，终端启动自举用）
 //	公开面三分 = 54（-apps.runtime，+apps.profile/+apps.notices/+apps.release：
 //	三条免凭证端点各自独立缓存策略，合成一条只能取最严的那个）
-//	插件数据 = 55（+apps.plugin_records：默认关闭的免凭证只读面，
-//	开不开由「安装级开关 + manifest 字段白名单」两个闸共同决定）
-const expectedRuleCount = 55
+//	统一头像 = 57（+account.avatar_upload/+account.avatar_delete：
+//	首个 multipart 端点，仅会话票，PII 边界与 self 的 avatar_url 置空一致）
+//	应用包官网 = 58（+apps.site/+apps.asset：默认应用模块的公开配置与媒资；
+//	插件公开数据面已随声明式插件系统一并下线）
+//	应用运营本地模型策略 = 59（+apps.local_models：用户级只读策略端点）
+//	本地模型实时推送 = 60（+apps.local_models_stream：SSE 策略变更）
+//	长期存储 = 65（+storage.upload/list/get/delete/usage）
+//	分组成长 = 66（+account.group_progress：门户进度卡的 Bearer 镜像）
+const expectedRuleCount = 66
 
 func TestRuleManifestSize(t *testing.T) {
 	if got := len(apicontract.Rules()); got != expectedRuleCount {
@@ -295,10 +301,11 @@ func TestNotExposedNeverLeaksAdminPaths(t *testing.T) {
 // 两种都不会编译失败。
 func TestPublicPolicyIsOnlyOnOpenAppEndpoints(t *testing.T) {
 	want := map[string]bool{
-		"apps.profile":        false,
-		"apps.notices":        false,
-		"apps.release":        false,
-		"apps.plugin_records": false,
+		"apps.profile": false,
+		"apps.notices": false,
+		"apps.release": false,
+		"apps.site":    false,
+		"apps.asset":   false,
 	}
 	for _, e := range apicontract.Rules() {
 		key := e.Key

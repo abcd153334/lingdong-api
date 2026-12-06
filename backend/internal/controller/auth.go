@@ -540,7 +540,7 @@ func selfPayload(ctx context.Context, u *model.User) (gin.H, error) {
 		"key_count_enabled": keyEnabled,
 		"email":             u.Email,
 		"phone":             u.Phone,
-		// 头像：`data:image/webp;base64,...`，空串 = 未设置（前端渲染打包进产物的默认头像）。
+		// 头像：`data:image/jpeg;base64,...`（存量可能是 webp），空串 = 未设置（前端渲染打包进产物的默认头像）。
 		// 恒下发空串而不是省略/ null：前端 `<img src={null}>` 会真的发一次 "null" 请求。
 		"avatar_url": u.Avatar,
 		// 临时口令未改：门户据此把 /settings 收窄成「只改密」（其余端点此刻恒 403），

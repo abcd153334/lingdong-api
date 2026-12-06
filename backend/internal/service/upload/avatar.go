@@ -6,7 +6,7 @@ import (
 	"errors"
 
 	"github.com/disintegration/imaging"
-	"github.com/gen2brain/webp"
+	"image/jpeg"
 )
 
 // 头像的边界。四个数字分别回答「原图能多大」「输出多大」「能解多少像素」「入库字符串上限」。
@@ -75,16 +75,19 @@ func EncodeAvatar(raw []byte) (string, error) {
 	// imaging 的零值 filter 是最近邻。
 	square := imaging.Fill(flattenOnWhite(img), AvatarEdge, AvatarEdge, imaging.Center, imaging.Lanczos)
 
-	// 一次降质重试就够：128px 的图在 q60 下通常只有 2–3KB，还超标说明素材本身极端。
+	// 输出 JPEG（标准库，纯 Go）：曾经用 gen2brain/webp 原生编码，它在 Linux rt0
+	// 阶段 SIGSEGV、Windows 运行期 fatal fault（进程级致命，recover 接不住），
+	// 上传头像即整站崩溃，故彻底移除。128px q82 的 JPEG 约 3–6KB，余量与 WebP 相当。
+	// 一次降质重试就够：q60 下还超标说明素材本身极端。
 	for _, q := range []int{avatarQuality, avatarQualityLow} {
 		var buf bytes.Buffer
-		if err := webp.Encode(&buf, square, webp.Options{Quality: q}); err != nil {
+		if err := jpeg.Encode(&buf, square, &jpeg.Options{Quality: q}); err != nil {
 			return "", err
 		}
 		if buf.Len() > AvatarMaxDataURL {
 			continue
 		}
-		return "data:image/webp;base64," + base64.StdEncoding.EncodeToString(buf.Bytes()), nil
+		return "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(buf.Bytes()), nil
 	}
 	return "", ErrAvatarTooBig
 }

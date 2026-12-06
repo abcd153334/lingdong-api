@@ -134,6 +134,9 @@ func mediaPartTokens(m map[string]any) (int64, bool) {
 	switch typ {
 	case "image_url", "image":
 		return tokensPerImagePart, true
+	case "video_url", "video":
+		// 视频 URL 无法在网关侧解析时长；按 1 秒下限估，避免冻结算 0。
+		return tokensPerVideoSecond, true
 	case "input_audio":
 		// 音频：按 base64 长度反推字节数，再按每秒 token 上限折算。
 		if inner, ok := m["input_audio"].(map[string]any); ok {
@@ -391,6 +394,11 @@ func buildBillingUsage(kind endpointKind, up UsageInfo, est promptCompletionEst,
 		// 否则会出现「数出 0 张、却认为上游成功」这种自相矛盾的账单
 		// （见 image_verdict.go 的判定表）。
 		out := judgeImageResponse(body)
+		if imageSizesMixed(out.Sizes) {
+			// 同一次请求的产物跨了明显不同的面积带（5.5 图层可能如此）：
+			// 计费仍按请求档，但必须留痕，便于解释补收与对账。
+			anomaly = joinFlags([]string{anomaly, model.AnomalyImageSizeMixed})
+		}
 		observed := out.Count
 		// 张数规则单源（billing.ResolveImageCount）：同步路径的「产出」与「交付」
 		// 是同一份 body，两个入参传同一个值。分支结构保持原样，只把 n 的来源收敛掉。
@@ -458,21 +466,6 @@ func capImageCountToDeclared(n, declaredN int64) (int64, bool) {
 // 拿不到就返回空 —— 猜一个值会让 tier_mismatch 变成一堆假告警，
 // 比没有这个字段更糟（告警一假就没人看）。
 func upstreamImageSpec(body []byte) string {
-	if len(body) == 0 {
-		return ""
-	}
-	var p struct {
-		Data []struct {
-			Size string `json:"size"`
-		} `json:"data"`
-	}
-	if json.Unmarshal(body, &p) != nil {
-		return ""
-	}
-	for _, d := range p.Data {
-		if s := strings.TrimSpace(d.Size); s != "" {
-			return s
-		}
-	}
-	return ""
+	// 复用同一个响应解析器：不要在这里再写一份 data[].size 的 JSON 结构。
+	return judgeImageResponse(body).HighestSpec()
 }

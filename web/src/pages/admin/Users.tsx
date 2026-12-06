@@ -19,6 +19,7 @@ import {
   useAdminLogsQuery,
   useAdminUpdateUserMutation,
   useAdminUserKeysQuery,
+  useAdminUserStorageQuery,
   useAdminUserTransactionsQuery,
   useAdminUsersQuery,
   useAdminConfigQuery,
@@ -26,11 +27,12 @@ import {
 } from "@/lib/api";
 import { ApiError, DEFAULT_PAGE_SIZE } from "@/lib/apiClient";
 import { appFilterField, appIdParam } from "@/lib/appFilter";
-import { TRANSACTION_LABELS, formatDateTime } from "@/lib/format";
+import { TRANSACTION_LABELS, formatBytes, formatDateTime } from "@/lib/format";
 import { createAdjustQuotaSchema } from "@/lib/schemas";
 import { actionsCol } from "@/lib/table";
 import { cn } from "@/lib/utils";
 import { currentSymbol, groupDiscountText, microOf, microToInput, money2, moneyOf, otherMoneyOf } from "@/lib/money";
+import { discountMicroOf } from "@/types";
 import type {
   AdminAppOption,
   AdminLogItem,
@@ -349,6 +351,52 @@ function UserCapEditor({
   );
 }
 
+/** ② 长期存储：分组配额、已用/剩余与文件数（只读，与用户端 usage 同源）。 */
+function UserStorageBlock({ userId }: { userId: number }) {
+  const query = useAdminUserStorageQuery(userId);
+  if (query.isError) return <BlockError error={query.error} onRetry={() => void query.refetch()} />;
+  if (query.isPending) return <div className="muted small">加载中…</div>;
+  const s = query.data;
+  if (!s) return <div className="muted small">暂无数据</div>;
+  const quotaBytes = s.quota_mb * 1024 * 1024;
+  const over = quotaBytes > 0 && s.used_bytes > quotaBytes;
+  return (
+    <div className="kv-grid">
+      <div className="kv">
+        <div className="k">分组</div>
+        <div className="v">{s.group || "default"}</div>
+      </div>
+      <div className="kv">
+        <div className="k">配额</div>
+        <div className="v">{s.quota_mb > 0 ? formatBytes(quotaBytes) : "未分配"}</div>
+      </div>
+      <div className="kv">
+        <div className="k">已用 / 剩余</div>
+        <div className="v">
+          {formatBytes(s.used_bytes)} / {s.quota_mb > 0 ? formatBytes(s.remaining_bytes) : "—"}
+        </div>
+      </div>
+      <div className="kv">
+        <div className="k">文件数</div>
+        <div className="v">{s.file_count.toLocaleString("en-US")}</div>
+      </div>
+      <div className="kv">
+        <div className="k">有效期</div>
+        <div className="v">{s.retention_days > 0 ? `${s.retention_days} 天` : "—"}</div>
+      </div>
+      {over && (
+        <div className="kv">
+          <div className="k">状态</div>
+          <div className="v">
+            <span className="badge badge-warning">已超配额，新的上传会被拒绝</span>
+          </div>
+        </div>
+      )}
+      {!s.enabled && <div className="small muted">该分组未分配长期存储。</div>}
+    </div>
+  );
+}
+
 /** ② 余额流水（最近 5 条，与门户钱包流水同源） */
 function UserTransactionsBlock({ userId }: { userId: number }) {
   const query = useAdminUserTransactionsQuery(userId, { page: 1, page_size: 5 });
@@ -411,11 +459,13 @@ export function AdminUsersPage() {
   // 管理台分组折扣来源必须是 /api/admin/config（已鉴权，含 group_discount 全表）。
   // 门户端点只下发「自己那一档」，用它做分组下拉会让管理台永远只有一个选项。
   const cfg = useAdminConfigQuery();
-  const groupDiscounts = cfg.data?.config?.group_discount ?? { default: 1 };
+  const groupDiscounts = cfg.data?.config?.group_discount ?? {
+    default: { discount: 1_000_000, storage_mb: 0, retention_days: 0 },
+  };
   const groupKeys = Object.keys(groupDiscounts);
-  // 应用选项与「插件」清单同源（/admin/apps/options），四个列表页共用一份缓存。
+  // 应用选项与应用管理列表同源（/admin/apps/options），四个列表页共用一份缓存。
   const appOpts = useAdminAppOptionsQuery();
-  const discountOf = (g: string) => groupDiscountText(groupDiscounts[g]);
+  const discountOf = (g: string) => groupDiscountText(discountMicroOf(groupDiscounts[g]));
   const [page, setPage] = useState(1);
   const [filters, setFilters] = useState<Record<string, string>>(EMPTY_FILTERS);
   const [detailUser, setDetailUser] = useState<AdminUserRow | null>(null);
@@ -457,8 +507,28 @@ export function AdminUsersPage() {
       { id: user.id, body: { group } },
       {
         onSuccess: () =>
-          toast(`分组已变更：${previous} → ${group}（${discountOf(group)}）`),
+          toast(`分组已变更并锁定为手动：${previous} → ${group}（${discountOf(group)}）`),
       },
+    );
+  };
+
+  /** 解锁「手动分组」：后端会在同一事务里按当前累计立即套档。 */
+  const restoreAuto = async (user: AdminUserRow) => {
+    const ok = await confirmDialog({
+      title: "恢复自动升级",
+      body: (
+        <>
+          将按 <b>{user.username}</b> 的历史有效充值重新计算分组，可能升档也可能降档。
+          手动锁定期间的分组不会被保留。
+        </>
+      ),
+      okText: "恢复自动",
+      okVariant: "primary",
+    });
+    if (!ok) return;
+    updateUser.mutate(
+      { id: user.id, body: { group_manual: false } },
+      { onSuccess: () => toast("已恢复自动升级，并按当前累计重新套档") },
     );
   };
 
@@ -611,6 +681,25 @@ export function AdminUsersPage() {
                 </div>
               </div>
               <div className="kv">
+                <div className="k">自动升级</div>
+                <div className="v">
+                  {selected.group_manual ? (
+                    <>
+                      <span className="badge badge-gray">手动锁定</span>{" "}
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-text"
+                        onClick={() => void restoreAuto(selected)}
+                      >
+                        恢复自动升级
+                      </button>
+                    </>
+                  ) : (
+                    <span className="small muted">跟随累计充值自动升级</span>
+                  )}
+                </div>
+              </div>
+              <div className="kv">
                 <div className="k">状态</div>
                 <div className="v">
                   <StatusTag status={selected.status} />
@@ -662,13 +751,16 @@ export function AdminUsersPage() {
                 )
               }
             />
-            <div className="blk-title">② 余额流水</div>
+            <div className="blk-title">② 长期存储</div>
+            <UserStorageBlock userId={selected.id} />
+
+            <div className="blk-title">③ 余额流水</div>
             <UserTransactionsBlock userId={selected.id} />
 
-            <div className="blk-title">③ 密钥列表</div>
+            <div className="blk-title">④ 密钥列表</div>
             <UserKeysBlock userId={selected.id} />
 
-            <div className="blk-title">④ 最近调用</div>
+            <div className="blk-title">⑤ 最近调用</div>
             <UserLogsBlock userId={selected.id} />
           </>
         )}

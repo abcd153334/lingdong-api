@@ -136,8 +136,10 @@ type PortalMedia struct {
 	// Bytes 是内联数据的字节数（0 = 上游只给了链接，大小未知）。
 	Bytes int64 `json:"bytes,omitempty"`
 	// ArtifactIndex 是异步任务的产物序号（-1 = 非任务产物 → 走 media 代理）。
-	ArtifactIndex int    `json:"artifact_index"`
-	Note          string `json:"note,omitempty"`
+	ArtifactIndex int `json:"artifact_index"`
+	// Inline 表示内联数据（data:/b64_json）：没有可代理的 URL，内容在原始响应里。
+	Inline bool   `json:"inline,omitempty"`
+	Note   string `json:"note,omitempty"`
 }
 
 // PortalIO 是一次调用的报文：**用户自己发的**与**平台交给用户的**。
@@ -152,6 +154,9 @@ type PortalMedia struct {
 type PortalIO struct {
 	// ---- 请求（我发的）----
 	ReqRaw string `json:"req_raw,omitempty"`
+	// ParamsSnapshot 是计费/展示快照（tasks.request_params），不是请求体；
+	// 只有 submit_body 缺失时才与 ReqRaw 同值。
+	ParamsSnapshot string `json:"params_snapshot,omitempty"`
 	// ReqBytes 是**截断前**的原始字节数（用户据此判断"我是不是发了张 5MB 的图"）。
 	ReqBytes     int64  `json:"req_bytes"`
 	ReqTruncated bool   `json:"req_truncated"`
@@ -244,14 +249,15 @@ func portalIOOf(io *IOView) *PortalIO {
 		return nil
 	}
 	out := &PortalIO{
-		ReqRaw:       io.ReqRaw,
-		ReqBytes:     io.ReqBytes,
-		ReqTruncated: io.ReqTruncated,
-		ReqSource:    io.ReqSource,
-		BodyMode:     io.BodyMode,
-		RespBody:     io.RespRaw,
-		RespBytes:    io.RespBytes,
-		SSEFrames:    io.SSEFrames,
+		ReqRaw:         io.ReqRaw,
+		ParamsSnapshot: io.ParamsSnapshot,
+		ReqBytes:       io.ReqBytes,
+		ReqTruncated:   io.ReqTruncated,
+		ReqSource:      io.ReqSource,
+		BodyMode:       io.BodyMode,
+		RespBody:       io.RespRaw,
+		RespBytes:      io.RespBytes,
+		SSEFrames:      io.SSEFrames,
 	}
 	if io.DeliveredRaw != "" {
 		out.RespBody = io.DeliveredRaw
@@ -267,7 +273,7 @@ func portalIOOf(io *IOView) *PortalIO {
 		for _, m := range io.Media {
 			out.Media = append(out.Media, PortalMedia{
 				Kind: m.Kind, MIME: m.MIME, Bytes: m.Bytes,
-				ArtifactIndex: m.ArtifactIndex, Note: m.Note,
+				ArtifactIndex: m.ArtifactIndex, Inline: m.Inline, Note: m.Note,
 			})
 		}
 	}

@@ -38,6 +38,7 @@ import (
 	"lingdong-api/internal/pkg/ulid"
 	"lingdong-api/internal/service/affiliate"
 	"lingdong-api/internal/service/billing"
+	"lingdong-api/internal/service/grouptier"
 	"lingdong-api/internal/service/payment"
 )
 
@@ -954,6 +955,7 @@ type TransactionView struct {
 	Amount       int64     `json:"amount"`
 	BalanceAfter int64     `json:"balance_after"`
 	Reason       string    `json:"reason"`
+	Model        string    `json:"model,omitempty"`
 	CreatedAt    time.Time `json:"created_at"`
 }
 
@@ -976,9 +978,21 @@ func (s *Service) Transactions(ctx context.Context, userID uint64, txType string
 // 反查（这条链本来就是用量归因的唯一路径）。`adjust`/`affiliate` 等账户级流水
 // 仍然可见 —— 它们不属于任何应用，隐藏反而会让应用对不上账。
 func (s *Service) TransactionsScoped(ctx context.Context, userID, appID uint64, txType string, offset, limit int, orderBy string) ([]TransactionView, int64, error) {
+	return s.transactionsScoped(ctx, userID, appID, txType, offset, limit, orderBy, false)
+}
+
+// WalletTransactions 是用户侧“充值/退款”视图：排除 usage 冻结/结算内部流水。
+func (s *Service) WalletTransactions(ctx context.Context, userID, appID uint64, txType string, offset, limit int, orderBy string) ([]TransactionView, int64, error) {
+	return s.transactionsScoped(ctx, userID, appID, txType, offset, limit, orderBy, true)
+}
+
+func (s *Service) transactionsScoped(ctx context.Context, userID, appID uint64, txType string, offset, limit int, orderBy string, excludeUsage bool) ([]TransactionView, int64, error) {
 	q := s.db.WithContext(ctx).Model(&model.Transaction{}).Where("user_id = ?", userID)
 	if txType != "" {
 		q = q.Where("type = ?", txType)
+	}
+	if excludeUsage {
+		q = q.Where("ref_type <> ?", model.RefTypeUsage)
 	}
 	if appID > 0 {
 		q = q.Where(`(ref_type NOT IN ('order','usage')
@@ -1003,6 +1017,45 @@ func (s *Service) TransactionsScoped(ctx context.Context, userID, appID uint64, 
 		items = append(items, TransactionView{
 			ID: t.ID, Type: t.Type, Amount: t.Amount,
 			BalanceAfter: t.BalanceAfter, Reason: t.Reason, CreatedAt: t.CreatedAt,
+		})
+	}
+	return items, total, nil
+}
+
+// ConsumeTransactions 是用户侧“消费”视图：一条 settled usage 一行，金额为最终 charge。
+// 不能依赖 settle 流水：charge==frozen 时没有 settle 行，freeze 行才是最终余额快照。
+func (s *Service) ConsumeTransactions(ctx context.Context, userID, appID uint64, offset, limit int) ([]TransactionView, int64, error) {
+	q := s.db.WithContext(ctx).Model(&model.Usage{}).
+		Where("user_id = ? AND status = ? AND charge > 0", userID, model.UsageStatusSettled)
+	if appID > 0 {
+		q = q.Where("key_id IN (SELECT id FROM api_keys WHERE app_id = ?)", appID)
+	}
+	var total int64
+	if err := q.Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+	type row struct {
+		ID           uint64
+		Model        string
+		Charge       int64
+		BalanceAfter int64
+		CreatedAt    time.Time
+	}
+	var rows []row
+	if err := q.Select(`usages.id, usages.model, usages.charge,
+		COALESCE((SELECT t.balance_after FROM transactions t
+			WHERE t.ref_type = 'usage' AND t.ref_id = usages.id::text
+			ORDER BY t.id DESC LIMIT 1), 0) AS balance_after,
+		usages.created_at`).
+		Order("usages.created_at DESC, usages.id DESC").
+		Offset(offset).Limit(limit).Scan(&rows).Error; err != nil {
+		return nil, 0, err
+	}
+	items := make([]TransactionView, 0, len(rows))
+	for _, r := range rows {
+		items = append(items, TransactionView{
+			ID: r.ID, Type: "consume", Amount: -r.Charge,
+			BalanceAfter: r.BalanceAfter, Reason: "消费", Model: r.Model, CreatedAt: r.CreatedAt,
 		})
 	}
 	return items, total, nil
@@ -1058,8 +1111,13 @@ func (s *Service) ManualCredit(ctx context.Context, orderID uint64, reason strin
 			InviteeID: o.UserID, OrderID: o.ID, AmountCent: o.AmountCent,
 		})
 		// 带状态条件：已 paid 的订单不能被重写 paid_at（行锁 + 条件双保险）。
-		return tx.Model(&model.Order{}).Where("id = ? AND status = ?", o.ID, "need_manual").
-			Updates(map[string]any{"status": "paid", "paid_at": time.Now()}).Error
+		if err := tx.Model(&model.Order{}).Where("id = ? AND status = ?", o.ID, "need_manual").
+			Updates(map[string]any{"status": "paid", "paid_at": time.Now()}).Error; err != nil {
+			return err
+		}
+		// 人工补账把订单推进到 paid：与正常回调同一口径参与累计与自动升档。
+		grouptier.ApplyBestEffortTx(tx, o.UserID)
+		return nil
 	})
 }
 

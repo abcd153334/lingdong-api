@@ -666,9 +666,12 @@ type IOView struct {
 	DeliveredRaw string            `json:"delivered_raw,omitempty"`
 	SSEFrames    int               `json:"sse_frames"`
 	Media        []model.MediaItem `json:"media,omitempty"`
-	// ReqSource 说明 ReqRaw 的可信度：raw / rebuilt / snapshot。
+	// ReqSource 说明 ReqRaw 的可信度：raw / rebuilt / submit_body / snapshot。
 	// 空值表示 C1 之前的历史行（前端按 call_kind 推断后展示）。
 	ReqSource string `json:"req_source,omitempty"`
+	// ParamsSnapshot 是 tasks.request_params：**计费/展示快照，不是请求体**。
+	// 只有 submit_body 缺失时才把它降级为 ReqRaw（ReqSource=snapshot）。
+	ParamsSnapshot string `json:"params_snapshot,omitempty"`
 	// RespSource 说明 RespRaw 的来源：raw / aggregate（流式拼接）/ usage / none。
 	RespSource string `json:"resp_source,omitempty"`
 	// BodyMode 是本行正文口径：full / meta（空 = 该列上线前的历史行）。
@@ -910,6 +913,21 @@ func detailByID(ctx context.Context, scope string, id, userID uint64, base, cont
 	return d, nil
 }
 
+// IOForUsage 读取指定 usage 的报文明细（不存在/已清理返回 nil）。
+//
+// 给管理台任务详情复用：任务详情本身不查 usages，只需要知道这条任务对应的
+// usage_id 上的 call_io。导出这一层，避免 controller 直接拼 SQL 或复制投影。
+func IOForUsage(ctx context.Context, usageID uint64) *IOView {
+	if usageID == 0 {
+		return nil
+	}
+	io, err := ioOf(ctx, usageID)
+	if err != nil {
+		return nil
+	}
+	return io
+}
+
 // ioOf 读取报文明细（不存在返回 nil，不视为错误：报文可能已被保留策略清掉）。
 func ioOf(ctx context.Context, usageID uint64) (*IOView, error) {
 	var row model.CallIO
@@ -961,27 +979,36 @@ func currencyOr(c string) string {
 	return conf.SiteCurrency()
 }
 
-// taskFallbackIO 在没有 call_io 行时，用 tasks 里的参数快照与用量原文拼一个视图。
+// taskFallbackIO 在没有 call_io 行时，用 tasks 里的报文与用量原文拼一个视图。
 //
 // 存在的意义：C1-R3 之前创建的异步任务没有报文行，但 tasks.request_params
 // 从 S7 起就一直有 —— 不给兜底，那些历史记录在详情页永远是"未采集"，
 // 而用户会认为是新功能坏了。
 //
-// ReqSource 标 snapshot 而不是 raw：request_params 是解析后的参数快照，
-// 字段顺序、未知字段、原始数字写法都已丢失，不能冒充客户端原文。
+// ★ 首选 tasks.submit_body（提交时真正发往上游的报文），只有它缺失时才
+// 降级用 request_params，并明确标 ReqSource=snapshot。request_params 是
+// 解析后的计费快照（含 seconds/resolution 等内部字段），不能冒充请求体。
 func taskFallbackIO(ctx context.Context, taskID uint64) *IOView {
 	if taskID == 0 {
 		return nil
 	}
 	var row model.Task
 	if err := db.DB.WithContext(ctx).Unscoped().
-		Select("request_params, upstream_usage").First(&row, taskID).Error; err != nil {
+		Select("request_params, submit_body, upstream_usage").First(&row, taskID).Error; err != nil {
 		return nil
 	}
-	out := &IOView{ReqSource: "snapshot"}
+	out := &IOView{}
 	if len(row.RequestParams) > 0 && string(row.RequestParams) != "null" {
-		out.ReqRaw = string(row.RequestParams)
-		out.ReqBytes = int64(len(row.RequestParams))
+		out.ParamsSnapshot = string(row.RequestParams)
+	}
+	if len(row.SubmitBody) > 0 && string(row.SubmitBody) != "null" {
+		out.ReqRaw = string(row.SubmitBody)
+		out.ReqBytes = int64(len(row.SubmitBody))
+		out.ReqSource = "submit_body"
+	} else if out.ParamsSnapshot != "" {
+		out.ReqRaw = out.ParamsSnapshot
+		out.ReqBytes = int64(len(out.ParamsSnapshot))
+		out.ReqSource = "snapshot"
 	}
 	if len(row.UpstreamUsage) > 0 && string(row.UpstreamUsage) != "null" {
 		out.RespRaw = string(row.UpstreamUsage)

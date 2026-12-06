@@ -923,6 +923,47 @@ ol.agent-md__list {
 
 /* ------------------------------ 输入区 ------------------------------ */
 
+/* 输入框上方的待处理卡：固定在输入区上方，不进入对话滚动区。
+   宽度与 composer 的 760px 内容区对齐（808 = 760 + 左右 24 padding）。 */
+.agent-dock {
+  position: relative;
+  z-index: 5;
+  flex-shrink: 0;
+  width: 100%;
+  max-width: 808px;
+  margin: 0 auto 4px;
+  padding: 8px 24px 0;
+  box-sizing: border-box;
+  max-height: min(42vh, 380px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: var(--card);
+  border-top: 1px solid var(--border);
+}
+.agent-dock__head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  color: var(--t2);
+  font-size: 12px;
+  font-weight: 600;
+}
+.agent-dock__hint {
+  color: var(--t3);
+  font-weight: 400;
+}
+.agent-dock__list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.agent-dock__card {
+  border-radius: var(--r-md);
+  box-shadow: var(--sh-md);
+}
+
 .agent-composer-wrap {
   position: relative;
   flex-shrink: 0;
@@ -1547,6 +1588,11 @@ ol.agent-md__list {
   }
   .agent-composer-wrap {
     padding: 6px 14px 10px;
+  }
+  .agent-dock {
+    max-width: none;
+    padding: 8px 14px 0;
+    max-height: min(46vh, 420px);
   }
   .agent-banner {
     margin: 8px 14px 0;

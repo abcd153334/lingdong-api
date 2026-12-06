@@ -195,6 +195,13 @@ func groupMatches(raw model.JSON, group string) bool {
 		if g == group {
 			return true
 		}
+		// `default` 是所有分组的基线渠道：分组既用于计费折扣（vip=0.8），
+		// 又被当选路标签。若 default 渠道不向 vip 继承，运营给用户升档后
+		// 所有只挂 default 的模型会瞬间“不可用”（503 model_unavailable），
+		// 而目录里模型明明还在。专属渠道应写自己的分组、不要写 default。
+		if g == "default" {
+			return true
+		}
 	}
 	return false
 }

@@ -14,11 +14,13 @@ import { ModalityTag, StatusTag } from "@/components/common/StatusTag";
 import { TaskInfoSection } from "@/components/common/TaskInfoSection";
 import { callKindLabel } from "@/lib/charge";
 import { formatBytes, formatDateTime, formatNum } from "@/lib/format";
+import { extractInlineMedia } from "@/lib/inlineMedia";
 import { resolveMediaKind } from "@/lib/mediaKind";
 import { groupDiscountText, moneyAt } from "@/lib/money";
 import { isActiveTask } from "@/lib/task";
 import type {
   AdminCallDetail,
+  AdminCallIODetail,
   AdminTaskItem,
   CallIODetail,
   PortalCallDetail,
@@ -147,22 +149,58 @@ function buildPreviewItems(d: PortalCallDetail, portal?: boolean): PreviewItem[]
     return artifactPreviewItems(d.task.id, d.task.contents ?? []);
   }
   const io = d.call_io;
+  const adminIO = portal ? undefined : (io as AdminCallIODetail | undefined);
   const items: PreviewItem[] = [];
+  // 内联媒体（b64_json / data: URL）不落媒体副本，内容只在原始响应里。
+  // 管理员读上游原文，门户读平台交付体；两者都已在服务端保留内联内容。
+  const raw = portal ? io?.resp_body : adminIO?.resp_raw || adminIO?.delivered_raw;
+  const inline = extractInlineMedia(raw);
+  let inlineAt = 0;
   // 下标必须用**真实数组序号**：以前用 items.length 推导，一旦某个分支不 push，
   // 后面的媒体就会拿到错的序号 —— 表现为点开是另一张图。
   (io?.media ?? []).forEach((m, i) => {
-    const raw = portal ? undefined : (m as { url?: string }).url;
-    const kind = resolveMediaKind(m.kind, m.mime, raw);
-    const base = { kind, mime: m.mime, bytes: m.bytes };
-    if (raw) {
-      items.push({ ...base, url: raw });
-    } else if (portal) {
-      // 同步调用的产物：走平台代理，不暴露上游地址。
-      items.push({ ...base, usage: { usageId: d.id, index: i } });
-    } else {
-      items.push({ ...base, unavailable: m.note || "内容未留存" });
+    const upstreamURL = portal ? undefined : (m as { url?: string }).url;
+    const extracted = m.inline ? inline[inlineAt++] : undefined;
+    const kind = resolveMediaKind(m.kind, m.mime, extracted?.dataUrl || upstreamURL);
+    const base = {
+      kind,
+      mime: m.mime || extracted?.mime,
+      bytes: m.bytes || extracted?.bytes,
+    };
+    if (m.inline) {
+      items.push(
+        extracted
+          ? { ...base, data: extracted.dataUrl }
+          : { ...base, unavailable: "响应已截断，无法还原内联媒体" },
+      );
+      return;
     }
+    if (upstreamURL) {
+      // 管理台也走平台代理：上游 CDN 的防盗链/短效签名会让直链预览时好时坏，
+      // 原链接只作为「打开原链接」按钮保留。
+      items.push(
+        portal
+          ? { ...base, usage: { usageId: d.id, index: i } }
+          : { ...base, usage: { usageId: d.id, index: i }, sourceUrl: upstreamURL },
+      );
+      return;
+    }
+    if (portal) {
+      items.push({ ...base, usage: { usageId: d.id, index: i } });
+      return;
+    }
+    items.push({ ...base, unavailable: m.note || "内容未留存" });
   });
+  // 后端媒体清单没识别出来、但原文里确实有内联结果时，补一把兜底。
+  for (; inlineAt < inline.length && items.length < 20; inlineAt++) {
+    const it = inline[inlineAt];
+    items.push({
+      kind: resolveMediaKind("", it.mime, it.dataUrl),
+      mime: it.mime,
+      bytes: it.bytes,
+      data: it.dataUrl,
+    });
+  }
   return items;
 }
 
@@ -239,6 +277,15 @@ function responseNote(d: PortalCallDetail, io: CallIODetail): string | undefined
   if (d.is_stream) return "流式响应：以下是拼接后的完整结果，不是逐帧原文";
   if (io.body_mode === "meta") return "只保留结构摘要（状态 / 用量等），不含正文";
   if (!looksComplete(io.resp_body)) return "内容超过留存上限，以下为截断后的前缀";
+  return undefined;
+}
+
+/** 异步任务响应区的口径说明（任务没有 is_stream/http_status 的调用记录上下文）。 */
+function taskResponseNote(io: AdminCallIODetail): string | undefined {
+  if (io.resp_source === "usage") return "上游没有返回完整响应体，此处为上游自报用量原文";
+  if (io.resp_source === "aggregate") return "流式拼接结果，不是上游逐帧原文";
+  if (io.body_mode === "meta") return "结构摘要口径（LD_CALL_IO_BODY=meta），不含正文";
+  if (io.resp_source === "raw") return "上游提交/轮询接口返回的原始响应";
   return undefined;
 }
 
@@ -644,6 +691,75 @@ function TaskDetailBody({
       </CollapseSection>
 
       <TaskInfoSection task={task} loading={loading} />
+
+      {/* 管理台：异步任务的原始报文。门户任务对象没有 call_io（上游原文不能下发）。 */}
+      {admin ? (
+        <CollapseSection
+          title="报文原文"
+          defaultOpen
+          summary={
+            loading && !admin.call_io
+              ? "加载中…"
+              : admin.call_io?.req_raw || admin.call_io?.resp_raw
+                ? "已留存"
+                : "未留存"
+          }
+        >
+          {admin.call_io ? (
+            <>
+              {admin.call_io.req_raw ? (
+                <PayloadBlock
+                  title="客户端入站"
+                  raw={admin.call_io.req_raw}
+                  filename={`task-request-${admin.id}.json`}
+                  truncated={admin.call_io.req_truncated}
+                  note={requestNote(admin.call_io)}
+                />
+              ) : (
+                <div className="muted small">请求正文未留存。</div>
+              )}
+              {admin.call_io.upstream_raw ? (
+                <PayloadBlock
+                  title="实际出站（平台发给上游的）"
+                  raw={admin.call_io.upstream_raw}
+                  filename={`task-upstream-${admin.id}.json`}
+                  truncated={admin.call_io.upstream_truncated}
+                  note={
+                    admin.call_io.upstream_source === "tap-meta"
+                      ? "结构摘要口径（LD_CALL_IO_BODY=meta），不含正文。"
+                      : undefined
+                  }
+                />
+              ) : null}
+              {admin.call_io.resp_raw ? (
+                <PayloadBlock
+                  title={
+                    admin.call_io.resp_source === "usage"
+                      ? "上游返回（用量原文）"
+                      : "上游返回（原始响应）"
+                  }
+                  raw={admin.call_io.resp_raw}
+                  filename={`task-response-${admin.id}.json`}
+                  note={taskResponseNote(admin.call_io)}
+                />
+              ) : null}
+              {admin.call_io.resp_error ? (
+                <PayloadBlock
+                  title="上游错误（原始）"
+                  raw={admin.call_io.resp_error}
+                  filename={`task-upstream-error-${admin.id}.txt`}
+                />
+              ) : null}
+            </>
+          ) : loading ? (
+            <div className="muted small">正在读取任务报文…</div>
+          ) : (
+            <div className="muted small">
+              任务报文未留存（历史记录、已过 7 天保留期，或未开启留存）。
+            </div>
+          )}
+        </CollapseSection>
+      ) : null}
 
       <CollapseSection title="扣费明细">
         <div className="cd-charge">

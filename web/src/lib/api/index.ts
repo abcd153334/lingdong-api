@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { apiClient, ApiError, DEFAULT_PAGE_SIZE, downloadCSV, upload, type PageQuery } from "@/lib/apiClient";
 import { apiUrl } from "@/lib/apiBase";
 import { setBillingConstants } from "@/lib/format";
@@ -20,6 +20,7 @@ import type {
   AdminModelPayload,
   AdminModelsResult,
   AdminUserRow,
+  LongTermStorageUsage,
   AdminVendorPayload,
   AdminIconsResult,
   UploadedIconItem,
@@ -32,11 +33,6 @@ import type {
   AuthEventItem,
   AuthEventMetaResult,
   AdminCallDetail,
-  AdminAppPluginDetail,
-  AdminAppPluginImportResult,
-  AdminAppPluginInstall,
-  AdminAppPluginItem,
-  AdminAppPluginRecord,
   BindingSaveResult,
   BindingsResult,
   ModelBindingRow,
@@ -59,6 +55,7 @@ import type {
   MFAStatus,
   MFASetupResult,
   MeInfo,
+  GroupProgress,
   AdminOrdersResult,
   AdminOrderItem,
   AdminPackageItem,
@@ -104,6 +101,11 @@ import type {
   AdminAppKeyItem,
   AdminAppStats,
   AdminAppBrand,
+  AdminAppSite,
+  AdminAppSiteAsset,
+  AdminAppSitePayload,
+  AdminAppOperations,
+  AdminAppOperationsPayload,
   AppBrandPayload,
   AdminAppNotice,
   AppNoticePayload,
@@ -125,6 +127,7 @@ export const queryKeys = {
   adminUserTransactions: (id: number, params: AdminUserDetailParams) =>
     ["admin", "users", id, "transactions", params] as const,
   adminUserKeys: (id: number) => ["admin", "users", id, "keys"] as const,
+  adminUserStorage: (id: number) => ["admin", "users", id, "storage"] as const,
   adminUsersAll: ["admin", "users"] as const,
   adminApps: (params: AdminAppsParams) => ["admin", "apps", "list", params] as const,
   // 选项与卡片列表分开缓存：形状不同（选项不含聚合），混用会让下拉触发一次全量聚合。
@@ -141,6 +144,8 @@ export const queryKeys = {
   /** 全量前缀：只给"新建应用"用（此时不存在任何详情缓存）。 */
   adminAppsAll: ["admin", "apps"] as const,
   adminAppBrand: (id: number) => ["admin", "apps", id, "brand"] as const,
+  adminAppSite: (id: number) => ["admin", "apps", id, "site"] as const,
+  adminAppOperations: (id: number) => ["admin", "apps", id, "operations"] as const,
   adminAppStats: (id: number) => ["admin", "apps", id, "stats"] as const,
   adminAppNotices: (id: number, params: AdminAppNoticesParams) =>
     ["admin", "apps", id, "notices", params] as const,
@@ -151,23 +156,22 @@ export const queryKeys = {
   adminAppKeys: (id: number, params: AdminAppKeysParams) =>
     ["admin", "apps", id, "keys", params] as const,
   adminAppKeysAll: (id: number) => ["admin", "apps", id, "keys"] as const,
-  /* 应用插件（声明式）：目录 / 安装 / 记录三段键。 */
-  adminAppPlugins: (params: PageQuery) => ["admin", "app-plugins", "list", params] as const,
-  adminAppPluginsAll: ["admin", "app-plugins", "list"] as const,
-  adminAppPlugin: (key: string) => ["admin", "app-plugins", key] as const,
-  adminAppPluginSample: ["admin", "app-plugins", "sample"] as const,
-  adminAppPluginInstalls: (id: number) => ["admin", "apps", id, "plugins"] as const,
-  adminAppPluginDetail: (id: number, key: string) => ["admin", "apps", id, "plugins", key] as const,
-  adminAppPluginRecords: (id: number, key: string, params: PageQuery) =>
-    ["admin", "apps", id, "plugins", key, "records", params] as const,
-  adminAppPluginRecordsAll: (id: number, key: string) =>
-    ["admin", "apps", id, "plugins", key, "records"] as const,
   apiDocs: ["admin", "api-docs"] as const,
   /* S3 */
   pricing: ["pricing"] as const,
   keys: ["portal", "keys"] as const,
   adminModels: (params: AdminModelsParams) => ["admin", "models", params] as const,
   adminModelsAll: ["admin", "models"] as const,
+  /**
+   * 绑定面板详情（整组 GET /admin/models/:id/bindings）。
+   *
+   * key 必须从这里派生，禁止再写字面量：历史上查询写的是
+   * `["admin","model-bindings",id]`，而失效注释却声称被 `adminModelsAll`
+   * 前缀覆盖（那个 key 从未存在），于是保存成功后缓存永不失效 ——
+   * 30s staleTime 内重开弹窗直接命中旧数据，观感就是"保存没生效"。
+   */
+  adminModelBindingsAll: ["admin", "model-bindings"] as const,
+  adminModelBindings: (id: string | null) => ["admin", "model-bindings", id] as const,
   adminVendors: ["admin", "vendors"] as const,
   /** 图标图库（内置 + 最近上传）；只在选择器里用 */
   adminIcons: ["admin", "icons"] as const,
@@ -214,6 +218,7 @@ export const queryKeys = {
   portalTransactionsAll: ["portal", "transactions"] as const,
   portalAff: ["portal", "aff"] as const,
   portalAffRecords: (params: PortalAffRecordsParams) => ["portal", "aff", "records", params] as const,
+  portalGroupProgress: ["portal", "group-progress"] as const,
   /* S10 */
   portalConfig: ["portal", "config"] as const,
   portalAnnouncements: ["portal", "announcements"] as const,
@@ -250,6 +255,19 @@ const networkError = (error: unknown): ApiError =>
   error instanceof ApiError ? error : new ApiError(-1, "网络异常，请检查连接后重试");
 
 type Outcome<T> = { ok: true; data: T } | { ok: false; error: ApiError };
+
+/**
+ * 余额 / 累计充值发生变化后必须刷新的门户视图。
+ *
+ * 分组进度与里程碑是服务端派生值（累计充值 → 档位），只刷新 `me` 不够：
+ * 余额变了、进度条还停在旧数字，用户会以为「充值了但没升级」。
+ * 充值到账、兑换码核销、支付核对等任何改余额/累计流水的入口都必须调用本函数。
+ */
+function invalidateWalletViews(qc: QueryClient): void {
+  void qc.invalidateQueries({ queryKey: queryKeys.me });
+  void qc.invalidateQueries({ queryKey: queryKeys.portalTransactionsAll });
+  void qc.invalidateQueries({ queryKey: queryKeys.portalGroupProgress });
+}
 
 /* ----------------------------- 门户 / 鉴权 ----------------------------- */
 /*
@@ -636,6 +654,8 @@ export function useAdminAdjustQuotaMutation() {
 
 export interface AdminUpdateUserBody {
   group?: string;
+  /** false = 恢复自动升级（解锁并按当前累计立即套档） */
+  group_manual?: boolean;
   status?: number;
   role?: UserRole;
   /** 用户级余额上限（微；0 = 清空覆盖、跟随全局配置） */
@@ -776,18 +796,19 @@ export interface HostedKeyResult {
     used: number;
     rpm_limit: number;
     /**
-     * 上一把明文的最后可用时间（轮换重叠窗口的终点）。
-     * null = 没有上一代可用（首次签发，或平台把窗口配成 0 = 立即失效）。
-     * 界面上必须提示这个时间：用户据此排期替换，而不是等应用突然 401。
+     * 恒为 `null`（2026-12-02 起轮换无重叠窗口，兼容保留字段）。
      */
     previous_expires_at: string | null;
   };
-  /** 空串表示没有新明文（命中已有密钥且未轮换），不得覆盖本地凭证。 */
+  /**
+   * 当前钥的实时明文：首次签发、已持有回显（`created=false`）、轮换都返回，成功时恒非空。
+   * 每次交付都会写 `key.reveal` 审计；取回是补救通道，接入方仍应在本地持久化凭证。
+   */
   plaintext: string;
 }
 
 /**
- * 轮换托管密钥：换新明文 + 续期有效期；技能上只在可自愈的禁用下解禁。
+ * 轮换托管密钥：换新明文；旧明文**立即失效**（无重叠窗口）。
  *
  * 不需要先拿到应用清单：`app_slug` 已随 `/portal/keys` 的每一行直出。
  * 曾经的实现要先查 `/portal/apps` 把 app_id 映射成 slug 才能轮换，于是
@@ -810,8 +831,8 @@ export function useRotateHostedKeyMutation() {
  * 与轮换是**同一个端点**：是否「首次」由服务端按库里有没有这把 `(app,user)` 判断，
  * 不由请求体声明（否则一个 `{rotate:true}` 就能绕过自助签发开关）。
  *
- * 已持有时服务端返回 `plaintext=""` + `created=false` —— 调用方**不能**把它当成
- * 成功并展示空密钥，那会让人以为"拿到了密钥"然后复制到配置里。
+ * 已持有时（`created=false`）服务端返回**同一把钥的实时明文**（不再是空串）——
+ * 明文常可取回是回显机制的契约行为，每次交付都写 `key.reveal` 审计。
  */
 export function useIssueHostedKeyMutation() {
   const qc = useQueryClient();
@@ -844,8 +865,6 @@ export interface AdminModelsParams extends AdminListParams {
   enabled?: boolean;
   /** 绑定状态：usable / bound_disabled / unbound */
   binding_state?: "usable" | "bound_disabled" | "unbound";
-  /** 端点状态：declared / empty */
-  endpoints_state?: "declared" | "empty";
 }
 
 export function useAdminModelsQuery(params: AdminModelsParams, enabled = true) {
@@ -862,7 +881,6 @@ export function useAdminModelsQuery(params: AdminModelsParams, enabled = true) {
           channel_id: params.channel_id,
           enabled: params.enabled,
           binding_state: params.binding_state,
-          endpoints_state: params.endpoints_state,
           page: params.page,
           page_size: params.page_size,
           sort: params.sort,
@@ -873,11 +891,24 @@ export function useAdminModelsQuery(params: AdminModelsParams, enabled = true) {
   });
 }
 
+/**
+ * 绑定详情面板的缓存（`["admin","model-bindings",<id>]`）。
+ *
+ * 它是**模型 ∧ 渠道的联合读面**：`bindings` 来自两边、`fit` 按渠道 adapter
+ * 现算、`model.enabled` 决定能否全部解绑 —— 所以模型写与渠道写都必须失效它。
+ * 失效一个 inactive query 只标脏不发请求，代价为零；不失效的话，全局 30s
+ * staleTime 内重开弹窗会直接命中旧缓存，观感就是"保存成功了状态却没变"。
+ */
+function invalidateModelBindingDetail(queryClient: QueryClient) {
+  void queryClient.invalidateQueries({ queryKey: queryKeys.adminModelBindingsAll });
+}
+
 function useInvalidateCatalog() {
   const queryClient = useQueryClient();
   return () => {
     void queryClient.invalidateQueries({ queryKey: queryKeys.adminModelsAll });
     void queryClient.invalidateQueries({ queryKey: queryKeys.pricing });
+    invalidateModelBindingDetail(queryClient);
   };
 }
 
@@ -942,13 +973,24 @@ export function useDeleteAdminModelMutation() {
  * 绑定变更后的失效集合：模型目录（绑定数/可用性）+ 渠道列表（左栏"N 个模型"
  * 与删除拦截都读 `bound_models`）+ 门户定价（渠道数）。
  *
+ * 绑定详情**不在**这个集合里：保存成功时 PUT 响应是绑定集合的权威值，
+ * `useApplyModelBindingsMutation` 已经 `setQueryData` 直接回写（§6）——再失效
+ * 只会触发一次多余 refetch，还留下"回写前命中旧值"的窗口。但模型写与渠道写的
+ * 失效集合必须保留绑定详情（fit/渠道状态可能变化），见 `invalidateModelBindingDetail`。
+ *
  * 少失效渠道列表的表现是：解绑后左栏仍写着「3 个模型」，去删渠道又被后端 409。
  *
- * 与模型写操作共用同一条集合（见 `useInvalidateCatalogAndChannels`）：绑定数同时长在
- * 两边的行上，任何一边单独失效都会出现两张表各说一套。
+ * 与模型写操作共用 catalog/channels 两部分（绑定数同时长在两边的行上），但
+ * 不复用 `useInvalidateCatalogAndChannels` —— 那条链带着绑定详情失效，与本
+ * mutation 的回写策略冲突。
  */
 function useInvalidateBindings() {
-  return useInvalidateCatalogAndChannels();
+  const queryClient = useQueryClient();
+  return () => {
+    void queryClient.invalidateQueries({ queryKey: queryKeys.adminModelsAll });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.pricing });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.adminChannelsAll });
+  };
 }
 
 /**
@@ -967,14 +1009,22 @@ export interface ModelBindingsData {
 
 export function useModelBindingsQuery(modelId: string | null) {
   return useQuery({
-    queryKey: ["admin", "model-bindings", modelId],
+    queryKey: queryKeys.adminModelBindings(modelId),
     queryFn: ({ signal }) => apiClient.get<ModelBindingsData>(`/admin/models/${modelId}/bindings`, { signal }),
     enabled: modelId !== null,
   });
 }
 
-/** 整组保存绑定（唯一写入口）。version 是乐观锁 CAS。 */
+/**
+ * 整组保存绑定（唯一写入口）。version 是乐观锁 CAS。
+ *
+ * 保存成功后 PUT 响应**直接回写**绑定详情缓存（`setQueryData`）：响应里的
+ * version + bindings 就是服务端最终集合，回写后缓存即真相 —— 30s staleTime
+ * 窗口内重开弹窗立即正确，既没有"先命中旧值再等 refetch"的闪现，也没有一次
+ * 多余的 GET。catalog/channels/pricing 仍走失效（列表读面需要 refetch）。
+ */
 export function useApplyModelBindingsMutation() {
+  const queryClient = useQueryClient();
   const invalidate = useInvalidateBindings();
   return useMutation({
     mutationFn: ({
@@ -986,7 +1036,12 @@ export function useApplyModelBindingsMutation() {
       version: number;
       bindings: ModelBindingRow[];
     }) => apiClient.put<BindingSaveResult>(`/admin/models/${modelId}/bindings`, { version, bindings }),
-    onSuccess: invalidate,
+    onSuccess: (res, vars) => {
+      queryClient.setQueryData<ModelBindingsData>(queryKeys.adminModelBindings(vars.modelId), (prev) =>
+        prev ? { ...prev, model: { ...prev.model, version: res.version }, bindings: res.bindings } : prev,
+      );
+      invalidate();
+    },
   });
 }
 
@@ -1211,19 +1266,6 @@ export function useUpdateAdapterSpecMutation() {
   });
 }
 
-export function useSetAdapterSpecStatusMutation() {
-  const invalidate = useInvalidateSpecs();
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: ({ id, status }: { id: number; status: number }) =>
-      apiClient.patch<null>(`/admin/adapter-specs/${id}/status`, { status }),
-    onSuccess: (_d, v) => {
-      invalidate();
-      void queryClient.invalidateQueries({ queryKey: queryKeys.adminAdapterSpec(v.id) });
-    },
-  });
-}
-
 export function useDeleteAdapterSpecMutation() {
   const invalidate = useInvalidateSpecs();
   return useMutation({
@@ -1253,10 +1295,12 @@ function useInvalidateChannels() {
   const queryClient = useQueryClient();
   return () => {
     void queryClient.invalidateQueries({ queryKey: queryKeys.adminChannelsAll });
-    // adminModelsAll 是前缀键，已覆盖 ["admin","models",<id>,"bindings"]，无需另列
     void queryClient.invalidateQueries({ queryKey: queryKeys.adminModelsAll });
     void queryClient.invalidateQueries({ queryKey: queryKeys.pricing });
     void queryClient.invalidateQueries({ queryKey: queryKeys.adminAdapters });
+    // 渠道的状态/adapter 会改绑定面板的 fit 与「渠道已停用」标记，绑定详情
+    // 必须跟着失效（它不在 adminModelsAll 前缀下，见 invalidateModelBindingDetail）。
+    invalidateModelBindingDetail(queryClient);
   };
 }
 
@@ -1596,7 +1640,9 @@ export function usePortalOrdersQuery(
 export interface PortalTransactionsParams {
   page?: number;
   page_size?: number;
-  /** 六型枚举（recharge/redeem/freeze/release/settle/refund/adjust/invite） */
+  /** 用户侧视图：consume=最终消费；wallet=充值/退款；raw=内部账（默认） */
+  view?: "consume" | "wallet" | "raw";
+  /** wallet 视图的流水类型；consume 不接受 type */
   type?: string;
 }
 
@@ -1605,7 +1651,6 @@ export function usePortalTransactionsQuery(params: PortalTransactionsParams) {
   return useQuery({
     queryKey: queryKeys.portalTransactions(params),
     queryFn: () => apiClient.getPage<TransactionItem>("/portal/transactions", { ...params }),
-    placeholderData: (previous) => previous,
   });
 }
 
@@ -1685,10 +1730,7 @@ export function useOrderVerifyMutation() {
     mutationFn: (id: number) => apiClient.post<VerifyResult>(`/portal/orders/${id}/verify`),
     onSuccess: (data) => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.portalOrdersAll });
-      if (data.order.status === "paid") {
-        void queryClient.invalidateQueries({ queryKey: queryKeys.me });
-        void queryClient.invalidateQueries({ queryKey: queryKeys.portalTransactionsAll });
-      }
+      if (data.order.status === "paid") invalidateWalletViews(queryClient);
     },
   });
 }
@@ -1706,14 +1748,24 @@ export function useOrderQRCodeQuery(orderID: number | null, enabled = true) {
   });
 }
 
-/** 兑换码核销；成功后余额变化，失效 me 与订单列表（兑换会写 redeem 流水）。 */
+/** 兑换码核销；成功后余额与累计充值都变化，刷新钱包全部派生视图。 */
 export function useRedeemMutation() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (code: string) => apiClient.post<{ amount: number }>("/portal/redeem", { code }),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: queryKeys.me });
-    },
+    onSuccess: () => invalidateWalletViews(queryClient),
+  });
+}
+
+/**
+ * 分组累充进度。enabled=false 时不发请求（管理台未开启该功能）。
+ * 返回 enabled=false 时页面直接不渲染，不留空卡。
+ */
+export function usePortalGroupProgressQuery(enabled: boolean) {
+  return useQuery({
+    queryKey: queryKeys.portalGroupProgress,
+    queryFn: () => apiClient.get<GroupProgress>("/portal/group-progress"),
+    enabled,
   });
 }
 
@@ -1864,14 +1916,28 @@ export function useAdminConfigQuery() {
 }
 
 /** 保存配置：扁平「键 → 值」全量包；成功失效配置/公开配置/定价（计费参数可能变动）。 */
+export interface AdminConfigSaveResult {
+  keys: string[];
+  /** 保存 group_tiers 后按历史订单重算的统计；失败时只有 error */
+  group_sync?: {
+    skipped?: boolean;
+    scanned?: number;
+    changed?: number;
+    manual_skipped?: number;
+    failed?: number;
+    error?: string;
+  };
+}
+
 export function useSaveAdminConfigMutation() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (body: Record<string, unknown>) =>
-      apiClient.put<{ keys: string[] }>("/admin/config", body),
+      apiClient.put<AdminConfigSaveResult>("/admin/config", body),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.adminConfig });
       void queryClient.invalidateQueries({ queryKey: queryKeys.portalConfig });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.portalGroupProgress });
       void queryClient.invalidateQueries({ queryKey: queryKeys.pricing });
       // 支付渠道就在这份配置里：不失效收银台选项的话，改完渠道方式
       // 切到门户看到的还是旧选项（同一 SPA 内 query 不会自己重取）。
@@ -2247,6 +2313,15 @@ export function useAdminUserKeysQuery(id: number) {
   });
 }
 
+/** 指定用户的长期存储配额与用量（只读；与用户端 /user/storage/usage 同一 service）。 */
+export function useAdminUserStorageQuery(id: number) {
+  return useQuery({
+    queryKey: queryKeys.adminUserStorage(id),
+    queryFn: () => apiClient.get<LongTermStorageUsage>(`/admin/users/${id}/storage`),
+    enabled: id > 0,
+  });
+}
+
 /* ---------------------- 资金对账（只读报表 + 补收返利欠款） ---------------------- */
 
 /**
@@ -2584,6 +2659,61 @@ export function useAdminAppStatsQuery(id: number, enabled = true) {
   });
 }
 
+/** 官网配置（默认应用模块）。只有有模块的应用才应打开这个查询。 */
+export function useAdminAppSiteQuery(id: number, enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.adminAppSite(id),
+    queryFn: () => apiClient.get<AdminAppSite>(`/admin/apps/${id}/site`),
+    enabled: enabled && id > 0,
+  });
+}
+
+/** 保存官网配置（服务端单事务全量替换）。 */
+export function useSaveAppSiteMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, payload }: { id: number; payload: AdminAppSitePayload }) =>
+      apiClient.put<AdminAppSite>(`/admin/apps/${id}/site`, payload),
+    onSuccess: (_data, { id }) => {
+      void qc.invalidateQueries({ queryKey: queryKeys.adminAppSite(id) });
+      void qc.invalidateQueries({ queryKey: queryKeys.adminAppsAll });
+    },
+  });
+}
+
+/** 上传官网媒资，返回 `asset:<id>` 与预览地址。 */
+export function useUploadAppSiteAssetMutation() {
+  return useMutation({
+    mutationFn: ({ id, file }: { id: number; file: File }) => {
+      const form = new FormData();
+      form.append("file", file);
+      return upload<AdminAppSiteAsset>(`/admin/apps/${id}/site/assets`, form);
+    },
+  });
+}
+
+/** 读取应用运营配置（当前为自定义本地模型策略）。 */
+export function useAdminAppOperationsQuery(id: number, enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.adminAppOperations(id),
+    queryFn: () => apiClient.get<AdminAppOperations>(`/admin/apps/${id}/operations`),
+    enabled: enabled && id > 0,
+  });
+}
+
+/** 保存应用运营配置。服务端返回归一化结果，前端据此回填并清脏。 */
+export function useSaveAppOperationsMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, payload }: { id: number; payload: AdminAppOperationsPayload }) =>
+      apiClient.put<AdminAppOperations>(`/admin/apps/${id}/operations`, payload),
+    onSuccess: (_data, { id }) => {
+      void qc.invalidateQueries({ queryKey: queryKeys.adminAppOperations(id) });
+      void qc.invalidateQueries({ queryKey: queryKeys.adminAppsAll });
+    },
+  });
+}
+
 /** 保存品牌（全量 9 字段）。回显归一化后的值，供表单立刻更新预览。 */
 export function useSaveAppBrandMutation() {
   const qc = useQueryClient();
@@ -2788,355 +2918,8 @@ export function apiDocsViewURL(link: string): string {
   return apiUrl(link.replace(/^\/api(?=\/)/, ""));
 }
 
-/* ============================================================
-   应用插件（声明式）
-   ============================================================ */
-
-/** 插件目录（不含 manifest 全文）。 */
-export function useAdminAppPluginsQuery(params: PageQuery = {}, enabled = true) {
-  return useQuery({
-    queryKey: queryKeys.adminAppPlugins(params),
-    queryFn: () => apiClient.getPage<AdminAppPluginItem>("/admin/app-plugins", params),
-    enabled,
-  });
-}
-
-/** 出厂示例模板（不落库，见后端 appplugins.SampleManifest 注释）。 */
-export function useAdminAppPluginSampleQuery(enabled: boolean) {
-  return useQuery({
-    queryKey: queryKeys.adminAppPluginSample,
-    queryFn: () => apiClient.get<{ manifest: unknown }>("/admin/app-plugins/sample"),
-    enabled,
-    staleTime: Infinity,
-  });
-}
-
-/** 目录详情：编译后的页面描述 + manifest 原文 + 安装数。 */
-export function useAdminAppPluginQuery(key: string, enabled = true) {
-  return useQuery({
-    queryKey: queryKeys.adminAppPlugin(key),
-    queryFn: () =>
-      apiClient.get<{
-        plugin: AdminAppPluginDetail["plugin"];
-        manifest: unknown;
-        status: number;
-        source: string;
-        lock_version: number;
-        installs: number;
-        updated_at: string;
-      }>(`/admin/app-plugins/${key}`),
-    enabled: enabled && !!key,
-  });
-}
-
-/**
- * 导入/升级目录。`dryRun` 走 `?dry_run=1`：只体检不落库。
- *
- * 注意两个分支**都**用同一个 mutation：预检与导入的返回形状相同（applied 区分），
- * 拆两个 mutation 会让"预检通过 → 导入"之间多一次缓存失效，反而容易看到旧状态。
- */
-export function useImportAppPluginMutation() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: ({
-      key,
-      manifest,
-      expectedVersion,
-      force,
-      dryRun,
-    }: {
-      key: string;
-      manifest: unknown;
-      expectedVersion: number;
-      force?: boolean;
-      dryRun?: boolean;
-    }) =>
-      apiClient.put<AdminAppPluginImportResult>(
-        `/admin/app-plugins/${key}${dryRun ? "?dry_run=1" : ""}`,
-        { manifest, expected_version: expectedVersion, force: !!force },
-      ),
-    onSuccess: (res) => {
-      // 预检不落库，不需要失效任何东西；导入才要刷目录与详情。
-      if (!res.applied) return;
-      void qc.invalidateQueries({ queryKey: queryKeys.adminAppPluginsAll });
-      void qc.invalidateQueries({ queryKey: queryKeys.adminAppPlugin(res.key) });
-    },
-  });
-}
-
-/** 上架/下架目录。下架只拦新装与新写，已安装照常读。 */
-export function useSetAppPluginCatalogStatusMutation() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: ({ key, status }: { key: string; status: number }) =>
-      apiClient.patch<void>(`/admin/app-plugins/${key}/status`, { status }),
-    onSuccess: (_d, { key }) => {
-      void qc.invalidateQueries({ queryKey: queryKeys.adminAppPluginsAll });
-      void qc.invalidateQueries({ queryKey: queryKeys.adminAppPlugin(key) });
-    },
-  });
-}
-
-/** 删除目录行（仍有应用在用时后端 409，文案带引用数）。 */
-export function useDeleteAppPluginMutation() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (key: string) => apiClient.delete<void>(`/admin/app-plugins/${key}`),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: queryKeys.adminAppPluginsAll });
-    },
-  });
-}
-
-/** 某应用已安装的插件（含已卸载：它的入口要用"重新启用 / 清除数据"）。 */
-export function useAdminAppPluginInstallsQuery(id: number, enabled = true) {
-  return useQuery({
-    queryKey: queryKeys.adminAppPluginInstalls(id),
-    queryFn: () => apiClient.get<{ items: AdminAppPluginInstall[] }>(`/admin/apps/${id}/plugins`),
-    enabled: enabled && id > 0,
-  });
-}
-
-/** 泛化路由页面的唯一数据源（安装态 + 描述符 + 漂移提示）。 */
-export function useAdminAppPluginDetailQuery(id: number, key: string, enabled = true) {
-  return useQuery({
-    queryKey: queryKeys.adminAppPluginDetail(id, key),
-    queryFn: () => apiClient.get<AdminAppPluginDetail>(`/admin/apps/${id}/plugins/${key}`),
-    enabled: enabled && id > 0 && !!key,
-    // 卸载/启用后安装态会变，但描述符不变：保留旧数据能让页面不闪。
-    placeholderData: (previous) => previous,
-  });
-}
-
-export function useInstallAppPluginMutation() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: ({ id, pluginKey, config }: { id: number; pluginKey: string; config: Record<string, unknown> }) =>
-      apiClient.post<void>(`/admin/apps/${id}/plugins`, { plugin_key: pluginKey, config }),
-    onSuccess: (_d, { id }) => {
-      void qc.invalidateQueries({ queryKey: queryKeys.adminAppPluginInstalls(id) });
-      void qc.invalidateQueries({ queryKey: queryKeys.adminAppPluginsAll });
-    },
-  });
-}
-
-/** 改配置 / 启停 / 卸载：同一个 PATCH，按 body 里带了什么区分。 */
-export function usePatchAppPluginMutation() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: ({
-      id,
-      key,
-      config,
-      status,
-      publicEnabled,
-      expectedVersion,
-    }: {
-      id: number;
-      key: string;
-      config?: Record<string, unknown>;
-      status?: number;
-      publicEnabled?: boolean;
-      expectedVersion: number;
-    }) =>
-      apiClient.patch<void>(`/admin/apps/${id}/plugins/${key}`, {
-        config,
-        status,
-        public_enabled: publicEnabled,
-        expected_version: expectedVersion,
-      }),
-    onSuccess: (_d, { id, key }) => {
-      void qc.invalidateQueries({ queryKey: queryKeys.adminAppPluginInstalls(id) });
-      void qc.invalidateQueries({ queryKey: queryKeys.adminAppPluginDetail(id, key) });
-    },
-  });
-}
-
-/** 卸载：状态置 3，数据保留。 */
-export function useUninstallAppPluginMutation() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: ({ id, key }: { id: number; key: string }) =>
-      apiClient.delete<void>(`/admin/apps/${id}/plugins/${key}`),
-    onSuccess: (_d, { id, key }) => {
-      void qc.invalidateQueries({ queryKey: queryKeys.adminAppPluginInstalls(id) });
-      void qc.invalidateQueries({ queryKey: queryKeys.adminAppPluginDetail(id, key) });
-    },
-  });
-}
-
-/** 清除数据：物理删除该应用下这个插件的全部记录（要求已卸载）。 */
-export function usePurgeAppPluginMutation() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: ({ id, key }: { id: number; key: string }) =>
-      apiClient.delete<{ deleted: number }>(`/admin/apps/${id}/plugins/${key}/data`),
-    onSuccess: (_d, { id, key }) => {
-      void qc.invalidateQueries({ queryKey: queryKeys.adminAppPluginInstalls(id) });
-      void qc.invalidateQueries({ queryKey: queryKeys.adminAppPluginDetail(id, key) });
-      void qc.invalidateQueries({ queryKey: queryKeys.adminAppPluginRecordsAll(id, key) });
-    },
-  });
-}
-
-/** 记录分页。`enabled` 由调用方按"已卸载"关掉，避免明知 404 还发请求。 */
-export function useAdminAppPluginRecordsQuery(id: number, key: string, params: PageQuery, enabled = true) {
-  return useQuery({
-    queryKey: queryKeys.adminAppPluginRecords(id, key, params),
-    queryFn: () => apiClient.getPage<AdminAppPluginRecord>(`/admin/apps/${id}/plugins/${key}/records`, params),
-    enabled: enabled && id > 0 && !!key && !!params.entity,
-    placeholderData: (previous) => previous,
-  });
-}
-
-export function useCreateAppPluginRecordMutation() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: ({
-      id,
-      key,
-      entity,
-      data,
-    }: {
-      id: number;
-      key: string;
-      entity: string;
-      data: Record<string, unknown>;
-    }) => apiClient.post<AdminAppPluginRecord>(`/admin/apps/${id}/plugins/${key}/records`, { entity, data }),
-    onSuccess: (_d, { id, key }) => {
-      void qc.invalidateQueries({ queryKey: queryKeys.adminAppPluginRecordsAll(id, key) });
-      void qc.invalidateQueries({ queryKey: queryKeys.adminAppPluginDetail(id, key) });
-    },
-  });
-}
-
-export function useUpdateAppPluginRecordMutation() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: ({
-      id,
-      key,
-      entity,
-      recordKey,
-      data,
-      version,
-    }: {
-      id: number;
-      key: string;
-      entity: string;
-      recordKey: string;
-      data: Record<string, unknown>;
-      version: number;
-    }) =>
-      apiClient.put<AdminAppPluginRecord>(`/admin/apps/${id}/plugins/${key}/records/${recordKey}`, {
-        entity,
-        data,
-        version,
-      }),
-    onSuccess: (_d, { id, key }) => {
-      void qc.invalidateQueries({ queryKey: queryKeys.adminAppPluginRecordsAll(id, key) });
-    },
-  });
-}
-
-export function useDeleteAppPluginRecordMutation() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: ({ id, key, entity, recordKey }: { id: number; key: string; entity: string; recordKey: string }) =>
-      apiClient.delete<void>(`/admin/apps/${id}/plugins/${key}/records/${recordKey}?entity=${encodeURIComponent(entity)}`),
-    onSuccess: (_d, { id, key }) => {
-      void qc.invalidateQueries({ queryKey: queryKeys.adminAppPluginRecordsAll(id, key) });
-      void qc.invalidateQueries({ queryKey: queryKeys.adminAppPluginDetail(id, key) });
-    },
-  });
-}
-
-/**
- * 批量删除（单事务）。
- *
- * 上限 100 条由后端把关：前端不复制这个数字，只在超限时把后端消息原样弹出来 ——
- * 两处各写一个上限，改一处就会漂。
- */
-export function useBatchDeleteAppPluginRecordsMutation() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: ({
-      id,
-      key,
-      entity,
-      recordKeys,
-    }: {
-      id: number;
-      key: string;
-      entity: string;
-      recordKeys: string[];
-    }) =>
-      apiClient.post<{ deleted: number }>(`/admin/apps/${id}/plugins/${key}/records/batch-delete`, {
-        entity,
-        record_keys: recordKeys,
-      }),
-    onSuccess: (_d, { id, key }) => {
-      void qc.invalidateQueries({ queryKey: queryKeys.adminAppPluginRecordsAll(id, key) });
-      void qc.invalidateQueries({ queryKey: queryKeys.adminAppPluginDetail(id, key) });
-    },
-  });
-}
-
-/**
- * 导出当前筛选的记录 CSV。
- *
- * 排序不跟着屏幕走（后端恒按创建顺序）：keyset 依赖单调列，
- * 按数据列排序只能整表排或内存排，5 万行的上限就是为此设的。
- */
-export function exportAppPluginRecords(
-  id: number,
-  key: string,
-  params: PageQuery & { entity: string },
-): Promise<void> {
-  return downloadCSV(`/admin/apps/${id}/plugins/${key}/records/export`, { ...params }, `${key}-${params.entity}.csv`);
-}
-
-/**
- * 下载「应用插件开发手册」（markdown，由后端从代码生成）。
- *
- * 复用 downloadCSV：它名字里有 CSV，但做的是"凭会话取回 Blob 并按
- * Content-Disposition 存盘"，与文件类型无关（重命名会牵动 8 个调用点）。
- */
-export function downloadPluginDevDoc(): Promise<void> {
-  return downloadCSV("/admin/app-plugins/dev-doc.md", undefined, "应用插件开发手册.md");
-}
-
 /* ---------------- 版本与一键更新 ---------------- */
 
-/**
- * 版本状态（当前版本 / 清单 / 更新程序 / 进行中的任务）。
- *
- * `retry: 0` + 静默：它挂在侧栏上，每个后台页面都会渲染；
- * 让它成为"每页都报错一次的请求"会把真正的错误淹掉。
- * 这个接口**只读缓存**，不会出站抓清单（抓取在 `useReleaseCheckMutation`）。
- *
- * 轮询有两个职责，缺一不可：
- * ① 让侧栏红点自己出现（后端 worker 30 分钟刷一次缓存，前端不该更慢）；
- * ② 做 stale 任务的判死触发器 —— 这个接口内部会跑 `Sweep()`，弹窗关着时
- *    没人轮询 `current`，`switching` 超 180 秒的任务只能靠它转「需人工处理」。
- *
- * 首次拿不到数据时 15 秒重试一次：容器刚起或首屏 502 时，
- * 不该让版本区空白（那正好是"看不到更新"的观感）。
- *
- * 有数据后按 **60 秒** 轮询，不再用 5 分钟：更新完成后侧栏要在一分钟内
- * 跟上版本号与"已就绪/下载中"状态，否则用户会以为更新没生效。
- * 页面隐藏时 react-query 默认暂停轮询，切回来自动补一帧。
- */
-export function useAdminReleaseQuery() {
-  return useQuery({
-    queryKey: queryKeys.adminRelease,
-    queryFn: () => apiClient.get<ReleaseInfo>("/admin/system/release"),
-    staleTime: 30_000,
-    retry: 0,
-    refetchInterval: (query) => (query.state.data ? 60_000 : 15_000),
-    meta: { silent: true },
-  });
-}
 
 /** 强制检查一次（服务端有 15s 冷却；冷却内的连点不会重复出站）。 */
 export function useReleaseCheckMutation() {
@@ -3172,12 +2955,17 @@ export function useReleasePrepareMutation() {
   });
 }
 
-/** 应用已下载的包（重启并更新）。job_id 就是 staged 那一行。 */
+/** 应用已下载的包（重启并更新）。job_id 就是 staged 那一行。
+ *
+ * `confirm_tag` 是二次确认：必须逐字等于要安装的版本号。前端在用户点了
+ * 危险确认后，把当前暂存包的 target_tag 传回 —— 后端据此拒绝"前端 bug
+ * 误传了别的版本"的情况（见 controller.AdminReleaseApply 的 ConfirmTag）。
+ */
 export function useReleaseApplyMutation() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (jobId: number) =>
-      apiClient.post<ReleaseJob>("/admin/system/release/apply", { job_id: jobId }),
+    mutationFn: (input: { job_id: number; confirm_tag: string }) =>
+      apiClient.post<ReleaseJob>("/admin/system/release/apply", input),
     onSuccess: (job) => {
       qc.setQueryData<ReleaseCurrent>(queryKeys.adminReleaseCurrent, (prev) => ({
         active: job,

@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# upgrade.sh 的静态契约。
+#
+# 它是整条链路里**最容易被"整理一下"改坏**的文件：删掉一行 unset、少传一个
+# --expect-version、把 Running 检查并进某个分支 —— 都能让一键更新静默失效，
+# 而且要等到下一次真实发版才暴露。
+#
+# 这里只做静态断言（grep + 行号顺序），不执行脚本，所以可以在任何环境跑。
+set -uo pipefail
+
+cd "$(dirname "${BASH_SOURCE[0]}")/../.." || exit 2
+F=deploy/scripts/upgrade.sh
+fail=0
+ok() { printf '  \033[32m✓\033[0m %s\n' "$1"; }
+ng() { printf '  \033[31m✗\033[0m %s\n' "$1"; fail=1; }
+
+if [ ! -f "$F" ]; then
+  ng "找不到 $F"
+  exit 1
+fi
+
+# 1) DATABASE_URL 必须在首次 compose 之前被清掉。
+#    执行器是 systemd 服务，进程环境里带着它自己的 DSN（宿主回环 127.0.0.1:55432）；
+#    不清掉就会被 docker compose 的 ${DATABASE_URL:-...} 捕获，容器里连自己 → 崩溃循环
+#    （2026-12-02 生产事故）。顺序也重要：写在 compose 之后等于没写。
+unset_line=$(grep -n '^unset .*DATABASE_URL' "$F" | head -1 | cut -d: -f1)
+compose_line=$(grep -n 'compose_tag .* up -d' "$F" | head -1 | cut -d: -f1)
+if [ -n "$unset_line" ] && [ -n "$compose_line" ] && [ "$unset_line" -lt "$compose_line" ]; then
+  ok "unset DATABASE_URL 在首次 compose 之前（第 $unset_line 行 < 第 $compose_line 行）"
+else
+  ng "unset DATABASE_URL 缺失或晚于 compose（unset=$unset_line compose=$compose_line）"
+fi
+
+# 2) 健康检查必须同时带版本与 DB 判据。
+#    不带 --expect-version 时，`up -d` 没真正换镜像（或被同名旧镜像顶替）旧进程照样 200。
+if grep -q -- '--expect-version' "$F" && grep -q -- '--require-db' "$F"; then
+  ok "healthcheck 调用带 --expect-version 与 --require-db"
+else
+  ng "healthcheck 调用缺 --expect-version 或 --require-db"
+fi
+
+# 3) compose up 之后必须立刻判容器是否真的在跑。
+#    compose 对"建出来就崩"返回 0，不判就要白等 120s 健康检查，把回滚窗口挤没。
+if grep -q 'State.Running' "$F"; then
+  ok "compose 之后判容器运行态（State.Running）"
+else
+  ng "compose 之后没有判 State.Running：建出来就崩的容器会被当成启动成功"
+fi
+
+# 4) 备份必须在切换之前。
+#    顺序反了就没有可回退的现场，而脚本不会报错。
+backup_line=$(grep -n 'backup\.sh' "$F" | head -1 | cut -d: -f1)
+if [ -n "$backup_line" ] && [ -n "$compose_line" ] && [ "$backup_line" -lt "$compose_line" ]; then
+  ok "备份在切换之前（第 $backup_line 行 < 第 $compose_line 行）"
+else
+  ng "找不到备份，或备份晚于切换（backup=$backup_line compose=$compose_line）"
+fi
+
+if [ "$fail" -eq 0 ]; then
+  printf 'upgrade.sh 契约检查通过\n'
+fi
+exit "$fail"

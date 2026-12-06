@@ -160,6 +160,13 @@ var indexes = []struct {
 		      WHERE ref_type = 'order' AND type IN ('refund', 'refund_revert')`,
 	},
 	{
+		// 注册赠送每个用户最多一条：同事务建号只会发生一次，这道唯一索引是资金幂等的最后兜底。
+		// 不设 required：新类型上线时不可能有历史重复数据；建不成也不该阻断整个站点启动。
+		name: "uq_transactions_register_bonus",
+		sql: `CREATE UNIQUE INDEX IF NOT EXISTS uq_transactions_register_bonus
+		      ON transactions (user_id) WHERE type = 'register_bonus'`,
+	},
+	{
 		// 一单最多两行：inviter 一行、invitee 一行。
 		//
 		// required：返利额度是 affiliate_rewards 的派生量，多插一行就等于多发一笔钱，
@@ -401,6 +408,13 @@ var indexes = []struct {
 	// 这 9 条是「注册并发去重 / 会话吊销 / 绑定码一次性」的正确性依赖，
 	// 任何一条静默缺失都会让对应修复变成摆设，所以必须让启动失败而不是只记日志。
 	{
+		// 全库最多一个站点所有者。表达式索引 `((true))` 让"唯一键"是常量，
+		// 于是部分谓词 is_owner 最多命中一行 —— 并发转让也不会出现两个 owner。
+		name:     "uq_users_single_owner",
+		sql:      `CREATE UNIQUE INDEX IF NOT EXISTS uq_users_single_owner ON users ((true)) WHERE is_owner AND deleted_at IS NULL`,
+		required: true,
+	},
+	{
 		// 邮箱唯一：**必须**是 lower(email) 表达式 + 部分条件。
 		//   - 不分大小写：A@x.com 与 a@x.com 是同一个邮箱，分别建号等于一人两号，
 		//     而「找回密码」按 email 查会随机命中其中之一；
@@ -527,16 +541,6 @@ var indexes = []struct {
 		sql:  `CREATE INDEX IF NOT EXISTS idx_api_keys_app ON api_keys (app_id, user_id) WHERE app_id > 0`,
 	},
 	{
-		// 轮换重叠窗口的查找索引：鉴权在 key_hash 命中失败后，还要按
-		// prev_key_hash 查一次（旧明文在窗口内仍可用）。
-		//
-		// 必须是部分索引：绝大多数行没有上一代（prev_key_hash 为空串），
-		// 全表索引会让每次轮换后的写入都维护大量无用键。
-		// 查询也必须带 prev_key_expires_at > now，否则退役钥会被长期命中。
-		name: "idx_api_keys_prev_hash",
-		sql:  `CREATE INDEX IF NOT EXISTS idx_api_keys_prev_hash ON api_keys (prev_key_hash) WHERE prev_key_hash <> ''`,
-	},
-	{
 		// uq_orders_client_no_v2 是**资金正确性 + 应用隔离**的硬依赖。
 		//
 		// 为什么在 v1 上加了 app_id：幂等号是「某个调用方对某笔充值的去重键」，
@@ -614,41 +618,6 @@ var indexes = []struct {
 		sql: `CREATE INDEX IF NOT EXISTS idx_tasks_user_active ON tasks (user_id)
 		      WHERE status IN ('queued','running') AND deleted_at IS NULL`,
 	},
-	// ---- 应用插件（声明式）----
-	{
-		// 插件标识唯一：它进 URL（/admin/apps/:id/p/:key）与安装记录，
-		// 重名会让"装的是哪一份 manifest"取决于查询顺序。
-		name:     "uq_app_plugins_key",
-		sql:      `CREATE UNIQUE INDEX IF NOT EXISTS uq_app_plugins_key ON app_plugins (key)`,
-		required: true,
-	},
-	{
-		// 一个应用对同一插件只能有一条安装记录。这是 install 的幂等闸：
-		// 并发两次安装靠 23505 收敛，不靠"先查再插"（TOCTOU）。
-		name:     "uq_plugin_installs_app_key",
-		sql:      `CREATE UNIQUE INDEX IF NOT EXISTS uq_plugin_installs_app_key ON app_plugin_installs (app_id, plugin_key)`,
-		required: true,
-	},
-	{
-		// 对外身份唯一。record_key 是服务端 ULID，理论不会撞；
-		// 建唯一索引是为了让"算法出错"在写入时立刻暴露，而不是留下两条同号记录。
-		name:     "uq_plugin_records_key",
-		sql:      `CREATE UNIQUE INDEX IF NOT EXISTS uq_plugin_records_key ON app_plugin_records (app_id, plugin_key, entity, record_key)`,
-		required: true,
-	},
-	{
-		// 业务唯一。unique_norm 只在实体声明了 unique 字段时非空，
-		// Postgres 默认 NULLS DISTINCT ⇒ 没有唯一字段的实体彼此不冲突。
-		name:     "uq_plugin_records_unique",
-		sql:      `CREATE UNIQUE INDEX IF NOT EXISTS uq_plugin_records_unique ON app_plugin_records (app_id, plugin_key, entity, unique_norm)`,
-		required: true,
-	},
-	{
-		// 列表与导出：WHERE 三元组 + ORDER BY id DESC。
-		// 分页只走这一条，不按 data->>'x' 排序（那是 Sort 全扫 + TOAST 读放大）。
-		name: "idx_plugin_records_list",
-		sql:  `CREATE INDEX IF NOT EXISTS idx_plugin_records_list ON app_plugin_records (app_id, plugin_key, entity, id DESC)`,
-	},
 	// ---- 一键更新 ----
 	{
 		// 「全局同时只能有一个进行中的更新」必须是**数据库约束**，不是"先查再插"。
@@ -664,6 +633,32 @@ var indexes = []struct {
 		sql: `CREATE UNIQUE INDEX IF NOT EXISTS uq_release_update_active_v2
 		      ON release_update_jobs ((true))
 		      WHERE status IN ('queued','fetching','building','backing_up','switching','verifying','rolling_back','staged')`,
+	},
+	{
+		// 每台机器一个更新位（v3）。**本版只建不删 v2**。
+		//
+		// 为什么不删 v2：EnsureIndexes 的顺序是"先 DROP obsolete、再 CREATE"，
+		// 同一次启动里"先删 v2 再建 v3"会留一段没有任何 active 约束的窗口；
+		// 多副本滚动启动时，已在服务的那台可能在窗口内插入两条 active，
+		// v3 就因重复数据 + required 建不出来 → 拒绝启动。
+		// 保留 v2 时两条索引同时生效（全局仍唯一）= 行为与今天完全一致，安全。
+		// 删除 v2 放在下一个版本（进 obsoleteIndexes），那时才真正放行"每台一个位"。
+		name:     "uq_release_update_active_v3",
+		required: true,
+		sql: `CREATE UNIQUE INDEX IF NOT EXISTS uq_release_update_active_v3
+		      ON release_update_jobs (COALESCE(NULLIF(target_host, ''), '*'))
+		      WHERE status IN ('queued','fetching','building','backing_up','switching','verifying','rolling_back','staged')`,
+	},
+	{
+		// 一台机器一行心跳。
+		//
+		// 没有它的后果不是"多几行"，而是选行选中了别人：提交时按这行取 Host 当
+		// 投递目标，本机领不到 → 60s 后失败，文案还说"未安装或未启动"。
+		// 部分索引（host <> ''）：现有实现允许 host 为空（历史行），它们不参与唯一性。
+		name:     "uq_release_agent_state_executor_host",
+		required: true,
+		sql: `CREATE UNIQUE INDEX IF NOT EXISTS uq_release_agent_state_executor_host
+		      ON release_agent_state (executor, host) WHERE host <> ''`,
 	},
 	{
 		// 幂等：网络重试 / 连点带同一个 request_id，靠唯一索引收敛到同一行。
@@ -711,6 +706,8 @@ var nameUniqueTargets = []struct {
 //
 // 表已经整张删掉时（如文档站 v6 的 doc_group*），索引随表消失，这里不必再列。
 var obsoleteIndexes = []string{
+	// 模型配置已改为 model_contracts；旧 manifest 发布态索引随旧表删除（幂等清理残留）。
+	"uq_model_manifest_published",
 	// 一键更新的旧 active 索引：谓词里没有 'staged'，且同名无法改定义
 	// （IF NOT EXISTS 会跳过）。新索引叫 uq_release_update_active_v2，这里删旧名。
 	"uq_release_update_active",
@@ -741,6 +738,46 @@ var obsoleteIndexes = []string{
 	// 会把「同一把钥用同一个键打另一个端点」折叠成同一次提交。
 	// 已换成 uq_tasks_idem_v2（多一列 idempotency_endpoint）。
 	"uq_tasks_idem",
+	// 托管密钥轮换重叠窗口的查找索引（2026-12-02 M66 随窗口机制移除）。
+	// 正常情况下 prev_key_hash 列被 DROP 时它随列消失；这里登记兜底，
+	// 覆盖"列删除失败/未跑迁移但代码已新"的中间态（DROP 幂等）。
+	"idx_api_keys_prev_hash",
+}
+
+// IndexSQL 按名字取一个索引的定义 SQL（不存在时 ok=false）。
+//
+// 存在的意义只有一个：让**测试**用真实定义去建库，而不是在 test 文件里再抄一份。
+// 抄一份的后果已经发生过 —— releaseupdate 与 controller 的集成用例各自维护了
+// 一份不含 'staged' 的旧谓词，于是"两条 active 插不进去"这件事从没被真正测过。
+func IndexSQL(name string) (sql string, ok bool) {
+	for _, idx := range allIndexes() {
+		if idx.name == name {
+			return idx.sql, true
+		}
+	}
+	return "", false
+}
+
+// indexDef 是核心索引与模块索引的统一形状。
+type indexDef struct {
+	name     string
+	sql      string
+	required bool
+}
+
+// allIndexes = 核心索引 + 应用模块索引。
+//
+// 放在函数里而不是包级变量：Go 的包级变量初始化顺序不保证跨文件，
+// 生成文件一旦改名就可能出现“模块索引还没赋值就被 append”。
+func allIndexes() []indexDef {
+	out := make([]indexDef, 0, len(indexes)+len(appIndexes()))
+	for _, idx := range indexes {
+		out = append(out, indexDef{name: idx.name, sql: idx.sql, required: idx.required})
+	}
+	for _, idx := range appIndexes() {
+		out = append(out, indexDef{name: idx.Name, sql: idx.SQL, required: idx.Required})
+	}
+	return out
 }
 
 func EnsureIndexes(gdb *gorm.DB) error {
@@ -751,7 +788,7 @@ func EnsureIndexes(gdb *gorm.DB) error {
 			return fmt.Errorf("db: 删除废弃索引 %s 失败: %w", name, err)
 		}
 	}
-	for _, idx := range indexes {
+	for _, idx := range allIndexes() {
 		if err := raw.Exec(idx.sql).Error; err != nil {
 			if isDuplicateData(err) {
 				if idx.required {
@@ -825,8 +862,9 @@ func verifyIndexes(gdb *gorm.DB) error {
 		name     string
 		required bool
 	}
-	targets := make([]target, 0, len(indexes)+len(nameUniqueTargets))
-	for _, idx := range indexes {
+	all := allIndexes()
+	targets := make([]target, 0, len(all)+len(nameUniqueTargets))
+	for _, idx := range all {
 		targets = append(targets, target{name: idx.name, required: idx.required})
 	}
 	for _, t := range nameUniqueTargets {

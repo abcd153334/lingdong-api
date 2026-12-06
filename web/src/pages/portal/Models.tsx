@@ -42,10 +42,8 @@ const TOKEN_LANES: { key: keyof ModelPrices; label: string }[] = [
   { key: "audio_output", label: "音频输出" },
 ];
 
-/** 模型接入端点：优先用后端 endpoints 补全 /v1 前缀，缺省按模态映射 */
+/** 模型接入端点：按模态映射（端点事实已收敛到契约，不再从 models 行下发） */
 function endpointOf(m: PricingModel): string {
-  const ep = m.endpoints?.[0]?.replace(/^\//, "");
-  if (ep) return ep.startsWith("v1/") ? `/${ep}` : `/v1/${ep}`;
   const byModality: Record<string, string> = {
     chat: "/v1/chat/completions",
     image: "/v1/images/generations",

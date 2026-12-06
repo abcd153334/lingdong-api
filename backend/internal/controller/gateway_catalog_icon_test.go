@@ -18,7 +18,7 @@ func TestGatewayModelCarriesIconURL(t *testing.T) {
 	it := &pricing.ModelItem{ID: "gpt-4o", DisplayName: "GPT-4o", Vendor: "openai",
 		Icon: "builtin:openai-gpt", Modality: "chat"}
 
-	m := gatewayModelOf(it, "https://api.example.com")
+	m := gatewayModelOf(it, nil, "", "https://api.example.com")
 	if !strings.HasPrefix(m.IconURL, "https://api.example.com/api/icons/b/openai-gpt?v=") {
 		t.Fatalf("icon_url 应为绝对地址且带版本参数，实际 %q", m.IconURL)
 	}
@@ -38,7 +38,7 @@ func TestGatewayModelCarriesIconURL(t *testing.T) {
 // 与契约文档一致（`omitempty`）：空串下发会让客户端画出空白框，
 // 而「键不存在」与「值为空」在第三方 SDK 里往往是两种分支（undefined vs ""）。
 func TestGatewayModelWithoutIconOmitsField(t *testing.T) {
-	m := gatewayModelOf(&pricing.ModelItem{ID: "m", Modality: "chat"}, "https://api.example.com")
+	m := gatewayModelOf(&pricing.ModelItem{ID: "m", Modality: "chat"}, nil, "", "https://api.example.com")
 	if m.IconURL != "" {
 		t.Fatalf("没有图标时 IconURL 应为空，实际 %q", m.IconURL)
 	}

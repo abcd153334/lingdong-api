@@ -315,3 +315,25 @@ func TestSpecPriceMagnitudeWarning(t *testing.T) {
 		t.Fatalf("必须提示单位疑似写错，got %v", warnings)
 	}
 }
+
+// TestValidateImageAcceptsRefImagePrice 锁定「图片模型也能按输入图计价」。
+//
+// 历史缺陷：imageCharge 已经按 ref_image_price 收费，但 ValidateSpecPrices 的
+// image 分支把该字段当外来键拒绝，导致运营永远配不进去。5.5 官方输入图 0.05 元/张。
+func TestValidateImageAcceptsRefImagePrice(t *testing.T) {
+	maxN := int64(100)
+	ref := money.MustParse("0.05")
+	if _, err := ValidateSpecPrices("image", model.SpecPrices{
+		Kind: "per_image", TierPrice: map[string]int64{"1K": money.MustParse("0.13"), "2K": money.MustParse("0.23")},
+		ResolutionFixed: "2K", MaxN: &maxN, RefImagePrice: &ref,
+	}); err != nil {
+		t.Fatalf("图片模型应接受 ref_image_price：%v", err)
+	}
+	// 免费张数越界必须拒绝。
+	bad := int64(MaxImageN + 1)
+	if _, err := ValidateSpecPrices("image", model.SpecPrices{
+		Kind: "per_image", TierPrice: map[string]int64{"1K": 1}, MaxN: &maxN, RefImageFree: &bad,
+	}); err == nil {
+		t.Fatal("参考图免费张数超过引擎上限必须拒绝")
+	}
+}

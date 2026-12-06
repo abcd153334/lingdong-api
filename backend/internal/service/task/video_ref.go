@@ -85,6 +85,22 @@ var videoRefFolders = []videoRefFolder{
 	{"last_frame", refTypeLastFrameName, "image_url"},
 }
 
+// videoContractAliases 是**契约字段 → 平台规范字段**的别名。
+//
+// 契约（modelfield/catalog.json + contractderive）对外暴露 `reference_images` /
+// `reference_audios` / `reference_videos`，而平台视频入口只认 `image` / `audio` /
+// `video`（再折叠进 input_reference）。这份别名必须在这里收敛：
+//   - 任务层 collectRefs 只读 input_reference，别名不折叠就数不到参考图，
+//     计费会按 0 张算，SSRF 校验也会被绕过；
+//   - AutoDL 适配器对未知顶层键直接 400，原样透传 reference_images 会被上游拒绝。
+//
+// 顺序即合并顺序：先 image，再 audio，最后 video，与 videoRefFolders 一致。
+var videoContractAliases = []struct{ From, To string }{
+	{"reference_images", "image"},
+	{"reference_audios", "audio"},
+	{"reference_videos", "video"},
+}
+
 // normalizeVideoBody 做视频入口的别名收敛与素材折叠。
 //
 // 与 normalizeSubmitBody 的三处差别（都是有意的）：
@@ -130,6 +146,9 @@ func normalizeVideoBody(body []byte) ([]byte, error) {
 	delete(m, "width")
 	delete(m, "height")
 
+	if err := foldVideoContractAliases(m); err != nil {
+		return nil, err
+	}
 	if err := foldVideoMaterialFields(m); err != nil {
 		return nil, err
 	}
@@ -137,6 +156,68 @@ func normalizeVideoBody(body []byte) ([]byte, error) {
 		return nil, err
 	}
 	return json.Marshal(m)
+}
+
+// foldVideoContractAliases 把契约的复数参考字段合并到平台规范字段。
+//
+// 必须发生在 foldVideoMaterialFields 之前：后者负责把 image/audio/video 折叠进
+// input_reference，只有折叠后的那个数组会被 collectRefs 计费与 SSRF 校验。
+func foldVideoContractAliases(m map[string]any) error {
+	for _, alias := range videoContractAliases {
+		raw, ok := m[alias.From]
+		if !ok {
+			continue
+		}
+		// 先删原键：无论值是否为空，契约字段都不该出现在出站报文里。
+		delete(m, alias.From)
+		links, err := videoRefLinks(raw, alias.From)
+		if err != nil {
+			return err
+		}
+		if len(links) == 0 {
+			continue
+		}
+		merged, err := mergeVideoRefLinks(m[alias.To], links)
+		if err != nil {
+			return err
+		}
+		m[alias.To] = merged
+	}
+	return nil
+}
+
+// mergeVideoRefLinks 把契约字段的链接并入同名规范字段（string / []any）。
+func mergeVideoRefLinks(existing any, links []string) (any, error) {
+	switch value := existing.(type) {
+	case nil:
+		if len(links) == 1 {
+			return links[0], nil
+		}
+		return stringSliceToAny(links), nil
+	case string:
+		trimmed := strings.TrimSpace(value)
+		if trimmed == "" {
+			if len(links) == 1 {
+				return links[0], nil
+			}
+			return stringSliceToAny(links), nil
+		}
+		return stringSliceToAny(append([]string{trimmed}, links...)), nil
+	case []any:
+		out := make([]any, 0, len(value)+len(links))
+		out = append(out, value...)
+		return append(out, stringSliceToAny(links)...), nil
+	default:
+		return nil, fmt.Errorf("%w：参考图/音频/视频必须是字符串或字符串数组", ErrInvalidParam)
+	}
+}
+
+func stringSliceToAny(items []string) []any {
+	out := make([]any, len(items))
+	for i, item := range items {
+		out[i] = item
+	}
+	return out
 }
 
 // foldVideoMaterialFields 把五个顶层素材字段折叠进 input_reference。

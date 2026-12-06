@@ -33,7 +33,6 @@ const PRICING: PricingSnapshot = {
         max_n: 1,
       },
       is_default: false,
-      endpoints: ["images/generations"],
       is_free: false,
       tags: [
         { label: "限时免费", color_hex: "#E11D48" },

@@ -15,12 +15,25 @@ import (
 
 // versionRe 是本系统认可的版本形状：vMAJOR.MINOR.PATCH + 可选后缀。
 //
+// 后缀允许连字符，是为了容纳 `git describe` 的输出（`v2.4.1-3-gabc123-dirty`）：
+// 本地开发构建没有 `-X` 注入的干净 tag，只有 describe 能给"离最近 tag 多远"。
+// 但**字符集必须收紧**：这个串可能被拼进 `git checkout refs/tags/<tag>`，
+// 放行空格 / `;` / `$` 等于自己开一个注入口。
+//
 // 为什么限制 1–9 位数字：int64 装得下，而 10 位以上的版本号只可能来自脏数据；
 // 早点判定为非法，好过在比较时悄悄溢出成一个负数。
-var versionRe = regexp.MustCompile(`^v?([0-9]{1,9})\.([0-9]{1,9})\.([0-9]{1,9})(?:[-+][0-9A-Za-z.]+)?$`)
+var versionRe = regexp.MustCompile(`^v?([0-9]{1,9})\.([0-9]{1,9})\.([0-9]{1,9})(?:[-+][0-9A-Za-z.-]+)?$`)
+
+// coreRe 只取三元组：排序永远只看主版本，后缀不参与。
+var coreRe = regexp.MustCompile(`^v?([0-9]{1,9})\.([0-9]{1,9})\.([0-9]{1,9})$`)
 
 // commitRe 是提交号的形状（短号 7 位起）。
 var commitRe = regexp.MustCompile(`^[0-9a-f]{7,40}$`)
+
+// digestRe 是镜像摘要的形状（`sha256:` + 64 位小写十六进制）。
+//
+// 与 commitRe 放在一起：两者都是"清单里的标识字段"，形状校验只该有一处。
+var digestRe = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 
 // Version 是版本的数值三元组。
 type Version struct {
@@ -29,13 +42,23 @@ type Version struct {
 	Patch int64
 }
 
-// ParseVersion 解析版本串。后缀（`-rc1` / `+build`）**不参与**排序。
+// ParseVersion 解析版本串。后缀（`-rc1` / `-3-gabc123` / `+build`）**不参与**排序。
 //
 // 为什么不实现预发布顺序：`v2.2.0-rc1` 与 `v2.2.0` 谁新需要完整的 semver 语义
 // （预发布 < 正式、再按标识符逐段比），而本系统的发布只有正式 tag。与其给一个
 // 看起来对、边界错的比较，不如明确"后缀不参与排序"。
+//
+// 两段式匹配：先用**整串**正则确认形状安全（它可能进 git 命令），再截掉后缀取三元组。
 func ParseVersion(raw string) (Version, bool) {
-	m := versionRe.FindStringSubmatch(strings.TrimSpace(raw))
+	s := strings.TrimSpace(raw)
+	if !versionRe.MatchString(s) {
+		return Version{}, false
+	}
+	core := s
+	if i := strings.IndexAny(core, "-+"); i > 0 {
+		core = core[:i]
+	}
+	m := coreRe.FindStringSubmatch(core)
 	if m == nil {
 		return Version{}, false
 	}

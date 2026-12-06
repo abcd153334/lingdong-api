@@ -15,6 +15,9 @@ import (
 func TestAPISurfaceAllowList(t *testing.T) {
 	allowed := []string{
 		"/api/health",
+		"/api/model-contracts",
+		"/api/model-contracts/stream",
+		"/api/model-contracts/models/gpt-4o",
 		"/metrics",
 		"/v1/models",
 		"/v1/chat/completions",

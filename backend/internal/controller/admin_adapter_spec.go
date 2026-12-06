@@ -14,6 +14,7 @@ import (
 	"lingdong-api/internal/pkg/response"
 	specdsl "lingdong-api/internal/relay/spec"
 	"lingdong-api/internal/service/audit"
+	"lingdong-api/internal/service/contractderive"
 	"lingdong-api/internal/service/iconref"
 	"lingdong-api/internal/service/spec"
 )
@@ -26,6 +27,9 @@ type adapterSpecReq struct {
 	Slug   string `json:"slug"`
 	Label  string `json:"label"`
 	Vendor string `json:"vendor"`
+	// Icon 是图标 token（"" | builtin:<key> | upload:<ulid>）。
+	// nil = 不修改（更新）/ 空图标（新建）；显式 "" = 清空。
+	Icon *string `json:"icon"`
 	// Status 缺省（null）= 新建按启用、更新按不改。
 	Status *int `json:"status"`
 	// Version 仅更新时用于乐观锁；null/0 = 不校验。
@@ -34,7 +38,7 @@ type adapterSpecReq struct {
 }
 
 func (r adapterSpecReq) toInput() spec.Input {
-	in := spec.Input{Slug: r.Slug, Label: r.Label, Vendor: r.Vendor, Spec: r.Spec}
+	in := spec.Input{Slug: r.Slug, Label: r.Label, Vendor: r.Vendor, Icon: r.Icon, Spec: r.Spec}
 	if r.Status != nil {
 		in.Status = *r.Status
 	}
@@ -120,6 +124,7 @@ func CreateAdminAdapterSpec(c *gin.Context) {
 	}
 	audit.RecordOrWarn(db.DB, c.GetUint64("user_id"), audit.ActionAdapterSpecCreate, "adapter_spec",
 		strconv.FormatUint(item.ID, 10), gin.H{"slug": item.Slug, "endpoints": item.Endpoints})
+	rebuildModelsBySpec(item.Slug)
 	afterChange(c.Request.Context(), "adapter_spec.create")
 	response.OK(c, gin.H{"item": item})
 }
@@ -135,22 +140,32 @@ func UpdateAdminAdapterSpec(c *gin.Context) {
 		response.FailDef(c, errs.InvalidParam)
 		return
 	}
+	// 更新前读一次状态，用于保留「启停独立留痕」的既有语义。
+	// 读取失败不阻断更新（Update 自己会返回 NotFound 等真实错误）。
+	before, _ := spec.Get(c.Request.Context(), id)
 	item, err := spec.Update(c.Request.Context(), id, req.toInput())
 	if err != nil {
 		respondSpecErr(c, err)
 		return
 	}
 	audit.RecordOrWarn(db.DB, c.GetUint64("user_id"), audit.ActionAdapterSpecUpdate, "adapter_spec",
-		strconv.FormatUint(id, 10), gin.H{"slug": item.Slug, "version": item.Version})
-	// 规格内容决定「这个模型对外有哪些扩展字段」，改完必须重算文档投影。
+		strconv.FormatUint(id, 10), gin.H{"slug": item.Slug, "label": item.Label, "status": item.Status, "version": item.Version})
+	if before != nil && before.Status != item.Status {
+		audit.RecordOrWarn(db.DB, c.GetUint64("user_id"), audit.ActionAdapterSpecStatus, "adapter_spec",
+			strconv.FormatUint(id, 10), gin.H{"status": item.Status, "from": before.Status})
+	}
+	// 规格内容决定「这个模型对外有哪些扩展字段」，改完必须重算模型契约与文档投影。
+	rebuildModelsBySpec(item.Slug)
 	afterChange(c.Request.Context(), "adapter_spec.update")
 	response.OK(c, gin.H{"item": item})
 }
 
 // SetAdapterSpecStatus 处理 PATCH /api/admin/adapter-specs/{id}/status。
 //
-// 单独一条 PATCH 而不是塞进 PUT：停用会让引用它的渠道立刻失效，
-// 是一个需要独立留痕的动作（与 packages 的启停同规矩）。
+// 保留独立 PATCH 给"只想启停"的调用方，审计动作与 packages 的启停同规矩。
+// 管理弹窗为了不让状态切换与代码/图标保存产生版本竞争，会把 status 放在
+// 同一个 PUT 里提交；UpdateAdminAdapterSpec 在状态真正变化时补记同一条
+// ActionAdapterSpecStatus，因此两条写路径的审计语义一致。
 func SetAdapterSpecStatus(c *gin.Context) {
 	id, ok := specID(c)
 	if !ok {
@@ -166,6 +181,9 @@ func SetAdapterSpecStatus(c *gin.Context) {
 	if err := spec.SetStatus(c.Request.Context(), id, *req.Status); err != nil {
 		respondSpecErr(c, err)
 		return
+	}
+	if item, gerr := spec.Get(c.Request.Context(), id); gerr == nil && item != nil {
+		rebuildModelsBySpec(item.Slug)
 	}
 	audit.RecordOrWarn(db.DB, c.GetUint64("user_id"), audit.ActionAdapterSpecStatus, "adapter_spec",
 		strconv.FormatUint(id, 10), gin.H{"status": *req.Status})
@@ -196,14 +214,33 @@ func DeleteAdminAdapterSpec(c *gin.Context) {
 	if !ok {
 		return
 	}
+	item, _ := spec.Get(c.Request.Context(), id)
 	if err := spec.Delete(c.Request.Context(), id); err != nil {
 		respondSpecErr(c, err)
 		return
+	}
+	if item != nil {
+		rebuildModelsBySpec(item.Slug)
 	}
 	audit.RecordOrWarn(db.DB, c.GetUint64("user_id"), audit.ActionAdapterSpecDelete, "adapter_spec",
 		strconv.FormatUint(id, 10), nil)
 	afterChange(c.Request.Context(), "adapter_spec.delete")
 	response.OK(c, nil)
+}
+
+// rebuildModelsBySpec 重算使用该规格的渠道所绑定模型的契约。
+//
+// reference_audio 等扩展字段来自规格 request_fields；规格变了而契约不重建，
+// 运行期会根据旧契约拒绝/接受错误的字段。
+func rebuildModelsBySpec(slug string) {
+	if strings.TrimSpace(slug) == "" {
+		return
+	}
+	ids, err := contractderive.ModelsBySpec(db.DB, slug)
+	if err != nil {
+		return
+	}
+	contractderive.RebuildModels(db.DB, ids, "adapter_spec")
 }
 
 func specID(c *gin.Context) (uint64, bool) {

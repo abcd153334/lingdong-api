@@ -227,7 +227,7 @@ async function parseResponse<T>(res: Response, path: string): Promise<T> {
 
   // 401 有两种语义：① 会话失效（error_code 为 unauthorized / session_expired）
   // → 清会话并让守卫裁决；② 其它（invalid_credential 登录口令错、key_disabled
-  // 目标钥被封、key_retired 该换钥了…）→ 属业务错误，绝不能登出用户。
+  // 目标钥被封…）→ 属业务错误，绝不能登出用户。
   // 判据集中在 isSessionExpired，raw 下载路径共用同一份。
   if (isSessionExpired(res.status, errorCode, path)) {
     handleUnauthorized();
@@ -378,8 +378,9 @@ export async function fetchTaskContentBlob(id: string, index: number, admin: boo
  * 上游直链不下发到前端（域名本身就是供应链信息），因此统一走平台代理端点；
  * 端点会做归属校验（越权 404）、体积上限与 MIME 白名单。
  */
-export async function fetchUsageMediaBlob(usageId: number, index: number): Promise<Blob> {
-  return fetchAuthedBlob(`/portal/usage/${usageId}/media/${index}`);
+export async function fetchUsageMediaBlob(usageId: number, index: number, admin = false): Promise<Blob> {
+  const base = admin ? "/admin/logs" : "/portal/usage";
+  return fetchAuthedBlob(`${base}/${usageId}/media/${index}`);
 }
 
 export const apiClient = {

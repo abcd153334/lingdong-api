@@ -53,28 +53,14 @@ const (
 	ActionAppReleaseStatus = "app.release.status"
 	ActionAppReleaseDelete = "app.release.delete"
 	ActionAppMaintenance   = "app.maintenance"
-
-	// 应用插件（声明式）。
+	// 官网配置与应用包媒资。官网直接面向外部访客，改动必须可追责。
+	ActionAppSiteUpdate      = "app.site.update"
+	ActionAppSiteAssetUpload = "app.site.asset.upload"
+	// 运营配置：自定义本地模型使用策略。
 	//
-	// 按对象分名：目录导入 / 安装 / 配置 / 启停 / 卸载 / 清除数据 / 记录增删改各一个。
-	// 「清除数据」必须单独一个动作：它是**不可逆**的物理删除，与"卸载"（保留数据）
-	// 不是同一个追责等级；混在 uninstall 里会让事后分不清"只是摘掉"还是"已经删了"。
-	ActionAppPluginImport       = "app.plugin.import"
-	ActionAppPluginDelete       = "app.plugin.delete"
-	ActionAppPluginInstall      = "app.plugin.install"
-	ActionAppPluginConfig       = "app.plugin.config"
-	ActionAppPluginStatus       = "app.plugin.status"
-	ActionAppPluginUninstall    = "app.plugin.uninstall"
-	ActionAppPluginPurge        = "app.plugin.purge"
-	ActionAppPluginRecordCreate = "app.plugin.record.create"
-	ActionAppPluginRecordUpdate = "app.plugin.record.update"
-	ActionAppPluginRecordDelete = "app.plugin.record.delete"
-	// 批量删除单独记一笔：它一次可以删掉上百条，"逐条 delete 流水"里看不出这是一次操作。
-	ActionAppPluginRecordBatchDelete = "app.plugin.record.batch_delete"
-	// ActionAppPluginPublic 是"把插件数据开成免凭证可读"这个动作。
-	// 单独记一笔而不是混进 status：它是唯一会改变**匿名可见范围**的操作，
-	// 事后追查"这条数据什么时候出去的"只能靠它。
-	ActionAppPluginPublic = "app.plugin.public"
+	// 该开关决定终端用户能否在桌面端使用本地模型，属于**权限开关**，
+	// 与品牌/公告这类展示配置不是一个追责等级，必须单独一条动作。
+	ActionAppOperationsUpdate = "app.operations.update"
 
 	ActionVendorCreate = "vendor.create"
 	ActionVendorUpdate = "vendor.update"
@@ -221,12 +207,8 @@ var AllowedActions = []string{
 	ActionAppNoticeCreate, ActionAppNoticeUpdate, ActionAppNoticeDelete,
 	ActionAppReleaseCreate, ActionAppReleaseUpdate, ActionAppReleaseStatus, ActionAppReleaseDelete,
 	ActionAppMaintenance,
-	ActionAppPluginImport, ActionAppPluginDelete,
-	ActionAppPluginInstall, ActionAppPluginConfig, ActionAppPluginStatus,
-	ActionAppPluginUninstall, ActionAppPluginPurge,
-	ActionAppPluginRecordCreate, ActionAppPluginRecordUpdate, ActionAppPluginRecordDelete,
-	ActionAppPluginRecordBatchDelete,
-	ActionAppPluginPublic,
+	ActionAppSiteUpdate, ActionAppSiteAssetUpload,
+	ActionAppOperationsUpdate,
 
 	ActionVendorCreate, ActionVendorUpdate, ActionVendorDelete, ActionModelVendorProvenance,
 

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"lingdong-api/internal/pkg/textx"
@@ -21,6 +22,17 @@ type BodyTap interface {
 	NoteUpstreamRequest(ctx context.Context, method, url, contentType string, body []byte, truncated bool)
 	// NoteUpstreamResponse 在收到响应头之后调用；err != nil 时 status 为 0。
 	NoteUpstreamResponse(ctx context.Context, status int)
+}
+
+// ResponseBodyTap 是可选的响应体留痕能力。
+//
+// 只有**显式实现**它的 tap 才会被采集响应体（目前是异步任务的提交/轮询）。
+// 同步链路的 ioRecorder 不实现它：它已经从适配器返回值拿到了响应，不需要
+// 传输层再复制一份，避免同一份大响应在内存里存两次。
+type ResponseBodyTap interface {
+	// NoteUpstreamResponseBody 在响应体读完/关闭后调用一次。
+	// body 最多 tapMaxResponseBytes 字节，truncated 表示是否被截断。
+	NoteUpstreamResponseBody(ctx context.Context, status int, body []byte, truncated bool)
 }
 
 type bodyTapKey struct{}
@@ -51,6 +63,11 @@ func BodyTapOf(ctx context.Context) BodyTap {
 // 而排障要看的是「字段结构」，不是几十 MB 的像素。
 const tapMaxBytes = 8 << 20
 
+// tapMaxResponseBytes 是响应体留痕上限（256 KiB）。
+//
+// 与请求体 8 MiB 不同：这里只服务异步任务轮询的 JSON 状态体（通常几 KB），
+// 256 KiB 足够覆盖带产物链接/用量的响应；再大就只保留前缀并标记 truncated。
+const tapMaxResponseBytes = 256 << 10
 
 // WrapTap 用 tap 包装 transport。
 //
@@ -67,23 +84,91 @@ type tapTransport struct{ base http.RoundTripper }
 
 func (t *tapTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	tap := BodyTapOf(req.Context())
-	// 没有请求体的请求（轮询 GET / 探活）不参与留痕：它不是「出站报文」。
-	//
-	// 不跳过的话，同步图像桥接在同一个 ctx 上提交完立刻轮询，那次 GET 会把
-	// 刚记下的 POST 正文覆盖成空（而后端只能把「有尝试但没正文」标成 tap-skipped），
-	// 于是 `upstream_raw` 永久为空、`upstream_url` 记成轮询地址、`attempts`
-	// 变成轮询次数 —— 排障时看到的是「上游什么都没收到」，与事实相反。
-	if tap == nil || req.Body == nil || req.Body == http.NoBody {
+	if tap == nil {
 		return t.base.RoundTrip(req)
 	}
-	t.noteRequest(req, tap)
+	hasBody := req.Body != nil && req.Body != http.NoBody
+	responseTap, wantsResponse := tap.(ResponseBodyTap)
+	// 没有请求体（轮询 GET）时，只有需要响应体的 tap 才继续；其余保持原行为。
+	if !hasBody && !wantsResponse {
+		return t.base.RoundTrip(req)
+	}
+	if hasBody {
+		t.noteRequest(req, tap)
+	}
 	resp, err := t.base.RoundTrip(req)
 	status := 0
 	if resp != nil {
 		status = resp.StatusCode
 	}
 	tap.NoteUpstreamResponse(req.Context(), status)
+	if wantsResponse && resp != nil && resp.Body != nil && err == nil &&
+		captureResponseContentType(resp.Header.Get("Content-Type")) {
+		resp.Body = &tapResponseBody{
+			rc: resp.Body, tap: responseTap, ctx: req.Context(), status: status,
+		}
+	}
 	return resp, err
+}
+
+// captureResponseContentType 只对可读文本（JSON/text）留痕。
+//
+// 二进制音频/图片进 text 列既看不了又占空间；异步轮询都是 JSON。
+func captureResponseContentType(ct string) bool {
+	base := strings.ToLower(strings.TrimSpace(ct))
+	if i := strings.IndexByte(base, ';'); i >= 0 {
+		base = strings.TrimSpace(base[:i])
+	}
+	if base == "" || base == "application/json" || strings.HasSuffix(base, "+json") {
+		return true
+	}
+	return strings.HasPrefix(base, "text/")
+}
+
+// tapResponseBody 包住响应体，在读取/关闭时把前 tapMaxResponseBytes 字节交给 tap。
+type tapResponseBody struct {
+	rc     io.ReadCloser
+	tap    ResponseBodyTap
+	ctx    context.Context
+	status int
+
+	once      sync.Once
+	buf       []byte
+	truncated bool
+}
+
+func (t *tapResponseBody) Read(p []byte) (int, error) {
+	n, err := t.rc.Read(p)
+	if n > 0 {
+		remain := tapMaxResponseBytes - len(t.buf)
+		if remain > 0 {
+			take := n
+			if take > remain {
+				take = remain
+			}
+			t.buf = append(t.buf, p[:take]...)
+		}
+		if n > remain {
+			t.truncated = true
+		}
+	}
+	if err == io.EOF {
+		t.flush()
+	}
+	return n, err
+}
+
+func (t *tapResponseBody) Close() error {
+	err := t.rc.Close()
+	t.flush()
+	return err
+}
+
+func (t *tapResponseBody) flush() {
+	t.once.Do(func() {
+		body := append([]byte(nil), t.buf...)
+		t.tap.NoteUpstreamResponseBody(t.ctx, t.status, body, t.truncated)
+	})
 }
 
 func (t *tapTransport) noteRequest(req *http.Request, tap BodyTap) {

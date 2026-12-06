@@ -41,7 +41,7 @@ priority: 20
 | `data.slug` | `operations[].key`（+ `data.spec.slug`） | 规格的标识在 op.key；DSL 内的 slug 在 data.spec 里 |
 | `data.is_free` / `data.is_default` | 不写 | 派生字段，由价格/绑定唯一决定，写了会被拒 |
 | `data.adapter_options` | 不写 | 适配器私有配置，L1 只能改 `adapter_config` 的三个字段 |
-| `data.endpoints: ["chat"]` | `["chat/completions"]` | 端点键必须来自 `schema_get(section="endpoints")` |
+| `data.endpoints` / `data.capabilities` | 不写 | 端点与能力由 `model_contracts` 与绑定/适配器推导，写了会被严格解析拒绝 |
 
 ## 正例：接入一家中转的对话模型（五个实体全齐）
 

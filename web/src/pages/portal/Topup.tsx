@@ -15,6 +15,7 @@ import { MoneyText } from "@/components/common/MoneyText";
 import { PageHead } from "@/components/common/PageHead";
 import { PayMethodIcon } from "@/components/common/PayMethodIcon";
 import { PayQRCode } from "@/components/portal/PayQRCode";
+import { BalanceProgress } from "@/components/portal/BalanceProgress";
 import { readLastMethod, writeLastMethod } from "@/lib/payChannel";
 import { Select } from "@/components/common/Select";
 import { Tabs } from "@/components/common/Tabs";
@@ -29,6 +30,7 @@ import {
   usePortalAffQuery,
   usePortalAffRecordsQuery,
   usePortalConfigQuery,
+  usePortalGroupProgressQuery,
   usePortalOrdersQuery,
   usePortalPackagesQuery,
   usePortalTransactionsQuery,
@@ -226,6 +228,11 @@ export function TopupPage() {
   const site = useSite();
   /** 充值开关与最低金额以 /portal/config 为唯一来源（/portal/packages 仅提供套餐数据） */
   const portalCfg = usePortalConfigQuery().data;
+  // 管理台未开启累充升级时：不请求进度、不渲染卡片（余额卡单列铺满）。
+  const tierEnabled = portalCfg?.group_upgrade_enabled === true;
+  const progressQuery = usePortalGroupProgressQuery(tierEnabled);
+  const showTier =
+    tierEnabled && !progressQuery.isError && progressQuery.data?.enabled !== false;
   const customTopupEnabled = portalCfg?.custom_topup_enabled ?? false;
   const minTopup = portalCfg?.min_topup ?? 0;
   // 分组折扣只取自己的单值（公开端点已裁剪整张折扣表）。
@@ -254,6 +261,7 @@ export function TopupPage() {
   const [orderPage, setOrderPage] = useState(1);
   const [txPage, setTxPage] = useState(1);
   const [txType, setTxType] = useState("");
+  const [txScope, setTxScope] = useState<"consume" | "wallet">("consume");
   const [affDrawer, setAffDrawer] = useState(false);
   const [affPage, setAffPage] = useState(1);
 
@@ -265,7 +273,12 @@ export function TopupPage() {
   const retryMut = useRetryOrderPayMutation();
 
   const ordersQuery = usePortalOrdersQuery({ page: orderPage, page_size: DEFAULT_PAGE_SIZE, status: orderStatus });
-  const txQuery = usePortalTransactionsQuery({ page: txPage, page_size: DEFAULT_PAGE_SIZE, type: txType });
+  const txQuery = usePortalTransactionsQuery({
+    page: txPage,
+    page_size: DEFAULT_PAGE_SIZE,
+    view: txScope,
+    ...(txScope === "wallet" && txType ? { type: txType } : {}),
+  });
   const affRecordsQuery = usePortalAffRecordsQuery({ page: affPage, page_size: DEFAULT_PAGE_SIZE });
 
   const orders = ordersQuery.data;
@@ -284,6 +297,7 @@ export function TopupPage() {
     void queryClient.invalidateQueries({ queryKey: queryKeys.portalOrdersAll });
     void queryClient.invalidateQueries({ queryKey: queryKeys.portalTransactionsAll });
     void queryClient.invalidateQueries({ queryKey: queryKeys.portalAff });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.portalGroupProgress });
   };
 
   const closeCashier = () => {
@@ -408,6 +422,7 @@ export function TopupPage() {
     void queryClient.invalidateQueries({ queryKey: queryKeys.me });
     void queryClient.invalidateQueries({ queryKey: queryKeys.portalOrdersAll });
     void queryClient.invalidateQueries({ queryKey: queryKeys.portalTransactionsAll });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.portalGroupProgress });
   }, [pollQuery.data, pay, done, queryClient]);
 
   useEffect(() => {
@@ -616,26 +631,34 @@ export function TopupPage() {
     <>
       <PageHead title="钱包" desc="充值 · 兑换码 · 邀请奖励 · 订单实时入账" />
 
-      {/* ---------- 余额概览 ---------- */}
-      <section className="balance-card" data-testid="wallet-hero">
-        <div className="bl">
-          账户余额
-          {me?.group ? (
-            <span className="badge">
-              {me.group} · {myDiscount}
+      {/* ---------- 余额概览（内嵌累充进度） ---------- */}
+      <section
+        className={`balance-card${showTier ? " balance-card--tier" : ""}`}
+        data-testid="wallet-hero"
+      >
+        <div className="balance-main">
+          <div className="bl">
+            账户余额
+            {me?.group ? (
+              <span className="badge">
+                {me.group} · {myDiscount}
+              </span>
+            ) : null}
+          </div>
+          <div className="bv" data-testid="wallet-balance">{money2(me?.balance ?? 0)}</div>
+          <div className="bs">
+            <span>≈ {otherMoneyOf(me?.balance ?? 0, 2)}</span>
+            <span>
+              冻结中 <b className="mono">{moneyOf(me?.frozen ?? 0)}</b>
             </span>
-          ) : null}
+            <span>
+              累计消耗 <b className="mono">{moneyOf(me?.used ?? 0)}</b>
+            </span>
+          </div>
         </div>
-        <div className="bv" data-testid="wallet-balance">{money2(me?.balance ?? 0)}</div>
-        <div className="bs">
-          <span>≈ {otherMoneyOf(me?.balance ?? 0, 2)}</span>
-          <span>
-            冻结中 <b className="mono">{moneyOf(me?.frozen ?? 0)}</b>
-          </span>
-          <span>
-            累计消耗 <b className="mono">{moneyOf(me?.used ?? 0)}</b>
-          </span>
-        </div>
+        {showTier ? (
+          <BalanceProgress data={progressQuery.data} loading={progressQuery.isLoading} />
+        ) : null}
       </section>
 
       {/* ---------- 充值 / 兑换码 ---------- */}
@@ -976,22 +999,41 @@ export function TopupPage() {
             </>
           ) : (
             <>
+              <Tabs
+                variant="pill"
+                items={[
+                  { key: "consume", label: "消费" },
+                  { key: "wallet", label: "充值/退款" },
+                ]}
+                value={txScope}
+                onChange={(key) => {
+                  setTxScope(key as "consume" | "wallet");
+                  setTxType("");
+                  setTxPage(1);
+                }}
+                idPrefix="topup-tx"
+                label="资金流水视图"
+              />
               <div className="custom-row count-line">
-                <Field label="类型" htmlFor="tx-type">
-                  <Select
-                    id="tx-type"
-                    aria-label="流水类型"
-                    value={txType}
-                    allLabel="全部类型"
-                    items={Object.entries(TRANSACTION_LABELS)}
-                    onChange={(e) => {
-                      setTxType(e.target.value);
-                      setTxPage(1);
-                    }}
-                  />
-                </Field>
+                {txScope === "wallet" ? (
+                  <Field label="类型" htmlFor="tx-type">
+                    <Select
+                      id="tx-type"
+                      aria-label="流水类型"
+                      value={txType}
+                      allLabel="全部类型"
+                      items={Object.entries(TRANSACTION_LABELS).filter(
+                        ([value]) => !["consume", "freeze", "settle", "release"].includes(value),
+                      )}
+                      onChange={(e) => {
+                        setTxType(e.target.value);
+                        setTxPage(1);
+                      }}
+                    />
+                  </Field>
+                ) : null}
                 <span className="small muted">
-                  共 <b className="mono">{txs?.total ?? 0}</b> 条流水
+                  共 <b className="mono">{txs?.total ?? 0}</b> 条{txScope === "consume" ? "消费" : "记录"}
                 </span>
               </div>
               <DataTable

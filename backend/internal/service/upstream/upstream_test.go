@@ -46,10 +46,10 @@ func TestConvertCost(t *testing.T) {
 		t.Fatalf("免费 cost 判定错误: %+v free=%v", p, free)
 	}
 	for name, c := range map[string]*devCost{
-		"nil":      nil,
-		"input缺失":  {Output: f(1)},
-		"input负数":  {Input: f(-1)},
-		"零输入有输出": {Input: f(0), Output: f(1)},
+		"nil":     nil,
+		"input缺失": {Output: f(1)},
+		"input负数": {Input: f(-1)},
+		"零输入有输出":  {Input: f(0), Output: f(1)},
 	} {
 		if p, free := convertCost(c); p != nil || free {
 			t.Fatalf("%s 应判为无有效单价，实际 %+v free=%v", name, p, free)

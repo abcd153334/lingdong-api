@@ -40,6 +40,11 @@ LD_TASK_USAGE_SETTLE     任务结算内部开关
 APP_PORT                 编排层宿主端口（compose 用，Go 不读）
 POSTGRES_PASSWORD        编排层库口令（compose 用，Go 读 DATABASE_URL）
 REDIS_PASSWORD           编排层 Redis 口令（compose 用，Go 读同名变量时也用它）
+LD_BACKEND_ADDR          父进程注入的实际监听地址（执行器等健康检查用，不是部署配置）
+LD_BACKEND_PID           父进程注入的后端进程号（执行器据此停旧进程，不是部署配置）
+LD_TOOLS                 本地工具链目录（scripts/dev.ps1 定义，执行器继承同一个值）
+LD_UPDATER               仅本地开发：auto（默认，后端自动拉起执行器）/ external（由外部进程管）
+LD_CLOUD_MANIFEST       运行时由 system_config.cloud_manifest_enabled 控制；env 仅为未配置时的兼容 fallback
 "
 
 code_vars="$(cd "$ROOT_DIR/backend" && grep -rhoE '(os\.Getenv|getenv[A-Za-z]*)\("[A-Z0-9_]+"' \
@@ -67,6 +72,8 @@ ghost="$(comm -13 <(printf '%s\n' "$code_vars") <(printf '%s\n' "$tpl_vars") | w
   [ -n "$v" ] || continue
   # compose 层变量（PG/网络）由编排读取，Go 不读属正常
   case "$v" in POSTGRES_*|LD_SUBNET|APP_PORT) continue ;; esac
+  # 宿主回环端口：compose 用它发布 PG，install.sh 用它拼执行器的 DSN，Go 不读
+  case "$v" in PG_HOST_PORT) continue ;; esac
   # 通过常量间接读取的变量
   case "$v" in LD_BOOTSTRAP_ADMIN_PASSWORD|LD_DB_MAX_OPEN|LD_DB_MAX_IDLE) continue ;; esac
   echo "$v"

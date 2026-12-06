@@ -40,6 +40,9 @@ priority: 10
 不需要写代码。典型例子：AutoDL IndexTTS（`/api/v1/comfyui/comfyui_workflow/{workflow_id}` →
 `/api/v1/comfyui/comfyui_workflow/result/{task_id}` → `data.results[].url`，按 `type=audio` 过滤）。
 
+TTS 的参考音频用 `request_fields.reference_audio` 声明；平台调用方可以用 JSON 或 multipart，
+网关会把文件归一成 URL 后再进规格，规格本身仍然只重建 JSON 请求体。
+
 写 `adapter_spec`（entity）→ 渠道用 `spec:<slug>`。规格是**可校验**的，优先选它。
 DSL 的字段与上限从 `schema_get(section="spec_dsl")` 取（见 30-spec-dsl）。
 
@@ -51,8 +54,11 @@ DSL 的字段与上限从 `schema_get(section="spec_dsl")` 取（见 30-spec-dsl
 - 多步调用（先换 token 再调用）
 - WebSocket 长连接
 - 依赖回调（平台没有对外回调接收）
-- 需要真正的结构变换（例如把一张图切成九宫格分别推理，或请求体要按业务规则递归重排）
+- 需要真正的结构变换（简单字段改名/数组重建 = L2，由 `body.copy` / `body.arrays` 表达；只有按业务规则递归重排、拆分后分别推理再聚合、多步生成，才是 L3）
 - 需要读取并复用上游返回的**中间令牌**再发起第二次业务调用（多步链路）
+
+L3 只认 `spec_support_check` 当前能复现的硬边界：自研签名、多步/换令牌、WebSocket、回调、
+上传后引用、真正递归变换；不要把“异步 / 字段改名 / 信封拆解 / 状态映射”判成 L3。
 
 此时用 `submit_unsupported` 把结论沉淀下来：`vendor` + `reasons`（每条要能让工程师复现）
 + `required_features`。**不要**编一份看起来能用的规格，也不要因为"异步"就判 L3。

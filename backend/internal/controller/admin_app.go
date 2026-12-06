@@ -19,6 +19,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"lingdong-api/internal/appregistry"
 	"lingdong-api/internal/db"
 	"lingdong-api/internal/model"
 	"lingdong-api/internal/pkg/errs"
@@ -73,6 +74,11 @@ type adminAppItem struct {
 	NoticeCount int64 `json:"notice_count"`
 	// LatestRelease 是最近发布的版本；从未发布时为 null。
 	LatestRelease *adminAppLatestRelease `json:"latest_release"`
+	// HasModule / ModuleName 表示是否有对应的代码应用包（目录存在并已注册）。
+	// 没有模块的应用仍可用核心能力（密钥/公告/版本/维护），只是没有模块页签。
+	HasModule  bool   `json:"has_module"`
+	ModuleName string `json:"module_name"`
+
 }
 
 // adminAppLatestRelease 是卡片角标用的极简版本信息。
@@ -188,6 +194,10 @@ func AdminAppList(c *gin.Context) {
 			UserCount: s.UserCount, Used: s.Used,
 			PaidCent: s.PaidCent, PaidCnt: s.PaidCount,
 			Calls7d: calls[a.ID], NoticeCount: notices[a.ID],
+		}
+		if m, ok := appregistry.BySlug(a.Slug); ok {
+			item.HasModule = true
+			item.ModuleName = m.Name()
 		}
 		if r, ok := releases[a.ID]; ok {
 			item.LatestRelease = &adminAppLatestRelease{
@@ -392,8 +402,8 @@ type adminAppKeyItem struct {
 	Username  string `json:"username"`
 	KeyPrefix string `json:"key_prefix"`
 	Status    int    `json:"status"`
-	// DisabledReason 让管理员一眼区分"我封的"与"系统判的闲置超期"：
-	// 前者要人工解锁或保持封禁，后者应用自己轮换一次就恢复了。
+	// DisabledReason 让管理员一眼看出禁用成因（2026-12-02 起唯一成因是
+	// admin_block，即"我封的"；闲置超期机制已随 M66 移除）。
 	// 不给的话，管理台只能看到一个笼统的"已禁用"，处置方式无从判断。
 	DisabledReason string   `json:"disabled_reason"`
 	Used           int64    `json:"used"`

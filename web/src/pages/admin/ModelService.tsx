@@ -10,6 +10,7 @@ import { AgentDialog } from "@/components/admin/agent/AgentDialog";
 import type { ChannelItem } from "@/types";
 
 import { ChannelForm } from "./model-service/ChannelForm";
+import { AdapterManageDialog } from "./model-service/AdapterManageDialog";
 import { ModelPanel } from "./model-service/ModelPanel";
 import { Rail } from "./model-service/Rail";
 import { groupChannels } from "./model-service/grouping";
@@ -64,6 +65,13 @@ export function AdminModelServicePage() {
   /** 浮层开在哪。桌面 = 二级面板；≤899 复用为"抽屉钻取到哪个适配器"，关抽屉即复位。 */
   const [open, setOpen] = useState<FlyoutOpen>("");
 
+  /** 正在管理哪个适配器（自建规格才有管理弹窗）。 */
+  const [manageId, setManageId] = useState<string | null>(null);
+  const manageAdapter = useMemo(
+    () => adapters.find((a) => a.id === manageId) ?? null,
+    [adapters, manageId],
+  );
+
   /** `?c` 已写但渠道还没解析出来（深链首帧）：此时不要先按全量发一次请求。 */
   const channelPending = !!search.c && !activeChannel;
 
@@ -91,6 +99,12 @@ export function AdminModelServicePage() {
     if (!open || open === ORPHANS) return;
     if (adaptersQ.isSuccess && !groupIds.includes(open)) setOpen("");
   }, [open, adaptersQ.isSuccess, groupIds]);
+
+  // 纠偏 ③：管理弹窗指向的适配器已被删除 → 关闭弹窗，避免对空对象继续操作。
+  useEffect(() => {
+    if (!manageId || !adaptersQ.isSuccess) return;
+    if (!adapters.some((a) => a.id === manageId)) setManageId(null);
+  }, [manageId, adaptersQ.isSuccess, adapters]);
 
   // pending 进入真实列表后立刻退场，否则它会一直盖住服务端的最新数据
   useEffect(() => {
@@ -190,6 +204,12 @@ export function AdminModelServicePage() {
     setRailOpen(false);
     agent.openOverlay();
   }, [agent]);
+  const openManageAdapter = useCallback((id: string) => {
+    // 与其它弹层一致：先关浮层/抽屉，否则 z-index 更高的浮层会盖住弹窗。
+    setOpen("");
+    setRailOpen(false);
+    setManageId(id);
+  }, []);
   const closeChannelForm = useCallback(() => setChanForm((f) => ({ ...f, open: false })), []);
 
   return (
@@ -216,6 +236,7 @@ export function AdminModelServicePage() {
         onSelectChannel={selectChannel}
         onCreateChannel={openCreateChannel}
         onCreateAdapter={onCreateAdapter}
+        onManageAdapter={openManageAdapter}
         onDrillBack={() => setOpen("")}
       />
 
@@ -240,6 +261,8 @@ export function AdminModelServicePage() {
         onClose={closeChannelForm}
         onCreated={channelCreated}
       />
+
+      <AdapterManageDialog adapter={manageAdapter} onClose={() => setManageId(null)} />
 
       {/* 懒挂载：首次点「新建适配器」才挂载，之后关闭只切 open —— 会话与草稿都留着。 */}
       {agent.mounted ? <AgentDialog open={agent.open} onClose={agent.closeOverlay} /> : null}

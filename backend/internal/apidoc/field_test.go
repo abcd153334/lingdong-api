@@ -38,14 +38,8 @@ func TestEveryKindHasFieldDoc(t *testing.T) {
 		}
 	}
 
-	pending := map[Kind]bool{}
-	for _, f := range AllFamilyDocs() {
-		for _, k := range f.PendingKinds {
-			pending[k] = true
-		}
-	}
 	for _, k := range Kinds() {
-		if !have[k] && !pending[k] {
+		if !have[k] {
 			t.Fatalf("端点 %q 在 kind.go 里登记了，但没有任何字段契约（endpointDocs 与 family_*.go 都没有）", k)
 		}
 	}

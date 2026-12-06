@@ -319,3 +319,14 @@ func TestMessagesBillsLikeChat(t *testing.T) {
 		t.Fatal("计费金额不能为 0（说明用量没进公式）")
 	}
 }
+
+func TestEstimateCoversVideoPart(t *testing.T) {
+	msgs := json.RawMessage(`[{"role":"user","content":[
+		{"type":"text","text":"看视频"},
+		{"type":"video_url","video_url":{"url":"https://cdn.example.com/a.mp4"}}
+	]}]`)
+	p, _ := estimateTokens(relayHead{Messages: msgs}, kindChat, 0)
+	if p < tokensPerVideoSecond {
+		t.Fatalf("视频应按至少 %d token 估算，实际 %d", tokensPerVideoSecond, p)
+	}
+}

@@ -28,7 +28,6 @@ func TestTrialKeepsWarningsAfterRollback(t *testing.T) {
 			"keys":["k"],"groups":["default"]}},
 		{"op":"create","entity":"model","key":"zzz-9","data":{
 			"display_name":"未知模型","vendor":"duomi","modality":"image","billing_mode":"spec",
-			"endpoints":["images/generations"],
 			"spec_prices":{"kind":"per_image","tier_price":{"1K":1000000},"max_n":1,"resolution_fixed":"1K"}}},
 		{"op":"replace","entity":"model_bindings","key":"zzz-9","data":{
 			"bindings":[{"channel_key":"c1","upstream_model":"zzz-9"}]}}

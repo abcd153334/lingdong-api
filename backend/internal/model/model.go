@@ -50,22 +50,17 @@ type Model struct {
 
 	Enabled   bool `gorm:"column:enabled;not null;default:true"`
 	IsDefault bool `gorm:"column:is_default;not null;default:false"`
-	// Capabilities 是模型能力声明（apidoc.Capabilities() 的封闭词表，如 t2i/i2v/ref_audio）。
-	//
-	// 为什么是模型事实而不是文档文案：文档的「能力预设」、签名分组、渠道能力校验
-	// 必须读同一份声明；写进文档层会让「模型支持什么」变成第二份、可被文案改写的真相。
-	// NULL = 未声明（文档按模态给最小兜底）；[] = 明确声明无额外能力。
-	Capabilities JSON `gorm:"column:capabilities;type:jsonb"`
+	// Capabilities / Endpoints 不再存放在 models 表：
+	// 能力与端点由 model_contracts 唯一持有（见 service/contract）。
 	// Tags 是营销标签（最多 TagMaxCount 个，数组顺序即展示顺序）。
 	//
-	// 与 Capabilities 的区别：能力是**事实**（决定路由/文档 TAB），标签是**文案**
+	// 与能力的区别：能力是**事实**（决定路由/文档 TAB），标签是**文案**
 	// （只影响展示）。过期项保留在库里、只在读出口过滤 —— 运营要能续期，
 	// 而不是每次重新建一遍。详见 model_tag.go 的文件头。
 	Tags JSON `gorm:"column:tags;type:jsonb"`
 	// IsFree 是「价格全为 0」的派生事实（保存期由 PricingIsFree 唯一派生）。
 	// 它只是展示投影（门户徽标 / 管理台回显），运行期计费只看价格数值本身，绝不读它。
-	IsFree    bool `gorm:"column:is_free;not null;default:false"`
-	Endpoints JSON `gorm:"column:endpoints;type:jsonb"`
+	IsFree bool `gorm:"column:is_free;not null;default:false"`
 	// ContextWindow 是该模型的**真实上下文窗口**（token），0 = 继承 agent_settings.context_window。
 	//
 	// 为什么放在模型上而不是只放全局：8k 的本地模型与 1M 的旗舰模型共用一套默认值，

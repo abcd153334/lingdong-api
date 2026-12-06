@@ -54,6 +54,21 @@ const (
 	KindInvalidField      = "invalid_field"
 )
 
+// 清单里的发布状态。
+//
+// 为什么要它有独立取值而不是"有没有 latest"：镜像推送与清单写入是两个步骤
+// （CI 里是两个 step），中间有一个"镜像已推、清单还没更新"的窗口。以前这个窗口
+// 里管理台显示"已是最新"，管理员会以为发版没生效 —— 那是错误的方向。
+const (
+	// StatePublished 镜像已推送、清单已就位（正常态）。
+	StatePublished = "published"
+	// StatePublishing CI 正在构建/推送：清单先写"意图"，成功后改写为 published。
+	StatePublishing = "publishing"
+	// StateFailed 本次发布失败（构建或推送挂了）。按"没有新版本"处理，
+	// 但要在诊断里说清楚，而不是伪装成"已是最新"。
+	StateFailed = "failed"
+)
+
 // Release 是清单里的一个版本条目（最小字段集）。
 type Release struct {
 	Version     string `json:"version"`
@@ -62,6 +77,12 @@ type Release struct {
 	Notes       string `json:"notes"`
 	Commit      string `json:"commit"`
 	URL         string `json:"url"`
+	// Digest 是镜像摘要（`sha256:...`）。可选：老清单没有它，按"未知"处理，
+	// **不阻断**更新（否则所有存量清单都会失效）。有它时校验镜像身份，
+	// 把"清单说 vX"与"实际装的镜像"绑在一起。
+	Digest string `json:"digest"`
+	// State 见上方三个常量；缺省视为 published（老清单没有这个字段）。
+	State string `json:"state"`
 }
 
 // Attempt 是一次源尝试的结果。
@@ -201,6 +222,20 @@ var shared = New()
 // ManifestURL 返回生效的**首个**清单地址（未配置走出厂默认，off 返回空串）。
 //
 // 只用于展示与兼容旧调用方。真正抓取必须用 manifestURLs()：它带候选链。
+// CustomManifestURL 返回**运营显式配置**的地址；空表示用的是官方默认源。
+//
+// 存在的理由和 ManifestURL 不同：ManifestURL 是"本次实际用哪个源"（含官方默认），
+// 适合排障与错误归属；而界面上的"更新源"输入框不该把官方地址暴露成可编辑的值 ——
+// 那会让人以为"官方源是我填的"，也容易在误改后不知道怎么回去。
+// 这里只回答"用户有没有设过自己的源"。
+func CustomManifestURL() string {
+	v := strings.TrimSpace(conf.System().String(ConfigKey, ""))
+	if v == "" || v == OffValue {
+		return ""
+	}
+	return v
+}
+
 func ManifestURL() string {
 	urls := manifestURLs()
 	if len(urls) == 0 {
@@ -413,6 +448,8 @@ func parseManifest(body []byte) (*Release, string) {
 	rel.URL = strings.TrimSpace(rel.URL)
 	rel.Notes = strings.TrimSpace(rel.Notes)
 	rel.PublishedAt = strings.TrimSpace(rel.PublishedAt)
+	rel.Digest = strings.TrimSpace(rel.Digest)
+	rel.State = strings.TrimSpace(rel.State)
 
 	if !ValidVersion(rel.Version) {
 		return nil, KindInvalidVersion
@@ -430,6 +467,20 @@ func parseManifest(body []byte) (*Release, string) {
 	}
 	// 发布说明里的链接会渲染成可点的 <a>：只允许 https，避免 javascript: 之类。
 	if rel.URL != "" && !strings.HasPrefix(rel.URL, "https://") {
+		return nil, KindInvalidField
+	}
+	// digest 可选；给了就必须是合法摘要 —— 它是"清单 ↔ 镜像"唯一的强绑定，
+	// 形状不对时宁可拒绝，也不要带着一个假摘要往下走。
+	if rel.Digest != "" && !digestRe.MatchString(rel.Digest) {
+		return nil, KindInvalidField
+	}
+	// 缺省 published：老清单没有这个字段，不能被判非法。
+	if rel.State == "" {
+		rel.State = StatePublished
+	}
+	switch rel.State {
+	case StatePublished, StatePublishing, StateFailed:
+	default:
 		return nil, KindInvalidField
 	}
 	if len(rel.Notes) > 500 {

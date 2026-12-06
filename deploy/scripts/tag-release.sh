@@ -43,8 +43,9 @@ while [ $# -gt 0 ]; do
   esac
 done
 if [ -z "$TAG_ARG" ]; then
-  TAG_ARG="$(grep -E '^var Version = ' "$ROOT_DIR/backend/internal/controller/health.go" \
-    | sed -E 's/.*"(.*)".*/\1/')"
+  # 不再从 health.go 的 `var Version` 反解：它按约定恒为空串（版本由构建期 -X 注入），
+  # 这条路径只会取到空值，然后在下一行报一个看不出原因的错误。
+  die "必须显式给出版本号（例：bash deploy/scripts/tag-release.sh v2.8.0）"
 fi
 [ -n "$TAG_ARG" ] || die "无法确定版本号：请显式传 TAG（例：bash deploy/scripts/tag-release.sh v2.1.1）"
 

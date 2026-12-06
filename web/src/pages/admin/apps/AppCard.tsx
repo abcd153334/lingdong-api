@@ -37,6 +37,7 @@ export function AppCard({
 
       <div className="ph-acts">
         {app.status === 1 ? <Tag tone="success">启用</Tag> : <Tag tone="gray">停用</Tag>}
+        {app.has_module ? <Tag tone="info">{app.module_name || "应用包"}</Tag> : null}
         {app.maintenance_mode ? <Tag tone="warning">维护中</Tag> : null}
         {app.allow_self_issue ? null : <Tag tone="warning">关闭自助签发</Tag>}
         {app.notice_count > 0 ? <Tag tone="info">{app.notice_count} 条公告</Tag> : null}

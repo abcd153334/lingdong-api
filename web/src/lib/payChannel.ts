@@ -1,23 +1,5 @@
 import type { PayChannel } from "@/types";
 
-/**
- * 密文型参数（以密码框呈现；回显值为 Mask 占位，原样提交表示未改动）。
- *
- * 支付渠道的密文判定已改由协议 schema 的 `secret` 字段声明（见 `payChannelSchema.ts`），
- * 这里只剩云存储/邮件等「非 schema 驱动」的表单在用。
- */
-export const SECRET_KEYS = new Set([
-  "key",
-  "app_secret",
-  "api_v3_key",
-  "private_key",
-  "secret_key",
-  "access_key",
-  "access_key_id",
-  "access_key_secret",
-  "secret_id",
-]);
-
 /** 可选的支付方式（与后端 payment.Method 枚举一一对应）。 */
 export const PAY_METHOD_ITEMS = [
   { key: "wechat", label: "微信支付" },

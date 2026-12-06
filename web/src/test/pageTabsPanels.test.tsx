@@ -6,17 +6,17 @@ import userEvent from "@testing-library/user-event";
 import { PageTabPanels, PageTabs } from "@/components/common/PageTabs";
 import type { PageTab } from "@/lib/pageTabs";
 
-type K = "a" | "b" | `plugin:${string}`;
+type K = "a" | "b" | `extra:${string}`;
 
-/** 三个页签：两个静态 + 一个运行期（模拟"已安装插件"）。 */
+/** 三个页签：两个静态 + 一个运行期（模拟按数据动态出现的页签）。 */
 const TABS: readonly PageTab<K>[] = [
   { key: "a", label: "甲" },
   { key: "b", label: "乙" },
-  { key: "plugin:x", label: "工单" },
+  { key: "extra:x", label: "扩展" },
 ];
 
 /**
- * 面板回收：页签在运行期消失（卸载插件、删最后一篇文档）时，
+ * 面板回收：页签在运行期消失（模块下线、删最后一篇文档）时，
  * 它的面板必须一起卸载。
  *
  * 为什么必须有这条：`PanelStack.seen` 只增不减是"保活"的实现方式，
@@ -41,11 +41,11 @@ describe("PageTabs 面板回收", () => {
         <button
           type="button"
           onClick={() => {
-            setTabs(TABS.slice(0, 2)); // 移除 plugin:x
+            setTabs(TABS.slice(0, 2)); // 移除 extra:x
             setValue("a");
           }}
         >
-          卸载插件
+          移除页签
         </button>
       </>
     );
@@ -59,15 +59,15 @@ describe("PageTabs 面板回收", () => {
     expect(screen.getByTestId("panel-a")).toBeInTheDocument();
     expect(screen.queryByTestId("panel-b")).toBeNull();
 
-    await user.click(screen.getByRole("tab", { name: "工单" }));
-    expect(screen.getByTestId("panel-plugin:x")).toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: "扩展" }));
+    expect(screen.getByTestId("panel-extra:x")).toBeInTheDocument();
 
     await user.click(screen.getByRole("tab", { name: "乙" }));
     // 切走后仍然保活（长表单不丢草稿的既有语义）
-    expect(screen.getByTestId("panel-plugin:x")).toBeInTheDocument();
+    expect(screen.getByTestId("panel-extra:x")).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "卸载插件" }));
-    await waitFor(() => expect(screen.queryByTestId("panel-plugin:x")).toBeNull());
+    await user.click(screen.getByRole("button", { name: "移除页签" }));
+    await waitFor(() => expect(screen.queryByTestId("panel-extra:x")).toBeNull());
     // 静态页签的面板不受影响
     expect(screen.getByTestId("panel-a")).toBeInTheDocument();
   });

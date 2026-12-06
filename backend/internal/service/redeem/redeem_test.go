@@ -45,7 +45,7 @@ func withTestDB(t *testing.T) *gorm.DB {
 	if err != nil {
 		t.Fatalf("连接测试 schema 失败: %v", err)
 	}
-	if err := gdb.AutoMigrate(&model.User{}, &model.RedeemCode{}, &model.Transaction{}); err != nil {
+	if err := gdb.AutoMigrate(&model.User{}, &model.RedeemCode{}, &model.Transaction{}, &model.Order{}); err != nil {
 		t.Fatalf("迁移测试表失败: %v", err)
 	}
 	t.Cleanup(func() {
@@ -175,5 +175,44 @@ func TestRedeemBranches(t *testing.T) {
 	}
 	if rc.UsedBy != nil {
 		t.Fatalf("超限不应标记已用")
+	}
+}
+
+// TestRedeemCountsTowardTier 锁死「兑换码入账即计入累计充值并触发自动升档」。
+func TestRedeemCountsTowardTier(t *testing.T) {
+	gdb := withTestDB(t)
+	setCfg("group_discount", map[string]int64{"default": 1_000_000, "vip": 900_000})
+	setCfg("group_tiers", map[string]any{
+		"groups": map[string]any{
+			"default": map[string]any{"threshold": 0, "auto": true},
+			"vip":     map[string]any{"threshold": 100_000_000, "auto": true},
+		},
+	})
+	t.Cleanup(func() {
+		setCfg("group_tiers", map[string]any{
+			"groups": map[string]any{
+				"default": map[string]any{"threshold": 0, "auto": true},
+			},
+		})
+		setCfg("group_discount", map[string]int64{"default": 1_000_000})
+	})
+
+	u := seedUser(t, gdb)
+	seedCode(t, gdb, "TIER-TIER-TIER", 120_000_000, nil, nil)
+
+	svc := New(gdb)
+	credited, err := svc.Redeem(context.Background(), u.ID, "tier-tier-tier")
+	if err != nil {
+		t.Fatalf("兑换应成功: %v", err)
+	}
+	if credited != 120_000_000 {
+		t.Fatalf("入账额度不符: %d", credited)
+	}
+	var after model.User
+	if err := gdb.First(&after, u.ID).Error; err != nil {
+		t.Fatalf("查询用户失败: %v", err)
+	}
+	if after.Group != "vip" {
+		t.Fatalf("兑换码入账应计入累计并自动升档到 vip，实际分组 %q", after.Group)
 	}
 }

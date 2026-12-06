@@ -1,9 +1,9 @@
 /**
  * 应用管理（卡片列表 + 管理弹窗）：契约级 stub。
  *
- * 与旧版的区别：列表不再是表格（`.tbl` 9 列），而是卡片 + 弹窗六页签。
+ * 与旧版的区别：列表不再是表格（`.tbl` 9 列），而是卡片 + 弹窗左栏分区。
  * 这里守的是**请求契约**（打到哪个端点、带什么 body）与关键交互
- * （页签切换、抽屉挂载点、二次确认），不是像素。
+ * （分区切换、抽屉挂载点、二次确认），不是像素。
  */
 import { expect, test, type Page } from "@playwright/test";
 import { envelope, expectNoHScroll, seedAuth } from "./helpers";
@@ -80,7 +80,7 @@ const APP_BRAND = {
  * 统计端点：只有趋势与在线指标。
  *
  * 四格汇总（消费/充值/密钥/用户）**不在这里** —— 它们随列表卡片下发，
- * 概览页签直接用列表行，所以这份桩里没有 agg。
+ * 概览分区直接用列表行，所以这份桩里没有 agg。
  */
 const APP_STATS = {
   trend: Array.from({ length: 7 }, (_, i) => ({
@@ -266,7 +266,7 @@ test.describe("应用管理（卡片 + 弹窗）", () => {
     });
   });
 
-  test("管理弹窗：五个页签可切换，概览给出身份、指标与危险区", async ({ page }) => {
+  test("管理弹窗：左栏分区可切换，概览给出身份、指标与危险区", async ({ page }) => {
     await seedAdmin(page);
     await stub(page, []);
     await page.goto("/admin/apps");
@@ -278,29 +278,19 @@ test.describe("应用管理（卡片 + 弹窗）", () => {
     const dlg = page.getByRole("dialog", { name: /应用管理/ });
     await expect(dlg).toBeVisible();
 
-    // 页签清单必须包含第六个「插件」：漏了它，新增页签被裁也不会红。
-    for (const name of ["概览", "品牌", "公告", "版本", "插件"]) {
-      await expect(dlg.getByRole("tab", { name, exact: true })).toBeVisible();
+    // 左分区导航：核心四项常驻，插件已随声明式插件系统下线。
+    const rail = dlg.locator(".app-manage-rail");
+    await expect(rail).toBeVisible();
+    for (const name of ["概览", "品牌", "公告", "版本"]) {
+      await expect(rail.getByRole("button", { name, exact: true })).toBeVisible();
     }
-    // ---- 结构：页签住顶栏，不再单独占一行 ----
-    await expect(dlg.locator(".dl-head").getByRole("tablist")).toHaveCount(1);
-    // 顶栏是**下划线**页签（不是胶囊）：胶囊那套底色 + 描边在这一档已被淘汰
-    await expect(dlg.locator(".dl-head .tabs")).toHaveCount(1);
-    await expect(dlg.locator(".dl-head .pill-tabs")).toHaveCount(0);
-    // 顶栏**没有标题**：名字只走 aria-label（`getByRole("dialog", { name })` 仍命中）
-    await expect(dlg.locator(":scope > .dl-head > .dl-title")).toHaveCount(0);
-    // 旧的吸附层必须彻底消失：留着它就是"页签另起一行"
-    await expect(dlg.locator(".page-tabs-bar")).toHaveCount(0);
-    // 页签写在 DOM 里的顺序 = 视觉顺序：静态五项，然后「插件」清单
-    expect(
-      await dlg.getByRole("tab").evaluateAll((els) => els.map((e) => e.getAttribute("aria-label"))),
-    ).toEqual(["概览", "品牌", "公告", "版本", "插件"]);
-    // 「插件」恒靠最右：页签条还有空位时必须顶到右缘（不是紧跟「版本」）
-    {
-      const tl = (await dlg.getByRole("tablist", { name: "应用管理" }).boundingBox())!;
-      const pin = (await dlg.getByRole("tab", { name: "插件", exact: true }).boundingBox())!;
-      expect(tl.x + tl.width - (pin.x + pin.width), "「插件」没有靠最右").toBeLessThanOrEqual(2);
-    }
+    await expect(rail.getByRole("button", { name: "插件", exact: true })).toHaveCount(0);
+    // 身份区：展示名 + slug，左栏必须能回答「我在管理哪个应用」
+    await expect(rail.getByText("web-portal")).toBeVisible();
+    // 顶栏不再承载页签（页签已移入左栏）
+    await expect(dlg.locator(":scope > .dl-head [role=tablist]")).toHaveCount(0);
+    // 右栏是唯一滚动容器
+    await expect(dlg.locator(".app-manage-pane > .page-tabs > .tab-panel").first()).toBeVisible();
 
     // ---- 底栏已移除：关闭只剩右上角 X（+ Esc + 遮罩） ----
     // `:scope >` 是必须的：编辑弹窗也挂在同一个 dialog 的 DOM 里，
@@ -317,11 +307,11 @@ test.describe("应用管理（卡片 + 弹窗）", () => {
     // 底栏的「查看密钥」搬到概览动作行 —— 应用被筛掉时列表卡片入口不可达
     await expect(overview.getByRole("button", { name: "查看密钥" })).toBeVisible();
 
-    await dlg.getByRole("tab", { name: "品牌" }).click();
+    await rail.getByRole("button", { name: "品牌", exact: true }).click();
     await expect(dlg.getByLabel("展示名称")).toHaveValue("官网门户");
 
-    // 切回概览不应报错（页签是局部 state，不写 URL）
-    await dlg.getByRole("tab", { name: "概览" }).click();
+    // 切回概览不应报错（分区是局部 state，不写 URL）
+    await rail.getByRole("button", { name: "概览", exact: true }).click();
     await expect(page).toHaveURL(/\/admin\/apps$/);
   });
 
@@ -336,7 +326,7 @@ test.describe("应用管理（卡片 + 弹窗）", () => {
       .getByRole("button", { name: "管理" })
       .click();
     const dlg = page.getByRole("dialog", { name: /应用管理/ });
-    await dlg.getByRole("tab", { name: "品牌" }).click();
+    await dlg.locator(".app-manage-nav").getByRole("button", { name: "品牌", exact: true }).click();
 
     await dlg.getByLabel("展示名称").fill("灵动画影");
     await dlg.getByRole("button", { name: "保存品牌信息" }).click();
@@ -361,7 +351,7 @@ test.describe("应用管理（卡片 + 弹窗）", () => {
       .getByRole("button", { name: "管理" })
       .click();
     const dlg = page.getByRole("dialog", { name: /应用管理/ });
-    await dlg.getByRole("tab", { name: "公告" }).click();
+    await dlg.locator(".app-manage-nav").getByRole("button", { name: "公告", exact: true }).click();
 
     await expect(dlg.getByText("11 月 12 日 02:00 起网关例行升级")).toBeVisible();
     await dlg.getByRole("button", { name: "新建公告" }).click();
@@ -392,7 +382,7 @@ test.describe("应用管理（卡片 + 弹窗）", () => {
       .getByRole("button", { name: "管理" })
       .click();
     const dlg = page.getByRole("dialog", { name: /应用管理/ });
-    await dlg.getByRole("tab", { name: "版本" }).click();
+    await dlg.locator(".app-manage-nav").getByRole("button", { name: "版本", exact: true }).click();
 
     await expect(dlg.getByText("v2.4.0")).toBeVisible();
     await dlg.getByRole("button", { name: "发布" }).click();
@@ -421,7 +411,7 @@ test.describe("应用管理（卡片 + 弹窗）", () => {
       .click();
     const dlg = page.getByRole("dialog", { name: /应用管理/ });
 
-    // 维护模式已在概览页签内（原「在线」页签已并入）：打开弹窗即可见，无需切页签。
+    // 维护模式已在概览分区内（原「在线」页签已并入）：打开弹窗即可见，无需切分区。
     await dlg.getByRole("checkbox", { name: "开启维护模式" }).check();
     await dlg.getByRole("button", { name: "保存维护设置" }).click();
 
@@ -475,8 +465,8 @@ test.describe("应用管理（卡片 + 弹窗）", () => {
       };
     });
     expect(m.width, "size=md 的宽度被宿主改掉了").toBe(440);
-    expect(m.padTop, "内边距被宿主的 padding:0 覆盖了").toBe("20px");
-    expect(m.padLeft).toBe("20px");
+    expect(m.padTop, "内边距被宿主的 padding:0 覆盖了").toBe("16px");
+    expect(m.padLeft).toBe("16px");
     expect(m.overflowY, "子弹窗内容区必须自己滚").toBe("auto");
     expect(m.headPadTop, "顶栏内边距被宿主的 0 覆盖了").toBe("16px");
     expect(m.headH, "顶栏塌成一条标题线").toBeGreaterThan(40);
@@ -484,7 +474,7 @@ test.describe("应用管理（卡片 + 弹窗）", () => {
     expect(m.cols, "表单没走两列栅格").toBe(2);
   });
 
-  test("管理弹窗：概览里的「在线」能力与统计同源，不再单独占一个页签", async ({ page }) => {
+  test("管理弹窗：概览里的「在线」能力与统计同源，不再单独占一个分区", async ({ page }) => {
     await seedAdmin(page);
     await stub(page, []);
     await page.goto("/admin/apps");
@@ -494,8 +484,8 @@ test.describe("应用管理（卡片 + 弹窗）", () => {
       .click();
     const dlg = page.getByRole("dialog", { name: /应用管理/ });
 
-    // 「在线」页签已并入概览：既不能有同名页签，也要能在概览里读到运行态。
-    await expect(dlg.getByRole("tab", { name: "在线" })).toHaveCount(0);
+    // 「在线」页签已并入概览：既不能有同名的分区入口，也要能在概览里读到运行态。
+    await expect(dlg.locator(".app-manage-nav").getByRole("button", { name: "在线" })).toHaveCount(0);
     const panel = dlg.getByRole("tabpanel", { name: "概览" });
     await expect(panel.getByRole("heading", { name: /运行态/ })).toBeVisible();
     // 维护开关与停用按钮必须同屏可达（原来分居两页，运营要来回切）
@@ -568,11 +558,11 @@ test.describe("应用管理（卡片 + 弹窗）", () => {
   });
 
   /**
-   * 页签保活。
+   * 分区保活。
    *
    * 品牌有九个字段，运营常"填一半去看一眼公告"。此前 PageTabs 只渲染当前面板，
    * 切走即卸载 → useState 草稿销毁，切回来是服务器旧值，用户只会当成 bug 重填。
-   * 这里守两件事：内容还在、页签上有未保存圆点（否则用户不知道有未保存的改动）。
+   * 这里守两件事：内容还在、左栏入口上有未保存圆点（否则用户不知道有未保存的改动）。
    */
   test("品牌：切到公告再切回来，未保存的草稿还在", async ({ page }) => {
     await seedAdmin(page);
@@ -584,23 +574,23 @@ test.describe("应用管理（卡片 + 弹窗）", () => {
       .getByRole("button", { name: "管理" })
       .click();
     const dlg = page.getByRole("dialog", { name: /应用管理/ });
-    await dlg.getByRole("tab", { name: "品牌" }).click();
+    await dlg.locator(".app-manage-nav").getByRole("button", { name: "品牌", exact: true }).click();
 
     await dlg.getByLabel("展示名称").fill("临时改的名字");
     // 小圆点是 aria-hidden 的纯视觉提示，所以按类名定位而不是可访问名。
-    await expect(dlg.getByRole("tab", { name: "品牌" }).locator(".tab-dot")).toBeVisible();
+    await expect(dlg.locator(".app-manage-nav").getByRole("button", { name: "品牌", exact: true }).locator(".tab-dot")).toBeVisible();
 
-    await dlg.getByRole("tab", { name: "公告" }).click();
-    await dlg.getByRole("tab", { name: "品牌" }).click();
+    await dlg.locator(".app-manage-nav").getByRole("button", { name: "公告", exact: true }).click();
+    await dlg.locator(".app-manage-nav").getByRole("button", { name: "品牌", exact: true }).click();
 
     await expect(dlg.getByLabel("展示名称")).toHaveValue("临时改的名字");
   });
   /**
-   * 弹窗几何（桌面）：五个页签内容高差极大（概览带趋势图，公告只有一行），
+   * 弹窗几何（桌面）：各分区内容高差极大（概览带趋势图，公告只有一行），
    * 而 .dialog 是 fixed + translate 的自高度居中盒 —— 外壳不定高时，
-   * 切页签会上下各弹半格。jsdom 不做布局，这条只能由 Playwright 守。
+   * 切分区会上下各弹半格。jsdom 不做布局，这条只能由 Playwright 守。
    */
-  test("管理弹窗：切五个页签，外壳高度与上边缘恒定", async ({ page }) => {
+  test("管理弹窗：切换各分区，外壳高度与上边缘恒定", async ({ page }) => {
     await seedAdmin(page);
     await stub(page, []);
     await page.goto("/admin/apps");
@@ -612,8 +602,8 @@ test.describe("应用管理（卡片 + 弹窗）", () => {
     const dlg = page.getByRole("dialog", { name: /应用管理/ });
     await expect(dlg).toHaveCSS("opacity", "1"); // 桌面入场是 opacity 0→1 + scale(.95→1)
     const base = (await dlg.boundingBox())!;
-    for (const name of ["品牌", "公告", "版本", "插件", "概览"]) {
-      await dlg.getByRole("tab", { name, exact: true }).click();
+    for (const name of ["品牌", "公告", "版本", "概览"]) {
+      await dlg.locator(".app-manage-nav").getByRole("button", { name, exact: true }).click();
       const box = (await dlg.boundingBox())!;
       expect(Math.abs(box.height - base.height), `${name} 高度变了`).toBeLessThanOrEqual(1);
       expect(Math.abs(box.y - base.y), `${name} 上边缘变了`).toBeLessThanOrEqual(1);
@@ -621,10 +611,10 @@ test.describe("应用管理（卡片 + 弹窗）", () => {
   });
 
   /**
-   * 滚动权在**当前页签面板**里，页签条不在滚动容器内。
-   * 若哪天有人把 overflow 挪回 .dl-body，页签条会跟着内容滚走 —— 这条会红。
+   * 滚动权在右栏的当前分区面板里，左栏导航不在滚动容器内。
+   * 若哪天有人把 overflow 挪回 `.dl-body`，左栏会被一起滚走 —— 这条会红。
    */
-  test("管理弹窗：滚当前页签，页签条不跟着滚走", async ({ page }) => {
+  test("管理弹窗：滚右栏内容，左栏导航不跟着滚走", async ({ page }) => {
     await seedAdmin(page);
     await stub(page, []);
     await page.goto("/admin/apps");
@@ -634,8 +624,8 @@ test.describe("应用管理（卡片 + 弹窗）", () => {
       .click();
 
     const dlg = page.getByRole("dialog", { name: /应用管理/ });
-    await dlg.getByRole("tab", { name: "品牌" }).click();
-    const panel = dlg.locator(".page-tabs > .tab-panel:not([hidden])");
+    await dlg.locator(".app-manage-nav").getByRole("button", { name: "品牌", exact: true }).click();
+    const panel = dlg.locator(".app-manage-pane > .page-tabs > .tab-panel:not([hidden])");
     // 先证明"有得滚"，否则下面是个空断言。
     // 用 poll 而不是取一次值：两个 spec 并行跑时，面板可能还没完成首次布局
     // （clientHeight=0 ⇒ 差值也是 0），一次取值会偶发红；poll 仍要求最终真的溢出。
@@ -643,20 +633,18 @@ test.describe("应用管理（卡片 + 弹窗）", () => {
       .poll(async () => panel.evaluate((el) => el.scrollHeight - el.clientHeight))
       .toBeGreaterThan(50);
 
-    // 页签条用角色定位：它已经搬进顶栏，类名 .page-tabs-bar 在本弹窗不复存在
-    const tablist = dlg.getByRole("tablist", { name: "应用管理" });
-    // 结构不变量优先于坐标：页签条不在任何滚动容器里，"跟着滚"在结构上就不可能。
-    // 只测坐标的话，把 overflow 挪回 .dl-body 而内容刚好不够高时仍会"通过"。
-    expect(await tablist.evaluate((el) => el.closest(".tab-panel") === null)).toBe(true);
+    const rail = dlg.locator(".app-manage-rail");
+    // 结构不变量优先于坐标：左栏不在任何滚动容器里，"跟着滚"在结构上就不可能。
+    expect(await rail.evaluate((el) => el.closest(".tab-panel") === null)).toBe(true);
 
-    const bar = (await tablist.boundingBox())!;
+    const bar = (await rail.boundingBox())!;
     // 用 evaluate 直接写 scrollTop：mouse.wheel 要命中坐标，容易被别的层吃掉
     await panel.evaluate((el) => {
       el.scrollTop = 260;
     });
     expect(await panel.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
 
-    const bar2 = (await tablist.boundingBox())!;
+    const bar2 = (await rail.boundingBox())!;
     expect(Math.abs(bar2.y - bar.y)).toBeLessThanOrEqual(1);
   });
 
@@ -687,7 +675,7 @@ test.describe("应用管理（卡片 + 弹窗）", () => {
     // 用默认的「概览」（最长的一页：名片 + 四格 + 图 + 维护 + 应用状态）。
     // 原用例切的是「品牌」，概览重排后品牌表单在 700px 下已经放得下，
     // 前置条件（必须真的溢出）会直接判红 —— 那是页面变短，不是滚动条坏了。
-    // poll 而不是取一次值：切页签/首次布局未完成时 clientHeight 可能是 0。
+    // poll 而不是取一次值：切分区/首次布局未完成时 clientHeight 可能是 0。
     await expect
       .poll(async () => panel.evaluate((el) => el.scrollHeight - el.clientHeight))
       .toBeGreaterThan(50);
@@ -718,7 +706,7 @@ test.describe("应用管理（卡片 + 弹窗）", () => {
    * 这里守的是 CSS 特异性陷阱：.dialog.app-manage-dialog（0,2,0）会压过
    * @media 里 0,1,0 的 .dialog{width:100%}，漏写就会变成 345px 左贴边、右侧漏 30px。
    */
-  test("管理弹窗：375px 五个页签都可点、逐页签无横向溢出、高度恒定", async ({ page }) => {
+  test("管理弹窗：375px 左栏横排可切换、逐分区无横向溢出、高度恒定", async ({ page }) => {
     await page.setViewportSize({ width: 375, height: 780 });
     await seedAdmin(page);
     await stub(page, []);
@@ -734,28 +722,28 @@ test.describe("应用管理（卡片 + 弹窗）", () => {
     const base = (await dlg.boundingBox())!;
     expect(base.width, "Sheet 没有满宽").toBe(375);
 
-    // 手机上顶栏单行：没有标题，页签不折行（无障碍名来自 aria-label）
-    await expect(dlg.locator(":scope > .dl-head > .dl-title")).toHaveCount(0);
+    // 手机上顶栏只有「标题 + 关闭」，布局区不复用顶栏
+    await expect(dlg.locator(":scope > .dl-head > .dl-title")).toHaveCount(1);
     const head = (await dlg.locator(":scope > .dl-head").boundingBox())!;
     expect(head.height, "顶栏折成两行了").toBeLessThan(90);
-    // 五个页签在 375px 下刚好放得下（装了插件就会横滚）。
-    // 判据必须是「所有页签同一行」而不是「有溢出」：内容刚好放下时溢出量是 0，
-    // 拿溢出量当单行判据，会把「刚好放得下」误判成缺陷。
-    const tops = await dlg
-      .getByRole("tab")
-      .evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().top)));
-    expect(new Set(tops).size, "顶栏页签折行了").toBe(1);
 
-    // 页签清单必须包含第六个「插件」：漏了它，新增页签被裁也不会红。
-    for (const name of ["概览", "品牌", "公告", "版本", "插件"]) {
-      await dlg.getByRole("tab", { name, exact: true }).click();
-      await expect(dlg.getByRole("tab", { name, exact: true })).toBeInViewport(); // 第 5 项不被裁
-      const panel = dlg.locator(".page-tabs > .tab-panel:not([hidden])");
+    // 左栏在手机上变成横向可滚动的导航条：所有入口必须同一行。
+    const nav = dlg.locator(".app-manage-nav");
+    await expect(nav).toBeVisible();
+    const tops = await nav
+      .getByRole("button")
+      .evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().top)));
+    expect(new Set(tops).size, "左栏导航折行了").toBe(1);
+
+    for (const name of ["概览", "品牌", "公告", "版本"]) {
+      await nav.getByRole("button", { name, exact: true }).click();
+      await expect(nav.getByRole("button", { name, exact: true })).toBeInViewport();
+      const panel = dlg.locator(".app-manage-pane > .page-tabs > .tab-panel:not([hidden])");
       expect(await panel.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
       const box = (await dlg.boundingBox())!;
       expect(Math.abs(box.height - base.height), `${name} 高度变了`).toBeLessThanOrEqual(1);
     }
-    // 与逐页签断言互补：.dl-body 是 overflow:hidden，页面级断言抓不到面板内溢出
+    // 与逐分区断言互补：.dl-body 是 overflow:hidden，页面级断言抓不到面板内溢出
     await expectNoHScroll(page);
   });
 

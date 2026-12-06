@@ -17,6 +17,7 @@ import (
 	"lingdong-api/internal/model"
 	"lingdong-api/internal/pkg/errs"
 	"lingdong-api/internal/service/billing"
+	"lingdong-api/internal/service/grouptier"
 	"lingdong-api/internal/service/logs"
 )
 
@@ -300,8 +301,14 @@ func (s *Service) Redeem(ctx context.Context, userID uint64, code string) (int64
 		}
 		credited = rc.Amount
 		now := time.Now()
-		return tx.Model(&model.RedeemCode{}).Where("id = ?", rc.ID).
-			Updates(map[string]any{"used_by": userID, "used_at": now}).Error
+		if err := tx.Model(&model.RedeemCode{}).Where("id = ?", rc.ID).
+			Updates(map[string]any{"used_by": userID, "used_at": now}).Error; err != nil {
+			return err
+		}
+		// 兑换码入账同样计入累计充值：与充值订单同口径参与自动升档。
+		// best-effort（SAVEPOINT）：套档失败只记日志，绝不回滚兑换事实。
+		grouptier.ApplyBestEffortTx(tx, userID)
+		return nil
 	})
 	if err != nil {
 		return 0, err

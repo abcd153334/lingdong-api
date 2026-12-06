@@ -1,0 +1,450 @@
+package upgrader
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"time"
+
+	"go.uber.org/zap"
+	"gorm.io/gorm"
+
+	"lingdong-api/internal/db"
+	"lingdong-api/internal/model"
+	"lingdong-api/internal/pkg/logger"
+	"lingdong-api/internal/service/releaseupdate"
+)
+
+// Runner 是执行器的主循环：**本地与生产共用这一份**。
+//
+// 平台差异全部收在 Platform 的五个动作里；这里只写"顺序、CAS、失败码、进度"，
+// 因为它们与操作系统无关。历史上这两条链各有一份 shell 实现，于是同一个 bug
+// （进度的段边界、回退点的记录时机）要修两遍，还各自漏了一半。
+type Runner struct {
+	p    *Params
+	gdb  *gorm.DB
+	svc  *releaseupdate.Service
+	plat Platform
+	host string
+}
+
+// NewRunner 装配主循环。
+func NewRunner(p *Params, gdb *gorm.DB) (*Runner, error) {
+	var plat Platform
+	switch p.Kind {
+	case releaseupdate.ExecutorAgent:
+		plat = newAgentPlatform(p)
+	case releaseupdate.ExecutorDev:
+		plat = newDevPlatform(p, gdb)
+	default:
+		return nil, errBadKind
+	}
+	host, err := os.Hostname()
+	if err != nil || host == "" {
+		return nil, errNoHostname
+	}
+	return &Runner{p: p, gdb: gdb, svc: releaseupdate.New(gdb), plat: plat, host: host}, nil
+}
+
+// Run 跑到 ctx 结束，或者在"真的切换过二进制/容器"之后主动返回。
+//
+// 返回即退出进程 —— 这不是偷懒，而是自升级的唯一做法：执行器与后端同源，
+// 切换完成后**它自己也得换成新版**，否则就进入"新版产物 + 旧版执行逻辑"的漂移，
+// 而那正是这套方案要消灭的东西。本地由新后端从同一路径重新拉起，生产由 systemd 重拉。
+func (r *Runner) Run(ctx context.Context) error {
+	// 锁必须持有到 Run 返回：release 由这里 defer，不能放进 acquireLock ——
+	// 放在里面会在那个函数返回的瞬间解锁（一个真实发生过的缺陷），
+	// 于是 systemd 与手动各起一个时它们并不互斥，会并发切同一台机器。
+	release, err := r.acquireLock(ctx)
+	if err != nil {
+		return err
+	}
+	if release == nil {
+		return nil // ctx 在等锁期间结束
+	}
+	defer release()
+
+	r.reportState(ctx) // 立刻报一次：否则启动后的 15s 内管理台显示"更新器离线"
+	nextState := time.Now().Add(agentSeenEvery)
+
+	for {
+		if ctx.Err() != nil {
+			return nil
+		}
+		if !time.Now().Before(nextState) {
+			r.reportState(ctx)
+			nextState = time.Now().Add(agentSeenEvery)
+		}
+
+		job, err := r.svc.ClaimNext(ctx, r.p.Kind, r.host)
+		if err != nil {
+			// 库抖动不该让执行器退出：退出后没人会立刻把它拉起来（生产靠 systemd 的
+			// 重启间隔，本地要等下一次后端启动），期间点更新就是 agent_offline。
+			logger.L().Error("领取任务失败，稍后重试", zap.Error(err))
+			if !sleepCtx(ctx, r.p.Interval) {
+				return nil
+			}
+			continue
+		}
+		if job == nil {
+			if r.p.Once {
+				return nil
+			}
+			if !sleepCtx(ctx, r.p.Interval) {
+				return nil
+			}
+			continue
+		}
+
+		logger.L().Info("领取到更新任务",
+			zap.Uint64("id", job.ID), zap.String("tag", job.TargetTag),
+			zap.String("mode", job.Mode), zap.Int("attempt", job.Attempt))
+		if exit := r.execute(ctx, job); exit {
+			r.reportState(ctx) // 切换后写一次最终心跳：新 client 起来的 60s 窗口内不显示离线
+			return nil
+		}
+		if r.p.Once {
+			return nil
+		}
+	}
+}
+
+// acquireLock 抢占本机执行器的唯一席位，成功时返回**释放函数**。
+//
+// 拿不到锁**不是错误**：另一个执行器正在跑（systemd 与手动各起了一个、或后端重复
+// 拉起），正确的反应是等着，而不是退出 —— 退出会让"谁在跑"取决于启动顺序。
+//
+// 返回 nil release 表示 ctx 在等锁期间结束，调用方直接收工。
+func (r *Runner) acquireLock(ctx context.Context) (func(), error) {
+	for {
+		release, ok, err := db.TryAdvisoryLock(r.gdb, db.UpdaterLockID)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			return release, nil
+		}
+		if r.p.Once {
+			// 排障场景必须**立刻**给出原因：静默等锁 120 秒会被误读成"执行器卡了"。
+			return nil, errUpdaterRunning
+		}
+		logger.L().Warn("已有另一个更新执行器在运行，等待其退出")
+		if !sleepCtx(ctx, 10*time.Second) {
+			return nil, nil
+		}
+	}
+}
+
+// reportState 上报节点心跳（"这台机器装没装、懂不懂两段式、跑的是哪一版"）。
+func (r *Runner) reportState(ctx context.Context) {
+	err := r.svc.UpsertAgentState(ctx, releaseupdate.AgentState{
+		Executor: r.p.Kind,
+		Host:     r.host,
+		// 协议版本，不是二进制版本：后端用 Atoi(version) >= AgentModeVersion 判断
+		// 执行器懂不懂两段式，写成 "v2.5.0" 会让它解析失败并永久判成 agent_outdated。
+		Version:    protocolVersion(),
+		RepoPath:   r.p.RepoRoot,
+		CurrentTag: r.p.currentTag(),
+	})
+	if err != nil {
+		logger.L().Warn("上报执行器心跳失败", zap.Error(err))
+	}
+}
+
+// execute 执行一条任务；返回 true 表示"本次真的切换过，进程该退出让新版接管"。
+//
+// 错误不向外抛：所有失败都已经落成任务行的终态，向外抛只会让主循环以为
+// "库出问题了"而重试 —— 重试一条已经失败的任务正是要避免的。
+func (r *Runner) execute(ctx context.Context, job *model.ReleaseUpdateJob) (exit bool) {
+	// 进度心跳：构建是分钟级的阻塞调用，只有独立的 goroutine 能继续刷。
+	hbCtx, stopHB := context.WithCancel(ctx)
+	defer stopHB()
+	go r.heartbeat(hbCtx, job.ID)
+
+	// 1) 回退点与数据指纹：**任何破坏性动作之前**，包括 Prepare。
+	//
+	// 顺序不变量：Capture 必须在 Prepare **之前**。Prepare 会把工作区 checkout
+	// 到目标 tag（本地平台），checkout 之后再读 HEAD 拿到的是"新版本"的提交，
+	// 于是回退点直接记错 —— 回滚后是"旧二进制 + 新源码"，状态却记成 rolled_back。
+	// 切完再记也已经晚了：那时"回退到哪"只能靠猜。
+	ref, err := r.plat.Capture(ctx, job)
+	if err != nil {
+		r.finishFailed(ctx, job, codeOf(err, releaseupdate.CodeRollbackUnavailable), err.Error())
+		return false
+	}
+	epochBefore, err := dataEpoch(ctx, r.gdb)
+	if err != nil {
+		// 读不到迁移指纹就没法判断"回滚是否安全"，按"无路可退"处理，不动任何东西。
+		r.finishFailed(ctx, job, releaseupdate.CodeRollbackUnavailable, "读不到数据库，无法确认回滚是否安全："+err.Error())
+		return false
+	}
+	if err := r.svc.SetRollbackPoint(ctx, job.ID, ref.Value, ref.Kind, epochBefore); err != nil {
+		r.finishFailed(ctx, job, releaseupdate.CodeRollbackUnavailable, "写回退点失败，已中止（不带着无退路的更新往下走）")
+		return false
+	}
+
+	// 2) 准备产物（apply 例外：产物早就下好了，直接从库里重建）
+	st, ok := r.prepareStage(ctx, job)
+	if !ok {
+		return false
+	}
+	if job.Mode == releaseupdate.ModePrepare {
+		if err := r.svc.MarkStaged(ctx, job.ID, st.Artifact); err != nil {
+			// 只记日志会让任务停在 building，90s 后被 Sweep 判成 agent_lost
+			// （且触发同版本 10 分钟防抖），而磁盘上其实有一个能用的包。
+			// 照实落终态：包已就绪、状态没写进去，人需要知道该重试。
+			r.finishFailed(ctx, job, releaseupdate.CodeStagedWriteFailed,
+				"更新包已就绪，但状态写入失败（可重试；持续失败请联系运维）："+err.Error())
+		}
+		return false
+	}
+
+	// 3) 备份（切换之前，保证可恢复的数据是"刚刚"的）
+	backupPath, err := r.plat.Backup(ctx, job)
+	if err != nil {
+		r.finishFailed(ctx, job, codeOf(err, releaseupdate.CodeBackupFailed), err.Error())
+		return false
+	}
+	r.advance(ctx, job, releaseupdate.StatusBackingUp, "backup", releaseupdate.ProgBackupDone, "备份完成")
+
+	// 4) 切换
+	r.advance(ctx, job, releaseupdate.StatusSwitching, "switch", releaseupdate.ProgSwitchStart,
+		"切换中：接口短暂不可用，通常几十秒，最长约 2 分钟")
+	if err := r.plat.Switch(ctx, st); err != nil {
+		return r.rollback(ctx, job, ref, epochBefore, backupPath,
+			codeOf(err, releaseupdate.CodeSwitchFailed), "切换失败："+err.Error())
+	}
+
+	// 5) 校验："进程起来了"不等于"更新成功"，必须是**新版**且依赖可用。
+	r.advance(ctx, job, releaseupdate.StatusVerifying, "verify", releaseupdate.ProgVerifyStart, "校验版本与依赖")
+	if err := healthWait(ctx, r.p.HealthURL, st.Tag, healthTimeout); err != nil {
+		return r.rollback(ctx, job, ref, epochBefore, backupPath,
+			releaseupdate.CodeVerifyFailed, "新版本未通过健康检查："+err.Error())
+	}
+
+	// 6) 数据纪元：变了说明期间跑过数据迁移，此时"能回滚"是个谎，必须说清楚。
+	epochAfter, epochErr := dataEpoch(ctx, r.gdb)
+	if epochErr != nil {
+		logger.L().Warn("更新后读取迁移指纹失败（结果仍记为成功）", zap.Error(epochErr))
+	}
+	// 走到这里说明更新**已经成功**：Switch 无错、healthWait 通过。
+	//
+	// 即使期间跑过数据迁移，也不该记成 manual_required —— 那样每次带迁移的成功
+	// 更新都会把界面切成"停在中间状态"，而服务完全正常（生产事故：v2.5.0 那次
+	// 留下的记录只能靠改库清掉）。用 success + 一个提示码表达
+	// "已完成，但回退要连带恢复备份"，语义才对。
+	finStep, finCode, finMsg := "success", "", "已更新到 "+st.Tag
+	if epochBefore != "" && epochAfter != "" && epochAfter != epochBefore {
+		finStep, finCode = "epoch_changed", releaseupdate.CodeDataEpochChanged
+		finMsg = "更新已完成，但期间执行了数据迁移；如需回退必须连带恢复备份（不能只回退镜像）"
+	}
+	if err := r.finish(ctx, job, releaseupdate.FinishInput{
+		Status:          releaseupdate.StatusSuccess,
+		Step:            finStep,
+		Code:            finCode,
+		Message:         finMsg,
+		RollbackResult:  "skipped",
+		DataEpochAfter:  epochAfter,
+		DataEpochBefore: epochBefore,
+		// 两条路径都要带备份路径：message 让人"连带恢复备份"，就得给得出恢复哪一份。
+		BackupPath: backupPath,
+	}); errors.Is(err, releaseupdate.ErrFenced) {
+		// 结论没写进库 → 不做镜像回收与自升级。机器已经是新版，但这一轮不算"记账成功"。
+		return true
+	}
+	// 回收旧镜像：只在成功之后（失败/回滚路径正需要它们）。
+	if pr, ok := r.plat.(imagePruner); ok {
+		pr.PruneImages(ctx)
+	}
+	// 账记完之后再把执行器自己换成新版。顺序不能反：先保证"这次更新成功"落库，
+	// 再去动正在运行的这个二进制 —— 换失败也不该让一次成功的更新显示成失败。
+	if u, ok := r.plat.(selfUpgrader); ok {
+		if err := u.SelfUpgrade(ctx, st); err != nil {
+			logger.L().Warn("执行器自升级失败（不影响本次更新结果，下次装更新包时会再试）", zap.Error(err))
+		}
+	}
+	return true
+}
+
+// prepareStage 拿到"重启即生效"的产物；失败时已落终态并返回 ok=false。
+func (r *Runner) prepareStage(ctx context.Context, job *model.ReleaseUpdateJob) (Stage, bool) {
+	if job.Mode == releaseupdate.ModeApply {
+		// 产物早已下好：从库里重建，不重新准备（那会把"下载完成"这个承诺作废）。
+		st, err := StageFromJob(job)
+		if err != nil {
+			r.finishFailed(ctx, job, releaseupdate.CodeRollbackUnavailable,
+				"暂存产物已失效（镜像被清理或记录缺失），请重新下载："+err.Error())
+			return Stage{}, false
+		}
+		r.advance(ctx, job, releaseupdate.StatusBackingUp, "backup", releaseupdate.ProgBackupStart, "备份数据库")
+		// 切换前复核磁盘上的暂存记录：生产有 DB 与磁盘两个来源，不一致时
+		// 后面会白备份一次再失败。本地按 tag 找文件，不会分叉，故为可选能力。
+		if v, ok := r.plat.(stageVerifier); ok {
+			if err := v.VerifyStage(ctx, job, st); err != nil {
+				r.finishFailed(ctx, job, codeOf(err, releaseupdate.CodeStagedExpired), err.Error())
+				return Stage{}, false
+			}
+		}
+		return st, true
+	}
+
+	r.advance(ctx, job, releaseupdate.StatusFetching, "fetch", releaseupdate.ProgFetch, "准备更新包")
+	st, err := r.plat.Prepare(ctx, job)
+	if err != nil {
+		r.finishFailed(ctx, job, codeOf(err, releaseupdate.CodeBuildFailed), err.Error())
+		return Stage{}, false
+	}
+	r.advance(ctx, job, releaseupdate.StatusBuilding, "build", releaseupdate.ProgStageDone, "更新包已就绪")
+	return st, true
+}
+
+// rollback 尝试回滚一次；返回"进程是否该退出"。
+//
+// 两种"不能自动回滚"必须先说清楚，否则回滚会把事故升级成数据事故：
+//   - 期间跑过数据迁移：回退镜像得到"旧代码 + 已改过的数据"；
+//   - 没有备份：唯一能恢复数据的东西不存在。
+func (r *Runner) rollback(ctx context.Context, job *model.ReleaseUpdateJob, ref RollbackRef,
+	epochBefore, backupPath, code, msg string) bool {
+
+	epochNow, epochErr := dataEpoch(ctx, r.gdb)
+	if epochErr != nil {
+		logger.L().Warn("回滚前读取迁移指纹失败", zap.Error(epochErr))
+	}
+	if epochBefore != "" && epochNow != "" && epochNow != epochBefore {
+		detail := msg + "；新版本已执行数据迁移，回退会得到「旧代码 + 新数据」"
+		if backupPath == "" {
+			detail += "，且本次没有可用备份"
+		} else {
+			detail += "，需连带恢复备份 " + backupPath
+		}
+		// 走到这里意味着**放弃了自动回滚**：容器可能停在新版本起不来的状态。
+		// 不说这一句，界面读起来像"更新已完成"，而站点可能是 502。
+		detail += "。服务当前可能不可用，请先 docker compose ps 确认"
+		r.finish(ctx, job, releaseupdate.FinishInput{
+			Status:  releaseupdate.StatusManualNeeded,
+			Step:    "epoch_changed",
+			Code:    releaseupdate.CodeDataEpochChanged,
+			Message: detail,
+			// 不是"无需回滚"，是"该回滚但放弃了"——后果完全相反，不能共用 skipped。
+			RollbackResult:  "skipped_epoch_changed",
+			DataEpochAfter:  epochNow,
+			DataEpochBefore: epochBefore,
+			BackupPath:      backupPath,
+		})
+		return true
+	}
+
+	r.advance(ctx, job, releaseupdate.StatusRollingBack, "rollback", releaseupdate.ProgRollback, "校验未通过，正在回滚到上一版")
+	if err := r.plat.Rollback(ctx, job, ref); err != nil {
+		r.finish(ctx, job, releaseupdate.FinishInput{
+			Status:          releaseupdate.StatusManualNeeded,
+			Step:            "rollback_failed",
+			Code:            codeOf(err, releaseupdate.CodeRollbackFailed),
+			Message:         msg + "；回滚也失败，请立即人工介入",
+			RollbackResult:  "failed",
+			DataEpochAfter:  epochNow,
+			DataEpochBefore: epochBefore,
+			BackupPath:      backupPath,
+		})
+		return true
+	}
+	r.finish(ctx, job, releaseupdate.FinishInput{
+		Status:          releaseupdate.StatusRolledBack,
+		Step:            "rolled_back",
+		Code:            code,
+		Message:         msg + "，已自动回滚到上一版",
+		RollbackResult:  "ok",
+		DataEpochAfter:  epochNow,
+		DataEpochBefore: epochBefore,
+		BackupPath:      backupPath,
+	})
+	return true
+}
+
+// heartbeat 每 10s 刷一次任务心跳，直到任务结束（ctx 被取消）。
+func (r *Runner) heartbeat(ctx context.Context, id uint64) {
+	t := time.NewTicker(heartbeatEvery)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			if err := r.svc.Heartbeat(ctx, id); err != nil && ctx.Err() == nil {
+				logger.L().Warn("刷新任务心跳失败", zap.Uint64("id", id), zap.Error(err))
+			}
+		}
+	}
+}
+
+// advance 推进一步进度（失败只记日志：进度写不进去不该中断一次更新）。
+func (r *Runner) advance(ctx context.Context, job *model.ReleaseUpdateJob, status, step string, p int16, msg string) {
+	if err := r.svc.Advance(ctx, job.ID, status, step, p, msg); err != nil {
+		if errors.Is(err, releaseupdate.ErrFenced) {
+			// 进度被拒说明这行已被判死：本机还在跑，库里已经"结束"了。
+			logger.L().Error("进度写入被拒绝：任务已被判死，本机仍在执行",
+				zap.Uint64("id", job.ID), zap.String("status", status))
+			return
+		}
+		logger.L().Warn("写入进度失败", zap.Uint64("id", job.ID), zap.String("status", status), zap.Error(err))
+	}
+}
+
+// finishFailed 落到 failed 终态。
+func (r *Runner) finishFailed(ctx context.Context, job *model.ReleaseUpdateJob, code, msg string) {
+	r.finish(ctx, job, releaseupdate.FinishInput{
+		Status:  releaseupdate.StatusFailed,
+		Step:    "failed",
+		Code:    code,
+		Message: msg,
+	})
+}
+
+// finish 落终态（统一收口，保证 progress=100 与 finished_at 一起写）。
+// finish 落终态，返回写入结果。
+//
+// 返回 ErrFenced 表示这行已被判死（Sweep 先落了终态），**本次结论没有写进去**。
+// 调用方必须据此停止后续动作：继续做镜像回收与自升级，会把"库说中断、机器已是新版"
+// 从"可能"坐实成"既成事实"，而事后没人能从库里看出来。
+func (r *Runner) finish(ctx context.Context, job *model.ReleaseUpdateJob, in releaseupdate.FinishInput) error {
+	err := r.svc.Finish(ctx, job.ID, in)
+	switch {
+	case errors.Is(err, releaseupdate.ErrFenced):
+		logger.L().Error("任务已被判死，本次结论未写入（库里的状态可能与机器实际不符）",
+			zap.Uint64("id", job.ID), zap.String("would_be", in.Status), zap.String("code", in.Code),
+			zap.String("hint", "用 release_agent_state.current_tag 与 docker ps 对账后再决定是否重试"))
+	case err != nil:
+		logger.L().Error("写入任务终态失败", zap.Uint64("id", job.ID),
+			zap.String("status", in.Status), zap.Error(err))
+	default:
+		logger.L().Info("任务结束", zap.Uint64("id", job.ID),
+			zap.String("status", in.Status), zap.String("code", in.Code), zap.String("message", in.Message))
+	}
+	return err
+}
+
+// sleepCtx 睡 d，ctx 结束则提前返回 false。
+func sleepCtx(ctx context.Context, d time.Duration) bool {
+	select {
+	case <-ctx.Done():
+		return false
+	case <-time.After(d):
+		return true
+	}
+}
+
+// currentTag 是心跳里上报的"本机跑的是哪一版"，纯粹给人看。
+//
+// 只读 deploy/.release（生产由 tag-release.sh 唯一写入），本地没有这个文件就上报空 ——
+// 本地的"当前版本"由后端自己的 /api/health 回答，不在这里造第二个来源。
+func (p *Params) currentTag() string {
+	if p.Kind != releaseupdate.ExecutorAgent {
+		return ""
+	}
+	kv, err := readKV(filepath.Join(p.DeployDir, ".release"))
+	if err != nil {
+		return ""
+	}
+	return kv["version"]
+}

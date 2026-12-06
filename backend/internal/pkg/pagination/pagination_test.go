@@ -135,11 +135,11 @@ func TestParseOptional(t *testing.T) {
 		wantErr  bool
 		wantPage int
 	}{
-		{"", true, false, DefaultPage},      // 缺省 = 全量
+		{"", true, false, DefaultPage},       // 缺省 = 全量
 		{"page=0", true, false, DefaultPage}, // 显式 0 = 全量（管理台模型下拉/渠道计数依赖）
 		{"page=2", false, false, 2},
 		{"page=2&page_size=50", false, false, 2},
-		{"page=abc", false, true, 0},  // 笔误必须 400，不能当全量
+		{"page=abc", false, true, 0}, // 笔误必须 400，不能当全量
 		{"page=-1", false, true, 0},
 		{"page=1x", false, true, 0},
 		{"page=100001", false, true, 0},

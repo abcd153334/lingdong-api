@@ -27,6 +27,7 @@ const model: RailModel = {
       id: "spec:my-gw",
       label: "我的网关",
       builtin: false,
+      editable: true,
       iconUrl: "",
       disabled: false,
       channels: [ch(11, "主线路", "spec:my-gw"), ch(12, "备用线路", "spec:my-gw")],
@@ -35,6 +36,7 @@ const model: RailModel = {
       id: "openai",
       label: "OpenAI",
       builtin: true,
+      editable: false,
       iconUrl: "",
       disabled: false,
       channels: [ch(13, "官方", "openai")],
@@ -46,6 +48,7 @@ const model: RailModel = {
 function renderRail(props: Partial<Parameters<typeof Rail>[0]> = {}) {
   const onToggleAdapter = vi.fn();
   const onToggleOrphans = vi.fn();
+  const onManageAdapter = vi.fn();
   const utils = render(
     <Rail
       model={model}
@@ -63,11 +66,12 @@ function renderRail(props: Partial<Parameters<typeof Rail>[0]> = {}) {
       onSelectChannel={vi.fn()}
       onCreateChannel={vi.fn()}
       onCreateAdapter={vi.fn()}
+      onManageAdapter={onManageAdapter}
       onDrillBack={vi.fn()}
       {...props}
     />,
   );
-  return { ...utils, onToggleAdapter, onToggleOrphans };
+  return { ...utils, onToggleAdapter, onToggleOrphans, onManageAdapter };
 }
 
 describe("左栏：只有适配器", () => {
@@ -102,6 +106,7 @@ describe("左栏：只有适配器", () => {
         onSelectChannel={vi.fn()}
         onCreateChannel={vi.fn()}
         onCreateAdapter={vi.fn()}
+        onManageAdapter={vi.fn()}
         onDrillBack={vi.fn()}
       />,
     );
@@ -142,6 +147,18 @@ describe("左栏：只有适配器", () => {
     const card = container.querySelector('[data-adapter="openai"]') as HTMLElement;
     card.click();
     expect(onToggleAdapter).toHaveBeenCalledWith("openai", card);
+  });
+
+  it("自建适配器有管理齿轮，内置适配器没有", () => {
+    const { container, onManageAdapter } = renderRail();
+    const customWrap = container.querySelector('[data-adapter="spec:my-gw"]')?.parentElement as HTMLElement;
+    const builtinWrap = container.querySelector('[data-adapter="openai"]')?.parentElement as HTMLElement;
+
+    const gear = within(customWrap).getByRole("button", { name: "管理适配器：我的网关" });
+    expect(within(builtinWrap).queryByRole("button", { name: /管理适配器/ })).toBeNull();
+
+    gear.click();
+    expect(onManageAdapter).toHaveBeenCalledWith("spec:my-gw");
   });
 
   it("抽屉形态：点卡片进钻取，底部换成「新建渠道」", () => {

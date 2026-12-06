@@ -94,6 +94,13 @@ type Endpoint struct {
 	Supported bool `json:"spec_supported"`
 	// Reason 是不能由规格承载的原因（Supported=false 时给运营/AI 看，避免反复试错）。
 	Reason string `json:"reason,omitempty"`
+	// Recommended 表示「新建模型时是否默认预选」（apidoc 策划集投影）。
+	//
+	// 前端据此做一次性预填（touched 后不覆盖），运行期语义与它无关。
+	// 前端不内置推荐名单——预选集只能来自这里，各写一份必然漂移。
+	Recommended bool `json:"recommended"`
+	// Desc 是一句话中文说明（apidoc Transport.Desc 投影，管理台勾选行与 AI 上下文用）。
+	Desc string `json:"desc"`
 }
 
 // SpecPricesSchema 是按规格计费的字段与档位白名单。
@@ -338,6 +345,7 @@ func endpoints() []Endpoint {
 			Kind: string(e.Kind), Key: e.Key, Method: e.Method, Path: e.Path,
 			Modality: e.Modality, Async: e.Async, Bridge: e.BridgeAllowed, Binary: e.Binary,
 			Supported: e.SpecSupported, Reason: e.UnsupportedReason,
+			Recommended: e.Recommended, Desc: e.Desc,
 		})
 	}
 	return out

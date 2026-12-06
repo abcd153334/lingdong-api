@@ -81,7 +81,6 @@ func TestPortalProjectionsDoNotLeak(t *testing.T) {
 			Modality: "image", BillingMode: model.BillingModeSpec,
 			Prices:     model.Prices{Input: &probe},
 			SpecPrices: model.SpecPrices{Kind: "per_image", ResolutionFixed: "1K", TierPrice: map[string]int64{"1K": probe}},
-			Endpoints:  model.JSON(`["images/generations"]`),
 			CreatedAt:  time.Now().Unix(),
 		}},
 		Vendors:  []pricing.PublicVendor{{ID: "openai", Name: "OpenAI", Color: "#10A37F"}},

@@ -255,9 +255,6 @@ func TestAppPublicRoutes(t *testing.T) {
 		"HEAD /api/apps/:slug/profile",
 		"GET /api/apps/:slug/notices",
 		"GET /api/apps/:slug/release",
-		// 插件数据的对外只读面：HEAD 成对注册的理由同上面三条（curl -I 探活）
-		"GET /api/apps/:slug/p/:plugin/:entity",
-		"HEAD /api/apps/:slug/p/:plugin/:entity",
 	} {
 		if !live[want] {
 			t.Fatalf("缺少路由 %s", want)
@@ -265,6 +262,12 @@ func TestAppPublicRoutes(t *testing.T) {
 	}
 	if live["GET /api/apps/:slug/runtime"] {
 		t.Fatal("旧聚合路由 /api/apps/:slug/runtime 必须删除（它会把在线状态交给匿名调用方）")
+	}
+	// 声明式插件系统已整体下线：公开数据面与管理端路由都不得再注册。
+	for k := range live {
+		if strings.Contains(k, "/p/:plugin") || strings.Contains(k, "app-plugins") || strings.Contains(k, "/plugins") {
+			t.Fatalf("插件路由已下线，但仍注册了 %s", k)
+		}
 	}
 }
 

@@ -20,11 +20,13 @@ import (
 
 	"lingdong-api/internal/apidoc"
 	"lingdong-api/internal/conf"
+	"lingdong-api/internal/db"
 	"lingdong-api/internal/model"
 	"lingdong-api/internal/pkg/logger"
 	"lingdong-api/internal/pkg/money"
 	"lingdong-api/internal/pkg/textx"
 	"lingdong-api/internal/service/billing"
+	"lingdong-api/internal/service/contract"
 	"lingdong-api/internal/service/pricing"
 )
 
@@ -422,8 +424,9 @@ func imageRefCount(raw json.RawMessage) int {
 // `SelectCandidates` **之前** —— 那时还不知道会落到哪个适配器，
 // 按适配器预估永远拿不到实例。所以它必须是与适配器无关的纯函数。
 //
-// 规则（照抄 Ark 的默认值，缺一不可）：
-//  1. layer_decomposition=true → 17（1 张底图 + 最多 16 个图层），见 billing.ImageLayerDecompMax；
+// 规则（照抄官方默认值，缺一不可）：
+//  1. layer_decomposition=true → layer_decomposition_options.max_images（缺省 30），
+//     再由该模型 max_n 夹紧（5.0 pro/flash=17，5.5=100）；
 //  2. sequential_image_generation != "auto" → n（缺省 1）；
 //  3. == "auto" → max_images（**缺省 15**：不写这个默认值就是最大的穿透点，
 //     按 n=1 冻结、按 15 张结算，差额由平台承担）；
@@ -431,7 +434,7 @@ func imageRefCount(raw json.RawMessage) int {
 //  5. 下限 1（0 会让 imageCharge 按 0 张免费出图）。
 //
 // 图层拆分排在最前：它是一次调用的**产物形态**（底图+图层），与组图的"连续生成 N 张"
-// 是互斥场景；按 n 冻结会让 16 个图层全部落在冻结额之外。
+// 是互斥场景；按 n 冻结会让图层全部落在冻结额之外。
 //
 // 非 Ark 渠道传这些字段吗？不会。它们只影响「传了组图参数」的请求，
 // 其它厂商不传就与改造前逐字一致（n 或 1）。
@@ -439,7 +442,7 @@ func imageCountHint(h relayHead, maxN int64, caps imageCaps) int64 {
 	// 规则单源在 billing.ImageCountHint（异步任务链路也调它）：这里只做 relayHead 适配。
 	//
 	// 组图 / 图层这两个开关只有在**模型真的具备该能力**时才参与冻结张数：
-	// 它们的缺省值来自 Ark 语义（组图 15 张、图层 17 张），而 nano / gpt-image
+	// 它们的缺省值来自官方语义（组图 15 张；图层 5.0=17、5.5=30），而 nano / gpt-image
 	// 根本没有这两个参数。不按能力裁剪，向 nano 传一个 sequential_image_generation
 	// 就会按 15 张冻结 —— 用户额度被占、上游回一句 400，钱再退回，
 	// 期间这个 15 张的窗口对并发请求就是"余额不足"。字段本身仍原样出站（由上游判）。
@@ -452,12 +455,13 @@ func imageCountHint(h relayHead, maxN int64, caps imageCaps) int64 {
 		layer = false
 	}
 	return billing.ImageCountHint(billing.ImageCountInput{
-		N:           h.N.Int64(),
-		SeqAuto:     seqAuto,
-		MaxImages:   h.SeqOptions.MaxImages,
-		LayerDecomp: layer,
-		RefImages:   imageRefCount(h.Image),
-		MaxN:        maxN,
+		N:              h.N.Int64(),
+		SeqAuto:        seqAuto,
+		MaxImages:      h.SeqOptions.MaxImages,
+		LayerMaxImages: h.LayerOptions.MaxImages,
+		LayerDecomp:    layer,
+		RefImages:      imageRefCount(h.Image),
+		MaxN:           maxN,
 	})
 }
 
@@ -474,12 +478,11 @@ type imageCaps struct {
 func (c imageCaps) allowGroup() bool { return !c.Known || c.Group }
 func (c imageCaps) allowLayer() bool { return !c.Known || c.Layer }
 
-// imageCapsOf 从目录条目取能力位（唯一映射处：apidoc 的能力常量 → 冻结口径）。
-func imageCapsOf(item *pricing.ModelItem) imageCaps {
-	if item == nil {
-		return imageCaps{}
-	}
-	caps := apidoc.NormalizeCapabilities(item.Modality, json.RawMessage(item.Capabilities))
+// imageCapsOf 从契约事实取能力位（唯一映射处：apidoc 的能力常量 → 冻结口径）。
+//
+// 没有契约行时按「无能力」处理，绝不猜默认能力。
+func imageCapsOf(modelID string) imageCaps {
+	caps, _ := contract.CapsForModel(db.DB, modelID)
 	return imageCaps{
 		Known: true,
 		Group: apidoc.HasCap(caps, apidoc.CapImageGroup),
@@ -539,6 +542,18 @@ func countDocs(raw json.RawMessage) int64 {
 // （历史上只发 JSON）。variations 上游只认表单，放 JSON 进来只会把「形态用错」
 // 变成上游一句含糊的 400 —— 那边继续用 multipart_required 指路。
 func jsonBodyAllowed(kind endpointKind) bool { return kind == kindImagesEdits }
+
+// acceptsMultipartInput 表示该请求**以 multipart 形态进入**。
+//
+// 与 jsonBodyAllowed 恰好相反：那一类是「multipart 端点也收 JSON」（images/edits），
+// 这一类是「JSON 端点也收 multipart」（audio/speech 的参考音频）。
+// 请求体上限只读这一处，避免把 audio/speech 的 JSON 请求也放进 200MB 档。
+func acceptsMultipartInput(kind endpointKind, contentType string) bool {
+	if specOf(kind).multipart {
+		return true
+	}
+	return kind == kindAudioSpeech && isMultipartBody(contentType)
+}
 
 // isMultipartBody 判断 Content-Type 是否为 multipart/form-data。
 //

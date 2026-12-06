@@ -102,7 +102,6 @@
         "vendor": "autodl",
         "modality": "audio",
         "billing_mode": "spec",
-        "endpoints": ["audio/speech"],
         "spec_prices": { "kind": "per_second", "max_seconds": 60, "per_second_price": 1000, "min_price": 10000 }
       }
     },

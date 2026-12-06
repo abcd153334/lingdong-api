@@ -41,14 +41,15 @@ const (
 // 导出：文档要写「最多几张」，写死的数字与这里不一致时用户会按文档传参然后被拒。
 const MaxImageN = 128
 
-// ImageLayerDecompMax 是「图层拆分」单次产物上限：1 张底图 + 最多 16 个图层。
+// LayerDecompDefaultMax 是官方 layer_decomposition_options.max_images 的默认值。
 //
-// 一个数字必须在两处同时生效，缺一处就是"功能不可用"或"确定少收"：
-//   - **冻结张数**（relay.imageCountHint）：只改 max_n 不改它 → 冻结 1 张、
-//     结算 17 张，被 3 倍截顶后少收 14 张（平台承担差额）；
-//   - **收费上限**（models.spec_prices.max_n，预设写入这里）：只改它不改 hint →
-//     冻结 17 > max_n，冻结阶段直接 ErrInvalidTier，图层拆分一次也跑不起来。
-const ImageLayerDecompMax int64 = 17
+// 图层拆分的冻结张数由**模型价目的 max_n** 决定：
+//   - 5.0 pro / flash：max_n=17（1 底图 + 16 图层）；
+//   - 5.5：max_n=100，官方 max_images 默认 30。
+//
+// 因此运行时不再有「图层固定 17 张」这个全局真相；30 只作为未显式传
+// max_images 时的默认值，并由各模型 max_n 夹紧。
+const LayerDecompDefaultMax int64 = 30
 
 // MaxMusicClips 是单次音乐任务的计费条数上限（引擎护栏，不是业务事实）。
 //

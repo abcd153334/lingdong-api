@@ -1,9 +1,12 @@
 package authcfg
 
 import (
+	"encoding/json"
 	"slices"
 	"testing"
 	"time"
+
+	"lingdong-api/internal/conf"
 )
 
 // 本文件只测纯函数与「配置缺失时的兜底」。
@@ -148,5 +151,25 @@ func TestRegisterFallbackMode(t *testing.T) {
 	case ContactVerifyRequired, ContactVerifyOff:
 	default:
 		t.Fatalf("联系方式验证兜底值非法：%q", rp.ContactVerify)
+	}
+}
+
+// TestRegisterBonusReadsTopLevelKey 断言赠金从顶层 register_bonus 读取；
+// 缺键/0/负数都按 0（不赠送），避免把脏配置带进注册事务。
+func TestRegisterBonusReadsTopLevelKey(t *testing.T) {
+	prev := conf.System().All()
+	t.Cleanup(func() { conf.System().Reload(prev) })
+
+	conf.System().Set("register_bonus", json.RawMessage(`1500000`))
+	if got := Register().RegisterBonus; got != 1_500_000 {
+		t.Fatalf("赠金读取错误：%d", got)
+	}
+	conf.System().Set("register_bonus", json.RawMessage(`0`))
+	if got := Register().RegisterBonus; got != 0 {
+		t.Fatalf("0 应表示不赠送，实际 %d", got)
+	}
+	conf.System().Set("register_bonus", json.RawMessage(`-1`))
+	if got := Register().RegisterBonus; got != 0 {
+		t.Fatalf("负数应回落 0，实际 %d", got)
 	}
 }

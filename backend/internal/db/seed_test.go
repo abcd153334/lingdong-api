@@ -11,6 +11,7 @@ import (
 	gormlogger "gorm.io/gorm/logger"
 
 	"lingdong-api/internal/model"
+	"lingdong-api/internal/pkg/groupcfg"
 	"lingdong-api/internal/pkg/money"
 )
 
@@ -238,6 +239,20 @@ func TestSeedDefaultApp(t *testing.T) {
 // TestSeedSystemConfigNoLegacyKeys 种子里不得再出现额度刻度/充值倍率这类旧键。
 // 它们的危害不是"多一个键"，而是**读端仍会读**：只要有一个旧键存在，
 // 就有人会照着它去调，而新计费完全忽略它 —— 改完毫无变化，且没有任何报错。
+func TestDefaultGroupDiscountStorage(t *testing.T) {
+	got := defaultGroupDiscount()
+	for name, a := range groupcfg.DefaultStorageAllocations() {
+		row, ok := got[name].(map[string]any)
+		if !ok {
+			t.Fatalf("%s 缺少出厂分组折扣", name)
+		}
+		if row["storage_mb"] != a.StorageMB || row["retention_days"] != a.RetentionDays {
+			t.Fatalf("%s 存储分配 = %v/%v，期望 %d/%d",
+				name, row["storage_mb"], row["retention_days"], a.StorageMB, a.RetentionDays)
+		}
+	}
+}
+
 func TestSeedSystemConfigNoLegacyKeys(t *testing.T) {
 	gdb := withSeedDB(t)
 	if err := seedSystemConfig(gdb); err != nil {

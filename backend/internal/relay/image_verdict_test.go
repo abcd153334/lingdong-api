@@ -181,3 +181,26 @@ func TestIsModerationRejectionSharedByTaskAndImage(t *testing.T) {
 		t.Fatal("TaskFailure 的审核拒绝必须是 CallerParamError（400、不记渠道健康）")
 	}
 }
+
+// TestImageOutcomeHighestSpec 锁定「多图取最高面积」与混合档标记。
+func TestImageOutcomeHighestSpec(t *testing.T) {
+	body := []byte(`{"data":[
+		{"url":"a","size":"1024x1024"},
+		{"url":"b","size":"2048x2048"},
+		{"url":"c","size":"1536x1536"}
+	]}`)
+	out := judgeImageResponse(body)
+	if got := out.HighestSpec(); got != "2048x2048" {
+		t.Fatalf("HighestSpec = %q，期望 2048x2048", got)
+	}
+	if !imageSizesMixed(out.Sizes) {
+		t.Fatal("1K 与 2K 混合必须判为 imageSizesMixed")
+	}
+	// 同档不同画幅不应误报（16:9 与 1:1 面积差约 1.2 倍）。
+	same := judgeImageResponse([]byte(`{"data":[
+		{"url":"a","size":"2048x1152"},{"url":"b","size":"2048x2048"}
+	]}`))
+	if imageSizesMixed(same.Sizes) {
+		t.Fatal("同档内不同画幅不应判为混合档")
+	}
+}

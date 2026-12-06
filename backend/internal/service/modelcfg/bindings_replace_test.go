@@ -39,9 +39,6 @@ func mkModel(t *testing.T, gdb *gorm.DB, id string, enabled bool) *model.Model {
 	m := model.Model{
 		ID: id, DisplayName: id, Vendor: "openai", Modality: "chat",
 		BillingMode: model.BillingModeTokens, Enabled: enabled,
-		// 端点必填：真实模型总有端点，夹具也必须带上 —— 否则测的是
-		// 一个"存不进管理台"的非法状态。
-		Endpoints: model.MustJSON([]string{"chat/completions"}),
 	}
 	if err := gdb.Select("*").Create(&m).Error; err != nil {
 		t.Fatalf("造模型失败: %v", err)

@@ -115,6 +115,8 @@ export function AgentThread({
                 expiresIn: orphanAsk.ask.expires_in,
               }}
               sessionId={sessionId}
+              collapsible
+              defaultCollapsed
               onSettled={(status, answer) => onAnswerAsk(orphanAsk.id, status, answer)}
             />
           ) : null}

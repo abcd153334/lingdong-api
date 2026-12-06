@@ -1,11 +1,9 @@
 package modelcfg
 
 import (
-	"encoding/json"
 	"reflect"
 	"strings"
 
-	"lingdong-api/internal/apidoc"
 	"lingdong-api/internal/assets/brandicon"
 	"lingdong-api/internal/model"
 	"lingdong-api/internal/pkg/money"
@@ -96,26 +94,6 @@ func Build(in Input) (*model.Model, error) {
 		return nil, fe(f, "%s", reason)
 	}
 
-	if in.EndpointsSet {
-		if in.Endpoints == nil {
-			m.Endpoints = nil
-		} else {
-			// 归一、去重、保序走 apidoc 的唯一实现：自己写循环会漏去重，
-			// 导致公开目录下发重复端点（T8）。
-			m.Endpoints = model.MustJSON(apidoc.NormalizeEndpoints(in.Endpoints))
-		}
-	}
-	// 能力：nil = 未提交（沿用库内），非 nil 才归一。
-	// `[]` 必须原样落成 `[]`，不能被"按模态兜底"重新打开运营关掉的 TAB。
-	if in.CapabilitiesSet {
-		if in.Capabilities == nil {
-			m.Capabilities = nil
-		} else {
-			raw := json.RawMessage(model.MustJSON(in.Capabilities))
-			caps := apidoc.NormalizeCapabilities(in.Modality, raw)
-			m.Capabilities = model.MustJSON(apidoc.CapKeys(caps))
-		}
-	}
 	// 标签：`[]` 与 NULL 语义相同（没有"未声明标签"这回事），一律落成 `[]`。
 	if in.TagsSet {
 		tags, err := normalizeTags(in.Tags, stats.Location())
@@ -348,20 +326,6 @@ func (in *Input) fillPrices(cur *model.Model) {
 
 // fillFacts 无条件补"非价格事实"，任何路径都不许跳过。
 func (in *Input) fillFacts(cur *model.Model) {
-	if !in.EndpointsSet {
-		in.EndpointsSet = true
-		in.Endpoints = decodeStrings(cur.Endpoints)
-	}
-	if !in.CapabilitiesSet {
-		in.CapabilitiesSet = true
-		// nil 与 [] 都要保留：cur 为 NULL 时写回 NULL，为 [] 时写回 []。
-		if cur.Capabilities != nil {
-			var caps []string
-			if json.Unmarshal(cur.Capabilities, &caps) == nil {
-				in.Capabilities = caps
-			}
-		}
-	}
 	// 标签同样是无条件回填：不过滤过期项 —— 过滤等于"保存一次就把过期标签从库里洗掉"，
 	// 而运营恰恰需要打开旧项续期。
 	if !in.TagsSet {
@@ -373,17 +337,6 @@ func (in *Input) fillFacts(cur *model.Model) {
 		v := cur.Enabled
 		in.Enabled = &v
 	}
-}
-
-func decodeStrings(raw model.JSON) []string {
-	if len(raw) == 0 {
-		return nil
-	}
-	var out []string
-	if json.Unmarshal(raw, &out) != nil {
-		return nil
-	}
-	return out
 }
 
 // updateSkipColumns 是不参与「全列写」的列：主键、时间戳、软删、乐观锁版本号，
@@ -473,12 +426,6 @@ func Data(m *model.Model) Input {
 	in.ContextWindow, in.MaxOutputTokens = &cw, &mo
 	enabled := m.Enabled
 	in.Enabled = &enabled
-	in.EndpointsSet = true
-	in.Endpoints = decodeStrings(m.Endpoints)
-	in.CapabilitiesSet = true
-	if m.Capabilities != nil {
-		in.Capabilities = decodeStrings(m.Capabilities)
-	}
 	// 标签必须一起还原：AI 提案的快照/回滚都走 Data，漏了它，
 	// 「回滚一次改价」会把营销标签一并清空（与图标同一条教训）。
 	in.TagsSet = true

@@ -67,7 +67,15 @@ func LimitsOf() Limits {
 }
 
 // Enabled 报告是否开启报文留存。
-func Enabled() bool { return conf.EnvConfig().CallIOEnabled }
+//
+// 没有数据库（单测/工具）时返回 false：默认开之后，采集器不能在没有 db.DB 的
+// 进程里被构造出来，否则第一次 persist 就会 nil panic。
+func Enabled() bool {
+	if db.DB == nil {
+		return false
+	}
+	return conf.EnvConfig().CallIOEnabled
+}
 
 // SSESaveEnabled 报告流式是否额外留存完整 SSE 原文（默认关，只留拼接文本 + 帧数）。
 func SSESaveEnabled() bool { return conf.EnvConfig().CallIOSSESave }
@@ -110,14 +118,26 @@ const redacted = "******"
 //
 // 全部替换都保持**值的长度无关紧要**：直接把值换成 ******，不改键名、
 // 不改字段顺序 —— 这样"原始"这个词才成立（能看出客户端发了哪些字段）。
-func Sanitize(raw []byte) []byte {
+func Sanitize(raw []byte) []byte { return sanitize(raw, false) }
+
+// SanitizeResponse 是响应侧的脱敏：抹密钥/私钥/Bearer，但保留 data URL 与
+// b64_json 的内联内容。
+//
+// 为什么不复用 Sanitize：请求侧的 data:/b64 是用户上传的巨大内容，抹掉能省空间；
+// 响应侧的它们就是**用户生成的结果**，抹掉之后原始响应里只剩 ******，
+// 前端再想预览也没有字节可还原。响应体积仍由 cutResponseBody 的上限截断。
+func SanitizeResponse(raw []byte) []byte { return sanitize(raw, true) }
+
+func sanitize(raw []byte, keepMedia bool) []byte {
 	if len(raw) == 0 {
 		return raw
 	}
 	s := string(raw)
 	s = rePrivateKey.ReplaceAllString(s, "-----BEGIN PRIVATE KEY-----"+redacted+"-----END PRIVATE KEY-----")
-	s = reDataURL.ReplaceAllString(s, "data:;base64,"+redacted)
-	s = reB64JSON.ReplaceAllString(s, `${1}"`+redacted+`"`)
+	if !keepMedia {
+		s = reDataURL.ReplaceAllString(s, "data:;base64,"+redacted)
+		s = reB64JSON.ReplaceAllString(s, `${1}"`+redacted+`"`)
+	}
 	s = reJSONSecret.ReplaceAllString(s, `${1}"`+redacted+`"`)
 	s = reFormSecret.ReplaceAllString(s, `${1}`+redacted)
 	s = reBearer.ReplaceAllString(s, "Bearer "+redacted)
@@ -303,7 +323,7 @@ type Rec struct {
 // 「进程退出丢尾批」「测试无法断言」两个额外问题，换来的是这里根本不需要的收益。
 func Store(ctx context.Context, rec Rec) bool {
 	limits := LimitsOf()
-	if limits.Req <= 0 || rec.UsageID == 0 {
+	if limits.Req <= 0 || rec.UsageID == 0 || db.DB == nil {
 		return false
 	}
 	// 只在**首写**时补口径：Patch 是终态补写，如果它也跟着当前配置改，
@@ -354,10 +374,10 @@ func Store(ctx context.Context, rec Rec) bool {
 	if len(rec.RespError) > 0 {
 		row.RespError, _ = cutString(Sanitize(rec.RespError), limits.Error)
 	}
-	// 响应体同样预截断（P1-10）：同一段 Sanitize 要跑 7 条正则，而图片 b64 响应
+	// 响应体同样预截断（P1-10）：同一段脱敏要跑多条正则，而图片 b64 响应
 	// 单次可达 25 MB（4K × 4 张），整串扫一遍纯 CPU 就是几十毫秒，还全是白扫 ——
 	// 超出的部分最终必然被 cutString 丢掉。截断点之后的内容既不脱敏也不落库，
-	// 与请求侧同一口径。
+	// 与请求侧同一口径。响应侧保留内联 data:/b64，供前端从原文还原预览。
 	if len(rec.RespRaw) > 0 {
 		row.RespRaw = cutResponseBody(rec.RespRaw, limits.Resp)
 	}
@@ -618,7 +638,7 @@ func cutResponseBody(raw []byte, limit int) string {
 	if preCap := 2 * limit; len(raw) > preCap {
 		raw = cutBytesAtRune(raw, preCap)
 	}
-	s, _ := cutString(Sanitize(raw), limit)
+	s, _ := cutString(SanitizeResponse(raw), limit)
 	return s
 }
 

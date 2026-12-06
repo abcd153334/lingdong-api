@@ -17,6 +17,7 @@ import (
 	"lingdong-api/internal/pkg/money"
 	"lingdong-api/internal/service/audit"
 	"lingdong-api/internal/service/channel"
+	"lingdong-api/internal/service/contractderive"
 	"lingdong-api/internal/service/lifecycle"
 	"lingdong-api/internal/service/modelcfg"
 	specsvc "lingdong-api/internal/service/spec"
@@ -49,8 +50,24 @@ type ApplyResult struct {
 // 为什么单独一个结构而不是继续加参数：applyOp 已经有 6 个参数，再塞一个 warnings
 // 就没人看得懂签名了；而试跑（trialApply）同样需要带出告警，正好共用同一份。
 type applySink struct {
-	TouchedSpecs []string
-	Warnings     []string
+	TouchedSpecs    []string
+	TouchedModels   []string
+	TouchedChannels []uint64
+	Warnings        []string
+}
+
+// touchModel 记录本次 apply 影响到的模型（去重），供提交后重建契约。
+func (s *applySink) touchModel(modelID string) {
+	modelID = strings.TrimSpace(modelID)
+	if modelID == "" {
+		return
+	}
+	for _, id := range s.TouchedModels {
+		if id == modelID {
+			return
+		}
+	}
+	s.TouchedModels = append(s.TouchedModels, modelID)
 }
 
 // addNotes 把绑定预检的告警并入 sink（供 applyOp 在事务内调用）。
@@ -208,6 +225,20 @@ func Apply(ctx context.Context, proposalID uint64, planHash string, adminID uint
 		audit.RecordOrWarn(db.DB, adminID, audit.ActionAdapterSpecUpdate, "adapter_spec", slug,
 			map[string]any{"via": "agent.apply", "proposal_id": proposalID})
 	}
+	// 契约必须按**提交后的最终数据**重建：AI apply 可能同时创建规格、渠道、模型与绑定，
+	// 事务内重建会看到未提交状态，并提前让缓存失效。
+	modelIDs := append([]string(nil), sink.TouchedModels...)
+	for _, slug := range sink.TouchedSpecs {
+		if ids, err := contractderive.ModelsBySpec(db.DB, slug); err == nil {
+			modelIDs = append(modelIDs, ids...)
+		}
+	}
+	for _, id := range sink.TouchedChannels {
+		if ids, err := contractderive.ModelsByChannel(db.DB, id); err == nil {
+			modelIDs = append(modelIDs, ids...)
+		}
+	}
+	contractderive.RebuildModels(db.DB, modelIDs, "agent.apply")
 	lifecycle.AfterChange()
 	// diff 直接复用提案存档里的那份：BuildDiff 要在**写库之前**算才有 before，
 	// 提交后再算得到的 before 已经是改后值（before == after，确认框全是"无变化"）。
@@ -394,6 +425,7 @@ func applyOp(ctx context.Context, tx *gorm.DB, op *Operation, snap *applySnapsho
 			if _, err := channel.PatchTx(tx, op.ID, p, op.ExpectVersion, ""); err != nil {
 				return err
 			}
+			sink.TouchedChannels = append(sink.TouchedChannels, op.ID)
 		case OpDisable:
 			if err := snapshotChannel(tx, snap, op.ID); err != nil {
 				return err
@@ -401,6 +433,7 @@ func applyOp(ctx context.Context, tx *gorm.DB, op *Operation, snap *applySnapsho
 			if _, err := channel.SetStatusTx(tx, op.ID, channel.StatusDisabled, ""); err != nil {
 				return err
 			}
+			sink.TouchedChannels = append(sink.TouchedChannels, op.ID)
 		}
 		return nil
 
@@ -415,6 +448,7 @@ func applyOp(ctx context.Context, tx *gorm.DB, op *Operation, snap *applySnapsho
 				return err
 			}
 			snap.AfterVersions["model:"+op.Key] = 1
+			sink.touchModel(op.Key)
 		case OpUpdate:
 			if err := snapshotModel(tx, snap, op.Key); err != nil {
 				return err
@@ -425,6 +459,7 @@ func applyOp(ctx context.Context, tx *gorm.DB, op *Operation, snap *applySnapsho
 			var v int
 			_ = tx.Model(&model.Model{}).Where("id = ?", op.Key).Select("version").Scan(&v).Error
 			snap.AfterVersions["model:"+op.Key] = v
+			sink.touchModel(op.Key)
 		case OpDisable:
 			if err := snapshotModel(tx, snap, op.Key); err != nil {
 				return err
@@ -444,6 +479,7 @@ func applyOp(ctx context.Context, tx *gorm.DB, op *Operation, snap *applySnapsho
 			if err := modelcfg.SetBindingEnabledTx(tx, modelID, op.ChannelID, false); err != nil {
 				return err
 			}
+			sink.touchModel(modelID)
 			return bumpModelVersion(tx, modelID, snap)
 		}
 		var d BindingData
@@ -471,6 +507,7 @@ func applyOp(ctx context.Context, tx *gorm.DB, op *Operation, snap *applySnapsho
 		if err := modelcfg.DiffBindingsTx(tx, modelID, nb); err != nil {
 			return err
 		}
+		sink.touchModel(modelID)
 		return bumpModelVersion(tx, modelID, snap)
 	}
 	return fmt.Errorf("未知实体 %q", op.Entity)
@@ -611,14 +648,6 @@ func modelInput(d ModelData, id string) modelcfg.Input {
 	if d.BillingMode != nil {
 		in.BillingMode = *d.BillingMode
 		in.BillingModeSet = true
-	}
-	if d.Endpoints != nil {
-		in.EndpointsSet = true
-		in.Endpoints = d.Endpoints
-	}
-	if d.Capabilities != nil {
-		in.CapabilitiesSet = true
-		in.Capabilities = d.Capabilities
 	}
 	if d.Tags != nil {
 		in.TagsSet = true

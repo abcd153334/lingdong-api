@@ -6,6 +6,8 @@ import { PHASE_COPY } from "./phaseCopy";
 const ICON: Record<ReleasePhase, Parameters<typeof Icon>[0]["name"]> = {
   off: "gear",
   blocked: "help",
+  unchecked: "refresh",
+  publishing: "refresh",
   idle: "check",
   available: "download",
   preparing: "download",
@@ -39,11 +41,18 @@ export function ReleaseHero({
   title?: string;
   sub?: string;
 }) {
-  const copy = PHASE_COPY[phase];
+  // 后端可能先上线一个新的 phase（或浏览器还缓存着旧 JS chunk）。
+  // 直接索引会拿到 undefined，随后 copy.title 抛 TypeError —— 整个更新弹窗白屏，
+  // 而用户只会说"更新面板打不开"。兜底到 blocked 至少能表达"暂时不能更新"。
+  const copy =
+    (PHASE_COPY as Record<string, { title: string; sub: string }>)[phase] ??
+    PHASE_COPY.blocked;
+  const iconName =
+    (ICON as Record<string, Parameters<typeof Icon>[0]["name"]>)[phase] ?? "help";
   return (
     <div className="rel-hero">
       <span className={`rel-icon ${TONE[phase] ?? ""}`} aria-hidden>
-        <Icon name={ICON[phase]} size={22} />
+        <Icon name={iconName} size={22} />
       </span>
       <div className="rel-copy">
         <h3 className="rel-h1">{title ?? copy.title}</h3>

@@ -17,7 +17,7 @@ import (
 // 收到 201 MiB —— 一个请求头就把整档防护关掉了。
 //
 // 现在的判据反向：默认小档，只有明确登记过的大体积入口才放开。
-//   - 上传类入口（/v1、/v1beta、/suno 全前缀 + 三个 /api multipart 端点）：
+//   - 上传类入口（/v1、/v1beta、/suno 全前缀 + 四个 /api multipart 端点）：
 //     UploadBodyCap（上传配置推导的 RequestCap，默认 201 MiB）。
 //     /v1 是网关转发入口，Ark 图片端点接受 b64 参考图（10 MB 图内联后 ≈13 MB），
 //     按 1 MiB 收会在业务校验前就拒掉合法请求。
@@ -43,11 +43,13 @@ var uploadPrefixes = []string{"/v1/", "/v1beta/", "/suno/"}
 // uploadExactPaths 是挂在 /api 下的 multipart 上传入口（精确匹配）。
 //
 // 已枚举全部 FormFile/ParseMultipartForm：file.go(/v1/files)、portal_file.go、
-// avatar.go、icon.go、video.go(/v1/video/*)、relay multipart(/v1/images/edits、/v1/audio/*)、
-// suno.go(/suno/*) —— 除这三条外都在前缀档里。
+// avatar.go（portal 与 user 两个面的头像端点）、icon.go、video.go(/v1/video/*)、
+// relay multipart(/v1/images/edits、/v1/audio/*)、suno.go(/suno/*) ——
+// 除下列四条外都在前缀档里。官网媒资走独立的带参路径，见 bodyLimitFor。
 var uploadExactPaths = []string{
 	"/api/portal/files",
 	"/api/portal/me/avatar",
+	"/api/user/me/avatar",
 	"/api/admin/icons",
 }
 
@@ -68,6 +70,11 @@ func bodyLimitFor(path string) int64 {
 		if path == p {
 			return UploadBodyCap()
 		}
+	}
+	// 官网友好媒资：/api/admin/apps/:id/site/assets。路径含应用 ID，不能进精确表；
+	// 漏登记会被 1 MiB 门截断，视频上传在浏览器侧表现为 ERR_CONNECTION_RESET。
+	if strings.HasPrefix(path, "/api/admin/apps/") && strings.HasSuffix(path, "/site/assets") {
+		return UploadBodyCap()
 	}
 	return portalBodyLimit
 }

@@ -29,6 +29,10 @@ APP_ENV=prod
 POSTGRES_PASSWORD=dummy_password_for_config
 REDIS_PASSWORD=dummy_password_for_config
 APP_ENCRYPTION_KEY=0123456789abcdef0123456789abcdef
+# 集群编排要求的共享依赖与节点角色（仅用于 config 解析）。
+DATABASE_URL=postgres://postgres:postgres@db:5432/ld?sslmode=disable
+REDIS_ADDR=redis:6379
+LD_NODE_MODE=api
 EOF
 
 echo "== 正向：单机"

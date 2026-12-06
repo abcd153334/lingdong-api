@@ -31,6 +31,30 @@ func SensitiveEnvKeys() []string {
 	return out
 }
 
+// ChildEnv 把敏感键按**已加载的 Env** 拼回 `KEY=value` 形式，供受信任的子进程使用。
+//
+// 为什么需要它：进程环境里的敏感键在 Load() 之后就被清掉了（见上），而
+// 更新执行器是后端的子进程、并且它自己还要再拉起新后端 —— 少了这一层，
+// 整条链路上的子进程都会看到"没有 DATABASE_URL"，症状是更新成功但新版本起不来。
+//
+// 允许的调用点**只有一处**：supervise 拉起 updater / updater 拉起后端。
+// 绝不能拿它去武装插件或任何第三方子进程（那正是 UnsetSensitiveEnv 要防的事）。
+func ChildEnv(e Env) []string {
+	pairs := map[string]string{
+		"DATABASE_URL":       e.DatabaseURL,
+		"JWT_SECRET":         e.JWTSecret,
+		"APP_ENCRYPTION_KEY": e.AppEncryptionKey,
+		"REDIS_PASSWORD":     e.RedisPassword,
+	}
+	out := make([]string, 0, len(pairs))
+	for _, k := range sensitiveEnvKeys { // 顺序固定，便于日志比对
+		if v := strings.TrimSpace(pairs[k]); v != "" {
+			out = append(out, k+"="+v)
+		}
+	}
+	return out
+}
+
 // publicSecretValues 是**在本仓库里公开过的**示例密钥。
 //
 // 它们出现在 docker-compose.yml / .env.example / 开发脚本里，任何读过源码的人

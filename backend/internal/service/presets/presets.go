@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -32,10 +33,13 @@ import (
 	"lingdong-api/internal/apidoc"
 	"lingdong-api/internal/conf"
 	"lingdong-api/internal/model"
+	"lingdong-api/internal/modelcap"
+	"lingdong-api/internal/modelcontract"
 	"lingdong-api/internal/pkg/logger"
 	"lingdong-api/internal/pkg/money"
 	"lingdong-api/internal/service/billing"
 	channelsvc "lingdong-api/internal/service/channel"
+	"lingdong-api/internal/service/contractderive"
 	"lingdong-api/internal/service/modelcfg"
 )
 
@@ -119,10 +123,13 @@ type presetModel struct {
 	// Prices 是 tokens/call 的九条 lane（单位微）；Spec 是规格计价。
 	Prices model.Prices     `json:"prices"`
 	Spec   model.SpecPrices `json:"spec"`
-	// Endpoints 是该模型在本平台实际承载的端点（如 video/generations）。
-	Endpoints []string         `json:"endpoints"`
-	Caps      []apidoc.Cap     `json:"caps"`
-	Tags      []model.ModelTag `json:"tags,omitempty"`
+	// Endpoints 是该模型在本平台实际承载的端点（声明/校验用）。
+	// 运行时端点来自适配器 facts（contractderive.Collect），不在本字段读取。
+	Endpoints []string `json:"endpoints"`
+	// Caps 是种子期能力声明：只被 presets.Seed / Reconcile 用来覆盖规则。
+	// 落库后运行时唯一真相源是 model_capabilities.rules，禁止在运行时读取本字段。
+	Caps []apidoc.Cap     `json:"caps"`
+	Tags []model.ModelTag `json:"tags,omitempty"`
 	// ContextWindow / MaxOutputTokens：0 = 继承全局。
 	ContextWindow   int `json:"context_window"`
 	MaxOutputTokens int `json:"max_output_tokens"`
@@ -131,13 +138,58 @@ type presetModel struct {
 	BindingUpstream string `json:"binding_upstream,omitempty"`
 	BindingWeight   int    `json:"binding_weight"`
 	BindingPriority int    `json:"binding_priority"`
+	// Capability 是能力规则中无法从价目/模板推导的覆盖项（参考图上限、张数、像素矩阵）。
+	Capability *presetCapability `json:"capability,omitempty"`
+	// ExtraParams 是出厂即写入的额外请求参数（用户可在管理台继续编辑）。
+	ExtraParams []modelcontract.ParamElement `json:"extra_params,omitempty"`
+}
+
+// presetCapability 是预置能力规则的覆盖项。
+//
+// 为什么单独一个结构而不是直接放 modelcap.Rules：
+//   - 价目/模板能推导出的部分（tiers、edit、async）不在这里重复声明；
+//   - 这里只放「推导不出来、又必须精确」的事实：参考图上限、张数、像素矩阵。
+type presetCapability struct {
+	RefImagesMax int64   `json:"ref_images_max,omitempty"`
+	RefAudiosMax int64   `json:"ref_audios_max,omitempty"`
+	RefVideosMax int64   `json:"ref_videos_max,omitempty"`
+	Counts       []int64 `json:"counts,omitempty"`
+	// Aspects 是图片画幅；VideoAspects 是视频画幅（含 adaptive）。
+	Aspects      []string                     `json:"aspects,omitempty"`
+	VideoAspects []string                     `json:"video_aspects,omitempty"`
+	Pixels       map[string]map[string]string `json:"pixels,omitempty"`
+	// Qualities 是图片质量档（如 low/medium/high），仅在上游真实支持时声明。
+	Qualities []string `json:"qualities,omitempty"`
+	// Edit 覆盖图生图能力（上游支持参考图/编辑端点时声明）。
+	Edit *bool `json:"edit,omitempty"`
+	// Async 覆盖图片异步任务能力（上游 images/generations 支持 async:true 时声明）。
+	Async *bool `json:"async,omitempty"`
+	// Audio / Native 覆盖视频的有声与原生报文能力。
+	Audio  *bool `json:"audio,omitempty"`
+	Native *bool `json:"native,omitempty"`
+	// TextToVideo 覆盖「纯文字生成视频」能力；nil = true。
+	TextToVideo *bool `json:"text_to_video,omitempty"`
+	// FirstLastFrame 覆盖视频首尾帧能力（上游文档明确支持时声明）。
+	FirstLastFrame *bool `json:"first_last_frame,omitempty"`
+	// Durations 是视频可选秒数（覆盖模板的稀疏默认值）。
+	Durations []int64 `json:"durations,omitempty"`
+	// DurationGroups 是按分辨率拆分的时长组（如 2K 只允许 4–15 秒）。
+	DurationGroups []presetDurationGroup `json:"duration_groups,omitempty"`
+}
+
+// presetDurationGroup 是一个「分辨率 + 可选时长」组。
+//
+// Resolutions 为空时表示套用模型当前的全部分辨率档位。
+type presetDurationGroup struct {
+	Durations   []int64  `json:"durations"`
+	Resolutions []string `json:"resolutions,omitempty"`
 }
 
 // presetGroups 是全部内置预设组（顺序即写入顺序，互不依赖）。
 func presetGroups() []presetGroup {
 	// 顺序即写入顺序：**先现网导出的组，再代码里的历史组（方舟）**。
 	// 同一模型 ID 出现在两组时（如 duomi 与方舟都提供 seedance），先写入的那组
-	// 决定全局价目与能力；后一组只补自己渠道的停用绑定（见 createPresetModels）。
+	// 决定全局价目与能力；后一组只补自己渠道的绑定（见 createPresetModels）。
 	// 把现网数据放前面，是为了让"当前配置"成为唯一价目真相，而不是被代码里的
 	// 占位价覆盖。
 	groups := builtinPresetGroups()
@@ -190,7 +242,7 @@ func seedGroup(gdb *gorm.DB, g presetGroup) error {
 	}
 
 	siblings := siblingGroupCount(g)
-	return gdb.Transaction(func(tx *gorm.DB) error {
+	err = gdb.Transaction(func(tx *gorm.DB) error {
 		// ① 先占位再工作：多副本同时启动时只有一行能插入成功。
 		//    占位版本写 0（不是目标版本）：事务失败回滚后不会留下"标记在、行不在"。
 		claim := model.SystemConfig{
@@ -233,7 +285,7 @@ func seedGroup(gdb *gorm.DB, g presetGroup) error {
 		}
 
 		// ⑤ 模型 + 绑定。只处理**尚不存在**的模型（软删墓碑也跳过：删除是明确意图）。
-		models, err := createPresetModels(tx, g, ch, vendorIDs)
+		models, err := createPresetModels(tx, g, ch, vendorIDs, adopted)
 		if err != nil {
 			return err
 		}
@@ -252,14 +304,306 @@ func seedGroup(gdb *gorm.DB, g presetGroup) error {
 			return err
 		}
 
-		logger.L().Warn("已写入内置预设（全部停用）",
+		logger.L().Warn("已写入内置预设（模型与渠道停用，出厂渠道上的绑定已启用）",
 			zap.String("group", g.MarkerKey),
 			zap.String("adapter", g.Channel.AdapterID),
 			zap.Int("models_new", len(models)),
 			zap.String("channel", ch.BaseURL),
+			zap.Bool("binding_enabled", shouldEnableFactoryBinding(ch, g, adopted)),
 			zap.String("note", "价目为参考值：启用前请在管理台逐档核定"))
 		return nil
 	})
+	if err != nil {
+		return err
+	}
+	// 种子写完必须落一份初始能力规则并编译：内置模型出厂即带建议值，管理员可再修改。
+	for _, preset := range g.Models {
+		var m model.Model
+		if err := gdb.First(&m, "id = ?", preset.ID).Error; err != nil {
+			continue
+		}
+		facts, ferr := contractderive.Collect(gdb, m.ID)
+		if ferr != nil {
+			logger.L().Warn("读取内置模型绑定事实失败", zap.String("model", m.ID), zap.Error(ferr))
+			continue
+		}
+		rules := contractderive.SuggestRules(m, facts)
+		// Caps 覆盖只对 Ark 与音乐组启用：现网导出的其他组 Caps 是不完整的展示子集
+		// （例如只写 t2i），直接覆盖会把 SuggestRules 从绑定事实推出的 i2i 关掉。
+		if g.MarkerKey == arkPresetMarkerKey {
+			rules = contractderive.ApplyCaps(rules, preset.Caps)
+		} else if rules.Kind == "music" {
+			// 音乐组（duomi）的 Caps 只有 music/lyrics 两项，语义完整。
+			rules = contractderive.ApplyCaps(rules, preset.Caps)
+		}
+		// Capability 是逐字段的显式事实，与分组无关：只覆盖声明了的项
+		// （参考素材上限 / 张数 / 画幅 / 像素 / 质量 / 时长），不触碰其他规则。
+		applyPresetCapability(&rules, preset.Capability)
+		raw, merr := json.Marshal(rules)
+		if merr != nil {
+			continue
+		}
+		extra := []byte("[]")
+		if len(preset.ExtraParams) > 0 {
+			if b, xerr := json.Marshal(preset.ExtraParams); xerr == nil {
+				extra = b
+			}
+		}
+		existing, existingExtra, ver, cerr := contractderive.LoadConfig(gdb, m.ID)
+		switch {
+		case cerr != nil:
+			logger.L().Warn("读取内置模型能力规则失败", zap.String("model", m.ID), zap.Error(cerr))
+			continue
+		case ver == 0:
+			if _, serr := contractderive.SaveConfig(gdb, m.ID, raw, extra, 0, nil); serr != nil {
+				logger.L().Warn("写入内置模型能力规则失败", zap.String("model", m.ID), zap.Error(serr))
+				continue
+			}
+		case preset.Capability != nil || g.MarkerKey == arkPresetMarkerKey:
+			// 同 ID 模型可能先被另一组建过（跨组共享）。后组只补绑定、不重建规则，
+			// 于是它显式声明的能力（参考素材/画幅/质量/时长）会被“只补不改”丢掉。
+			// 这里把本组声明的覆盖项合并进既有规则，未声明的部分原样保留。
+			// Ark 的 Caps 是逐条对照官方文档维护的完整集合，共享模型（Seedance 2.0）
+			// 必须由它补齐 first_last / video_audio / native，否则契约会缺能力。
+			if g.MarkerKey == arkPresetMarkerKey {
+				existing = contractderive.ApplyCaps(existing, preset.Caps)
+			}
+			mergePresetCapability(&existing, preset.Capability)
+			merged, merr := json.Marshal(existing)
+			if merr != nil {
+				continue
+			}
+			if _, serr := contractderive.SaveConfig(gdb, m.ID, merged, existingExtra, 0, nil); serr != nil {
+				logger.L().Warn("合并内置模型能力规则失败", zap.String("model", m.ID), zap.Error(serr))
+				continue
+			}
+		}
+		if _, _, rerr := contractderive.Rebuild(gdb, m.ID, 0); rerr != nil {
+			logger.L().Warn("内置模型契约编译失败", zap.String("model", m.ID), zap.Error(rerr))
+		}
+	}
+	return nil
+}
+
+// applyPresetCapability 把预置覆盖项落到规则上（全量覆盖；首次写入使用）。
+func applyPresetCapability(rules *modelcap.Rules, cap *presetCapability) {
+	if rules == nil || cap == nil {
+		return
+	}
+	// 参考素材上限对图片/视频通用。
+	if cap.RefImagesMax > 0 {
+		rules.ReferenceImages = &modelcap.RefImages{Max: cap.RefImagesMax}
+	}
+	if cap.RefAudiosMax > 0 {
+		rules.ReferenceAudios = &modelcap.RefCount{Max: cap.RefAudiosMax}
+	}
+	if cap.RefVideosMax > 0 {
+		rules.ReferenceVideos = &modelcap.RefCount{Max: cap.RefVideosMax}
+	}
+	if rules.Image != nil {
+		if cap.Edit != nil {
+			rules.Image.Edit = *cap.Edit
+		}
+		if cap.Async != nil {
+			rules.Image.Async = *cap.Async
+		}
+		if len(cap.Counts) > 0 {
+			rules.Image.Counts = append([]int64(nil), cap.Counts...)
+		}
+		if len(cap.Aspects) > 0 {
+			rules.Image.Aspects = stringOptions(cap.Aspects)
+		}
+		if len(cap.Pixels) > 0 {
+			rules.Image.Pixels = cap.Pixels
+		}
+		ensurePixelMatrix(rules.Image, cap.Aspects)
+		if len(cap.Qualities) > 0 {
+			rules.Image.Qualities = stringOptions(cap.Qualities)
+		}
+	}
+	if rules.Video != nil {
+		if cap.Audio != nil {
+			rules.Video.Audio = *cap.Audio
+		}
+		if cap.Native != nil {
+			rules.Video.Native = *cap.Native
+		}
+		if cap.TextToVideo != nil {
+			rules.Video.TextToVideo = cap.TextToVideo
+		}
+		if cap.FirstLastFrame != nil {
+			rules.Video.FirstLastFrame = *cap.FirstLastFrame
+		}
+		if len(cap.VideoAspects) > 0 {
+			rules.Video.Aspects = stringOptions(cap.VideoAspects)
+		}
+		if len(cap.DurationGroups) > 0 {
+			groups := make([]modelcap.DurationGroup, 0, len(cap.DurationGroups))
+			for _, g := range cap.DurationGroups {
+				res := g.Resolutions
+				if len(res) == 0 {
+					res = modelcap.Values(rules.Video.Resolutions)
+				}
+				groups = append(groups, modelcap.DurationGroup{
+					Durations:   append([]int64(nil), g.Durations...),
+					Resolutions: append([]string(nil), res...),
+				})
+			}
+			rules.Video.DurationGroups = groups
+		} else if len(cap.Durations) > 0 {
+			rules.Video.DurationGroups = []modelcap.DurationGroup{{
+				Durations:   append([]int64(nil), cap.Durations...),
+				Resolutions: modelcap.Values(rules.Video.Resolutions),
+			}}
+		}
+	}
+}
+
+// mergePresetCapability 把后写入组的覆盖项合并进既有规则（跨组共享模型使用）。
+//
+// 规则：参考素材 / 画幅 / 像素 / 时长**只补空**，布尔能力取并集，质量档追加缺失项。
+// 先写入的组决定冲突项（与价目「先写入者生效」一致）；后写入组仍能补齐前者没声明的
+// 能力（例如 Grsai 给多米共用的 GPT Image 模型补质量档）。
+func mergePresetCapability(rules *modelcap.Rules, cap *presetCapability) {
+	if rules == nil || cap == nil {
+		return
+	}
+	if cap.RefImagesMax > 0 && (rules.ReferenceImages == nil || rules.ReferenceImages.Max == 0) {
+		rules.ReferenceImages = &modelcap.RefImages{Max: cap.RefImagesMax}
+	}
+	if cap.RefAudiosMax > 0 && (rules.ReferenceAudios == nil || rules.ReferenceAudios.Max == 0) {
+		rules.ReferenceAudios = &modelcap.RefCount{Max: cap.RefAudiosMax}
+	}
+	if cap.RefVideosMax > 0 && (rules.ReferenceVideos == nil || rules.ReferenceVideos.Max == 0) {
+		rules.ReferenceVideos = &modelcap.RefCount{Max: cap.RefVideosMax}
+	}
+	if rules.Image != nil {
+		if cap.Edit != nil && *cap.Edit {
+			rules.Image.Edit = true
+		}
+		if cap.Async != nil && *cap.Async {
+			rules.Image.Async = true
+		}
+		if len(cap.Counts) > 0 && len(rules.Image.Counts) == 0 {
+			rules.Image.Counts = append([]int64(nil), cap.Counts...)
+		}
+		if len(cap.Aspects) > 0 && len(rules.Image.Aspects) == 0 {
+			rules.Image.Aspects = stringOptions(cap.Aspects)
+		}
+		if len(cap.Pixels) > 0 && len(rules.Image.Pixels) == 0 {
+			rules.Image.Pixels = cap.Pixels
+		}
+		ensurePixelMatrix(rules.Image, cap.Aspects)
+		if len(cap.Qualities) > 0 {
+			have := make(map[string]bool, len(rules.Image.Qualities))
+			for _, q := range rules.Image.Qualities {
+				have[q.Value] = true
+			}
+			for _, q := range cap.Qualities {
+				if !have[q] {
+					rules.Image.Qualities = append(rules.Image.Qualities, modelcap.Option{Value: q})
+					have[q] = true
+				}
+			}
+		}
+	}
+	if rules.Video != nil {
+		if cap.Audio != nil && *cap.Audio {
+			rules.Video.Audio = true
+		}
+		if cap.Native != nil && *cap.Native {
+			rules.Video.Native = true
+		}
+		if cap.TextToVideo != nil && !*cap.TextToVideo {
+			rules.Video.TextToVideo = cap.TextToVideo
+		}
+		if cap.FirstLastFrame != nil && *cap.FirstLastFrame {
+			rules.Video.FirstLastFrame = true
+		}
+		if len(cap.VideoAspects) > 0 && len(rules.Video.Aspects) == 0 {
+			rules.Video.Aspects = stringOptions(cap.VideoAspects)
+		}
+		if len(cap.DurationGroups) > 0 && len(rules.Video.DurationGroups) == 0 {
+			for _, g := range cap.DurationGroups {
+				res := g.Resolutions
+				if len(res) == 0 {
+					res = modelcap.Values(rules.Video.Resolutions)
+				}
+				rules.Video.DurationGroups = append(rules.Video.DurationGroups, modelcap.DurationGroup{
+					Durations:   append([]int64(nil), g.Durations...),
+					Resolutions: append([]string(nil), res...),
+				})
+			}
+		} else if len(cap.Durations) > 0 && len(rules.Video.DurationGroups) == 0 {
+			rules.Video.DurationGroups = []modelcap.DurationGroup{{
+				Durations:   append([]int64(nil), cap.Durations...),
+				Resolutions: modelcap.Values(rules.Video.Resolutions),
+			}}
+		}
+	}
+}
+
+// ensurePixelMatrix 保证画幅与像素矩阵一致：上游声明了新的比例，但像素表只有旧比例时，
+// 前端的尺寸选择器会缺项。按档位短边推导缺失比例的宽高（偶数）。
+func ensurePixelMatrix(img *modelcap.ImageRules, aspects []string) {
+	if img == nil || len(aspects) == 0 {
+		return
+	}
+	if len(img.Pixels) == 0 {
+		img.Pixels = make(map[string]map[string]string, len(img.Tiers))
+		for _, tier := range modelcap.Values(img.Tiers) {
+			img.Pixels[tier] = map[string]string{}
+		}
+	}
+	for tier, row := range img.Pixels {
+		if row == nil {
+			row = map[string]string{}
+			img.Pixels[tier] = row
+		}
+		side, ok := billing.TierSidePixels(tier)
+		if !ok {
+			continue
+		}
+		for _, aspect := range aspects {
+			if v, exists := row[aspect]; exists && v != "" {
+				continue
+			}
+			if px := pixelOfSide(side, aspect); px != "" {
+				row[aspect] = px
+			}
+		}
+	}
+}
+
+func pixelOfSide(side int, aspect string) string {
+	if aspect == "auto" || aspect == "adaptive" {
+		return "auto"
+	}
+	parts := strings.Split(aspect, ":")
+	if len(parts) != 2 {
+		return ""
+	}
+	w, err1 := strconv.Atoi(parts[0])
+	h, err2 := strconv.Atoi(parts[1])
+	if err1 != nil || err2 != nil || w <= 0 || h <= 0 {
+		return ""
+	}
+	width := side
+	height := int(float64(side) * float64(h) / float64(w))
+	width -= width % 2
+	height -= height % 2
+	if width <= 0 || height <= 0 {
+		return ""
+	}
+	return strconv.Itoa(width) + "x" + strconv.Itoa(height)
+}
+
+func stringOptions(values []string) []modelcap.Option {
+	out := make([]modelcap.Option, 0, len(values))
+	for _, v := range values {
+		out = append(out, modelcap.Option{Value: v})
+	}
+	return out
 }
 
 // nextMarkerOnSkip 决定「渠道没匹配上」时标记该怎么写（纯函数，可单测）。
@@ -476,53 +820,6 @@ func upsertPresetVendors(tx *gorm.DB, g presetGroup) (map[string]string, error) 
 	return out, nil
 }
 
-// convergeIdentity 用出厂定义补齐「本组出厂行」的结构事实（只填空值）。
-//
-// 为什么需要：`models.endpoints` / `capabilities` 是后加的列。老库（例如 duomi 组
-// 按 2026-11-11 的定义写入）里这两列还是 NULL，而组的版本标记早已到目标值 ——
-// Seed 只会「缺行就创建」，从不回头改已存在的行。后果是两处死结：
-//   - 文档投影只认显式声明，这些模型在任何端点页里都不出现；
-//   - 绑定保存被判成「模型必须声明端点」，而管理台的模型表单根本没有端点项。
-//
-// 边界必须守住，否则它就是"代码替运营改数据"：
-//   - 只碰 `preset_group = 本组` 的行：共享 ID（minimax-h3 属于 metaso 组）的
-//     出厂定义是**惰性**的，拿它改另一组的行等于两套价目互相覆盖；
-//   - 只填空值（NULL / `[]` / `null`）：运营显式设过的值一律不动；
-//   - 只补结构事实（端点 / 能力）：价格、启停、名称、描述是运营的业务决定。
-//
-// 触发时机是**组版本升版**（seedGroup 只在版本落后时跑），等价于
-// 「出厂定义变了 → 升 version → 存量行跟着收敛」，不会每次启动重刷。
-func convergeIdentity(tx *gorm.DB, g presetGroup, m presetModel) error {
-	if len(m.Endpoints) > 0 {
-		res := tx.Model(&model.Model{}).
-			Where("id = ? AND preset_group = ? AND (endpoints IS NULL"+
-				" OR endpoints = '[]'::jsonb OR endpoints = 'null'::jsonb)", m.ID, g.RowGroup()).
-			Update("endpoints", model.MustJSON(m.Endpoints))
-		if res.Error != nil {
-			return fmt.Errorf("db: 收敛内置模型 %s 的端点失败: %w", m.ID, res.Error)
-		}
-		if res.RowsAffected > 0 {
-			logger.L().Info("已用出厂定义补齐模型端点（运营可再改）",
-				zap.String("group", g.MarkerKey),
-				zap.String("model", m.ID),
-				zap.Strings("endpoints", m.Endpoints))
-		}
-	}
-	if len(m.Caps) > 0 {
-		res := tx.Model(&model.Model{}).
-			Where("id = ? AND preset_group = ? AND capabilities IS NULL", m.ID, g.RowGroup()).
-			Update("capabilities", model.MustJSON(apidoc.CapKeys(m.Caps)))
-		if res.Error != nil {
-			return fmt.Errorf("db: 收敛内置模型 %s 的能力失败: %w", m.ID, res.Error)
-		}
-		if res.RowsAffected > 0 {
-			logger.L().Info("已用出厂定义补齐模型能力（运营可再改）",
-				zap.String("group", g.MarkerKey), zap.String("model", m.ID))
-		}
-	}
-	return nil
-}
-
 // createPresetModels 写入本组**尚不存在**的模型行（含绑定），并标记为内置。
 //
 // 三条规则：
@@ -530,7 +827,12 @@ func convergeIdentity(tx *gorm.DB, g presetGroup, m presetModel) error {
 //  2. 软删墓碑（主键仍被占）也视为"运营删过"：跳过，避免 Create 撞主键让启动失败；
 //  3. 写入走 modelcfg.CreateTx（唯一写入口）：价目/规格校验、is_free 派生、
 //     vendor 存在性、map 落库（不丢 enabled=false）都在那里，不在这里复刻。
-func createPresetModels(tx *gorm.DB, g presetGroup, ch *model.Channel, vendorIDs map[string]string) ([]model.Model, error) {
+func createPresetModels(tx *gorm.DB, g presetGroup, ch *model.Channel, vendorIDs map[string]string, adopted bool) ([]model.Model, error) {
+	// 出厂绑定启用 = 渠道的**运行时事实** + adopted 显式否决：认领可以把一条
+	// 启用且有密钥的运营渠道变成 preset_group，不能只看"归属本组"。判据见
+	// shouldEnableFactoryBinding。
+	enableFactoryBinding := shouldEnableFactoryBinding(ch, g, adopted)
+
 	allIDs := make([]string, 0, len(g.Models))
 	for _, m := range g.Models {
 		allIDs = append(allIDs, m.ID)
@@ -548,7 +850,7 @@ func createPresetModels(tx *gorm.DB, g presetGroup, ch *model.Channel, vendorIDs
 			return nil, fmt.Errorf("db: 读取既有内置同名模型失败: %w", err)
 		}
 	}
-	// 三态：运营自建（preset_group='') → 不碰；其他预设组 → 只补本渠道的停用绑定；
+	// 三态：运营自建（preset_group='') → 不碰；其他预设组 → 只补本渠道的绑定；
 	// 软删墓碑 → 视为运营删过，跳过。
 	operatorOwned := map[string]bool{}
 	presetOwned := map[string]bool{}
@@ -577,19 +879,14 @@ func createPresetModels(tx *gorm.DB, g presetGroup, ch *model.Channel, vendorIDs
 		// relay/router.go 的 selectCandidates。
 		upstream := strings.TrimSpace(m.BindingUpstream)
 
-		// 两条"模型已存在"的路径都只补一条本渠道的**停用**绑定，绝不改模型本身：
+		// 两条"模型已存在"的路径都只补一条本渠道的绑定，绝不改模型本身：
 		//   - presetOwned：另一个预设组建过同 ID（如 ark 与 duomi 都提供 seedance）；
 		//   - operatorOwned：运营自建。**过去这里直接 continue，于是新渠道组
 		//     一个模型都绑不上** —— 用户看到的就是"适配器下没有模型"。
-		//     补的是停用绑定，不进选路；运营可随时删掉。
+		//     补的绑定按渠道运行时事实决定启停；运营可随时删掉。
 		if operatorOwned[m.ID] || presetOwned[m.ID] {
-			if presetOwned[m.ID] {
-				if err := convergeIdentity(tx, g, m); err != nil {
-					return nil, err
-				}
-			}
 			if ch != nil {
-				if err := addDisabledBinding(tx, m.ID, ch.ID, upstream, bw, bp); err != nil {
+				if err := addPresetBinding(tx, m.ID, ch.ID, upstream, bw, bp, enableFactoryBinding); err != nil {
 					return nil, err
 				}
 			}
@@ -598,8 +895,8 @@ func createPresetModels(tx *gorm.DB, g presetGroup, ch *model.Channel, vendorIDs
 
 		in := presetModelInput(m, vendorIDs, g.Vendor.ID)
 		// 绑定**不交给 modelcfg**：它的 NormalizeBindings 要求"至少一条启用绑定"，
-		// 而出厂预设的全部绑定必须是停用的（预置 ≠ 开通）。模型本身仍走唯一写入口，
-		// 绑定在这里按同一张表直接落库，并显式置停用（见下）。
+		// 而模型行在出厂阶段仍是停用的。模型本身仍走唯一写入口，绑定在这里按同一张表
+		// 直接落库；启用与否由 shouldEnableFactoryBinding 按渠道事实决定（见下）。
 		if _, err := modelcfg.CreateTx(tx, in, nil); err != nil {
 			return nil, fmt.Errorf("db: 内置模型 %s 写入失败: %w", m.ID, err)
 		}
@@ -610,7 +907,7 @@ func createPresetModels(tx *gorm.DB, g presetGroup, ch *model.Channel, vendorIDs
 			return nil, fmt.Errorf("db: 标记内置模型 %s 失败: %w", m.ID, err)
 		}
 		if ch != nil {
-			if err := addDisabledBinding(tx, m.ID, ch.ID, upstream, bw, bp); err != nil {
+			if err := addPresetBinding(tx, m.ID, ch.ID, upstream, bw, bp, enableFactoryBinding); err != nil {
 				return nil, err
 			}
 		}
@@ -645,8 +942,6 @@ func presetModelInput(m presetModel, vendorIDs map[string]string, defaultVendor 
 		ID: m.ID, DisplayName: &display, Description: &desc, Icon: &icon,
 		Vendor: vendorID, Modality: m.Modality,
 		BillingMode: mode, BillingModeSet: true, Enabled: &enabled,
-		Endpoints: m.Endpoints, EndpointsSet: true,
-		Capabilities: apidoc.CapKeys(m.Caps), CapabilitiesSet: true,
 		Tags: m.Tags, TagsSet: true,
 		Prices: m.Prices,
 		// 规格价目只在 spec 计价时整块写入；tokens/call 写零值会被当成"清空规格"。
@@ -655,21 +950,47 @@ func presetModelInput(m presetModel, vendorIDs map[string]string, defaultVendor 
 	}
 }
 
-// addDisabledBinding 插入一条**停用**绑定；已存在则原样保留。
+// shouldEnableFactoryBinding 决定出厂绑定是否启用。
 //
-// 为什么只在"本次真的插入"时补 UPDATE：GORM 对 `default:true` 的 enabled 会把
-// 结构体里的 false 写成 true；但无条件 UPDATE 会把运营在复用渠道上已经启用的绑定关掉
-// —— 出厂预设只该新增停用绑定，不该改运营的启停决定。
-func addDisabledBinding(tx *gorm.DB, modelID string, channelID uint64, upstream string, weight, priority int) error {
+// 三条运行时事实缺一不可（顺序按"最便宜、最能挡住放流"排）：
+//  1. adopted=false：本次认领的运营渠道一律不覆盖其既有启停决定。这一步是显式闸门，
+//     不依赖"认领后内存里的 PresetGroup 还没同步"这种偶然性。
+//  2. ch.PresetGroup == g.RowGroup()：归属本组。本组历史渠道（step1 命中）在此通过，
+//     运营自建/别组渠道不通过。
+//  3. 渠道当前停用 + 空密钥：即使一条已启用、有密钥的运营渠道被 Adopt 认领，
+//     这两条也会把它挡在门外——这正是 adopted 判定曾经放流的事故场景。
+//
+// 结果：全新出厂渠道上的绑定启用（运营填密钥、启渠道、启模型三步即可用）；
+// 认领渠道与运营自建渠道上的绑定仍停用（不污染既有分流）。
+func shouldEnableFactoryBinding(ch *model.Channel, g presetGroup, adopted bool) bool {
+	if ch == nil || adopted {
+		return false
+	}
+	if ch.PresetGroup != g.RowGroup() {
+		return false
+	}
+	if ch.Status != channelsvc.StatusDisabled {
+		return false
+	}
+	return len(channelsvc.DecryptKeys(ch.Keys)) == 0
+}
+
+// addPresetBinding 插入一条内置绑定并写入指定启停；已存在则原样保留。
+//
+// 为什么 false 要"插入后补 UPDATE"：GORM 对 `default:true` 的 enabled 会把
+// 结构体里的 false 写成 true（`isZero && DefaultValueInterface != nil`）。
+// 但 UPDATE 只在"本次真的插入"时执行——无条件 UPDATE 会把运营在复用渠道上
+// 已经改过的启停翻转回去。true 走结构体即可（非零值，不会被默认替换）。
+func addPresetBinding(tx *gorm.DB, modelID string, channelID uint64, upstream string, weight, priority int, enabled bool) error {
 	b := model.ModelBinding{
 		ModelID: modelID, ChannelID: channelID, UpstreamModel: upstream,
-		Weight: weight, Priority: priority, Enabled: false,
+		Weight: weight, Priority: priority, Enabled: enabled,
 	}
 	res := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&b)
 	if res.Error != nil {
 		return fmt.Errorf("db: 内置绑定 %s 写入失败: %w", modelID, res.Error)
 	}
-	if res.RowsAffected == 0 {
+	if res.RowsAffected == 0 || enabled {
 		return nil
 	}
 	if err := tx.Model(&model.ModelBinding{}).
@@ -792,6 +1113,9 @@ func resolveGroupChannel(tx *gorm.DB, g presetGroup, siblings int) (ch *model.Ch
 		Update("preset_group", g.RowGroup()).Error; err != nil {
 		return nil, false, "", fmt.Errorf("db: 标记内置渠道失败: %w", err)
 	}
+	// 内存同步：createPresetModels 拿这个对象判 shouldEnableFactoryBinding。
+	// 不回读第二次——本事务刚写的只有这一列，其余字段就是上面的回读值。
+	created.PresetGroup = g.RowGroup()
 	return &created, false, "", nil
 }
 
@@ -822,7 +1146,7 @@ const arkPresetMarkerKey = "builtin_presets.volcengine_ark"
 
 // arkPresetVersion 是预设内容版本。改价目/能力/模型清单时**必须 +1**，
 // 否则已写过的实例永远不会拿到新结构（标记命中即跳过）。
-const arkPresetVersion = 2
+const arkPresetVersion = 6
 
 // arkChannelSeed 是内置渠道的固定事实。
 //
@@ -840,7 +1164,7 @@ const (
 	arkVideoDefaultTier = "720p"
 	// arkImageDefaultTier 是 Ark 图像模型的默认尺寸档（不传 size 时上游按 2K 出图）。
 	//
-	// 三个内置图像模型的档位集合不同（pro/flash 是 1K/2K，lite 是 2K/3K/4K），
+	// 四个内置图像模型的档位集合不同（5.5/pro/flash 是 1K/1.5K/2K，lite 是 2K/3K/4K），
 	// 但**默认档都写 2K** —— 它直接决定"没传 size"的请求按哪一档计费，
 	// 与档位单价无关（不再有"兜底价必须等于某档价"这种价格当选择器的耦合）。
 	arkImageDefaultTier = "2K"
@@ -885,7 +1209,7 @@ func arkPreset() presetGroup {
 	}
 }
 
-// arkModelSeeds 是 7 个内置模型（顺序即管理台列表顺序：先图后视频、由强到弱）。
+// arkModelSeeds 是 8 个内置模型（顺序即管理台列表顺序：先图后视频、由强到弱）。
 //
 // 能力声明的依据是官方文档的「模型支持」清单，逐条可查：
 //   - Seedream 5.0 pro / flash：支持图层拆分（layer_decomposition），**不支持**流式与组图；
@@ -894,15 +1218,28 @@ func arkPreset() presetGroup {
 func arkModelSeeds() []presetModel {
 	// defTier 是**默认档键**（不传 size / auto 时按它计费），不是金额：
 	// 金额只在 tier_price 里，默认档只回答"按哪一档"，两者不会再因为"价格恰好相等"耦合。
-	img := func(id, name string, caps []apidoc.Cap, tiers map[string]int64, defTier string, maxN int64) presetModel {
+	img := func(id, name string, caps []apidoc.Cap, tiers map[string]int64, defTier string, maxN int64,
+		cap *presetCapability, extra []modelcontract.ParamElement) presetModel {
 		return presetModel{
 			ID: id, DisplayName: name, Modality: "image", Endpoints: arkImageEndpoints,
-			Caps: caps,
+			Caps: caps, Capability: cap, ExtraParams: extra,
 			Spec: model.SpecPrices{
 				Kind: "per_image", TierPrice: tiers, ResolutionFixed: defTier, MaxN: ptr(maxN),
 			},
 		}
 	}
+	seedream55 := img("doubao-seedream-5-5-261028", "Seedream 5.5", []apidoc.Cap{
+		apidoc.CapT2I, apidoc.CapI2I, apidoc.CapImageLayer, apidoc.CapImageNative,
+	}, map[string]int64{
+		"1K": money.MustParse("0.13"), "1.5K": money.MustParse("0.13"), "2K": money.MustParse("0.23"),
+	}, "2K", 100, &presetCapability{
+		RefImagesMax: 10,
+		Counts:       []int64{1},
+		Aspects:      seedreamAspects(),
+		Pixels:       apidoc.Seedream55TierPixels,
+	}, seedream55ExtraParams())
+	// 输入图 0.05 元/张；RefImageFree 不配置 = 无免费张数。
+	seedream55.Spec.RefImagePrice = ptr(money.MustParse("0.05"))
 	// 视频：秒价 + 时长上限 + 智能时长开关 + 固定档位。
 	//
 	// `AllowAutoDuration` 必须显式为 true 的模型才允许 `seconds:-1`：
@@ -913,7 +1250,8 @@ func arkModelSeeds() []presetModel {
 	// 不配的表现是"照官方文档不传分辨率就提交，平台报'必须指定 resolution'"——
 	// 用户看不出这是平台自己的缺口。配上之后出站体会显式带 `resolution:720p`，
 	// 与上游默认值等价，计价也不随上游默认值变化而漂移。
-	vid := func(id, name string, tiers map[string]int64, maxSeconds int64) presetModel {
+	vid := func(id, name string, tiers map[string]int64, maxSeconds int64,
+		cap *presetCapability, extra []modelcontract.ParamElement) presetModel {
 		yes := true
 		return presetModel{
 			ID: id, DisplayName: name, Modality: "video", Endpoints: arkVideoEndpoints,
@@ -921,6 +1259,7 @@ func arkModelSeeds() []presetModel {
 				apidoc.CapT2V, apidoc.CapI2V, apidoc.CapFirstLast,
 				apidoc.CapRefAudio, apidoc.CapRefVideo, apidoc.CapVideoAudio, apidoc.CapVideoNative,
 			},
+			Capability: cap, ExtraParams: extra,
 			Spec: model.SpecPrices{
 				Kind: "per_video", SecondPrice: tiers,
 				MaxSeconds: ptr(maxSeconds), AllowAutoDuration: &yes,
@@ -928,65 +1267,234 @@ func arkModelSeeds() []presetModel {
 			},
 		}
 	}
+	// 官方视频秒价（16:9、5 秒样例的折合值；按秒计费只能取这个近似口径）。
+	seedance25 := vid("doubao-seedance-2-5-260628", "Seedance 2.5", map[string]int64{
+		"480p": money.MustParse("0.67"), "720p": money.MustParse("1.51"),
+		"1080p": money.MustParse("3.74"), "4k": money.MustParse("6.03"),
+	}, 30, &presetCapability{
+		RefImagesMax: 30, RefVideosMax: 10, RefAudiosMax: 10,
+		VideoAspects: videoAspects(), Durations: durationRange(4, 30),
+	}, seedanceExtraParams())
+	seedance20 := vid("doubao-seedance-2-0-260128", "Seedance 2.0", map[string]int64{
+		"480p": money.MustParse("0.46"), "720p": money.MustParse("0.99"),
+		"1080p": money.MustParse("2.48"), "4k": money.MustParse("5.05"),
+	}, 15, &presetCapability{
+		RefImagesMax: 9, RefVideosMax: 3, RefAudiosMax: 3,
+		VideoAspects: videoAspects(), Durations: durationRange(4, 15),
+	}, seedanceExtraParams())
+	seedance20Fast := vid("doubao-seedance-2-0-fast-260128", "Seedance 2.0 fast", map[string]int64{
+		"480p": money.MustParse("0.37"), "720p": money.MustParse("0.80"),
+	}, 15, &presetCapability{
+		RefImagesMax: 9, RefVideosMax: 3, RefAudiosMax: 3,
+		VideoAspects: videoAspects(), Durations: durationRange(4, 15),
+	}, seedanceExtraParams())
+	seedance20Mini := vid("doubao-seedance-2-0-mini-260615", "Seedance 2.0 mini", map[string]int64{
+		"480p": money.MustParse("0.23"), "720p": money.MustParse("0.50"),
+	}, 15, &presetCapability{
+		RefImagesMax: 9, RefVideosMax: 3, RefAudiosMax: 3,
+		VideoAspects: videoAspects(), Durations: durationRange(4, 15),
+	}, seedanceExtraParams())
+	// 官方图片价（参考售价）：
+	//   pro 1K/1.5K=0.30、2K 单图 0.60 / 图层 0.30 → 平台单档取中间 0.45；
+	//   flash 0.12/张；lite 0.22/张。
+	seedreamPro := img("doubao-seedream-5-0-pro-260628", "Seedream 5.0 pro", []apidoc.Cap{
+		apidoc.CapT2I, apidoc.CapI2I, apidoc.CapImageLayer, apidoc.CapImageNative,
+	}, map[string]int64{
+		"1K": money.MustParse("0.30"), "1.5K": money.MustParse("0.30"), "2K": money.MustParse("0.45"),
+	}, "2K", 17, &presetCapability{
+		RefImagesMax: 10, Counts: []int64{1}, Aspects: seedreamAspects(), Pixels: apidoc.Seedream55TierPixels,
+	}, seedreamProExtraParams())
+	// 首张输入图免费，第 2 张起 0.02 元/张。
+	seedreamPro.Spec.RefImagePrice = ptr(money.MustParse("0.02"))
+	seedreamPro.Spec.RefImageFree = ptr(int64(1))
+	seedreamFlash := img("doubao-seedream-5-0-flash-260915", "Seedream 5.0 flash", []apidoc.Cap{
+		apidoc.CapT2I, apidoc.CapI2I, apidoc.CapImageLayer, apidoc.CapImageNative,
+	}, map[string]int64{
+		"1K": money.MustParse("0.12"), "1.5K": money.MustParse("0.12"), "2K": money.MustParse("0.12"),
+	}, "2K", 17, &presetCapability{
+		RefImagesMax: 10, Counts: []int64{1}, Aspects: seedreamAspects(), Pixels: apidoc.Seedream55TierPixels,
+	}, seedreamProExtraParams())
+	seedreamLite := img("doubao-seedream-5-0-260128", "Seedream 5.0 lite", []apidoc.Cap{
+		apidoc.CapT2I, apidoc.CapI2I, apidoc.CapImageGroup,
+		apidoc.CapImageStream, apidoc.CapImageSearch, apidoc.CapImageNative,
+	}, map[string]int64{
+		"2K": money.MustParse("0.22"), "3K": money.MustParse("0.22"), "4K": money.MustParse("0.22"),
+	}, "2K", 15, &presetCapability{
+		RefImagesMax: 14, Aspects: seedreamAspects(), Pixels: apidoc.SeedreamLiteTierPixels,
+	}, seedreamLiteExtraParams())
 	return []presetModel{
 		// —— 图像 ——
-		//
-		// 图层拆分的 max_n 必须是 17（1 张底图 + 最多 16 个图层，见
-		// billing.ImageLayerDecompMax）：冻结侧按 17 张预估，收费上限必须容得下它，
-		// 否则冻结阶段直接 ErrInvalidTier，图层拆分一次也跑不起来。
-		img("doubao-seedream-5-0-pro-260628", "Seedream 5.0 pro", []apidoc.Cap{
-			apidoc.CapT2I, apidoc.CapI2I, apidoc.CapImageLayer, apidoc.CapImageNative,
-		}, map[string]int64{
-			// 1.5K 与 1K 同价（官方口径），是 Seedream 5.0 pro 的正式档位。
-			"1K": money.MustParse("0.30"), "1.5K": money.MustParse("0.30"), "2K": money.MustParse("0.45"),
-		}, "2K", billing.ImageLayerDecompMax),
-		img("doubao-seedream-5-0-flash-260915", "Seedream 5.0 flash", []apidoc.Cap{
-			apidoc.CapT2I, apidoc.CapI2I, apidoc.CapImageLayer, apidoc.CapImageNative,
-		}, map[string]int64{
-			"1K": money.MustParse("0.20"), "1.5K": money.MustParse("0.20"), "2K": money.MustParse("0.30"),
-		}, "2K", billing.ImageLayerDecompMax),
-		// lite 的档位是 2K/3K/4K，默认档写 2K：写 4K 会让"没传 size"的普通请求
-		// 按 4K 收费（永远多收一倍）。上游默认也是 2K，账与交付才对得上。
-		img("doubao-seedream-5-0-260128", "Seedream 5.0", []apidoc.Cap{
-			apidoc.CapT2I, apidoc.CapI2I, apidoc.CapImageStream, apidoc.CapImageSearch, apidoc.CapImageNative,
-		}, map[string]int64{
-			"2K": money.MustParse("0.30"), "3K": money.MustParse("0.45"), "4K": money.MustParse("0.60"),
-		}, "2K", 15),
+		seedream55,
+		seedreamPro,
+		seedreamFlash,
+		seedreamLite,
 		// —— 视频 ——
-		vid("doubao-seedance-2-5-260628", "Seedance 2.5", map[string]int64{
-			"480p": money.MustParse("0.30"), "720p": money.MustParse("0.60"), "1080p": money.MustParse("1.20"),
-		}, 30),
-		vid("doubao-seedance-2-0-260128", "Seedance 2.0", map[string]int64{
-			"480p": money.MustParse("0.20"), "720p": money.MustParse("0.40"),
-			"1080p": money.MustParse("0.80"), "4k": money.MustParse("1.60"),
-		}, 15),
-		vid("doubao-seedance-2-0-fast-260128", "Seedance 2.0 fast", map[string]int64{
-			"480p": money.MustParse("0.10"), "720p": money.MustParse("0.25"),
-		}, 15),
-		vid("doubao-seedance-2-0-mini-260615", "Seedance 2.0 mini", map[string]int64{
-			"480p": money.MustParse("0.08"), "720p": money.MustParse("0.18"),
-		}, 15),
+		seedance25,
+		seedance20,
+		seedance20Fast,
+		seedance20Mini,
 	}
 }
 
-// ---------------------------------------------------------------- 导出
+// seedreamAspects 是 Seedream 支持的 11 个画幅（平台统一要求，含 9:21）。
+func seedreamAspects() []string {
+	return []string{"1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3", "5:4", "4:5", "21:9", "9:21"}
+}
 
-// MediaModelIDs 返回全部内置媒体模型的 id（副本）。
-//
-// 导出给「说明页文案对账」用：出厂说明页里的示例请求直接写了模型 id，
-// 拼错一个字符的表现是用户复制后必然 400，而没有任何测试会失败。
-// 让文案反过来对账这份清单，模型改名/加模型时文案漏改会被测试抓住。
-//
-// 返回副本而不是内部切片：调用方 append 一次就会改写下一轮 Seed 的数据。
-func MediaModelIDs() []string {
-	var out []string
-	for _, g := range presetGroups() {
-		for _, m := range g.Models {
-			out = append(out, m.ID)
-		}
+// videoAspects 是官方视频宽高比（含 adaptive）。
+func videoAspects() []string {
+	return []string{"16:9", "4:3", "1:1", "3:4", "9:16", "21:9", "adaptive"}
+}
+
+// durationRange 生成闭区间内的整数秒选项（官方取值是连续整数）。
+func durationRange(from, to int64) []int64 {
+	out := make([]int64, 0, to-from+1)
+	for v := from; v <= to; v++ {
+		out = append(out, v)
 	}
 	return out
 }
+
+// seedream55ExtraParams 是 5.5 出厂即带的安全标量默认值。
+//
+// 不预置嵌套对象（layer_decomposition_options / optimize_prompt_options）：
+// 桌面端会把 params[].default 全量出站，layer=false 时发送空对象存在上游拒绝风险。
+// 嵌套字段只写进文档站，由直接 API 调用方按需传。
+func seedream55ExtraParams() []modelcontract.ParamElement {
+	body := func(name string) modelcontract.Target {
+		return modelcontract.Target{In: modelcontract.Body, Name: name}
+	}
+	// 这些字段只属于图片生成（生成端点接收 image 做图生图），
+	// 不属于 images/edits 的 multipart 字段表；不限定 AppliesTo 会让契约编译
+	// 在 image.edit 上校验失败（PATCH 模型 400）。
+	applies := []modelcontract.ShapeID{modelcontract.ImageGenerate}
+	return []modelcontract.ParamElement{
+		{
+			Key: "layer_decomposition", Label: "图层拆分", Type: modelcontract.ParamTypeBoolean,
+			Control: modelcontract.Switch, Default: false, Target: body("layer_decomposition"),
+			AppliesTo: applies,
+		},
+		{
+			Key: "background", Label: "透明通道", Type: modelcontract.ParamTypeString,
+			Control: modelcontract.Select, Default: "auto", Target: body("background"),
+			Options:   []modelcontract.OptionElement{strOption("auto"), strOption("transparent"), strOption("opaque")},
+			AppliesTo: applies,
+		},
+		{
+			Key: "output_format", Label: "输出格式", Type: modelcontract.ParamTypeString,
+			Control: modelcontract.Select, Default: "png", Target: body("output_format"),
+			Options:   []modelcontract.OptionElement{strOption("png"), strOption("jpeg")},
+			AppliesTo: applies,
+		},
+		{
+			Key: "watermark", Label: "水印", Type: modelcontract.ParamTypeBoolean,
+			Control: modelcontract.Switch, Default: true, Target: body("watermark"),
+			AppliesTo: applies,
+		},
+		{
+			Key: "response_format", Label: "返回格式", Type: modelcontract.ParamTypeString,
+			Control: modelcontract.Select, Default: "url", Target: body("response_format"),
+			Options:   []modelcontract.OptionElement{strOption("url"), strOption("b64_json")},
+			AppliesTo: applies,
+		},
+	}
+}
+
+// seedreamProExtraParams 是 5.0 pro / flash 的原生参数。
+func seedreamProExtraParams() []modelcontract.ParamElement {
+	body := func(name string) modelcontract.Target {
+		return modelcontract.Target{In: modelcontract.Body, Name: name}
+	}
+	applies := []modelcontract.ShapeID{modelcontract.ImageGenerate}
+	return []modelcontract.ParamElement{
+		{
+			Key: "layer_decomposition", Label: "图层拆分", Type: modelcontract.ParamTypeBoolean,
+			Control: modelcontract.Switch, Default: false, Target: body("layer_decomposition"), AppliesTo: applies,
+		},
+		{
+			Key: "background", Label: "透明通道", Type: modelcontract.ParamTypeString,
+			Control: modelcontract.Select, Default: "opaque", Target: body("background"),
+			Options: []modelcontract.OptionElement{strOption("transparent"), strOption("opaque")}, AppliesTo: applies,
+		},
+		{
+			Key: "output_format", Label: "输出格式", Type: modelcontract.ParamTypeString,
+			Control: modelcontract.Select, Default: "jpeg", Target: body("output_format"),
+			Options: []modelcontract.OptionElement{strOption("png"), strOption("jpeg")}, AppliesTo: applies,
+		},
+		{
+			Key: "watermark", Label: "水印", Type: modelcontract.ParamTypeBoolean,
+			Control: modelcontract.Switch, Default: true, Target: body("watermark"), AppliesTo: applies,
+		},
+		{
+			Key: "response_format", Label: "返回格式", Type: modelcontract.ParamTypeString,
+			Control: modelcontract.Select, Default: "url", Target: body("response_format"),
+			Options: []modelcontract.OptionElement{strOption("url"), strOption("b64_json")}, AppliesTo: applies,
+		},
+	}
+}
+
+// seedreamLiteExtraParams 是 5.0 lite 的原生参数（组图 / 流式 / 联网搜索）。
+func seedreamLiteExtraParams() []modelcontract.ParamElement {
+	body := func(name string) modelcontract.Target {
+		return modelcontract.Target{In: modelcontract.Body, Name: name}
+	}
+	applies := []modelcontract.ShapeID{modelcontract.ImageGenerate}
+	return []modelcontract.ParamElement{
+		{
+			Key: "sequential_image_generation", Label: "组图模式", Type: modelcontract.ParamTypeString,
+			Control: modelcontract.Select, Default: "disabled", Target: body("sequential_image_generation"),
+			Options: []modelcontract.OptionElement{strOption("auto"), strOption("disabled")}, AppliesTo: applies,
+		},
+		{
+			Key: "stream", Label: "流式输出", Type: modelcontract.ParamTypeBoolean,
+			Control: modelcontract.Switch, Default: false, Target: body("stream"), AppliesTo: applies,
+		},
+		{
+			Key: "output_format", Label: "输出格式", Type: modelcontract.ParamTypeString,
+			Control: modelcontract.Select, Default: "jpeg", Target: body("output_format"),
+			Options: []modelcontract.OptionElement{strOption("png"), strOption("jpeg")}, AppliesTo: applies,
+		},
+		{
+			Key: "watermark", Label: "水印", Type: modelcontract.ParamTypeBoolean,
+			Control: modelcontract.Switch, Default: true, Target: body("watermark"), AppliesTo: applies,
+		},
+		{
+			Key: "response_format", Label: "返回格式", Type: modelcontract.ParamTypeString,
+			Control: modelcontract.Select, Default: "url", Target: body("response_format"),
+			Options: []modelcontract.OptionElement{strOption("url"), strOption("b64_json")}, AppliesTo: applies,
+		},
+	}
+}
+
+// seedanceExtraParams 是 Seedance 2.x 的原生参数。
+func seedanceExtraParams() []modelcontract.ParamElement {
+	body := func(name string) modelcontract.Target {
+		return modelcontract.Target{In: modelcontract.Body, Name: name}
+	}
+	applies := []modelcontract.ShapeID{modelcontract.VideoSubmit}
+	return []modelcontract.ParamElement{
+		{
+			Key: "generate_audio", Label: "生成有声视频", Type: modelcontract.ParamTypeBoolean,
+			Control: modelcontract.Switch, Default: true, Target: body("generate_audio"), AppliesTo: applies,
+		},
+		{
+			Key: "watermark", Label: "水印", Type: modelcontract.ParamTypeBoolean,
+			Control: modelcontract.Switch, Default: false, Target: body("watermark"), AppliesTo: applies,
+		},
+		{
+			Key: "output_format", Label: "输出格式", Type: modelcontract.ParamTypeString,
+			Control: modelcontract.Select, Default: "mp4", Target: body("output_format"),
+			Options: []modelcontract.OptionElement{strOption("mp4"), strOption("mov")}, AppliesTo: applies,
+		},
+	}
+}
+
+func strOption(v string) modelcontract.OptionElement {
+	value := v
+	return modelcontract.OptionElement{Value: &modelcontract.Value{String: &value}}
+}
+
+// ---------------------------------------------------------------- 导出
 
 // ptr 返回值的指针（价目里 max_n / max_seconds / allow_auto_duration 都是可选字段）。
 func ptr[T any](v T) *T { return &v }

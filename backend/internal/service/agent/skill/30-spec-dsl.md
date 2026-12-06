@@ -35,9 +35,9 @@ priority: 30
 三件事先记住：
 
 - `slug` 是规格的主键，格式 `^[a-z][a-z0-9-]{1,31}$`；渠道用 `spec:<slug>` 引用它。
-- 端点键（`endpoints` 的键）必须来自 `schema_get(section="endpoints")`，
-  自己起的名字能存进去，但平台永远不会调用它。
-- 一个端点要么 `passthrough`（只透传对话类），要么用 `body` 重建；
+- 端点键（`endpoints` 的键）必须来自 `schema_get(section="endpoints")`；
+  未知键或 `SpecSupported=false` 的端点会在保存期直接拒绝（`spec.go` 的 `validateEndpoint`）。
+- 一个端点要么 `passthrough`（所有非轮询端点可用；轮询端点不接受），要么用 `body` 重建；
   `drop` 只能在 `passthrough` 上用。
 
 ## 六个高频错位（都会在执行期被静默吞掉）
@@ -83,6 +83,13 @@ priority: 30
 - `required` 与 `default` 互斥；`required` 缺失时平台直接 400，
   文案带 `desc`，所以 `desc` 要写成一句人话。
 
+### audio/speech 的参考音频
+
+- 平台对调用方同时支持 JSON 与 multipart；参考音频文件由网关归一成公网 URL，规格适配器收到的仍是 JSON。
+- 参考音频用 `request_fields` 里的 `reference_audio` 声明（**不要**塞进 `voice`），再用 `body.copy` 映射到上游字段。
+- `reference_audio` 优先于 `voice`；`input` 上限 4096 字符。
+- 上游如果要求 multipart 上传，规格仍不支持（请求体只能重建 JSON），按 L3 写内置适配器。
+
 ## 路径占位符：同族多个工作流只写一份规格
 
 提交端点的 `path` 里可以写 `{upstream_model}`（值来自**绑定的 `upstream_model`**），
@@ -110,12 +117,13 @@ priority: 30
 
 `/v1/messages` 是**平台侧的入站协议**（Anthropic Messages 格式），它不表达新能力：
 所有 chat 模型自动可用，因此它**不进 `models.endpoints`、也不进规格的 `endpoints.<key>`**。
-写进规格只会得到一个永远匹配不上的键（保存期不报错，运行期表现为"端点不支持"）。
+写进规格会在保存期被拒（不在允许清单），不是“保存成功但运行期不支持”。
 
 ## 写之前的三步
 
 1. `docs_read` 读鉴权、端点、请求体、响应体、错误码五段（见 15-reading-docs）。
 2. `schema_get(section="spec_dsl", part="limits")` 确认上限：端点 ≤32、常量键 ≤32、
    数组映射 ≤8 项、扩展字段 ≤16、路径占位符 ≤8、路径 ≤512 字节、整份 ≤64KB。
+   这些数字来自 `relay/spec/spec.go` 常量，改常量必须同步本文。
 3. `validate_draft` 预演（与提交同一条管线）。预演通过就不必再改；
    报错会带字段路径（如 `endpoints.audio/speech@poll.extract.result_urls`），照着改那一处。

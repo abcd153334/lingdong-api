@@ -3,21 +3,22 @@ import { toast } from "sonner";
 import { Dialog, type DialogAction } from "@/components/common/Dialog";
 import { confirmDialog } from "@/components/common/ConfirmDialog";
 import { ApiError } from "@/lib/apiClient";
+import { Input } from "@/components/common/Input";
 import {
-  useAdminReleaseQuery,
   useReleaseApplyMutation,
   useReleaseCheckMutation,
-  useReleaseCurrentQuery,
   useReleaseDiscardMutation,
   useReleasePrepareMutation,
+  useSaveAdminConfigMutation,
 } from "@/lib/api";
+import { isDevExecutor, releaseConnOf, useReleaseWatch } from "@/lib/useReleaseWatch";
 import { APP_VERSION, claimReload } from "@/lib/version";
 import type { ReleaseJob, ReleasePhase } from "@/types";
 
 import { ReleaseHero } from "./release/ReleaseHero";
 import { ReleaseProgress } from "./release/ReleaseProgress";
 import { ReleaseVersionCard } from "./release/ReleaseVersionCard";
-import { BLOCKED_HINT, MANIFEST_ERROR, terminalView } from "./release/phaseCopy";
+import { BLOCKED_HINT, MANIFEST_ERROR, terminalView, updaterOutdatedHint } from "./release/phaseCopy";
 
 /** 把清单地址压成 host：错误块要逐源列出，完整 URL 只是噪音。 */
 function sourceHost(url: string): string {
@@ -45,15 +46,56 @@ function newRequestID(): string {
  *    时钟一偏就会"更新完刷一次、重开弹窗又刷一次"。
  */
 export function ReleaseDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const release = useAdminReleaseQuery();
+  const release = useReleaseWatch();
+  // 连接态：决定"重启中"那句话到底是"正在连"还是"后端没起来"。
+  const conn = releaseConnOf(release.error, release.dataUpdatedAt);
   const info = release.data;
   const phase: ReleasePhase = info?.phase ?? "preparing";
-  const current = useReleaseCurrentQuery(open);
   const check = useReleaseCheckMutation();
   const prepare = useReleasePrepareMutation();
   const apply = useReleaseApplyMutation();
   const discard = useReleaseDiscardMutation();
   const [force, setForce] = useState(false);
+
+  // 更新源就地可改。它决定"要不要把线上换掉"，放在"看到有没有更新"的地方
+  // 比埋在「系统配置」里更贴近使用现场；null = 未编辑，跟随服务端值。
+  const saveSrc = useSaveAdminConfigMutation();
+  const [srcDraft, setSrcDraft] = useState<string | null>(null);
+  // **不回显任何源地址**：这一格是"覆盖官方源"的输入口，不是"当前源"的展示。
+  // 把官方地址填进来会让人以为那是他配的，误改后也不知道怎么回到官方源；
+  // 把自定义地址填进来则等于把它当默认值，容易在只想改一半时手滑清掉。
+  // 所以永远是空输入 + 一句状态提示。
+  const srcValue = srcDraft ?? "";
+  const srcCustom = info?.manifest?.custom === true;
+  const srcDirty = srcDraft !== null;
+  const srcInputRef = useRef<HTMLInputElement>(null);
+  // 打开弹窗时不要把光标放进「更新源」：它不是每次都要动的东西，
+  // 一进来就占住键盘，顺手敲回车就会白白保存一次配置。
+  // 用 setTimeout(0) 而不是直接 blur —— 有些浏览器/输入法是在挂载后才给焦点。
+  useEffect(() => {
+    if (!open) return;
+    const t = window.setTimeout(() => {
+      if (document.activeElement === srcInputRef.current) srcInputRef.current?.blur();
+    }, 0);
+    return () => window.clearTimeout(t);
+  }, [open]);
+  const onSaveSrc = () => {
+    saveSrc.mutate(
+      { release_manifest_url: srcValue.trim() },
+      {
+        onSuccess: () => {
+          toast.success("已保存，正在按新地址检查");
+          setSrcDraft(null);
+          void release.refetch();
+        },
+        onError: (err) => toast.error((err as ApiError)?.message || "保存失败"),
+      },
+    );
+  };
+
+  // 本地开发执行器（dev）：更新成功**不自动刷新** —— 前后端各自启动，整页刷新
+  // 会打断本地 vite dev server 的 HMR。改为给一个显式"刷新页面"按钮（见底部动作区）。
+  const devExecutor = isDevExecutor(info);
 
   const manifest = info?.manifest;
   const staged = info?.staged;
@@ -61,14 +103,22 @@ export function ReleaseDialog({ open, onClose }: { open: boolean; onClose: () =>
   const latestVer = manifest?.latest?.version ?? "";
   const notes = manifest?.latest?.notes ?? "";
   const running = info?.running_tasks ?? 0;
-  const progress = current.data?.progress ?? info?.progress;
+  // 进度**只有一个来源**（`/admin/system/release`）。
+  //
+  // 原来这里还有 `/update/current` 的轮询兜底：两个端点每 2 秒各打一次、
+  // 各自都跑一次 Sweep（每条 4 个 UPDATE），而进度是同一份数据 —— 多源合并
+  // 除了双倍写入没有任何收益，还会在两份数据短暂不一致时闪烁。
+  const progress = info?.progress;
 
   // ---- 刷新判据：版本不等 + 每版一次 ----
+  // 生产（agent 执行器）更新成功后自动整页刷新，换掉旧 JS chunk；每版只刷一次。
+  // 本地（dev 执行器）**不自动刷**：整页刷新会打断 vite dev server，改为下面给按钮。
   const serverVer = info?.current.version ?? "";
   useEffect(() => {
     if (!serverVer) return;
+    if (devExecutor) return;
     if (claimReload(APP_VERSION, serverVer)) window.location.reload();
-  }, [serverVer]);
+  }, [serverVer, devExecutor]);
 
   // 打开弹窗时若清单超过 60 秒没刷新，静默补一次（服务端有 15s 冷却）。
   const autoTried = useRef(false);
@@ -123,7 +173,11 @@ export function ReleaseDialog({ open, onClose }: { open: boolean; onClose: () =>
       title: `重启并更新到 ${job.target_tag}？`,
       body: (
         <div className="small">
-          <p>会先备份数据库，再切换容器；服务中断约 1 分钟，期间页面可能断连。</p>
+          <p>
+            {devExecutor
+              ? "会先备份数据库，再在本机切换代码并重启服务；中断约 1 分钟。"
+              : "会先备份数据库，再切换容器；服务中断约 1 分钟，期间页面可能断连。"}
+          </p>
           <p>新版本启动失败会自动退回原版本。</p>
           {running > 0 ? <p>当前有 {running} 个任务在运行，重启会打断它们的连接。</p> : null}
         </div>
@@ -132,10 +186,13 @@ export function ReleaseDialog({ open, onClose }: { open: boolean; onClose: () =>
       okVariant: "danger",
     });
     if (!ok) return;
-    apply.mutate(job.id, {
-      onSuccess: () => toast.success("正在重启，请稍候"),
-      onError: (err) => toast.error((err as ApiError)?.message || "提交失败"),
-    });
+    apply.mutate(
+      { job_id: job.id, confirm_tag: job.target_tag },
+      {
+        onSuccess: () => toast.success("正在重启，请稍候"),
+        onError: (err) => toast.error((err as ApiError)?.message || "提交失败"),
+      },
+    );
   };
 
   const onDownloadNewer = async (jobId: number, tag: string) => {
@@ -155,6 +212,13 @@ export function ReleaseDialog({ open, onClose }: { open: boolean; onClose: () =>
   const last = info?.update.last_job ?? null;
   const term = phase === "failed" || phase === "rolled_back" || phase === "manual_required";
   const termView = term && last ? terminalView(last) : null;
+
+  // 本地执行器刚更新成功 → 给显式「刷新页面」按钮（见动作区）。
+  // 为什么不是版本对比：dev 场景下前端由 vite 提供、APP_VERSION 恒为 "dev"，
+  // 与后端"dev+短提交号"永远对不上，比版本必判"需要刷新"。改用「上一次任务成功」
+  // 作为判据 —— 它只在真正完成一次更新后才出现，刷新后 last_job 仍是 success，
+  // 但 phase 会回到 idle，用户自然明白"已经更新完"。
+  const devNeedsReload = devExecutor && last?.status === "success" && phase === "idle";
 
   // 底部最多两个按钮：关闭 + 一个主行动。
   const actions: DialogAction[] = [{ label: "关闭", onClick: onClose }];
@@ -178,7 +242,7 @@ export function ReleaseDialog({ open, onClose }: { open: boolean; onClose: () =>
         label: apply.isPending ? "正在重启…" : "重启并更新",
         variant: "danger",
         disabled: apply.isPending,
-        onClick: () => void onApply(current.data?.active ?? null),
+        onClick: () => void onApply(info?.update.active_job ?? null),
       });
     }
   } else if (phase === "preparing" || phase === "applying") {
@@ -187,6 +251,12 @@ export function ReleaseDialog({ open, onClose }: { open: boolean; onClose: () =>
       variant: "primary",
       disabled: true,
       onClick: () => {},
+    });
+  } else if (devNeedsReload) {
+    actions.push({
+      label: "刷新页面",
+      variant: "primary",
+      onClick: () => window.location.reload(),
     });
   } else if (term) {
     actions.push({
@@ -217,13 +287,66 @@ export function ReleaseDialog({ open, onClose }: { open: boolean; onClose: () =>
   }
 
   return (
-    <Dialog open={open} onClose={onClose} title="版本更新" size="lg" actions={actions}>
+    <Dialog
+      open={open}
+      onClose={onClose}
+      title="版本更新"
+      size="lg"
+      actions={actions}
+      headExtra={
+        <>
+          <Input
+            ref={srcInputRef}
+            className="rel-upstream-input"
+            aria-label="发布清单地址"
+            value={srcValue}
+            placeholder={
+              srcCustom ? "已自定义，输入新地址覆盖；清空后保存可恢复官方" : "留空 = 官方源；填 off = 关闭检查"
+            }
+            onChange={(e) => setSrcDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") onSaveSrc();
+            }}
+          />
+          <button
+            type="button"
+            className="btn btn-sm rel-upstream-btn"
+            disabled={saveSrc.isPending || !srcDirty}
+            onClick={onSaveSrc}
+          >
+            {saveSrc.isPending ? "保存中…" : "保存"}
+          </button>
+          <span
+            className="rel-upstream-tip"
+            title="留空 = 官方源；填 off = 不再检查更新。只接受 https 地址：清单决定把线上换成哪一版，明文链路可能被篡改。"
+            aria-label="更新源说明"
+          >
+            ?
+          </span>
+        </>
+      }
+    >
       <div className="rel-body">
         <ReleaseHero phase={phase} />
 
         {term && termView ? (
           <div className={termView.tone === "danger" ? "rel-err" : "rel-note"}>
-            <div>{termView.note ?? termView.title}</div>
+            {/* 优先后端的原话：它说的是这次更新**实际**发生了什么。
+                静态文案（termView）只在后端没给 message 时兜底 —— 否则
+                "更新已完成，回退需连带恢复备份"这句永远显示不出来。 */}
+            <div>{last?.message || termView.note || termView.title}</div>
+            {last?.backup_path ? (
+              <div className="rel-sub">备份：{last.backup_path}</div>
+            ) : null}
+          </div>
+        ) : null}
+
+        {/* 更新**成功**但期间跑过数据迁移：status 是 success（不再显示成"需要人工处理"），
+            可"回退需连带恢复备份"这句话必须看得见，否则等于把警告丢了。 */}
+        {!term && last?.failure_code === "data_epoch_changed" && last.message ? (
+          <div className="rel-note">
+            <div>{last.message}</div>
+            {last.backup_path ? <div className="rel-sub">备份：{last.backup_path}</div> : null}
           </div>
         ) : null}
 
@@ -257,7 +380,7 @@ export function ReleaseDialog({ open, onClose }: { open: boolean; onClose: () =>
             ) : null}
             {manifest.attempts?.length === 1 && manifest.url ? (
               <div className="rel-note">
-                当前用的是自定义地址（{sourceHost(manifest.url)}）。若它已废弃，到「系统配置 → 版本与更新」清空该项即可回到官方默认源。
+                当前用的是自定义地址（{sourceHost(manifest.url)}）。若它已废弃，把上方「更新源」清空并保存即可回到官方默认源。
               </div>
             ) : null}
           </div>
@@ -265,8 +388,13 @@ export function ReleaseDialog({ open, onClose }: { open: boolean; onClose: () =>
 
         {phase === "preparing" && progress ? <ReleaseProgress progress={progress} /> : null}
         {phase === "applying" && progress ? <ReleaseProgress progress={progress} /> : null}
-        {phase === "ready" ? (
-          <ReleaseProgress progress={progress ?? { stage: "restart", percent: 100 }} done />
+        {/* ready 不画进度条：重启还没开始，一个 100% 的条会被读成"马上就完成"，
+            而实际上它可能在等几小时。已就绪这件事由下面的文案表达。 */}
+
+        {info?.manifest?.same_build && latestVer && curVer && latestVer !== curVer ? (
+          <div className="rel-note">
+            当前代码已经是 {latestVer} 的提交，只是版本号自述为 {curVer}（本地构建常见），无需更新。
+          </div>
         ) : null}
 
         <ReleaseVersionCard
@@ -293,14 +421,18 @@ export function ReleaseDialog({ open, onClose }: { open: boolean; onClose: () =>
           </div>
         ) : null}
         {phase === "applying" ? (
-          <div className="rel-note">服务重启中，恢复后页面会自动继续。</div>
+          conn === "givingUp" ? (
+            <div className="rel-err">
+              后端已经 3 分钟没有响应，可能没有成功启动。请检查更新执行器日志后重启服务。
+            </div>
+          ) : conn === "reconnecting" ? (
+            <div className="rel-note">服务重启中，正在重连…（连上后会自动继续）</div>
+          ) : (
+            <div className="rel-note">服务重启中，页面会随状态自动继续。</div>
+          )
         ) : null}
         {phase === "blocked" && info?.update.blocked_reason === "agent_outdated" ? (
-          <div className="rel-note">
-            更新程序还没升级到支持「先下载、后重启」的版本：在部署机执行
-            <span className="mono"> sudo bash deploy/ld.sh updater </span>
-            升级后再试。
-          </div>
+          <div className="rel-note">{updaterOutdatedHint(info?.agent.executor)}</div>
         ) : null}
         {force ? <div className="rel-warn">上次提交被拒绝了，再点一次将以「强制」提交。</div> : null}
       </div>

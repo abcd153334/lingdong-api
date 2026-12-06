@@ -15,6 +15,7 @@ import (
 	"lingdong-api/internal/db"
 	"lingdong-api/internal/model"
 	"lingdong-api/internal/pkg/errs"
+	"lingdong-api/internal/pkg/groupcfg"
 	"lingdong-api/internal/pkg/uploadcfg"
 	"lingdong-api/internal/service/payment"
 )
@@ -53,6 +54,21 @@ func TestReadMasksSensitive(t *testing.T) {
 }
 
 // TestValidateRejectsByCard 逐卡校验（16 卡中 S10 所属卡的必填与区间规则）。
+func TestReadNormalizesGroupDiscount(t *testing.T) {
+	snapshotSystem(t)
+	conf.System().Reload(map[string]json.RawMessage{
+		"group_discount": json.RawMessage(`{"default":1000000,"vip":{"discount":900000,"storage_mb":10240,"retention_days":365}}`),
+	})
+	out := Read()
+	rules, ok := out["group_discount"].(map[string]groupcfg.Rule)
+	if !ok {
+		t.Fatalf("group_discount 回显应为对象形状，实际 %#v", out["group_discount"])
+	}
+	if rules["default"].Discount != 1_000_000 || rules["vip"].StorageMB != 10240 || rules["vip"].RetentionDays != 365 {
+		t.Fatalf("group_discount 回显内容错误: %+v", rules)
+	}
+}
+
 func TestValidateRejectsByCard(t *testing.T) {
 	cases := []struct {
 		name string
@@ -78,6 +94,8 @@ func TestValidateRejectsByCard(t *testing.T) {
 		{"折扣超过 10 倍", "group_discount", `{"default":10000000,"vip":20000000}`},
 		{"余额上限为负", "balance_limit", `-1`},
 		{"最低充值非整数", "min_topup", `1.5`},
+		{"注册赠送为负", "register_bonus", `-1`},
+		{"注册赠送非整数", "register_bonus", `1.5`},
 		{"汇率非正", "cny_per_usd", `0`},
 		{"重试次数为负", "retry_times", `-1`},
 		{"单文件上限越界", "uploads", `{"enabled":true,"max_size_mb":0,"daily_limit_per_key":200,"retention_hours":24,"user_total_mb":2048,"concurrency":3}`},
@@ -120,6 +138,32 @@ func TestValidateRejectsByCard(t *testing.T) {
 	}
 }
 
+// TestValidateGroupTiersCrossKey 分组升级与分组折扣必须按“最终两表”交叉校验。
+func TestValidateGroupTiersCrossKey(t *testing.T) {
+	base := map[string]json.RawMessage{
+		"group_discount": json.RawMessage(`{"default":1000000,"vip":900000}`),
+	}
+	// 合法：vip 有折扣也有阈值
+	next := map[string]json.RawMessage{
+		"group_discount": json.RawMessage(`{"default":1000000,"vip":900000}`),
+		"group_tiers":    json.RawMessage(`{"groups":{"default":{"threshold":0,"auto":true},"vip":{"threshold":100000000,"auto":true}}}`),
+	}
+	if err := validate(context.Background(), nil, 0, next, base); err != nil {
+		t.Fatalf("合法交叉配置被拒绝: %v", err)
+	}
+	// 非法：阈值引用了不存在的分组
+	next["group_tiers"] = json.RawMessage(`{"groups":{"default":{"threshold":0,"auto":true},"svip":{"threshold":100000000,"auto":true}}}`)
+	if err := validate(context.Background(), nil, 0, next, base); err == nil {
+		t.Fatal("引用不存在的分组应被拒绝")
+	}
+	// 非法：只删折扣、不改阈值（分片提交）也必须被发现
+	next["group_discount"] = json.RawMessage(`{"default":1000000}`)
+	next["group_tiers"] = json.RawMessage(`{"groups":{"default":{"threshold":0,"auto":true},"vip":{"threshold":100000000,"auto":true}}}`)
+	if err := validate(context.Background(), nil, 0, next, base); err == nil {
+		t.Fatal("删除仍被阈值引用的分组应被拒绝")
+	}
+}
+
 // TestValidateAccepts 合法取值应通过（含「短信未启用时渠道参数可为空」级联语义）。
 func TestValidateAccepts(t *testing.T) {
 	ok := []struct {
@@ -141,6 +185,8 @@ func TestValidateAccepts(t *testing.T) {
 		{"aff（关闭且字段为空）", `{"enabled":false}`},
 		{"balance_limit", `0`},
 		{"min_topup", `1000000`},
+		{"register_bonus", `0`},
+		{"register_bonus", `1500000`},
 		{"sms", `{"enabled":false,"active":"aliyun","daily_limit":0,"channels":{"aliyun":{}}}`},
 		{"storage", `{"active":"none","channels":{}}`},
 		{"announcements", `{"enabled":false,"items":[]}`},
@@ -153,21 +199,88 @@ func TestValidateAccepts(t *testing.T) {
 	}
 }
 
+// TestValidateRegisterBonusBalanceLimit 守住「注册赠送 ≤ 余额上限」的跨页签规则。
+//
+// 赠金在「通用」、余额上限在「计费」，保存时只提交本页签的键，因此必须用 prev 补全。
+// 只有本次真的改动了任一侧才拦：否则历史脏数据会让改站点名等无关保存全部 400。
+func TestValidateRegisterBonusBalanceLimit(t *testing.T) {
+	base := map[string]json.RawMessage{
+		"balance_limit":  json.RawMessage(`1000000`),
+		"register_bonus": json.RawMessage(`500000`),
+	}
+	next := map[string]json.RawMessage{"register_bonus": json.RawMessage(`2000000`)}
+	if err := validate(context.Background(), nil, 0, next, base); err == nil {
+		t.Fatal("赠金高于余额上限应被拒绝")
+	}
+	// 只调低余额上限，赠金未变：也要拒绝。
+	next = map[string]json.RawMessage{"balance_limit": json.RawMessage(`400000`)}
+	if err := validate(context.Background(), nil, 0, next, base); err == nil {
+		t.Fatal("余额上限低于已保存赠金应被拒绝")
+	}
+	// 历史不一致但本次没改任一侧：允许（运行期按上限截断），否则整个配置页会被锁死。
+	legacy := map[string]json.RawMessage{
+		"balance_limit":  json.RawMessage(`400000`),
+		"register_bonus": json.RawMessage(`500000`),
+	}
+	next = map[string]json.RawMessage{"register_bonus": json.RawMessage(`500000`)}
+	if err := validate(context.Background(), nil, 0, next, legacy); err != nil {
+		t.Fatalf("未改动的历史不一致不应阻塞保存: %v", err)
+	}
+	// 两侧同时修正为合法值：通过。
+	next = map[string]json.RawMessage{
+		"balance_limit":  json.RawMessage(`1000000`),
+		"register_bonus": json.RawMessage(`1000000`),
+	}
+	if err := validate(context.Background(), nil, 0, next, base); err != nil {
+		t.Fatalf("合法的跨页签配置应通过: %v", err)
+	}
+}
+
 // TestMaskRoundTrip 校验敏感字段「回显 Mask → 提交 Mask → 保留原值」链路。
 func TestMaskRoundTrip(t *testing.T) {
 	prev := map[string]any{"password": "old-secret", "nested": map[string]any{"secret_key": "old-key"}}
 	in := map[string]any{"password": Mask, "nested": map[string]any{"secret_key": Mask}, "plain": "keep"}
-	out, _ := restoreSensitive(in, prev, "email").(map[string]any)
-	if out["password"] != "old-secret" || out["plain"] != "keep" {
-		t.Fatalf("还原失败: %v", out)
+	out, _ := restoreSensitive(in, prev, "email")
+	outm := out.(map[string]any)
+	if outm["password"] != "old-secret" || outm["plain"] != "keep" {
+		t.Fatalf("还原失败: %v", outm)
 	}
-	if n, _ := out["nested"].(map[string]any); n["secret_key"] != "old-key" {
-		t.Fatalf("嵌套还原失败: %v", out["nested"])
+	if n, _ := outm["nested"].(map[string]any); n["secret_key"] != "old-key" {
+		t.Fatalf("嵌套还原失败: %v", outm["nested"])
 	}
 	// 原值不存在时置空（避免把占位符写进存储）。
-	out2, _ := restoreSensitive(map[string]any{"password": Mask}, map[string]any{}, "email").(map[string]any)
-	if out2["password"] != "" {
-		t.Fatalf("无原值时应置空: %v", out2["password"])
+	out2, _ := restoreSensitive(map[string]any{"password": Mask}, map[string]any{}, "email")
+	out2m := out2.(map[string]any)
+	if out2m["password"] != "" {
+		t.Fatalf("无原值时应置空: %v", out2m["password"])
+	}
+}
+
+// TestRestoreSensitiveRejectsPartialMask 敏感字段值含 Mask 但非精确相等（前端拼接残留）
+// 应报错拒绝保存，而不是把拼接值当全新明文落库。
+func TestRestoreSensitiveRejectsPartialMask(t *testing.T) {
+	cases := []string{
+		"******sk-new",       // 前缀拼接
+		"sk-new******",       // 后缀拼接
+		"******\n-----BEGIN", // 多行 PEM 拼接
+	}
+	for _, v := range cases {
+		_, err := restoreSensitive(map[string]any{"key": v}, map[string]any{"key": "old"}, "pay_channels")
+		if err == nil {
+			t.Fatalf("拼接值 %q 应报错，实际通过", v)
+		}
+	}
+	// 精确 Mask 仍还原旧值，不误伤。
+	out, err := restoreSensitive(map[string]any{"key": Mask}, map[string]any{"key": "old"}, "pay_channels")
+	if err != nil {
+		t.Fatalf("精确 Mask 不应报错: %v", err)
+	}
+	if got := out.(map[string]any)["key"]; got != "old" {
+		t.Fatalf("精确 Mask 应还原旧值，实际 %v", got)
+	}
+	// 非敏感字段值含 ****** 不受影响（例如正文里恰好有 6 个星号）。
+	if _, err := restoreSensitive(map[string]any{"content": "注意 ****** 分隔"}, nil, "announcements"); err != nil {
+		t.Fatalf("非敏感字段不应报错: %v", err)
 	}
 }
 
@@ -384,10 +497,14 @@ func TestRestoreSensitiveArrayReorderedById(t *testing.T) {
 		{"id":"ali","name":"虎皮椒支付宝","params":{"app_id":"ali-app","app_secret":"******"}},
 		{"id":"wx","name":"虎皮椒微信","params":{"app_id":"wx-app","app_secret":"******"}}
 	]`)
-	out := restoreSensitive(next, prev, "pay_channels").([]any)
+	out, err := restoreSensitive(next, prev, "pay_channels")
+	if err != nil {
+		t.Fatalf("还原不应报错: %v", err)
+	}
+	outa := out.([]any)
 
-	first := out[0].(map[string]any)["params"].(map[string]any)
-	second := out[1].(map[string]any)["params"].(map[string]any)
+	first := outa[0].(map[string]any)["params"].(map[string]any)
+	second := outa[1].(map[string]any)["params"].(map[string]any)
 	if first["app_secret"] != "secret-ali" {
 		t.Fatalf("调序后第一条密钥应为 secret-ali，实际 %v", first["app_secret"])
 	}
@@ -400,9 +517,13 @@ func TestRestoreSensitiveArrayReorderedById(t *testing.T) {
 func TestRestoreSensitiveNumericIDKeepsIndex(t *testing.T) {
 	prev := mustDecode(t, `[{"id":1,"password":"p1"},{"id":2,"password":"p2"}]`)
 	next := mustDecode(t, `[{"id":1,"password":"******"},{"id":2,"password":"******"}]`)
-	out := restoreSensitive(next, prev, "announcements").([]any)
-	if out[0].(map[string]any)["password"] != "p1" || out[1].(map[string]any)["password"] != "p2" {
-		t.Fatalf("数字 id 数组应按下标还原，实际 %v / %v", out[0], out[1])
+	out, err := restoreSensitive(next, prev, "announcements")
+	if err != nil {
+		t.Fatalf("还原不应报错: %v", err)
+	}
+	outa := out.([]any)
+	if outa[0].(map[string]any)["password"] != "p1" || outa[1].(map[string]any)["password"] != "p2" {
+		t.Fatalf("数字 id 数组应按下标还原，实际 %v / %v", outa[0], outa[1])
 	}
 }
 
@@ -410,9 +531,13 @@ func TestRestoreSensitiveNumericIDKeepsIndex(t *testing.T) {
 func TestRestoreSensitiveDuplicateIDFallsBack(t *testing.T) {
 	prev := mustDecode(t, `[{"id":"dup","password":"a"},{"id":"dup","password":"b"}]`)
 	next := mustDecode(t, `[{"id":"dup","password":"******"},{"id":"dup","password":"******"}]`)
-	out := restoreSensitive(next, prev, "pay_channels").([]any)
-	if out[0].(map[string]any)["password"] != "a" || out[1].(map[string]any)["password"] != "b" {
-		t.Fatalf("id 重复时应退回下标语义，实际 %v / %v", out[0], out[1])
+	out, err := restoreSensitive(next, prev, "pay_channels")
+	if err != nil {
+		t.Fatalf("还原不应报错: %v", err)
+	}
+	outa := out.([]any)
+	if outa[0].(map[string]any)["password"] != "a" || outa[1].(map[string]any)["password"] != "b" {
+		t.Fatalf("id 重复时应退回下标语义，实际 %v / %v", outa[0], outa[1])
 	}
 }
 
@@ -423,11 +548,15 @@ func TestRestoreSensitiveNewElementMaskEmptied(t *testing.T) {
 		{"id":"new","params":{"app_secret":"******"}},
 		{"id":"wx","params":{"app_secret":"******"}}
 	]`)
-	out := restoreSensitive(next, prev, "pay_channels").([]any)
-	if got := out[0].(map[string]any)["params"].(map[string]any)["app_secret"]; got != "" {
+	out, err := restoreSensitive(next, prev, "pay_channels")
+	if err != nil {
+		t.Fatalf("还原不应报错: %v", err)
+	}
+	outa := out.([]any)
+	if got := outa[0].(map[string]any)["params"].(map[string]any)["app_secret"]; got != "" {
 		t.Fatalf("新元素的 Mask 应置空，实际 %v", got)
 	}
-	if got := out[1].(map[string]any)["params"].(map[string]any)["app_secret"]; got != "secret-wx" {
+	if got := outa[1].(map[string]any)["params"].(map[string]any)["app_secret"]; got != "secret-wx" {
 		t.Fatalf("同 id 元素应保留原值，实际 %v", got)
 	}
 }

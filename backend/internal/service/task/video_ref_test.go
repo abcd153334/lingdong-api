@@ -128,6 +128,115 @@ func TestVideoRefLegacyWritingsUnchanged(t *testing.T) {
 	}
 }
 
+// TestVideoContractAliases 守住契约复数参考字段（reference_images / audios / videos）。
+//
+// 契约由 modelfield/catalog.json 生成，对外发布的是复数写法；平台内部只认
+// image/audio/video。这里不收敛的表现是：
+//   - AutoDL 未知顶层键 400；
+//   - Muse 取不到参考图；
+//   - collectRefs 数不到素材，计费与 SSRF 都被绕过。
+func TestVideoContractAliases(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+		kind []string
+		typ  []string
+	}{
+		{
+			name: "reference_images 单图",
+			body: `{"model":"m","prompt":"p","reference_images":["https://cdn.example.com/1.png"]}`,
+			kind: []string{"image"}, typ: []string{"image"},
+		},
+		{
+			name: "reference_images 多图",
+			body: `{"model":"m","prompt":"p","reference_images":["https://cdn.example.com/1.png","https://cdn.example.com/2.png"]}`,
+			kind: []string{"image", "image"}, typ: []string{"image", "image"},
+		},
+		{
+			name: "reference_audios",
+			body: `{"model":"m","prompt":"p","reference_audios":["https://cdn.example.com/1.mp3"]}`,
+			kind: []string{"audio"}, typ: []string{"audio"},
+		},
+		{
+			name: "reference_videos",
+			body: `{"model":"m","prompt":"p","reference_videos":["https://cdn.example.com/1.mp4"]}`,
+			kind: []string{"video"}, typ: []string{"video"},
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			kinds, types := refOf(t, c.body)
+			if strings.Join(kinds, ",") != strings.Join(c.kind, ",") {
+				t.Fatalf("计费类别 %v，期望 %v", kinds, c.kind)
+			}
+			if strings.Join(types, ",") != strings.Join(c.typ, ",") {
+				t.Fatalf("落库类型 %v，期望 %v", types, c.typ)
+			}
+		})
+	}
+}
+
+// TestVideoContractAliasesMergeCanonical 守住与 image 同时出现时的合并顺序。
+func TestVideoContractAliasesMergeCanonical(t *testing.T) {
+	req, err := ParseVideoSubmit([]byte(
+		`{"model":"m","prompt":"p","image":"https://cdn.example.com/main.png",` +
+			`"reference_images":["https://cdn.example.com/a.png","https://cdn.example.com/b.png"]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(req.Params.InputRef) != 3 {
+		t.Fatalf("参考图数量 %d，期望 3：%+v", len(req.Params.InputRef), req.Params.InputRef)
+	}
+	want := []string{
+		"https://cdn.example.com/main.png",
+		"https://cdn.example.com/a.png",
+		"https://cdn.example.com/b.png",
+	}
+	for i, url := range want {
+		if req.Params.InputRef[i].URL != url {
+			t.Fatalf("第 %d 张顺序 %q，期望 %q", i+1, req.Params.InputRef[i].URL, url)
+		}
+	}
+}
+
+// TestVideoContractAliasesAreDeletedFromBody 守住「契约别名映射后删原键」。
+func TestVideoContractAliasesAreDeletedFromBody(t *testing.T) {
+	req, err := ParseVideoSubmit([]byte(
+		`{"model":"m","prompt":"p",` +
+			`"reference_images":["https://cdn.example.com/1.png"],` +
+			`"reference_audios":["https://cdn.example.com/1.mp3"],` +
+			`"reference_videos":["https://cdn.example.com/1.mp4"]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var body map[string]any
+	if err := json.Unmarshal(req.Body, &body); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"reference_images", "reference_audios", "reference_videos"} {
+		if _, ok := body[k]; ok {
+			t.Fatalf("契约别名 %q 仍留在出站请求体里：%s", k, req.Body)
+		}
+	}
+	if refs, _ := body["input_reference"].([]any); len(refs) != 3 {
+		t.Fatalf("契约别名没有折叠进 input_reference：%s", req.Body)
+	}
+}
+
+// TestVideoContractAliasesRejectBadType 守住契约别名的类型校验。
+func TestVideoContractAliasesRejectBadType(t *testing.T) {
+	cases := []string{
+		`{"model":"m","prompt":"p","reference_images":123}`,
+		`{"model":"m","prompt":"p","reference_images":[123]}`,
+		`{"model":"m","prompt":"p","reference_audios":{"url":"https://cdn.example.com/1.mp3"}}`,
+	}
+	for _, body := range cases {
+		if _, err := ParseVideoSubmit([]byte(body)); !errors.Is(err, ErrInvalidParam) {
+			t.Fatalf("%s 应报参数错误，实际 %v", body, err)
+		}
+	}
+}
+
 // TestVideoRefRejectsUnknownType 守住「未知 type 不再静默当图片计费」。
 func TestVideoRefRejectsUnknownType(t *testing.T) {
 	for _, typ := range []string{"imag", "image_url", "reference", "IMAGE2"} {

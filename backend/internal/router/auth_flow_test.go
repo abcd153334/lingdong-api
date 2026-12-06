@@ -67,6 +67,9 @@ func authFlowDB(t *testing.T) *gorm.DB {
 		// 订单表：托管密钥的**作用域隔离**要靠订单的 app_id 才能验证 ——
 		// 不迁它，那条用例只能靠读代码"相信"过滤生效。
 		&model.Order{},
+		// 资金流水表：注册赠送会在建号事务里写一条 register_bonus；
+		// 缺表时注册接口直接 500，所有注册链路用例会一起红。
+		&model.Transaction{},
 	); err != nil {
 		t.Fatalf("迁移测试表失败: %v", err)
 	}

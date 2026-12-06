@@ -37,7 +37,11 @@ import (
 // 必须是 var：发布流程用 `-ldflags -X` 把镜像标签注入进来，而链接器**只覆盖字符串
 // var**，对 const 静默忽略。写成 const 时打出来的镜像，`/api/health.version` 永远是
 // 源码里的字面量 —— 回滚时无法确认"跑的是哪个 tag"，发布也就不可追溯。
-var Version = "v2.3.0"
+//
+// 默认值**刻意留空**：留一个看似合理的 `v2.3.0` 会让本地构建谎报版本（Go 构建
+// 明明已经把真实提交写进了 buildinfo，界面却说自己是最早那个 tag）。留空后由
+// `identity.go` 的 init 填成 `dev+<短提交号>` —— 既不撒谎，也不影响 -X 注入。
+var Version = ""
 
 var startTime = time.Now()
 
@@ -63,9 +67,13 @@ var nodeName = func() string {
 // 「leader 是否就绪、定时任务队列积压多少」——那是内部拓扑。
 // 排障需要的这些细节已迁到 `GET /api/admin/system/health`（AdminAuth）。
 func Health(c *gin.Context) {
+	// 匿名端点**只报 version**：commit/dirty/identity_source 属于构建细节，
+	// 放在这里等于让任何扫描器都能摸清"这台机器跑的是哪个提交、工作区脏不脏"，
+	// 而排障并不需要它们（版本串本身已经足以确认"换没换代码"）。
+	// 需要更细的身份请看 AdminHealth 与 /api/admin/system/release 的 current 段。
 	body := gin.H{
 		"status":  "ok",
-		"version": Version,
+		"version": CurrentIdentity().Version,
 		"uptime":  int64(time.Since(startTime).Seconds()),
 		// mode/node 是**部署事实**，不是内部拓扑：模式决定这台机器提不提供前端，
 		// 节点名让运维在多副本/多线路里认出目标。两者都不涉及渠道、密钥、队列。
@@ -125,10 +133,14 @@ func probeDependencies(ctx context.Context) (gin.H, error) {
 // 「轮询是否在跑、为什么没跑」。
 func AdminHealth(c *gin.Context) {
 	w := worker.StatusSnapshot()
+	id := CurrentIdentity()
 	response.OK(c, gin.H{
-		"status":  "ok",
-		"version": Version,
-		"uptime":  int64(time.Since(startTime).Seconds()),
+		"status":          "ok",
+		"version":         id.Version,
+		"commit":          id.Commit,
+		"dirty":           id.Dirty,
+		"identity_source": id.Source,
+		"uptime":          int64(time.Since(startTime).Seconds()),
 		"worker": gin.H{
 			"leader":         w.Leader,
 			"redis_ready":    w.RedisReady,

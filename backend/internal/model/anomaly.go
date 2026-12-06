@@ -184,6 +184,12 @@ const (
 	// 与 tier_mismatch 分开：档位一致但比例被上游改掉（要 16:9 给 1:1）时金额没有问题，
 	// 但交付不符预期；混成一个标记，就分不清"多收钱"和"交付错"。
 	AnomalyImageRatioMismatch = "image_ratio_mismatch"
+	// AnomalyImageSizeMixed 表示同一次请求的多个产物尺寸跨了明显不同的面积带。
+	//
+	// 场景：Seedream 5.5 图层拆分允许各图层落在不同分辨率档；平台不逐层分档计费，
+	// 而是按请求档收费、按实际最高档补收。这条标记用于对账与解释"为什么这张单
+	// 的 upstream_spec 与请求 size 不同"。
+	AnomalyImageSizeMixed = "image_size_mixed"
 	// AnomalyImageSpecUnrecognized 表示请求的 size 既不是档位也不是像素/比例，已按默认档计费。
 	//
 	// 这类值会原样透传给上游（非标渠道可能认它），所以不能 400；但必须留痕，

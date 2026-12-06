@@ -56,6 +56,24 @@ afterEach(() => {
 });
 
 describe("AgentAskCard", () => {
+  it("collapsible 默认收起：只露出问题与展开按钮，展开后才有选项", () => {
+    render(
+      <AgentAskCard
+        ask={askOf()}
+        sessionId={1}
+        onSettled={vi.fn()}
+        collapsible
+        defaultCollapsed
+      />,
+    );
+    expect(screen.getByText("这个模型按次还是按规格计费？")).toBeTruthy();
+    expect(screen.getByText("展开提问卡")).toBeTruthy();
+    expect(screen.queryByText("按规格")).toBeNull();
+    fireEvent.click(screen.getByText("展开提问卡"));
+    expect(screen.getByText("按规格")).toBeTruthy();
+    expect(screen.getByText("收起")).toBeTruthy();
+  });
+
   it("pending：画出问题、原因与全部选项", () => {
     renderCard(askOf());
     expect(screen.getByText("这个模型按次还是按规格计费？")).toBeTruthy();

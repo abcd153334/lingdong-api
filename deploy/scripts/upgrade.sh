@@ -10,6 +10,18 @@
 source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/lib/compose.sh"
 
+# 清掉执行器带过来的数据库连接串。
+#
+# 一键更新的执行器是 systemd 服务，它的 EnvironmentFile（/etc/lingdong/updater.conf）
+# 里有 `DATABASE_URL=...@127.0.0.1:55432/...`（宿主回环，给执行器自己连库用）。
+# 而 docker compose 里后端的 DATABASE_URL 默认是 `...@postgres:5432/...`（容器内地址）。
+# 两者同名不同义：环境变量会盖掉 compose 的默认值，于是容器拿到 127.0.0.1 ——
+# 在容器里那是它自己，必然 connection refused，后端进崩溃循环。
+#
+# 生产事故复现：手工 SSH 跑本脚本一直正常（shell 里没这个变量），用户第一次点
+# 一键更新就崩了。这一行是那条路径的唯一区别。
+unset DATABASE_URL POSTGRES_PASSWORD
+
 TAG_ARG="${1-}"
 shift 2>/dev/null || true
 DO_BACKUP=1
@@ -113,6 +125,14 @@ if [ "$APP_ONLY" = "1" ]; then
   compose_tag "$TAG_ARG" up -d --no-deps backend
 else
   compose_tag "$TAG_ARG" up -d
+fi
+
+# compose up 对"容器建出来就崩"仍然返回 0。不在这里判一下，就要白等 120s
+# 健康检查才发现 —— 而那时外层命令预算已经烧掉一半，回滚窗口被挤压。
+sleep 2
+# 两种模式都要判：全量 `up -d` 同样可能"建出来就崩"，只是它还多带了 pg/redis。
+if [ "$(docker inspect -f '{{.State.Running}}' lingdong-backend 2>/dev/null)" != "true" ]; then
+  die "后端容器未处于运行态（建出来即退出）—— 先看 docker logs lingdong-backend"
 fi
 
 log "等待健康（最多 120s）"

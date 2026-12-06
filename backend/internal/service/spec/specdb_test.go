@@ -178,6 +178,59 @@ func TestUpdateSpecSlugImmutable(t *testing.T) {
 	}
 }
 
+// TestUpdateSpecIcon 断言图标可设置、可清空，并派生可渲染地址。
+func TestUpdateSpecIcon(t *testing.T) {
+	withSpecDB(t)
+	item := createSpec(t, Input{Slug: "relay-a", Label: "中转 A", Spec: json.RawMessage(minimalSpec)})
+
+	icon := "builtin:openai-gpt"
+	updated, err := Update(context.Background(), item.ID, Input{
+		Version: item.Version, Spec: json.RawMessage(minimalSpec), Icon: &icon,
+	})
+	if err != nil {
+		t.Fatalf("设置图标失败: %v", err)
+	}
+	if updated.Icon != icon {
+		t.Fatalf("图标 token 不符: %q", updated.Icon)
+	}
+	if updated.IconURL == "" {
+		t.Fatal("已设置合法图标时应派生 icon_url")
+	}
+	got, err := Get(context.Background(), item.ID)
+	if err != nil {
+		t.Fatalf("读取失败: %v", err)
+	}
+	if got.Icon != icon || got.IconURL == "" {
+		t.Fatalf("详情未带回图标: %+v", got)
+	}
+
+	// 清空：空串必须真正落库（map 更新，绕过 GORM 零值忽略）。
+	empty := ""
+	cleared, err := Update(context.Background(), item.ID, Input{
+		Version: updated.Version, Spec: json.RawMessage(minimalSpec), Icon: &empty,
+	})
+	if err != nil {
+		t.Fatalf("清空图标失败: %v", err)
+	}
+	if cleared.Icon != "" || cleared.IconURL != "" {
+		t.Fatalf("清空后不应再有图标: icon=%q icon_url=%q", cleared.Icon, cleared.IconURL)
+	}
+}
+
+// TestUpdateSpecRejectsInvalidIcon 断言图标走 iconsvc.Validate，非法 token 定位到 icon 字段。
+func TestUpdateSpecRejectsInvalidIcon(t *testing.T) {
+	withSpecDB(t)
+	item := createSpec(t, Input{Slug: "relay-a", Label: "中转 A", Spec: json.RawMessage(minimalSpec)})
+
+	bad := "builtin:no-such-brand"
+	_, err := Update(context.Background(), item.ID, Input{
+		Version: item.Version, Spec: json.RawMessage(minimalSpec), Icon: &bad,
+	})
+	if err == nil || !strings.Contains(err.Error(), "icon") {
+		t.Fatalf("非法图标应报 icon 字段错误，实际 %v", err)
+	}
+}
+
 // TestDeleteSpecBlockedByChannel 断言仍有渠道引用时禁止删除。
 //
 // 强删的后果是「配置看起来正常、每次请求都 500 适配器未注册」，最难排查，
@@ -202,6 +255,11 @@ func TestDeleteSpecBlockedByChannel(t *testing.T) {
 	}
 	if err := Delete(context.Background(), item.ID); err != nil {
 		t.Fatalf("无引用时应可删除: %v", err)
+	}
+	// 物理删除：不能再留下软删行（需求明确要求硬删除）。
+	var gone model.AdapterSpec
+	if err := gdb.Unscoped().First(&gone, item.ID).Error; !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Fatalf("物理删除后不应留下行，实际 err=%v", err)
 	}
 	// 删除后同名 slug 必须可以重建（部分唯一索引带 deleted_at IS NULL）。
 	createSpec(t, Input{Slug: "relay-a", Label: "重建", Spec: json.RawMessage(minimalSpec)})

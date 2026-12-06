@@ -39,7 +39,9 @@ const (
 	FormatOriginal = "original"
 	// FormatJPEG 统一转 JPEG（透明区压白底）。
 	FormatJPEG = "jpeg"
-	// FormatWebP 统一转 WebP（有损 + 保留透明），是体积降幅最大的一档。
+	// FormatWebP 已废弃：WebP 编码依赖原生 FFI（gen2brain/webp → purego 动态加载
+	// libwebp），在 Linux rt0 阶段 SIGSEGV、Windows 运行期 fatal fault，整进程崩溃。
+	// 常量仅为存量 system_config 兼容保留，normalize 会把它回落到 original。
 	FormatWebP = "webp"
 )
 
@@ -109,7 +111,7 @@ func Defaults() Settings {
 		Enabled: true, DailyLimitPerKey: 200, RetentionHours: 24,
 		UserTotalMB: 2048, Concurrency: 3,
 		Types: types, Limits: limits,
-		Compress: Compress{Enabled: true, Quality: 82, Format: FormatWebP},
+		Compress: Compress{Enabled: true, Quality: 82, Format: FormatJPEG},
 	}
 }
 
@@ -172,8 +174,8 @@ func (s *Settings) normalize() {
 		s.Compress.Quality = Defaults().Compress.Quality
 	}
 	switch s.Compress.Format {
-	case FormatOriginal, FormatJPEG, FormatWebP:
-	default:
+	case FormatOriginal, FormatJPEG:
+	default: // 含存量 FormatWebP：原生 WebP 编码已移除，回落 original 原样保留
 		s.Compress.Format = FormatOriginal
 	}
 }
@@ -240,12 +242,8 @@ func (s Settings) Validate() error {
 		if !s.hasExt("jpg") && !s.hasExt("jpeg") {
 			return errors.New("输出 JPEG 需要先启用 jpg 或 jpeg 后缀")
 		}
-	case FormatWebP:
-		if !s.hasExt("webp") {
-			return errors.New("输出 WebP 需要先启用 webp 后缀")
-		}
 	default:
-		return errors.New("压缩输出格式只能是 original / jpeg / webp")
+		return errors.New("压缩输出格式只能是 original / jpeg")
 	}
 	return nil
 }

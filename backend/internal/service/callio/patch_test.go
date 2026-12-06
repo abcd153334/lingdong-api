@@ -25,6 +25,7 @@ const storeTestSchema = "ld_test_callio_store"
 // "正文没进库"而失败 —— 那不是缺陷，是切错了口径。
 func withStoreDB(t *testing.T) {
 	t.Helper()
+	t.Setenv("LD_CALL_IO", "1")
 	t.Setenv("LD_CALL_IO_BODY", "full")
 	// Store 的上限来自 conf.EnvConfig()，未 Load 时是零值 → LimitsOf 返回 0 →
 	// 每次 Store 都静默 false，用例会误报成"写入失败"而不是"没初始化"。

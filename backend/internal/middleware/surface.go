@@ -33,14 +33,16 @@ var apiSurfacePrefixes = []string{
 	"/api/apps/",
 	"/api/pay/",
 	"/api/icons/",
+	"/api/model-contracts/",
 	"/f/",
 	"/api/diag/hold",
 }
 
 // apiSurfaceExact 是必须**精确匹配**的路径（避免 /api/healthxyz 这类前缀逃逸）。
 var apiSurfaceExact = map[string]bool{
-	"/api/health": true,
-	"/metrics":    true,
+	"/api/health":          true,
+	"/api/model-contracts": true,
+	"/metrics":             true,
 }
 
 // APISurfaceAllows 判断某路径是否属于「纯 API 节点」的对外面。

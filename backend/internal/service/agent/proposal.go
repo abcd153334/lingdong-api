@@ -411,7 +411,6 @@ func modelDataOf(m *model.Model) ModelData {
 	return ModelData{
 		DisplayName: in.DisplayName, Vendor: in.Vendor, Modality: in.Modality,
 		BillingMode: &bm, Description: in.Description, Enabled: in.Enabled,
-		Endpoints: in.Endpoints, Capabilities: in.Capabilities,
 		Tags:               &tags,
 		SpecPrices:         in.SpecPrices,
 		ContextWindow:      in.ContextWindow,

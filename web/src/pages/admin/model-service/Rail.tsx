@@ -43,6 +43,7 @@ export function Rail({
   onSelectChannel,
   onCreateChannel,
   onCreateAdapter,
+  onManageAdapter,
   onDrillBack,
 }: {
   model: RailModel;
@@ -63,6 +64,8 @@ export function Rail({
   onSelectChannel: (ch: ChannelItem) => void;
   onCreateChannel: (adapterId: string) => void;
   onCreateAdapter: () => void;
+  /** 打开自建适配器的管理弹窗（内置适配器不渲染齿轮） */
+  onManageAdapter: (adapterId: string) => void;
   /** 抽屉钻取返回适配器列表 */
   onDrillBack: () => void;
 }) {
@@ -103,35 +106,47 @@ export function Rail({
   const cards = (
     <>
       {model.groups.map((g) => (
-        <button
-          key={g.id}
-          type="button"
-          className="ms-adp"
-          data-adapter={g.id}
-          data-open={open === g.id ? "" : undefined}
-          aria-current={g.id === inView ? "true" : undefined}
-          aria-label={`${g.label}，${g.channels.length} 条渠道`}
-          title={g.label}
-          onClick={(e) => {
-            anchorCard.current = e.currentTarget;
-            onToggleAdapter(g.id, e.currentTarget);
-          }}
-        >
-          <span className="ms-adp__ico">
-            <EntityIcon size="xs" url={g.iconUrl} name={g.label} />
-          </span>
-          <span className="ms-adp__name">{g.label}</span>
-          <Icon name="chevronRight" size={14} className="ms-adp__chev" />
-          <span className="ms-adp__meta" aria-hidden="true">
-            <span>{g.channels.length} 条渠道</span>
-            <span>·</span>
-            {g.disabled ? (
-              <span className="is-off">已停用</span>
-            ) : (
-              <span>{g.builtin ? "内置" : "自建"}</span>
-            )}
-          </span>
-        </button>
+        <div className="ms-adp-wrap" key={g.id}>
+          <button
+            type="button"
+            className="ms-adp"
+            data-adapter={g.id}
+            data-open={open === g.id ? "" : undefined}
+            aria-current={g.id === inView ? "true" : undefined}
+            aria-label={`${g.label}，${g.channels.length} 条渠道`}
+            title={g.label}
+            onClick={(e) => {
+              anchorCard.current = e.currentTarget;
+              onToggleAdapter(g.id, e.currentTarget);
+            }}
+          >
+            <span className="ms-adp__ico">
+              <EntityIcon size="xs" url={g.iconUrl} name={g.label} />
+            </span>
+            <span className="ms-adp__name">{g.label}</span>
+            <Icon name="chevronRight" size={14} className="ms-adp__chev" />
+            <span className="ms-adp__meta" aria-hidden="true">
+              <span>{g.channels.length} 条渠道</span>
+              <span>·</span>
+              {g.disabled ? (
+                <span className="is-off">已停用</span>
+              ) : (
+                <span>{g.builtin ? "内置" : "自建"}</span>
+              )}
+            </span>
+          </button>
+          {g.editable ? (
+            <button
+              type="button"
+              className="ms-adp__gear"
+              aria-label={`管理适配器：${g.label}`}
+              title="管理适配器"
+              onClick={() => onManageAdapter(g.id)}
+            >
+              <Icon name="gear" size={13} />
+            </button>
+          ) : null}
+        </div>
       ))}
 
       {model.orphans.length > 0 ? (

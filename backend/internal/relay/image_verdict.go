@@ -20,6 +20,8 @@ package relay
 import (
 	"encoding/json"
 	"strings"
+
+	"lingdong-api/internal/service/billing"
 )
 
 // imageVerdict 是一次同步图片响应的语义结论。
@@ -50,6 +52,57 @@ type imageOutcome struct {
 	// PerImageFailed 表示 0 张，但 data[] 里每项都带 error（组图全失败，
 	// 该字段只有部分模型会返回）。
 	PerImageFailed bool
+	// Sizes 是**成功交付**图片的尺寸原文（data[].size，按响应顺序）。
+	//
+	// 只收成功图片：失败项的 size 可能是空或占位值，拿它做最高档判断会误升。
+	Sizes []string
+}
+
+// HighestSpec 返回成功交付里面积最大的尺寸原文（没有 size 返回空串）。
+//
+// 5.5 图层拆分允许各图层落在不同分辨率档；平台按「实际最高档」补收，
+// 绝不按第一张或最低档收费。单图与同档多图的结果与旧实现一致。
+func (o imageOutcome) HighestSpec() string {
+	best, bestArea := "", int64(0)
+	for _, s := range o.Sizes {
+		if area := imageSpecArea(s); area > bestArea {
+			best, bestArea = s, area
+		}
+	}
+	return best
+}
+
+// imageSpecArea 把上游尺寸原文折算成面积（无法解析返回 0）。
+func imageSpecArea(spec string) int64 {
+	p := billing.ParseImageSize(billing.ImageDecl{Size: spec})
+	if p.Width > 0 && p.Height > 0 {
+		return int64(p.Width) * int64(p.Height)
+	}
+	if side, ok := billing.TierSidePixels(p.DeclaredTier); ok {
+		return int64(side) * int64(side)
+	}
+	return 0
+}
+
+// imageSizesMixed 判断同一批产物是否跨了明显不同的面积带。
+//
+// 阈值 2.5 倍：足够识别 1K 与 2K（约 4 倍）这类跨档，又不会把同档内的
+// 长宽比差异（1.5K/2K 的 16:9 与 1:1 约 1.78 倍）误报成混合档。
+func imageSizesMixed(sizes []string) bool {
+	minArea, maxArea := int64(0), int64(0)
+	for _, s := range sizes {
+		area := imageSpecArea(s)
+		if area <= 0 {
+			continue
+		}
+		if minArea == 0 || area < minArea {
+			minArea = area
+		}
+		if area > maxArea {
+			maxArea = area
+		}
+	}
+	return minArea > 0 && maxArea > minArea*5/2
 }
 
 // UserMessage 是给调用方看的那句话（**不透传上游原文**）。
@@ -77,6 +130,7 @@ func judgeImageResponse(body []byte) imageOutcome {
 		Data []struct {
 			URL     string `json:"url"`
 			B64JSON string `json:"b64_json"`
+			Size    string `json:"size"`
 			Error   *struct {
 				Code    string `json:"code"`
 				Message string `json:"message"`
@@ -93,6 +147,9 @@ func judgeImageResponse(body []byte) imageOutcome {
 	for _, d := range p.Data {
 		if d.URL != "" || d.B64JSON != "" {
 			out.Count++
+			if s := strings.TrimSpace(d.Size); s != "" {
+				out.Sizes = append(out.Sizes, s)
+			}
 			continue
 		}
 		if d.Error != nil && (d.Error.Code != "" || d.Error.Message != "") {

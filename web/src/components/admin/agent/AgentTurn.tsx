@@ -138,7 +138,7 @@ export function AgentTurn({
               );
             case "proposal": {
               const p = proposals.get(b.proposalId);
-              if (p) return <AgentProposalCard key={b.key} proposal={p} />;
+              if (p) return <AgentProposalCard key={b.key} proposal={p} collapsible defaultCollapsed />;
               // 流里已经带了摘要/统计：先用骨架把卡片画出来，别让运营盯着"读取中"。
               if (b.preview) {
                 const skeleton: AgentProposal = {
@@ -152,7 +152,7 @@ export function AgentTurn({
                   diff: { stats: b.preview.diffStats ?? { added: 0, changed: 0, removed: 0 }, items: [] },
                   created_at: "",
                 };
-                return <AgentProposalCard key={b.key} proposal={skeleton} preview />;
+                return <AgentProposalCard key={b.key} proposal={skeleton} preview collapsible defaultCollapsed />;
               }
               return (
                 <div key={b.key} className="agent-say agent-say--muted">
@@ -168,6 +168,8 @@ export function AgentTurn({
                   key={b.key}
                   ask={b.ask}
                   sessionId={sessionId}
+                  collapsible
+                  defaultCollapsed
                   onSettled={(status, answer) => onAnswerAsk(b.ask.askId, status, answer)}
                 />
               );

@@ -1,111 +1,74 @@
 import { useCallback, useMemo, useState } from "react";
 
 import { Dialog } from "@/components/common/Dialog";
+import { EntityIcon } from "@/components/common/EntityIcon";
+import { Icon, type IconName } from "@/components/common/Icon";
 import { PageTabPanels } from "@/components/common/PageTabs";
-import { Tabs } from "@/components/common/Tabs";
+import { Tag } from "@/components/common/StatusTag";
 import { toastOk } from "@/components/common/Toaster";
 import { toastApiError } from "@/lib/apiToast";
-import { useAdminAppPluginInstallsQuery, useSetAppStatusMutation, useUpdateAppMutation } from "@/lib/api";
-import { assertNever } from "@/lib/utils";
+import { useSetAppStatusMutation, useUpdateAppMutation } from "@/lib/api";
+import { cn, assertNever } from "@/lib/utils";
 import type { AdminAppItem } from "@/types";
 import type { PageTab } from "@/lib/pageTabs";
-import { PluginDataPanel } from "@/components/plugins/PluginDataPanel";
+import { appModuleOf } from "@/apps/registry.gen";
 import { AppEditDialog } from "./AppEditDialog";
 import { BrandTab } from "./tabs/BrandTab";
 import { NoticesTab } from "./tabs/NoticesTab";
 import { OverviewTab } from "./tabs/OverviewTab";
-import { PluginsTab } from "./tabs/PluginsTab";
 import { ReleasesTab } from "./tabs/ReleasesTab";
 
-/** 运行期插件页签的 key 前缀。生成与解析只在本文件两处，必须成对改。 */
-const PLUGIN_TAB_PREFIX = "plugin:";
+/** 应用包页签的 key 前缀（模块页签由 registry.gen.ts 生成）。 */
+const MODULE_TAB_PREFIX = "module:";
 
-/** 静态页签的 key 联合（显式写死：从常量反推会与常量注解形成循环引用）。 */
-type StaticAppTabKey = "overview" | "brand" | "notices" | "releases" | "plugins";
+/** 左侧分区导航的静态项。 */
+type StaticAppTabKey = "overview" | "brand" | "notices" | "releases";
 
-/** 静态页签定义必须是模块级常量：每次 render 新建数组会让页签条的 useMemo 失效。 */
-const APP_TABS: readonly PageTab<StaticAppTabKey>[] = [
-  { key: "overview", label: "概览" },
-  { key: "brand", label: "品牌" },
-  { key: "notices", label: "公告" },
-  { key: "releases", label: "版本" },
+/** 静态分区必须是模块级常量：每次 render 新建数组会让下游 memo 失效。 */
+const APP_SECTIONS: readonly { key: StaticAppTabKey; label: string; icon: IconName }[] = [
+  { key: "overview", label: "概览", icon: "home" },
+  { key: "brand", label: "品牌", icon: "tag" },
+  { key: "notices", label: "公告", icon: "bell" },
+  { key: "releases", label: "版本", icon: "refresh" },
 ];
 
-/**
- * 「插件」清单页签（安装/卸载入口），**恒在整条页签条的最右**。
- *
- * 为什么不是普通一项：已装插件各占一个页签（见 `pluginTabs`），它们会随安装数量
- * 增长，把管理入口挤到中间去，用户每装一个插件就得重新找它。所以这里两件事一起做：
- *  1. 数组顺序永远最后（`tabs` 的拼装顺序）；
- *  2. `tab--pin` 让它在还有空位时被 `margin-left:auto` 顶到最右
- *     （内容超宽时 auto 退化为 0，紧贴前一项 —— 不会跑到屏幕外）。
- */
-const PLUGINS_TAB: PageTab<StaticAppTabKey> = { key: "plugins", label: "插件", className: "tab--pin" };
+/** 应用包页签：由 registry.gen.ts 生成，key 以 module: 前缀收敛。 */
+type ModuleTabKey = `module:${string}`;
+type AppTabKey = StaticAppTabKey | ModuleTabKey;
 
-/** 运行期页签：一个已安装插件一个，卸载即消失。 */
-type PluginTabKey = `plugin:${string}`;
-type AppTabKey = StaticAppTabKey | PluginTabKey;
-
-const STATIC_TAB_KEYS: readonly string[] = [...APP_TABS.map((t) => t.key), PLUGINS_TAB.key];
-
-/**
- * 页签与面板共用的 id 前缀。
- *
- * 为什么写成常量而不是两处 `idPrefix="app-manage"`：页签条在顶栏、面板在 body，
- * 是同一个 tablist 的两半，前缀必须逐字一致（否则 `aria-labelledby` 断链，
- * `getByRole("tabpanel", { name })` 全部失配）。而 UI 契约门禁 M18 是按
- * **字面量**计数的 —— 同文件出现两次会被判成"两组页签"。常量避开这个误判。
- */
+/** 页签与面板共用的 id 前缀（同一次渲染里必须唯一）。 */
 const TAB_ID = "app-manage";
 
-/** 没有任何页签脏态时的共享空对象：避免每帧新建 `{}` 让下游 memo 全失效。 */
-const EMPTY_DIRTY: Partial<Record<StaticAppTabKey, boolean>> = {};
+/** 没有任何分区脏态时的共享空对象：避免每帧新建 `{}` 让下游 memo 全失效。 */
+const EMPTY_DIRTY: Partial<Record<AppTabKey, boolean>> = {};
 
 type UiState = {
   /** 这份状态属于哪个应用。换应用 / 关闭后重开都靠它判定"新会话"。 */
   appId: number;
   tab: AppTabKey;
-  dirty: Partial<Record<StaticAppTabKey, boolean>>;
+  dirty: Partial<Record<AppTabKey, boolean>>;
 };
 
-/**
- * 判别运行期页签。
- *
- * 为什么要在 switch 之前分流：静态六键是闭合联合，`default: assertNever(k)`
- * 能在**编译期**抓到"加了页签忘了写 case"（overview 曾落在 default 上显示错内容）；
- * 运行期 key 无法穷举，所以先在这里判别，插件分支不进 switch。
- */
-function isStaticTab(k: AppTabKey): k is StaticAppTabKey {
-  return STATIC_TAB_KEYS.includes(k);
+/** 判别应用包页签：模板字面量在运行期是 string，这里做唯一一次类型收敛。 */
+function isModuleTab(k: AppTabKey): k is ModuleTabKey {
+  return k.startsWith(MODULE_TAB_PREFIX);
 }
 
-/** 拼运行期页签 key。模板字面量在运行期是 string，这里做**唯一**一次类型收敛。 */
-function pluginTabKey(key: string): AppTabKey {
-  return `${PLUGIN_TAB_PREFIX}${key}` as PluginTabKey;
+function moduleTabKey(key: string): ModuleTabKey {
+  return `${MODULE_TAB_PREFIX}${key}`;
 }
 
 /**
- * 应用管理弹窗（顶栏页签：静态四项 + 每个已安装插件一项 + 「插件」清单）。
+ * 应用管理弹窗（左侧分区导航 + 右侧内容）。
  *
- * 「在线」页签已并入「概览」（2026-11-20）：两页读同一条 `/stats`，分开只会让
- * 运营在两个页签之间来回核对。维护模式与停用/启用的语义分工写在 OverviewTab。
- *
- * 四条结构约定（改之前先读）：
- *  1. **页签住顶栏**（`Dialog` 的 `headExtra`），不再单独占一行。于是
- *     "页签不随内容滚动"由结构保证（它在滚动容器之外），不再依赖 sticky。
- *     **顶栏没有标题**：页签条从左边距起排，`variant="line"`（下划线）贴底，
- *     2px 选中线正好压在顶栏分隔线上。可访问名走 `Dialog.ariaLabel`。
- *  2. **「插件」清单页签恒在最右**（`PLUGINS_TAB` = 最后一项 + `tab--pin`）：
- *     已装插件的数据页签排在它**左边**，装多少个都不会把它挤到中间。
- *  3. **没有底栏**：`Dialog` 只在传了 `actions`/`footer` 时渲染 `.dl-foot`。
- *     关闭路径是右上角 X / Esc / 点遮罩三条；「查看密钥」在概览页签的动作行里。
- *  4. **页签状态挂在最外层**：顶栏由 `Dialog` 产出，状态只能在它之上；
- *     换应用与关闭都不重挂 `Dialog`（那会丢掉关闭过渡），改用「带 appId 的会话状态」。
- *
- * 尺寸（宽/高）唯一来源是 `components.css` 的 `.dialog.app-manage-dialog`：
- * 不传 `size` 也不写内联样式，避免「size 一档、className 一档」两个真相源。
- * 各页签内容高差极大（概览带图表、公告只有一行），外壳必须定高，
- * 否则切页签时整个弹窗会上下各弹半格。
+ * 布局约定：
+ *  1. **左栏固定分区导航**（概览 / 品牌 / 公告 / 版本 / 应用包页签），身份区在导航上方，
+ *     页签不再堆在顶栏 —— 页签数量不随模块与运行期数据增长而挤压标题。
+ *  2. **右栏是唯一滚动容器**：`.app-manage-pane > .page-tabs > .tab-panel` 承担滚动，
+ *     弹窗外壳定高，切分区时尺寸恒定（理由见 components.css 的 `.app-manage-dialog`）。
+ *  3. **没有底栏**：关闭路径是右上角 X / Esc / 点遮罩三条；「查看密钥」在概览分区里。
+ *  4. **状态挂在最外层**：换应用与关闭都不重挂 `Dialog`（那会丢掉关闭过渡），
+ *     改用「带 appId 的会话状态」。
  */
 export function AppManageDialog({
   app,
@@ -128,7 +91,7 @@ export function AppManageDialog({
   // `onDirtyChange(false)`，不清就会把「未保存」圆点带到下一次打开。
   if (app === null && ui !== null) setUi(null);
 
-  // 换应用 = 新会话：渲染期归一，不写 effect（effect 会先渲染一帧旧页签，
+  // 换应用 = 新会话：渲染期归一，不写 effect（effect 会先渲染一帧旧分区，
   // 那一帧的 aria-controls 指向不存在的面板）。
   const cur = app && ui?.appId === app.id ? ui : null;
   const tab: AppTabKey = cur?.tab ?? "overview";
@@ -146,48 +109,39 @@ export function AppManageDialog({
     [appId],
   );
 
-  // 页签集合与「插件」页签共用同一份清单（同 queryKey ⇒ 一次请求、共享缓存）。
-  // 各查一次会出现"装完页签不出现 / 卸载后页签还在"。
-  // app 为空时传 0：hook 内部 `enabled: id > 0`，不会打请求。
-  const installs = useAdminAppPluginInstallsQuery(appId);
-  const pluginTabs = useMemo<PageTab<AppTabKey>[]>(
-    () =>
-      (installs.data?.items ?? [])
-        // 3=已卸载：页签消失（数据仍在，「插件」页签里可重新启用或清除）。
-        .filter((it) => it.status !== 3)
-        .map((it) => ({ key: pluginTabKey(it.plugin_key), label: it.name })),
-    [installs.data],
-  );
-  /** 顺序不变量：静态五项 → 各插件数据页 → 「插件」清单（恒最右，见 PLUGINS_TAB）。 */
+  // 应用包页签：只有 apps.slug 命中已注册模块时出现；删除模块目录并重新生成后自然消失。
+  const moduleSlug = app?.has_module ? app.slug : "";
+  const moduleTabs = useMemo<PageTab<AppTabKey>[]>(() => {
+    const mod = moduleSlug ? appModuleOf(moduleSlug) : null;
+    return (mod?.tabs ?? [])
+      .slice()
+      .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
+      .map((t) => ({ key: moduleTabKey(t.key), label: t.label, icon: t.icon ?? "globe" }));
+  }, [moduleSlug]);
+
+  /** 顺序不变量：核心四项 → 应用包页签。 */
   const tabs = useMemo<readonly PageTab<AppTabKey>[]>(
-    () => [...APP_TABS, ...pluginTabs, PLUGINS_TAB],
-    [pluginTabs],
+    () => [...APP_SECTIONS, ...moduleTabs],
+    [moduleTabs],
   );
   const tabKeys = useMemo(() => tabs.map((t) => t.key), [tabs]);
 
-  // 当前页签可能已被移除（刚卸载）：渲染期推导兜底，不写 effect 纠偏 ——
+  // 当前分区可能已被移除（模块下线）：渲染期推导兜底，不写 effect 纠偏 ——
   // effect 会先渲染一帧 aria-controls 指向不存在的面板。
-  const activeTab: AppTabKey = tabs.some((t) => t.key === tab) ? tab : "plugins";
+  const activeTab: AppTabKey = tabs.some((t) => t.key === tab) ? tab : "overview";
 
   const markedKeys = useMemo(
-    () => (Object.keys(dirty) as StaticAppTabKey[]).filter((k) => dirty[k]),
+    () => (Object.keys(dirty) as AppTabKey[]).filter((k) => dirty[k]),
     [dirty],
   );
-  // 脏点合并放在这里：`PageTabPanels` 只知道面板，不认识 markedKeys。
-  // 用 Set 而不是 includes：页签 key 是 `AppTabKey`（含运行期前缀），
-  // 而脏态只可能落在静态键上，两者取交集要按 string 比。
   const marked = useMemo(() => new Set<string>(markedKeys), [markedKeys]);
-  const items = useMemo(
-    () => (marked.size ? tabs.map((t) => (marked.has(t.key) ? { ...t, mark: true } : t)) : tabs),
-    [tabs, marked],
-  );
 
   const setTabDirty = useCallback(
-    (k: StaticAppTabKey, d: boolean) => {
+    (k: AppTabKey, d: boolean) => {
       setUi((prev) => {
         const base =
           prev && prev.appId === appId ? prev : { appId, tab: "overview" as AppTabKey, dirty: EMPTY_DIRTY };
-        if (base.dirty[k] === d) return base; // 同值不产生新对象（原实现口径）
+        if (base.dirty[k] === d) return base; // 同值不产生新对象
         return { ...base, dirty: { ...base.dirty, [k]: d } };
       });
     },
@@ -211,14 +165,15 @@ export function AppManageDialog({
 
   const renderPanel = (k: AppTabKey) => {
     if (!app) return null;
-    // 运行期页签：key 里带插件标识，数据面板按 appId + 插件 key 取数。
-    if (!isStaticTab(k)) {
-      return <PluginDataPanel appId={app.id} pluginKey={k.slice(PLUGIN_TAB_PREFIX.length)} />;
+    // 应用包页签：key 里带模块页签标识，组件由 registry.gen.ts 提供。
+    if (isModuleTab(k)) {
+      const key = k.slice(MODULE_TAB_PREFIX.length);
+      const tabDef = appModuleOf(app.slug)?.tabs.find((t) => t.key === key);
+      if (!tabDef) return null;
+      const Component = tabDef.Component;
+      return <Component app={app} onDirtyChange={(d) => setTabDirty(k, d)} />;
     }
     switch (k) {
-      // overview 必须显式列出：此前它落在 default 上，于是"未知 key"会被
-      // 静默渲染成概览 —— 加一个页签忘了写 case 也不会报错，只会显示错内容。
-      // 现在 default 用 assertNever：漏 case 直接编译失败。
       case "overview":
         return (
           <OverviewTab
@@ -236,59 +191,82 @@ export function AppManageDialog({
         return <NoticesTab app={app} />;
       case "releases":
         return <ReleasesTab app={app} />;
-      case "plugins":
-        return <PluginsTab app={app} onOpenPlugin={(key) => patch({ tab: pluginTabKey(key) })} />;
       default:
+        // 漏写 case 直接编译失败（未知 key 不会被静默渲染成概览）。
         return assertNever(k);
     }
   };
+
+  const title = app ? app.display_name || app.name : "";
 
   return (
     <Dialog
       open={app !== null}
       onClose={onClose}
+      title={app ? `${title} · 应用管理` : "应用管理"}
       className="app-manage-dialog"
       closeButton
-      /* 顶栏不显示标题（产品决定：页签条自己就是身份）。名字改由 ariaLabel 提供 ——
-         没有它，`getByRole("dialog", { name: /应用管理/ })` 与读屏都会退化成「对话框」。 */
-      ariaLabel={app ? `${app.display_name || app.name} · 应用管理` : "应用管理"}
-      headExtra={
-        app ? (
-          <Tabs
-            items={items}
-            value={activeTab}
-            onChange={(k) => patch({ tab: k as AppTabKey })}
-            variant="line"
-            idPrefix={TAB_ID}
-            label="应用管理"
-            panelId={`${TAB_ID}-panel-${activeTab}`}
-          />
-        ) : null
-      }
     >
       {app ? (
-        <>
-          {outOfFilter ? (
-            <div className="alert-banner info">
-              <span>该应用已不符合当前筛选条件，列表不再显示它；此处的数据是最后一次读取的结果。</span>
+        <div className="app-manage">
+          <aside className="app-manage-rail">
+            <div className="app-manage-id">
+              <EntityIcon url={app.logo_url} name={title} size="md" />
+              <div className="app-manage-id__txt">
+                <div className="app-manage-id__name" title={title}>
+                  {title}
+                </div>
+                <div className="app-manage-id__slug mono">{app.slug}</div>
+              </div>
             </div>
-          ) : null}
-          {/* key 绑 app.id：换应用时面板栈的「已访问集合」必须一起归零，
-              否则会预挂载上一个应用看过、这个应用还没打开过的页签。 */}
-          <PageTabPanels
-            key={app.id}
-            value={activeTab}
-            idPrefix={TAB_ID}
-            keys={tabKeys}
-            // 保活已访问过的页签：品牌九个字段、维护文案都是长表单，
-            // 切去看一眼公告再回来内容就没了，用户只会当成 bug 重填一遍；
-            // 插件面板同理（筛选/页码/勾选/未提交的表单）。
-            // 页签在运行期消失（卸载插件）时，按 keys 把对应面板一起卸载。
-            keepMounted
-          >
-            {renderPanel}
-          </PageTabPanels>
-          {/* 编辑弹窗挂在页签之外：切页签不会把正在编辑的表单一起卸载。 */}
+            <div className="app-manage-meta">
+              {app.status === 1 ? <Tag tone="success">启用</Tag> : <Tag tone="gray">停用</Tag>}
+              {app.has_module ? <Tag tone="info">{app.module_name || "应用包"}</Tag> : null}
+              {app.maintenance_mode ? <Tag tone="warning">维护中</Tag> : null}
+            </div>
+            <nav className="app-manage-nav" aria-label="应用管理分区">
+              {tabs.map((it) => {
+                const on = activeTab === it.key;
+                return (
+                  <button
+                    key={it.key}
+                    id={`${TAB_ID}-tab-${it.key}`}
+                    type="button"
+                    className={cn(on && "is-on")}
+                    aria-current={on ? "page" : undefined}
+                    onClick={() => patch({ tab: it.key })}
+                  >
+                    <Icon name={it.icon ?? "rows"} size={15} />
+                    <span className="app-manage-nav__txt">{it.label}</span>
+                    {marked.has(it.key) ? <span className="tab-dot" aria-hidden="true" /> : null}
+                  </button>
+                );
+              })}
+            </nav>
+          </aside>
+
+          <section className="app-manage-pane">
+            {outOfFilter ? (
+              <div className="alert-banner info">
+                <span>该应用已不符合当前筛选条件，列表不再显示它；此处的数据是最后一次读取的结果。</span>
+              </div>
+            ) : null}
+            {/* key 绑 app.id：换应用时面板栈的「已访问集合」必须一起归零，
+                否则会预挂载上一个应用看过、这个应用还没打开过的分区。 */}
+            <PageTabPanels
+              key={app.id}
+              value={activeTab}
+              idPrefix={TAB_ID}
+              keys={tabKeys}
+              panelClassName={(k) => (isModuleTab(k) ? "tab-panel--flush" : undefined)}
+              // 保活已访问过的分区：品牌九个字段、维护文案都是长表单，
+              // 切去看一眼公告再回来内容就没了，用户只会当成 bug 重填一遍。
+              keepMounted
+            >
+              {renderPanel}
+            </PageTabPanels>
+          </section>
+          {/* 编辑弹窗挂在分区之外：切分区不会把正在编辑的表单一起卸载。 */}
           <AppEditDialog
             app={app}
             open={editing}
@@ -307,7 +285,7 @@ export function AppManageDialog({
               )
             }
           />
-        </>
+        </div>
       ) : null}
     </Dialog>
   );

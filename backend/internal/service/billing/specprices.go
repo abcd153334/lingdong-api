@@ -483,6 +483,23 @@ func validateSpecPrices(modality string, sp model.SpecPrices) (warnings []string
 		if sp.MaxN == nil {
 			return nil, errors.New("图片模型必须配置单次张数上限（决定单次生成的最坏金额与结算上限）")
 		}
+		// 参考图计价：图片与视频共用同一套 ref_image_price / ref_image_free 语义。
+		// imageCharge 早已按参考图收费，此前这里却把两个字段当"外来键"拒绝，
+		// 导致「代码能算、运营配不进去」——按本方案放开。
+		if err := checkNonNeg("参考图单价", sp.RefImagePrice); err != nil {
+			return nil, err
+		}
+		if sp.RefImageFree != nil {
+			if *sp.RefImageFree < 0 {
+				return nil, errors.New("参考图免费张数不能为负数（0 表示不免费，要全部免费请把单价填 0）")
+			}
+			if *sp.RefImageFree > MaxImageN {
+				return nil, fmt.Errorf("参考图免费张数必须在 0–%d 之间", MaxImageN)
+			}
+		}
+		if sp.RefImageFree != nil && *sp.RefImageFree > 0 && sp.RefImagePrice == nil {
+			warnings = append(warnings, "配了参考图免费张数但没有参考图单价，免费额度不会生效")
+		}
 		// 默认档（resolution_fixed）是「不传 size / auto / 只传比例」时的计费档。
 		//
 		// 非空时必须命中自己的 tier_price —— 这是**硬错**，理由与"上游能力"无关：
@@ -506,8 +523,7 @@ func validateSpecPrices(modality string, sp model.SpecPrices) (warnings []string
 		// 视频=型号固定档）。不再另立 default_tier：一个概念两个字段，必然有一天两边不一致。
 		if err := rejectForeign(sp, SpecKindPerImage, "second_price", "per_second_price", "per_task_price", "per_clip_price",
 			"max_seconds", "allow_auto_duration", "long_after_seconds", "long_video_multiplier",
-			"min_price", "ref_image_price", "ref_image_free", "ref_audio_price", "ref_video_price",
-			"ref_video_second_price"); err != nil {
+			"min_price", "ref_audio_price", "ref_video_price", "ref_video_second_price"); err != nil {
 			return nil, err
 		}
 		// 必须回 warnings 而不是 nil：命名返回值被 nil 覆盖 = 上面收集的告警全部丢失，

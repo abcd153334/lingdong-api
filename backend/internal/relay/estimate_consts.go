@@ -22,6 +22,10 @@ const (
 	// 1024×1024 高细节约 765 token，低细节约 85；图片模型常按图计费不按 token，
 	// 这里覆盖的是「chat 里带图、上游按视觉 token 收费」的情况。
 	tokensPerImagePart = 1024
+
+	// tokensPerVideoSecond 是视频输入的保守下限；无法从 URL 读取时长，
+	// 先按 1 秒计，实际以服务端返回 usage 为准。
+	tokensPerVideoSecond = 1024
 	// tokensPerAudioSecond 是音频输入每秒折合的 token 上限。
 	tokensPerAudioSecond = 10
 	// audioBytesPerSecond 是估算音频秒数用的字节率：WAV 16bit/16kHz 单声道 = 32KB/s。

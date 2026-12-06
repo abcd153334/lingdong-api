@@ -41,6 +41,32 @@ func TestSanitizeMasksSecrets(t *testing.T) {
 	}
 }
 
+// TestSanitizeResponseKeepsInlineMedia 锁住响应侧与请求侧的唯一差异：
+//
+// 请求里的 data:/b64 是用户上传内容，抹掉省空间；响应里的它们是**生成结果**，
+// 抹掉后前端就无法从原始响应还原内联预览。两侧仍都必须抹掉真实密钥。
+func TestSanitizeResponseKeepsInlineMedia(t *testing.T) {
+	const b64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB"
+	const dataURL = "data:image/png;base64,AAAAAAAAAAAAAAAAAAAA"
+	raw := `{"api_key":"sk-live-abcdef123456","data":[{"b64_json":"` + b64 + `","url":"` + dataURL + `"}]}`
+
+	out := string(SanitizeResponse([]byte(raw)))
+	if strings.Contains(out, "sk-live-abcdef123456") {
+		t.Fatalf("响应侧仍必须抹掉密钥:\n%s", out)
+	}
+	if !strings.Contains(out, b64) {
+		t.Fatalf("响应侧不应抹掉 b64_json:\n%s", out)
+	}
+	if !strings.Contains(out, dataURL) {
+		t.Fatalf("响应侧不应抹掉 data URL:\n%s", out)
+	}
+
+	req := string(Sanitize([]byte(raw)))
+	if strings.Contains(req, b64) || strings.Contains(req, dataURL) {
+		t.Fatalf("请求侧仍应抹掉内联媒体:\n%s", req)
+	}
+}
+
 // TestSanitizeFormEncoding 覆盖表单/查询串形态（multipart 摘要、urlencoded）。
 func TestSanitizeFormEncoding(t *testing.T) {
 	raw := "model=x&api_key=sk-abcdef123456&token=tok_9&signature=abcd1234"

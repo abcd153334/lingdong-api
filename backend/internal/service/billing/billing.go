@@ -191,6 +191,7 @@ type SettleResult struct {
 //     释放跳过回退，负冻结永久留在账上。此前"不可达"只是因为 Estimate 恰好把负数
 //     钳成了 0 —— 用另一个函数的巧合保护自己，属结构性缺陷。
 //   - 超上限拒绝：预扣前就报错，不让一次异常请求冻结出天文数字。
+//
 // Freeze 预扣余额并建立计费会话（幂等入口）。
 //
 // 幂等是**冻结这一层**的职责，不是适配器或控制器的：重复键要在动钱之前就判掉，
@@ -323,11 +324,11 @@ func (s *Service) freezeOnce(ctx context.Context, in FreezeInput) (*Session, err
 			Frozen:    in.Amount,
 			CallKind:  normalizeCallKind(in.CallKind),
 			// 计费维度在冻结期就落库：回收/补结没有第二份来源，见 FreezeInput.Estimate。
-			ImageSpec:         in.Estimate.ImageSpec,
-			ImageRatio:        in.Estimate.ImageRatio,
-			ImageQuality:      in.Estimate.ImageQuality,
+			ImageSpec:         textx.TruncateRunes(in.Estimate.ImageSpec, 32),
+			ImageRatio:        textx.TruncateRunes(in.Estimate.ImageRatio, 16),
+			ImageQuality:      textx.TruncateRunes(in.Estimate.ImageQuality, 16),
 			ImageN:            in.Estimate.ImageN,
-			ImageSpecSource:   in.Estimate.ImageSpecSource,
+			ImageSpecSource:   textx.TruncateRunes(in.Estimate.ImageSpecSource, 16),
 			AudioDurationSecs: in.Estimate.AudioDurationSecs,
 			AudioChars:        in.Estimate.AudioChars,
 			RerankDocs:        in.Estimate.RerankDocs,
@@ -426,6 +427,24 @@ func logCalcFallback(scope string, err error, frozen int64) {
 
 // Settle 结算：按快照复核实际用量 → 计算 charge → 差额 UPDATE + usages 终态 + settle 流水。
 // diff == 0 时不写差额流水。允许多扣至余额下限（默认 0，不透支）。
+// MarkDelivery 在 Settle 前留下“上游已经交付”的证据。
+//
+// settle 事务失败时 upstream_request_id 会随事务回滚；回收任务只能看到
+// pending + 空 upstream id，从而按“无证据孤儿”退款。这里用独立短事务先落
+// 证据，只更新 pending 行，不改状态/不写流水，失败也不影响主流程。
+func (s *Service) MarkDelivery(ctx context.Context, usageID uint64, upstreamID, source string, status int) error {
+	if usageID == 0 || strings.TrimSpace(upstreamID) == "" {
+		return nil
+	}
+	return s.db.WithContext(ctx).Model(&model.Usage{}).
+		Where("id = ? AND status = ?", usageID, model.UsageStatusPending).
+		Updates(map[string]any{
+			"upstream_request_id": upstreamID,
+			"usage_source":        normalizeSource(source),
+			"http_status":         status,
+		}).Error
+}
+
 func (s *Service) Settle(ctx context.Context, sess *Session, in SettleInput) (SettleResult, error) {
 	if sess == nil || sess.closed {
 		return SettleResult{}, ErrSessionClosed
@@ -612,14 +631,14 @@ func (s *Service) Settle(ctx context.Context, sess *Session, in SettleInput) (Se
 			"cache_write1h_tokens": in.Usage.CacheWrite1hTokens, "image_tokens": in.Usage.ImageTokens,
 			"audio_input_tokens": in.Usage.AudioInputTokens, "audio_output_tokens": in.Usage.AudioOutputTokens,
 			"image_spec": textx.TruncateRunes(in.Usage.ImageSpec, 32), "image_ratio": textx.TruncateRunes(in.Usage.ImageRatio, 16),
-			"image_quality": in.Usage.ImageQuality, "image_n": in.Usage.ImageN,
+			"image_quality": textx.TruncateRunes(in.Usage.ImageQuality, 16), "image_n": in.Usage.ImageN,
 			"image_spec_source":   textx.TruncateRunes(in.Usage.ImageSpecSource, 16),
 			"upstream_spec":       upstreamSpec,
 			"audio_duration_secs": in.Usage.AudioDurationSecs, "audio_chars": in.Usage.AudioChars,
 			"rerank_docs": in.Usage.RerankDocs,
 			"cost":        in.Cost, "charge": charge,
 			"error_msg":           textx.TruncateRunes(in.ErrorMsg, 500),
-			"upstream_request_id": in.UpstreamRequestID, "request_digest": in.RequestDigest,
+			"upstream_request_id": textx.TruncateRunes(in.UpstreamRequestID, 128), "request_digest": in.RequestDigest,
 			"usage_source": normalizeSource(in.UsageSource),
 			"raw_usage":    textx.TruncateRunes(in.RawUsage, rawUsageMaxLen),
 			// 必须用本地 anomaly（含截顶/透支/漂移标记与 ChargeDetailed 的口径标记），

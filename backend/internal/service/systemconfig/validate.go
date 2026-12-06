@@ -13,9 +13,11 @@ import (
 	"lingdong-api/internal/conf"
 	"lingdong-api/internal/pkg/affcfg"
 	"lingdong-api/internal/pkg/errs"
+	"lingdong-api/internal/pkg/groupcfg"
 	"lingdong-api/internal/pkg/logger"
 	"lingdong-api/internal/pkg/sitecfg"
 	"lingdong-api/internal/pkg/ssrf"
+	"lingdong-api/internal/pkg/tiercfg"
 	"lingdong-api/internal/pkg/uploadcfg"
 	"lingdong-api/internal/service/payment"
 	"lingdong-api/internal/service/releasecheck"
@@ -69,7 +71,12 @@ func maskSensitive(v any) any {
 // 数组按**稳定 id**对齐而不是下标：前端支持卡片 ↑↓ 调序，按下标还原会让
 // 「虎皮椒微信」拿到「虎皮椒支付宝」的密钥 —— 表现是支付验签随机失败，
 // 而两边配置看起来都正常。
-func restoreSensitive(next, prev any, path string) any {
+//
+// 敏感字段值**包含** Mask 但**非精确相等**（如 `******sk-xxx`）是前端拼接残留：
+// 一旦落库，下次读取又会被整串打成 Mask，界面看似「已设置」实则密钥已损坏，
+// 且极难排查。这里直接拒绝保存（400），而不是猜意图截断 —— 精确等于 Mask 仍走
+// 还原，空串仍表示清空，两条正常路径不受影响。
+func restoreSensitive(next, prev any, path string) (any, error) {
 	switch t := next.(type) {
 	case map[string]any:
 		pm, _ := prev.(map[string]any)
@@ -88,13 +95,21 @@ func restoreSensitive(next, prev any, path string) any {
 				t[k] = ""
 				continue
 			}
+			// 拼接残留兜底：敏感字段值含 Mask 但非精确相等 → 拒绝保存。
+			if s, ok := val.(string); ok && s != "" && storage.IsCredentialField(k) && strings.Contains(s, Mask) {
+				return nil, bad(fmt.Sprintf("敏感字段「%s.%s」含占位符 %s，疑似前端拼接，请重新填写", path, k, Mask))
+			}
 			var pv any
 			if pm != nil {
 				pv = pm[k]
 			}
-			t[k] = restoreSensitive(val, pv, path+"."+k)
+			v2, err := restoreSensitive(val, pv, path+"."+k)
+			if err != nil {
+				return nil, err
+			}
+			t[k] = v2
 		}
-		return t
+		return t, nil
 	case []any:
 		pl, _ := prev.([]any)
 		byID := alignByID(pl)
@@ -108,11 +123,15 @@ func restoreSensitive(next, prev any, path string) any {
 			} else if pl != nil && i < len(pl) {
 				pv = pl[i]
 			}
-			t[i] = restoreSensitive(val, pv, fmt.Sprintf("%s[%d]", path, i))
+			v2, err := restoreSensitive(val, pv, fmt.Sprintf("%s[%d]", path, i))
+			if err != nil {
+				return nil, err
+			}
+			t[i] = v2
 		}
-		return t
+		return t, nil
 	default:
-		return next
+		return next, nil
 	}
 }
 
@@ -228,6 +247,12 @@ var modalitySet = map[string]bool{
 
 // validate 逐键语义校验（只校验本次提交的键，未提交的保持原值不动）。
 func validate(ctx context.Context, gdb *gorm.DB, adminID uint64, next, prev map[string]json.RawMessage) error {
+	if raw, ok := next["cloud_manifest_enabled"]; ok {
+		var enabled bool
+		if err := json.Unmarshal(raw, &enabled); err != nil {
+			return bad("云端模型目录开关必须是布尔值")
+		}
+	}
 	if raw, ok := next["site"]; ok {
 		var s sitecfg.Site
 		if err := json.Unmarshal(raw, &s); err != nil {
@@ -258,20 +283,52 @@ func validate(ctx context.Context, gdb *gorm.DB, adminID uint64, next, prev map[
 		}
 	}
 	if raw, ok := next["group_discount"]; ok {
-		var m map[string]int64
-		if err := json.Unmarshal(raw, &m); err != nil {
-			return bad("分组折扣必须是整数微比例（1.0 = 1000000）")
+		rules, err := groupcfg.Decode(raw)
+		if err != nil {
+			return bad(err.Error())
 		}
-		if _, ok := m["default"]; !ok {
-			return bad("分组折扣必须包含 default 分组")
+		if err := groupcfg.Validate(rules); err != nil {
+			return bad(err.Error())
 		}
-		for g, v := range m {
-			if v <= 0 {
-				return bad("分组折扣「" + g + "」必须大于 0")
+	}
+	// 分组升级与分组折扣是**两张互相引用的表**，且允许分片提交：
+	// 只校验本次提交的键会漏掉「单独删掉被阈值引用的分组」。因此只要任一键出现，
+	// 就用 prev 补全另一个，对“最终生效”的两张表做交叉校验。
+	if _, tiersIn := next["group_tiers"]; tiersIn || next["group_discount"] != nil {
+		rawDisc := next["group_discount"]
+		if rawDisc == nil {
+			rawDisc = prev["group_discount"]
+		}
+		var rules map[string]groupcfg.Rule
+		if rawDisc != nil {
+			var err error
+			rules, err = groupcfg.Decode(rawDisc)
+			if err != nil {
+				return bad(err.Error())
 			}
-			if v > 10*microScale {
-				return bad("分组折扣「" + g + "」不能超过 10 倍")
+		}
+		tc := tiercfg.Default()
+		if raw, ok := next["group_tiers"]; ok {
+			if err := json.Unmarshal(raw, &tc); err != nil {
+				return bad("分组升级配置格式不合法")
 			}
+		} else if raw, ok := prev["group_tiers"]; ok {
+			if err := json.Unmarshal(raw, &tc); err != nil {
+				return bad("分组升级配置格式不合法")
+			}
+		}
+		tc = tiercfg.Normalize(tc)
+		names := make(map[string]struct{}, len(rules)+1)
+		for g := range rules {
+			names[g] = struct{}{}
+		}
+		// 极端情况：库里连 group_discount 都没有（未播种的自建库）。
+		// 此时只允许 default，避免“保存分组升级必然失败”掩盖真正的问题。
+		if len(names) == 0 {
+			names["default"] = struct{}{}
+		}
+		if err := tiercfg.Validate(tc, names); err != nil {
+			return bad(err.Error())
 		}
 	}
 	// 发布清单地址：保存期只做**字面量**校验（不解析 DNS）。
@@ -315,6 +372,21 @@ func validate(ctx context.Context, gdb *gorm.DB, adminID uint64, next, prev map[
 	}
 	if err := checkMicro(next, "min_topup"); err != nil {
 		return err
+	}
+	if err := checkMicro(next, "register_bonus"); err != nil {
+		return err
+	}
+	// 注册赠送与余额上限分属「通用」「计费」两个页签，提交时可能只带一个键：
+	// 只有本次真的改动了任一侧时才做交叉校验。否则历史遗留的不一致（例如手工改库）
+	// 会让改站点名/通知等无关配置也保存不了 —— 运行期已按上限截断兜底。
+	if _, ok := next["register_bonus"]; ok || next["balance_limit"] != nil {
+		newBonus := confIntOf(next, prev, "register_bonus")
+		newLimit := confIntOf(next, prev, "balance_limit")
+		oldBonus := confIntOf(nil, prev, "register_bonus")
+		oldLimit := confIntOf(nil, prev, "balance_limit")
+		if (newBonus != oldBonus || newLimit != oldLimit) && newLimit > 0 && newBonus > newLimit {
+			return bad("注册赠送金额不能超过单用户余额上限")
+		}
 	}
 	if raw, ok := next["cny_per_usd"]; ok {
 		var v json.Number
@@ -485,9 +557,6 @@ var retentionLabel = map[string]string{
 	"archive_retention_days": "归档保留天数",
 	"audit_retention_days":   "审计保留天数",
 }
-
-// microScale 是金额/倍率的刻度（1.0 = 1e6）。
-const microScale = 1_000_000
 
 // validateEmail 校验邮件配置：启用时 SMTP 必填；四个场景模板缺一不可。
 func validateEmail(raw json.RawMessage) error {

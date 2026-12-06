@@ -53,9 +53,12 @@ const KEY_TAB_SOURCE = {
   // 注册与二次验证放在「通用」，因为它们决定"谁能进来"，与站点一起第一次配置；
   // 登录防护属于"进来之后怎么防"，留在安全页签。
   auth_register: "general",
+  // 新用户注册赠送：金额配置，但归属于“注册与准入”操作链，放通用页签。
+  register_bonus: "general",
   auth_mfa: "general",
   // 计费
   group_discount: "billing",
+  group_tiers: "billing",
   cny_per_usd: "billing",
   balance_limit: "billing",
   min_topup: "billing",
@@ -248,7 +251,7 @@ export function mergeTabBaseline(
  */
 const MSG_TAB: ReadonlyArray<readonly [RegExp, ConfigTab]> = [
   [
-    /余额上限|最低充值|分组折扣|分组「|结算币种|邀请返利|奖励/,
+    /余额上限|最低充值|分组折扣|分组「|分组升级|累充|阈值|结算币种|邀请返利|奖励/,
     "billing",
   ],
   [/支付渠道|支付方式|虎皮椒|易支付|渠道「/, "pay"],
@@ -261,6 +264,9 @@ const MSG_TAB: ReadonlyArray<readonly [RegExp, ConfigTab]> = [
 
 export function tabOfMessage(msg: string): ConfigTab | null {
   if (!msg) return null;
+  // “注册赠送金额不能超过单用户余额上限”同时命中“余额上限 → 计费”，
+  // 但字段在“通用 → 注册与准入”；这里必须先收敛，否则运营会被跳到错误的页签。
+  if (msg.includes("注册赠送")) return "general";
   for (const [key, tab] of Object.entries(CONFIG_KEY_TAB)) {
     if (msg === key || msg.startsWith(`${key} `) || msg.startsWith(`${key}「`)) return tab;
   }

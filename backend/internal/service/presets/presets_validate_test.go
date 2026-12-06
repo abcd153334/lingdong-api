@@ -30,8 +30,6 @@ func TestPresetSpecPassesModelBuild(t *testing.T) {
 			in := modelcfg.Input{
 				ID: s.ID, DisplayName: spPreset(s.DisplayName), Vendor: g.Vendor.ID, Modality: s.Modality,
 				BillingMode: mode, BillingModeSet: true,
-				Endpoints: s.Endpoints, EndpointsSet: true,
-				Capabilities: apidoc.CapKeys(s.Caps), CapabilitiesSet: true,
 				Prices:     s.Prices,
 				SpecPrices: s.Spec, SpecPricesSet: mode == model.BillingModeSpec,
 			}

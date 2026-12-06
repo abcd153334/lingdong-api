@@ -27,7 +27,7 @@ usage() {
   restore <参数>    恢复（转给 scripts/restore.sh）
   upgrade <TAG>     切换版本（转给 scripts/upgrade.sh）
   tag <TAG> [--pull]  构建并记录发布（转给 scripts/tag-release.sh）
-  updater [install|uninstall]  装/卸宿主机一键更新程序（需要 root）
+  updater [install|status|uninstall]  装/查/卸宿主机更新执行器（需要 root）
   config            校验编排文件
 EOF
 }
@@ -106,8 +106,21 @@ case "${1-}" in
     repo="$(cd "$DIR/.." && pwd)"
     case "${1-}" in
       uninstall) bash "$DIR/optional/agent/install.sh" --uninstall ;;
+      # status 看两样东西：systemd 说它活着，和它**最近有没有报到**。
+      # 只看第一样会把"服务 active 但连不上库"当成正常 —— 那种情况的表现
+      # 恰好是"点了更新没反应"，而日志里才有真相。
+      status)
+        systemctl --no-pager --lines=6 status lingdong-updater || true
+        echo
+        echo "最近心跳（release_agent_state，最多 5 条）："
+        # 在容器内用容器自己的 POSTGRES_USER/DB 连本地 socket，不需要宿主有 psql，
+        # 也不需要把口令拼进命令行（拼了就会出现在 ps 里）。
+        ( cd "$DIR" && docker compose -f "$COMPOSE_FILE" exec -T postgres \
+            sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" --no-psqlrc -tA -c "select executor, host, version, seen_at from release_agent_state order by seen_at desc limit 5"' ) \
+          || echo "（读不到：数据库未运行或无权限）"
+        ;;
       ""|install) bash "$DIR/optional/agent/install.sh" --repo "$repo" ;;
-      # 其余参数原样透传（--interval 等）；用户自己给 --repo 会覆盖前面那个。
+      # 其余参数原样透传（--image 等）；用户自己给 --repo 会覆盖前面那个。
       *) bash "$DIR/optional/agent/install.sh" --repo "$repo" "$@" ;;
     esac
     ;;

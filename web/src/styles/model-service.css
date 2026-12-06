@@ -174,6 +174,36 @@
   gap: 6px;
 }
 
+/* 适配器卡片容器：主按钮负责导航，齿轮是同级的第二个按钮（button 不能嵌套）。 */
+.ms-adp-wrap {
+  position: relative;
+  width: 100%;
+}
+.ms-adp__gear {
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  z-index: 1;
+  width: 22px;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--t3);
+  cursor: pointer;
+}
+.ms-adp__gear:hover {
+  background: var(--card-2);
+  color: var(--t1);
+}
+.ms-adp__gear:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
+
 /* 适配器卡片：两行 grid。
    行 1 = 图标 / 名称 / `›`；行 2（跨 2-3 列）= 渠道数 · 内置|已停用。
    间距 6px 必须明显大于旧的 1px 行距：卡片靠留白分组，不靠缩进。 */
@@ -255,6 +285,7 @@
   grid-column: 2 / -1;
   display: flex;
   gap: 6px;
+  padding-right: 20px;
   font-size: 11px;
   color: var(--t3);
   white-space: nowrap;
@@ -741,62 +772,6 @@
   justify-content: flex-end;
 }
 
-/* 模型弹窗顶部的口径说明（全局模型 / 全局价格）：常驻一行小字，不是 Hint ——
-   它讲的是"这次保存影响到谁"，属于必须留在明面的信息。 */
-.ms-note {
-  margin: 0 0 14px;
-  padding: 8px 10px;
-  border-radius: var(--r-sm);
-  background: var(--card-2);
-  line-height: 1.6;
-}
-
-/* ── 端点编辑器（模型弹窗）── */
-.ms-endpoints {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.ms-ep-group {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.ms-ep-group__head {
-  font-weight: 600;
-  font-size: 12px;
-  color: var(--t3);
-  cursor: default;
-}
-.ms-ep-group--folded .ms-ep-group__head {
-  cursor: pointer;
-  list-style: none;
-}
-.ms-ep-group--folded summary::-webkit-details-marker {
-  display: none;
-}
-.ms-ep-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-.ms-ep-ref {
-  color: var(--t3);
-}
-.ms-ep-stale {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  padding: 6px 0;
-}
-.ms-endpoints-empty {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
 /* ── 统一复选行（Checkbox 组件）── */
 .checkbox-row {
   display: inline-flex;
@@ -892,9 +867,288 @@
   gap: 2px;
   min-width: 0;
 }
-.ms-model-eps {
-  padding-left: 1px;
-  line-height: 1.3;
+
+/* 云端 v2 编辑器：错误清单 / 高级折叠 / 请求体预览 */
+.manifest-editor__issues {
+  margin: 8px 0;
+  padding: 8px 12px 8px 28px;
+  border: 1px solid var(--danger);
+  border-radius: 6px;
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 6%, transparent);
+  font-size: 12px;
+}
+.manifest-editor__preview {
+  max-height: 220px;
+  overflow: auto;
+  margin: 0;
+  padding: 10px;
+  border-radius: 6px;
+  background: var(--card-2);
+  font-size: 12px;
+  line-height: 1.5;
 }
 
+.manifest-editor__duration {
+  display: grid;
+  gap: 12px;
+}
+.manifest-editor__duration-item {
+  display: grid;
+  gap: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  padding: 12px;
+}
 
+/* ── 模型能力配置弹窗：平铺分区 ── */
+.cap-sec {
+  margin-top: 18px;
+  padding-top: 18px;
+  border-top: 1px solid var(--border);
+}
+.cap-sec:first-child {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+.cap-sec__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.cap-sec__title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--t1);
+}
+.cap-sec__title svg {
+  color: var(--t2);
+}
+.cap-sec__act {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.cap-sec__note {
+  font-size: 12px;
+  color: var(--t3);
+  font-variant-numeric: tabular-nums;
+}
+.cap-switch-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 16px;
+}
+/* 同组的复选项排成一行（空间不足时自然换行），不再拆成两列 */
+.cap-check-grid {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+.cap-switch-grid .switch-row {
+  justify-content: flex-start;
+  gap: 8px;
+  margin-bottom: 0;
+}
+.cap-sub {
+  margin-bottom: 10px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--card-2);
+}
+.cap-sub__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.cap-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.cap-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--card);
+  font-size: 12.5px;
+}
+.cap-tag__x {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--t3);
+  cursor: pointer;
+  line-height: 1;
+}
+.cap-tag__x:hover {
+  color: var(--danger);
+}
+/* 标签后紧跟的紧凑输入框：添加按钮嵌在输入框右端，与胶囊同高 */
+.cap-tag-input {
+  display: inline-flex;
+  align-items: center;
+  height: 30px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--card);
+  overflow: hidden;
+}
+.cap-tag-input .cap-tag-input__field {
+  width: 150px;
+  height: 100%;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  font-size: 12.5px;
+}
+.cap-tag-input__btn {
+  height: 100%;
+  width: 28px;
+  padding: 0;
+  border: 0;
+  border-left: 1px solid var(--border);
+  background: var(--card-2);
+  color: var(--t2);
+  font-size: 15px;
+  cursor: pointer;
+}
+.cap-tag-input__btn:hover:not(:disabled) {
+  color: var(--primary);
+}
+.cap-tag-input__btn:disabled {
+  color: var(--t3);
+  cursor: not-allowed;
+}
+.cap-range-add {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.cap-range-add .cap-range-add__field {
+  width: 88px;
+  height: 32px;
+  padding: 0 10px;
+}
+.cap-warn {
+  color: var(--danger);
+}
+.cap-range {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.cap-range .input {
+  flex: 1;
+}
+.cap-param {
+  margin-bottom: 10px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+}
+.cap-param__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.cap-empty {
+  font-size: 12.5px;
+  color: var(--t3);
+}
+.cap-issues {
+  margin: 0 0 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--danger);
+  border-radius: var(--r-sm);
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+.cap-issues ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+.cap-issues li {
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+@media (max-width: 767px) {
+  .cap-switch-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* 适配器规格 JSON 编辑器：等宽字体 + 保留换行，横向滚动而不是把长行折断。 */
+.ms-spec-code {
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.55;
+  min-height: 280px;
+  white-space: pre;
+  overflow: auto;
+}
+
+.ms-spec-error {
+  grid-column: 1 / -1;
+  margin-top: -6px;
+  font-size: 12px;
+  color: var(--danger);
+}
+
+.ms-spec-impact {
+  grid-column: 1 / -1;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--card-2);
+  font-size: 12px;
+  color: var(--t2);
+}
+
+.ms-spec-impact__title {
+  margin-bottom: 6px;
+  font-weight: 600;
+  color: var(--t1);
+}
+
+.ms-spec-impact ul {
+  margin: 6px 0;
+  padding-left: 0;
+  list-style: none;
+}
+
+.ms-spec-impact li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  line-height: 1.7;
+}
+
+.ms-spec-impact__off {
+  color: var(--warning);
+}

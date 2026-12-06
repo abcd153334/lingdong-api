@@ -14,6 +14,8 @@ import (
 
 	"lingdong-api/internal/db"
 	"lingdong-api/internal/model"
+	"lingdong-api/internal/modelcontract"
+	"lingdong-api/internal/service/contract"
 )
 
 // 本文件覆盖 B2-6「绑定校验」的四条规则与存量豁免。
@@ -63,38 +65,52 @@ func putBindings(t *testing.T, modelID string, payload string) (int, string) {
 }
 
 // mustCreateModel 造一个模型（Select("*") 保证 enabled/is_free 等零值列真的落库）。
+//
+// 端点现在由 model_contracts 持有：与模态相符的创作模型要同时种一条契约行，
+// 否则测的是一个"没有端点、永远不会被覆盖校验拦住"的假状态。
 func mustCreateModel(t *testing.T, gdb *gorm.DB, m model.Model) {
 	t.Helper()
-	// 端点必填：模型没有端点就没有任何接口，保存期会拒掉（见 modelcfg.CheckCoverage）。
-	// 夹具补一个与模态相符的端点，否则测的是一个"存不进管理台"的非法状态。
-	if len(m.Endpoints) == 0 {
-		m.Endpoints = model.MustJSON([]string{defaultEndpointOf(m.Modality)})
-	}
 	if err := gdb.Select("*").Create(&m).Error; err != nil {
 		t.Fatalf("造模型失败: %v", err)
 	}
+	seedModelContract(t, gdb, m.ID, defaultShapesOf(m.Modality)...)
 }
 
-// defaultEndpointOf 给测试夹具挑一个与模态相符的端点写法。
-func defaultEndpointOf(modality string) string {
-	switch modality {
-	case "image":
-		return "images/generations"
-	case "video":
-		return "video/generations"
-	case "audio":
-		return "audio/speech"
-	case "music":
-		return "audio/music/generations"
-	case "embedding":
-		return "embeddings"
-	case "rerank":
-		return "rerank"
-	case "moderation":
-		return "moderations"
-	default:
-		return "chat/completions"
+// seedModelContract 直接落一条契约行（只填 operations，facts 读取只需要它）。
+func seedModelContract(t *testing.T, gdb *gorm.DB, modelID string, shapes ...string) {
+	t.Helper()
+	if len(shapes) == 0 {
+		return
 	}
+	payload := contract.Payload{Operations: make([]modelcontract.OperationElement, 0, len(shapes))}
+	for _, shape := range shapes {
+		payload.Operations = append(payload.Operations, modelcontract.OperationElement{Shape: modelcontract.ShapeID(shape)})
+	}
+	raw, err := payload.Marshal()
+	if err != nil {
+		t.Fatalf("序列化契约失败: %v", err)
+	}
+	row := model.ModelContract{ModelID: modelID, Version: 1, ContractHash: "test", Payload: model.JSON(raw)}
+	if err := gdb.Create(&row).Error; err != nil {
+		t.Fatalf("造契约失败: %v", err)
+	}
+}
+
+// defaultShapesOf 按模态给出模板基线操作；非创作模态（embedding/rerank…）返回空。
+func defaultShapesOf(modality string) []string {
+	switch modality {
+	case "chat":
+		return []string{"chat.completions"}
+	case "image":
+		return []string{"image.generate"}
+	case "video":
+		return []string{"video.submit"}
+	case "audio", "tts":
+		return []string{"audio.speech"}
+	case "music":
+		return []string{"music.generate"}
+	}
+	return nil
 }
 
 // mustCreateChannel 造一个渠道并返回其 ID。
@@ -224,7 +240,6 @@ func TestBindingEmbeddingModelOnOpenAIChannel(t *testing.T) {
 	gdb := withBindingDB(t)
 	mustCreateModel(t, gdb, model.Model{
 		ID: "text-embedding-3", Vendor: "openai", Modality: "embedding", Enabled: true,
-		Endpoints: model.MustJSON([]string{"embeddings"}),
 	})
 	chID := mustCreateChannel(t, gdb, "通用渠道", "openai", 1)
 	body := `{"bindings":[{"channel_id":` + strconv.FormatUint(chID, 10) + `,"weight":1,` + upstreamJSON + `}]}`
@@ -241,7 +256,6 @@ func TestBindingUnknownEndpointNotBlocking(t *testing.T) {
 	gdb := withBindingDB(t)
 	mustCreateModel(t, gdb, model.Model{
 		ID: "gpt-4o", Vendor: "openai", Modality: "chat", Enabled: true,
-		Endpoints: model.MustJSON([]string{"openai-compat", "chat/completions"}),
 	})
 	chID := mustCreateChannel(t, gdb, "视频渠道", "autodl", 1)
 	// chat/completions 本身就无法被 autodl 承接 → 仍应 400（证明已知端点仍在校验）。

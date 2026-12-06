@@ -18,7 +18,7 @@ import (
 // 为什么落在 usages：同步调用没有 tasks 行，"这次请求已经扣过钱"的唯一凭据
 // 就是计费记录本身；写在同一个事务里，唯一索引才能和余额变更同生共死。
 //
-// 索引必须是**部分唯一**（`WHERE idem_key <> ''`）：
+// 索引必须是**部分唯一**（`WHERE idem_key <> ”`）：
 // 绝大多数请求不带这个头，列默认空串，普通唯一索引会让第二条无键请求直接冲突。
 const migrationUsagesIdemKey = "m64_usages_idem_key"
 
@@ -54,4 +54,3 @@ func MigrateUsagesIdemKey(gdb *gorm.DB) error {
 	}
 	return nil
 }
-

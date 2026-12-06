@@ -219,9 +219,15 @@ func PortalUsage(c *gin.Context) {
 		response.FailDef(c, errs.Internal)
 		return
 	}
+	currencyDist, err := currencyDist(c.Request.Context(), f, userID)
+	if err != nil {
+		response.FailDef(c, errs.Internal)
+		return
+	}
 	response.OK(c, gin.H{
 		"total": total, "items": items, "page": page, "page_size": size,
 		"modality_dist": dist,
+		"currency_dist": currencyDist,
 	})
 }
 
@@ -286,6 +292,37 @@ func modalityDist(ctx context.Context, f usageFilter, userID uint64) ([]Modality
 	err := f.apply(db.DB.WithContext(ctx).Model(&model.Usage{}).Where("user_id = ?", userID)).
 		Select("modality, COUNT(*) AS requests, COALESCE(SUM(charge), 0) AS charge").
 		Group("modality").Order("charge DESC").Scan(&out).Error
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// CurrencyStat 是「按币种聚合」项：请求数 + 已结算扣费 + 进行中冻结。
+//
+// 为什么必须按币种分组：`usages.charge` 是「微」的绝对金额，但币种按行快照；
+// 把 USD 与 CNY 直接相加会得到一张错误账单。桌面的费用统计标签直接消费它。
+type CurrencyStat struct {
+	Currency string `json:"currency"`
+	Requests int64  `json:"requests"`
+	Charge   int64  `json:"charge"`
+	Frozen   int64  `json:"frozen"`
+}
+
+// currencyDist 在 usages 上按当前筛选条件实时聚合币种分布（与详情/明细同源）。
+//
+// charge 只统计非 pending 行：pending 的金额还在冻结里，提前算进实收会让
+// 「进行中」看起来已经扣过钱；frozen 只统计 pending 行。
+func currencyDist(ctx context.Context, f usageFilter, userID uint64) ([]CurrencyStat, error) {
+	out := make([]CurrencyStat, 0, 3)
+	err := f.apply(db.DB.WithContext(ctx).Model(&model.Usage{}).Where("user_id = ?", userID)).
+		Select("CASE WHEN currency = '' THEN 'CNY' ELSE currency END AS currency, " +
+			"COUNT(*) AS requests, " +
+			"COALESCE(SUM(CASE WHEN status = 'pending' THEN 0 ELSE charge END), 0) AS charge, " +
+			"COALESCE(SUM(CASE WHEN status = 'pending' THEN frozen ELSE 0 END), 0) AS frozen").
+		Group("CASE WHEN currency = '' THEN 'CNY' ELSE currency END").
+		Order("currency ASC").
+		Scan(&out).Error
 	if err != nil {
 		return nil, err
 	}

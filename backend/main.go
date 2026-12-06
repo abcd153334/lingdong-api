@@ -22,14 +22,18 @@ import (
 	"lingdong-api/internal/db"
 	"lingdong-api/internal/pkg/logger"
 	"lingdong-api/internal/pkg/siteurl"
+	"lingdong-api/internal/relay"
 	"lingdong-api/internal/router"
 	"lingdong-api/internal/service/agent"
+	appsvc "lingdong-api/internal/service/app"
 	"lingdong-api/internal/service/authcfg"
 	"lingdong-api/internal/service/authevent"
 	"lingdong-api/internal/service/billing"
 	"lingdong-api/internal/service/calllog"
 	channelsvc "lingdong-api/internal/service/channel"
 	"lingdong-api/internal/service/configsync"
+	"lingdong-api/internal/service/contract"
+	"lingdong-api/internal/service/contractderive"
 	"lingdong-api/internal/service/docdocs"
 	"lingdong-api/internal/service/presets"
 	"lingdong-api/internal/service/pricing"
@@ -37,6 +41,7 @@ import (
 	"lingdong-api/internal/service/stats"
 	"lingdong-api/internal/service/storage"
 	"lingdong-api/internal/service/verify"
+	"lingdong-api/internal/upgrader"
 	"lingdong-api/internal/worker"
 )
 
@@ -65,6 +70,16 @@ func httpReadTimeout() time.Duration {
 }
 
 func main() {
+	// 子命令分发必须排在 flag.Parse 之前：`updater --once` 的参数属于执行器，
+	// 交给主命令的 flag 集合去解析只会得到 "flag provided but not defined"。
+	//
+	// 为什么执行器是同一个二进制的一个子命令而不是第二个程序：它必须与后端**同源**。
+	// 拆开就会出现"执行器 v2.4 + 后端 v2.6"的组合，而更新协议本身在变
+	// （两段式 prepare/apply、失败码、进度刻度）—— 版本错配的表现是"更新卡住"。
+	if len(os.Args) > 1 && os.Args[1] == "updater" {
+		os.Exit(upgrader.Main(os.Args[2:]))
+	}
+
 	showVersion := flag.Bool("version", false, "打印版本号后退出")
 	flag.Parse()
 	if *showVersion {
@@ -112,10 +127,18 @@ func main() {
 			zap.Bool("cluster", env.ClusterMode))
 	}
 
+	if !env.CallIOEnabled {
+		// 不阻塞启动：这是容量/合规开关，不是可用性开关。但桌面端「调用日志」
+		// 的云端请求/响应正文依赖它；不提示的话，用户只会看到「正文为空」。
+		log.Warn("调用报文留存未开启：桌面端调用日志将看不到云端请求/响应正文（设置 LD_CALL_IO=1 开启）")
+	}
+
 	gdb, err := db.Init(env.DatabaseURL)
 	if err != nil {
 		log.Fatal("初始化数据库失败", zap.Error(err))
 	}
+	// 对话思考参数的服务端翻译：平台参数在网关剥离，按模型预设注入上游字段。
+	relay.SetReasoningInjector(contractderive.InjectReasoning)
 	// 日界自检：门户「今日/本月」由 LD_TZ 决定，而依赖 CURRENT_DATE 的旧查询走
 	// 数据库会话时区。两者偏移不一致时每天 00:00–08:00 的调用会归错日，且没有任何报错。
 	stats.CheckSessionTimezone(context.Background())
@@ -127,16 +150,26 @@ func main() {
 			return fmt.Errorf("种子数据: %w", err)
 		}
 		// 出厂预设（现网导出的 5 组 + 代码策展的方舟组）：独立开关 LD_BUILTIN_PRESETS、
-		// 每组独立幂等标记，默认**全部停用 + 空密钥**，等运营填自己的密钥后再启用。
+		// 每组独立幂等标记，模型与渠道默认停用、渠道空密钥；出厂渠道上的绑定默认启用，
+		// 运营填密钥 + 启渠道 + 启模型三步即可用（绑定不需要再单独开）。
 		// 必须在 AutoMigrate / Seed 之后（依赖 vendors 与 models 表）。
 		if err := presets.Seed(gdb); err != nil {
 			return fmt.Errorf("内置厂商预设: %w", err)
+		}
+		// 存量内置能力校正（一次性）：只修正 updated_by=0 的 Ark 内置规则，
+		// 补 image_layer / 去掉误带的 image_group；管理台保存过的规则不动。
+		if err := presets.ReconcileBuiltinCapabilities(gdb); err != nil {
+			return fmt.Errorf("内置能力校正: %w", err)
 		}
 		// 认领存量行（一次性）：老库升级时只复用不新建，若不补 preset_group，
 		// Seed 会把这些行当成「运营自建」，跨组共享模型的绑定从此补不上。
 		// 只补标记、不改业务字段；模型必须确实绑在该渠道上才认领。
 		if err := presets.Adopt(gdb); err != nil {
 			return fmt.Errorf("内置预设认领: %w", err)
+		}
+		// 音乐/写词角色校正（一次性）：必须在 Adopt 之后，先认领 preset_group 再按组筛选。
+		if err := presets.ReconcileBuiltinMusicCapabilities(gdb); err != nil {
+			return fmt.Errorf("内置音乐能力校正: %w", err)
 		}
 		// 支付相关数据迁移（幂等）：回填 orders.expire_at 与支付身份、关闭不可支付订单、
 		// 给存量库补齐 pay_channels 的 protocol 与虎皮椒渠道。必须在 LoadSystemConfig 之前，
@@ -166,6 +199,11 @@ func main() {
 			logger.L().Warn("渠道私有配置体检失败（服务继续启动）", zap.Error(aerr))
 		} else {
 			channelsvc.LogOptionsAudit(audit)
+		}
+		// 补齐缺失模型契约（幂等）：修复历史路径（AI 提案创建模型/改绑定未重编译）留下的缺口。
+		// 单条失败只记 WARN，不阻断启动；下一次启动或管理台保存会继续尝试。
+		if err := contractderive.BackfillMissing(gdb); err != nil {
+			log.Warn("补齐缺失模型契约失败（服务继续启动）", zap.Error(err))
 		}
 		return nil
 	}); err != nil {
@@ -313,6 +351,8 @@ func main() {
 	// 多实例配置一致（P1-8）：pub/sub 实时同步 + 30s 轮询兜底。
 	// InvalidateLocalCache 是**不带广播**的版本，避免两个实例互相触发无限循环。
 	configsync.SetPricingInvalidator(pricing.InvalidateLocalCache)
+	configsync.SetManifestInvalidator(contract.InvalidateLocal)
+	configsync.SetAppInvalidator(appsvc.InvalidateAppPublic)
 	configsync.Start(ctx)
 
 	// 规格缓存巡检（多副本兜底）：pub/sub 丢消息时，注册表里的旧规格实例会一直留着。
@@ -347,6 +387,14 @@ func main() {
 		// 又高于 nginx 默认的 large_client_header_buffers（8k×4），不会误杀。
 		MaxHeaderBytes: 32 << 10,
 	}
+	// 本地开发：把更新执行器作为子进程拉起（生产由 systemd 常驻，不走这里）。
+	//
+	// 放在监听之前：执行器一启动就开始领任务，而它只碰 release_* 表 ——
+	// 那些表在监听之前已经迁移完，不会读到缺列。
+	// 它必须是**独立进程**：切换要杀掉后端并替换它的二进制，"新版起不来"时
+	// 得有人活着做回滚，进程内的 goroutine 做不到。
+	upgrader.Supervise(env)
+
 	go func() {
 		log.Info("HTTP 服务启动", zap.String("addr", env.ListenAddr), zap.String("env", env.AppEnv))
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -379,11 +427,11 @@ func main() {
 	log.Info("已退出")
 }
 
-// prepareDocs 在监听之前把文档站准备好：能力回填 → 出厂种子（含 10 个模型族）→ 体检。
+// prepareDocs 在监听之前把文档站准备好：出厂种子（含模型族）→ 体检。
 //
 // 全部动作幂等：契约版本没变时不会改动任何已有行，第二次启动 0 新增 0 变更。
-// 顺序不可换：EnsureCapabilities 必须早于播种（能力列是模型的事实来源），
-// 而播种内部已经做完「逐篇体检、通过即发布」，所以体检只用于事后观测。
+// 文档的能力事实来自 model_contracts，播种内部已经做完「逐篇体检、通过即发布」，
+// 所以体检只用于事后观测。
 func prepareDocs(gdb *gorm.DB) {
 	log := logger.L()
 
@@ -400,11 +448,6 @@ func prepareDocs(gdb *gorm.DB) {
 	}
 	defer release()
 
-	if n, err := docdocs.EnsureCapabilities(); err != nil {
-		log.Warn("补齐模型能力失败（族页的能力描述会缺失）", zap.Error(err))
-	} else if n > 0 {
-		log.Info("已按事实补齐模型能力", zap.Int("rows", n))
-	}
 	if rep, err := docdocs.SeedDocs(); err != nil {
 		log.Error("写入文档出厂种子失败（文档站会缺页）", zap.Error(err))
 	} else {

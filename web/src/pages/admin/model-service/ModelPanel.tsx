@@ -25,11 +25,12 @@ import { actionsCol } from "@/lib/table";
 import type { AdminModelItem, ChannelItem, TagColorOption } from "@/types";
 
 import { BindingsDialog } from "./BindingsDialog";
+import { CapabilityDialog } from "./capability/CapabilityDialog";
 import { ModelDialog } from "./ModelDialog";
 import { priceSummary } from "./modelForm";
 import { channelStatusLabel } from "./grouping";
 
-const EMPTY_FILTERS = { fKw: "", fEnabled: "", fVendor: "", fBinding: "", fEndpoints: "" };
+const EMPTY_FILTERS = { fKw: "", fEnabled: "", fVendor: "", fBinding: "" };
 
 /**
  * 右栏顶条：三态（渠道 / 适配器总览 / 根提示）共用一条壳。
@@ -123,6 +124,7 @@ export function ModelPanel({
     modelId: null,
   });
   const [vendorOpen, setVendorOpen] = useState(false);
+  const [contractModel, setContractModel] = useState<AdminModelItem | null>(null);
   const [testingId, setTestingId] = useState<number | null>(null);
 
   const params = useMemo(
@@ -136,7 +138,6 @@ export function ModelPanel({
         | "bound_disabled"
         | "unbound"
         | undefined,
-      endpoints_state: (filters.fEndpoints || undefined) as "declared" | "empty" | undefined,
       channel_id: channel?.id,
       page,
       page_size: DEFAULT_PAGE_SIZE,
@@ -260,7 +261,7 @@ export function ModelPanel({
    *
    * 停用要在渠道视图里二次确认：这里的上下文是"某条渠道"，而这条动作关的是整个模型 ——
    * 不点明就会变成"我只想让它别走这条线路"，实际把其他渠道也一起下线了。
-   * 只想关本渠道有另一条动作：行内「绑定设置」→「启用这条绑定」。
+   * 只想关本渠道有另一条动作：行内「绑定设置」→ 取消勾选该渠道。
    * 启用没有这种歧义，不拦。
    */
   const requestToggle = useCallback(
@@ -274,7 +275,7 @@ export function ModelPanel({
                 停用后 <b>{m.id}</b> 在<b>所有渠道</b>上立即停止服务，不只是「{channel.name}」。
               </p>
               <p className="muted small">
-                只想让本渠道不再使用它，请用行内的「绑定设置」取消「启用这条绑定」。
+                只想让本渠道不再使用它，请用行内的「绑定设置」取消勾选该渠道。
               </p>
             </div>
           ),
@@ -302,7 +303,7 @@ export function ModelPanel({
         enableSorting: true,
         meta: { label: "模型" },
         cell: ({ row }) => {
-          const eps = row.original.endpoints ?? [];
+          const contractVersion = row.original.contract_version;
           return (
             <div className="ms-model-cell">
               <EntityCell
@@ -311,12 +312,12 @@ export function ModelPanel({
               >
                 <span className="mono small muted">{row.original.id}</span>
               </EntityCell>
-              {/* §5.1 端点摘要副行：端点 key 是协议标识不翻译；未声明 = 按模态兜底、不进文档。 */}
-              {eps.length > 0 ? (
-                <span className="ms-model-eps small muted">{eps.join(" · ")}</span>
+              {/* 能力 / 参数 / 操作 shape 只在契约里编辑；这里只显示契约是否已配置。 */}
+              {contractVersion && contractVersion > 0 ? (
+                <span className="small muted">契约 v{contractVersion}</span>
               ) : (
-                <span className="ms-model-eps small">
-                  <Tag tone="warning">未声明端点</Tag>
+                <span className="small">
+                  <Tag tone="warning">未配置契约</Tag>
                 </span>
               )}
             </div>
@@ -394,7 +395,7 @@ export function ModelPanel({
        *
        * 三态（`bindings_total` 是绑定行数，含停用渠道/停用绑定）：
        *   有可路由 → N 条可用
-       *   有绑定但都不可路由 → 「已绑定 · 未启用」（出厂预设的常态）
+       *   有绑定但都不可路由 → 「N 条已绑定 · 线路未启用」（渠道停用/熔断，或认领渠道上的停用绑定）
        *   一条绑定都没有 → 「未绑定」
        * 只有两态时，第二种会被显示成"未绑定"，运营去建绑定又被 409 拦住。
        */
@@ -406,7 +407,7 @@ export function ModelPanel({
         cell: ({ row }) => {
           const usable = row.original.bindings;
           const total = row.original.bindings_total ?? 0;
-          const label = usable > 0 ? `${usable} 条可用` : total > 0 ? "已绑定 · 未启用" : "未绑定";
+          const label = usable > 0 ? `${usable} 条可用` : total > 0 ? `${total} 条已绑定 · 线路未启用` : "未绑定";
           return (
             <button
               type="button"
@@ -416,17 +417,17 @@ export function ModelPanel({
               onClick={() => setBindOpen({ open: true, modelId: row.original.id })}
             >
               {usable > 0 ? (
-                <span className="small">{usable} 条可用 ›</span>
+                <span className="small">{label} ›</span>
               ) : total > 0 ? (
                 <span className="small">
-                  <Tag tone="warning" title="绑定存在，但绑定或渠道处于停用状态，当前不参与选路">
-                    已绑定 · 未启用
+                  <Tag tone="warning" title="绑定存在，但线路当前不参与选路（渠道停用/熔断，或认领渠道上的停用绑定）">
+                    {label}
                   </Tag>
                   <span className="muted"> ›</span>
                 </span>
               ) : (
                 <span className="small">
-                  <Tag tone="gray">未绑定</Tag>
+                  <Tag tone="gray">{label}</Tag>
                   <span className="muted"> ›</span>
                 </span>
               )}
@@ -472,6 +473,11 @@ export function ModelPanel({
               icon: "link",
               label: "渠道",
               onClick: () => setBindOpen({ open: true, modelId: m.id }),
+            },
+            {
+              icon: "gear",
+              label: "配置能力",
+              onClick: () => setContractModel(m),
             },
           ];
         },
@@ -525,18 +531,8 @@ export function ModelPanel({
       allLabel: "全部绑定",
       items: [
         ["usable", "可路由"],
-        ["bound_disabled", "已绑定 · 未启用"],
+        ["bound_disabled", "线路未启用"],
         ["unbound", "未绑定"],
-      ],
-    },
-    {
-      t: "select",
-      id: "fEndpoints",
-      label: "端点",
-      allLabel: "全部端点",
-      items: [
-        ["declared", "已声明"],
-        ["empty", "未声明"],
       ],
     },
   ];
@@ -554,7 +550,7 @@ export function ModelPanel({
 
   /** 空表有两种含义：筛选没命中 / 一个模型都没有 —— 引导完全不同，不能共用一句文案。 */
   const hasFilter = Boolean(
-    filters.fKw.trim() || filters.fEnabled || filters.fVendor || filters.fBinding || filters.fEndpoints,
+    filters.fKw.trim() || filters.fEnabled || filters.fVendor || filters.fBinding,
   );
 
   return (
@@ -616,18 +612,6 @@ export function ModelPanel({
                       }}
                     >
                       {summary.no_route} 无可用渠道
-                    </button>
-                  ) : null}
-                  {summary && summary.no_endpoints > 0 ? (
-                    <button
-                      type="button"
-                      className="link-btn ms-summary__chip"
-                      onClick={() => {
-                        setFilters((f) => ({ ...f, fEndpoints: "empty" }));
-                        setPage(1);
-                      }}
-                    >
-                      {summary.no_endpoints} 未声明端点
                     </button>
                   ) : null}
                 </>
@@ -777,6 +761,13 @@ export function ModelPanel({
         onClose={() => setDialog((d) => ({ ...d, open: false }))}
         onSaved={(w) => setWarnings(w)}
         onDeleted={() => setDialog((d) => ({ ...d, open: false }))}
+      />
+
+      <CapabilityDialog
+        open={contractModel !== null}
+        model={contractModel}
+        onClose={() => setContractModel(null)}
+        onSaved={() => void q.refetch()}
       />
 
       <BindingsDialog

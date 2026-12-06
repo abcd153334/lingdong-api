@@ -22,17 +22,17 @@ type Cap string
 
 const (
 	// 图像
-	CapT2I         Cap = "t2i"              // 文生图
-	CapI2I         Cap = "i2i"              // 图生图 / 编辑
-	CapImageStream Cap = "image_stream"     // 流式出图（逐帧返回）
-	CapImageLayer  Cap = "image_layer"      // 图层拆分（底图 + 图层）
+	CapT2I         Cap = "t2i"          // 文生图
+	CapI2I         Cap = "i2i"          // 图生图 / 编辑
+	CapImageStream Cap = "image_stream" // 流式出图（逐帧返回）
+	CapImageLayer  Cap = "image_layer"  // 图层拆分（底图 + 图层）
 	// CapImageGroup 表示「组图」（一次调用连续出多张关联图）。
 	//
 	// 必须与 CapImageNative 分开：image_native 只说明"收厂商原生报文"
 	// （图层拆分也是原生报文），方舟 5.0 pro / flash 就是「有原生参数、有图层、
 	// **不支持组图**」；lite 反过来「支持组图、不支持图层」。
 	// 用 image_native 当组图判据会把 pro/flash 的组图请求按 15 张冻结。
-	CapImageGroup Cap = "image_group"
+	CapImageGroup  Cap = "image_group"
 	CapImageSearch Cap = "image_web_search" // 联网搜索（生成前检索）
 	// CapImageNative 表示「收厂商原生图片报文」（组图 / 图层拆分 / 提示词优化等
 	// 非 OpenAI 字段），与视频的 CapVideoNative 对称。

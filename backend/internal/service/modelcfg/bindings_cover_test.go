@@ -4,7 +4,6 @@ import (
 	"strings"
 	"testing"
 
-	"lingdong-api/internal/model"
 	// 能力判定读适配器注册表：不导入就只有「未注册」一种答案。
 	_ "lingdong-api/internal/relay/adapters"
 )
@@ -158,17 +157,5 @@ func TestCoverageIgnoresDisabledChannel(t *testing.T) {
 	}
 	if err := coverOf(byIDDisabled, []Binding{{ChannelID: 2, Enabled: true}}, endpoints); err != nil {
 		t.Fatalf("全停用时应跳过覆盖校验（零可用由其他规则接管），实际：%v", err)
-	}
-}
-
-// 端点解析只认 models.endpoints 的 JSON 数组；脏值返回空（不阻塞保存）。
-func TestDecodeEndpointsString(t *testing.T) {
-	m := &model.Model{Endpoints: model.MustJSON([]string{"embeddings", "chat/completions"})}
-	got := decodeStrings(m.Endpoints)
-	if len(got) != 2 || got[0] != "embeddings" {
-		t.Fatalf("端点解析不符：%v", got)
-	}
-	if got := decodeStrings(nil); len(got) != 0 {
-		t.Fatalf("空端点应返回空切片，实际 %v", got)
 	}
 }

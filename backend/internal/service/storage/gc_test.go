@@ -100,18 +100,23 @@ func TestRunStorageGCOnlyDeletesConfirmedOrphans(t *testing.T) {
 	}
 }
 
-// TestGCShapeOK 把三类 key 的形状规则钉死（形状即安全边界）。
+// TestGCShapeOK 把四类 key 的形状规则钉死（形状即安全边界）。
 func TestGCShapeOK(t *testing.T) {
 	ok := []string{
 		"files/7/01J8ZQ7W6Y5X4V3T2S1R0Q9P8N/a.png",
 		"artifacts/1/35/0",
 		"icons/01J8ZQ7W6Y5X4V3T2S1R0Q9P8N.png",
+		"longterm/01J8ZQ7W6Y5X4V3T2S1R0Q9P8N/7/01J8ZQ7W6Y5X4V3T2S1R0Q9P8M/a.jpg",
+		// 上一版无 token 的 key：仍识别，便于清理旧孤儿；新写入不再产生。
+		"longterm/7/01J8ZQ7W6Y5X4V3T2S1R0Q9P8N/a.jpg",
 	}
 	bad := []string{
-		"files/7/short/a.png",                     // id 长度不对
-		"files/7/01J8ZQ7W6Y5X4V3T2S1R0Q9P8N/../x", // 路径段
-		"artifacts/1/35",                          // 缺一段
-		"icons/01J8ZQ7W6Y5X4V3T2S1R0Q9P8N",        // 无扩展名
+		"files/7/short/a.png",                               // id 长度不对
+		"files/7/01J8ZQ7W6Y5X4V3T2S1R0Q9P8N/../x",           // 路径段
+		"artifacts/1/35",                                    // 缺一段
+		"icons/01J8ZQ7W6Y5X4V3T2S1R0Q9P8N",                  // 无扩展名
+		"longterm/01J8ZQ7W6Y5X4V3T2S1R0Q9P8N/7/a.jpg",       // 缺 file id
+		"longterm/01J8ZQ7W6Y5X4V3T2S1R0Q9P8N/7/short/a.jpg", // file id 长度不对
 		"other/whatever",
 		"_selftest/x",
 	}

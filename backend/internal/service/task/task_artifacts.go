@@ -1,6 +1,7 @@
 package task
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -149,11 +150,19 @@ func transferArtifactAt(ctx context.Context, t *model.Task, artifactURL string, 
 	if ct == "" {
 		ct = "application/octet-stream"
 	}
+	// 先嗅探前 512 字节：大量 CDN 把 png/mp4 标成 application/octet-stream，
+	// 而链接又可能没有扩展名；只信响应头会让产物在详情里永远显示成「文件」。
+	prefix := make([]byte, 512)
+	n, _ := io.ReadFull(resp.Body, prefix)
+	if n > 0 {
+		ct = sniffArtifactContentType(ct, prefix[:n])
+	}
+	body := io.MultiReader(bytes.NewReader(prefix[:n]), resp.Body)
 	key := artifactKey(t, idx)
 	// 长度只认 resp.ContentLength：Put 内部按 io.LimitReader(r, size) 读取，
 	// 外面再套一层 LimitReader 只会在「声明长度 > 实际上限」时把读取截断，
 	// 让驱动报出一个长度不符的错误 —— 那会被折叠成「存储不可用」，看不出真因。
-	ref, err := storage.PutActive(ctx, key, resp.Body, resp.ContentLength, ct)
+	ref, err := storage.PutActive(ctx, key, body, resp.ContentLength, ct)
 	if err != nil {
 		logStoreFailure(t, idx, err)
 		return 0, false, true
@@ -161,7 +170,7 @@ func transferArtifactAt(ctx context.Context, t *model.Task, artifactURL string, 
 
 	row := &model.File{
 		TaskID: t.ID, ArtifactIndex: idx, UserID: t.UserID,
-		Filename: artifactName(link, t.ID), SizeBytes: resp.ContentLength,
+		Filename: artifactNameWithExt(link, t.ID, ct), SizeBytes: resp.ContentLength,
 		StorageBackend: ref.Backend, StorageBucket: ref.Bucket, StorageKey: ref.Key,
 		ContentType: ct, ExpiresAt: artifactExpiry(),
 	}
@@ -673,6 +682,86 @@ func artifactName(link string, taskID uint64) string {
 		}
 	}
 	return fmt.Sprintf("task-%d", taskID)
+}
+
+// artifactNameWithExt 在文件名没有扩展名时按 MIME 补一个常见后缀。
+//
+// 读侧 EffectiveContentType 会用文件名补 MIME；写侧 sniff 出 image/png 但文件名
+// 是 task-123 时，补成 task-123.png 才能让历史读路径和前端类型判定一致。
+func artifactNameWithExt(link string, taskID uint64, ct string) string {
+	name := artifactName(link, taskID)
+	if path.Ext(name) != "" {
+		return name
+	}
+	if ext := artifactExt(ct); ext != "" {
+		return truncate(name+ext, 255)
+	}
+	return name
+}
+
+// artifactExt 返回常见可预览 MIME 的扩展名（只覆盖 mediaExtMIME 的同族）。
+func artifactExt(ct string) string {
+	base := strings.ToLower(strings.TrimSpace(ct))
+	if i := strings.IndexByte(base, ';'); i >= 0 {
+		base = strings.TrimSpace(base[:i])
+	}
+	switch base {
+	case "image/png":
+		return ".png"
+	case "image/jpeg":
+		return ".jpg"
+	case "image/webp":
+		return ".webp"
+	case "image/gif":
+		return ".gif"
+	case "image/avif":
+		return ".avif"
+	case "video/mp4":
+		return ".mp4"
+	case "video/webm":
+		return ".webm"
+	case "video/quicktime":
+		return ".mov"
+	case "audio/mpeg":
+		return ".mp3"
+	case "audio/wav", "audio/x-wav":
+		return ".wav"
+	case "audio/mp4":
+		return ".m4a"
+	case "audio/ogg":
+		return ".ogg"
+	case "audio/flac":
+		return ".flac"
+	case "text/plain":
+		return ".txt"
+	case "application/json":
+		return ".json"
+	}
+	return ""
+}
+
+// sniffArtifactContentType 在声明类型不可用时用前 512 字节嗅探可预览类型。
+func sniffArtifactContentType(declared string, prefix []byte) string {
+	base := strings.ToLower(strings.TrimSpace(declared))
+	if i := strings.IndexByte(base, ';'); i >= 0 {
+		base = strings.TrimSpace(base[:i])
+	}
+	if base != "" && !strings.HasSuffix(base, "octet-stream") {
+		return declared
+	}
+	sniff := strings.ToLower(strings.TrimSpace(http.DetectContentType(prefix)))
+	if i := strings.IndexByte(sniff, ';'); i >= 0 {
+		sniff = strings.TrimSpace(sniff[:i])
+	}
+	switch {
+	case strings.HasPrefix(sniff, "image/"),
+		strings.HasPrefix(sniff, "video/"),
+		strings.HasPrefix(sniff, "audio/"),
+		sniff == "text/plain",
+		sniff == "application/json":
+		return sniff
+	}
+	return declared
 }
 
 // ResultURLAt 实时向上游解析第 idx 个产物链接（未转存/已清理时的降级代理）。

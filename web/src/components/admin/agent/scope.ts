@@ -12,6 +12,21 @@ import { createContext, useContext } from "react";
  */
 const AgentScopeContext = createContext<readonly string[] | undefined>(undefined);
 
+/**
+ * 「新建适配器」入口允许的变更范围。
+ *
+ * 这个入口的目标不是“只写一份 spec”，而是把一条上游真正接到可调用：
+ * 供应商 → 声明式规格 → 渠道 → 模型 → 绑定。只放 adapter_spec 会让助手
+ * 生成完整接入提案后在 apply 时被判越界（用户看到“请到 AI 接入助手页处理”）。
+ */
+export const ADAPTER_ENTRY_SCOPE = [
+  "vendor",
+  "adapter_spec",
+  "channel",
+  "model",
+  "model_bindings",
+] as const;
+
 export const AgentScopeProvider = AgentScopeContext.Provider;
 
 /** 读取入口作用域；undefined = 不限制（独立助手页）。 */

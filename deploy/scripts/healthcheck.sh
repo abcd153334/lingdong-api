@@ -80,7 +80,9 @@ while :; do
   if [ "$code" = "200" ]; then
     if [ -z "$EXPECT" ]; then break; fi
     seen_version="$(json_str "$body" version)"
-    if [ "$seen_version" = "$EXPECT" ]; then break; fi
+    # 与 Go 侧 health.go 同口径：**前缀匹配**。"v2.8.1-dirty" 也算 v2.8.1。
+    # 严格相等会把带后缀的合法版本判成失败，触发一次不必要的回滚。
+    case "$seen_version" in "$EXPECT"*) break ;; esac
   fi
   if [ "$(date +%s)" -ge "$deadline" ]; then
     if [ "$code" = "200" ] && [ -n "$EXPECT" ]; then

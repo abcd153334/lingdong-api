@@ -19,15 +19,24 @@ export function AgentAskCard({
   ask,
   sessionId,
   onSettled,
+  collapsible = false,
+  defaultCollapsed = false,
 }: {
   ask: Extract<Segment, { kind: "ask" }>;
   sessionId: number;
   /** 作答成功后通知父级把本地段切成已答态（不重取消息，避免顶掉流式轮） */
   onSettled: (status: string, answer?: string) => void;
+  /**
+   * 是否允许折叠。对话时间线里的原始卡默认折叠；悬浮在输入框上方的处理卡不折叠。
+   */
+  collapsible?: boolean;
+  /** 初始是否折叠（仅 collapsible=true 时生效）。 */
+  defaultCollapsed?: boolean;
 }) {
   const answer = useAnswerAgentAskMutation(sessionId);
   const [picked, setPicked] = useState<string[]>([]);
   const [free, setFree] = useState("");
+  const [open, setOpen] = useState(!defaultCollapsed);
 
   const pending = ask.status === "pending";
   const left = useAskCountdown(ask.expiresIn ?? 0, pending);
@@ -71,12 +80,34 @@ export function AgentAskCard({
   // pending 时显示倒计时（60 秒很短，运营得知道还剩多少），终态时显示结果文案。
   const stateText = pending ? (ask.expiresIn ? `剩余 ${left}s` : "") : stateLabel(ask.status);
 
+  // 时间线里的原始卡默认收起：先让运营看到“有一张卡在这里”，
+  // 真正的操作入口固定在输入框上方的悬浮卡里，不会被后续对话滚走。
+  if (collapsible && !open) {
+    return (
+      <div className="agent-ask agent-ask--collapsed" data-testid="agent-ask" data-state={ask.status}>
+        <div className="agent-ask__head">
+          <Icon name="help" size={14} />
+          <span className="agent-ask__q">{ask.question}</span>
+          {stateText ? <span className="agent-ask__state">{stateText}</span> : null}
+        </div>
+        <button type="button" className="agent-linkbtn" onClick={() => setOpen(true)}>
+          展开提问卡
+        </button>
+      </div>
+    );
+  }
+
   return (
     <div className="agent-ask" data-testid="agent-ask" data-state={ask.status}>
       <div className="agent-ask__head">
         <Icon name="help" size={14} />
         <span className="agent-ask__q">{ask.question}</span>
         {stateText ? <span className="agent-ask__state">{stateText}</span> : null}
+        {collapsible ? (
+          <button type="button" className="agent-linkbtn" onClick={() => setOpen(false)}>
+            收起
+          </button>
+        ) : null}
       </div>
       {ask.why ? <div className="agent-ask__why">问这个是因为：{ask.why}</div> : null}
 

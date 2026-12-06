@@ -15,6 +15,7 @@ import (
 
 	"lingdong-api/internal/model"
 	"lingdong-api/internal/pkg/affcfg"
+	"lingdong-api/internal/pkg/groupcfg"
 	"lingdong-api/internal/pkg/logger"
 	"lingdong-api/internal/pkg/money"
 	"lingdong-api/internal/pkg/uploadcfg"
@@ -54,6 +55,29 @@ const defaultBootstrapPassword = "admin123"
 //   - 渠道带一把假密钥且**是启用态**，模型看起来可用、调用必然失败；
 //   - 没有任何标记区分"演示"与"运营自建"，运营要一条条手工清；
 //   - 与内置预设层重复表达同一件事（"出厂应该有哪些模型"），两份清单必然漂移。
+//
+// defaultGroupDiscount 组装出厂分组折扣 + 长期存储分配。
+//
+// 存储分配的唯一来源是 groupcfg.DefaultStorageAllocations：M69 存量迁移也读它，
+// 避免新库与升级库的默认容量/有效期分叉。
+func defaultGroupDiscount() map[string]any {
+	discounts := map[string]int64{
+		"default": 1000000, "vip": 900000, "svip": 800000, "ssvip": 700000,
+	}
+	alloc := groupcfg.DefaultStorageAllocations()
+	out := make(map[string]any, len(discounts))
+	for name, discount := range discounts {
+		a := alloc[name]
+		out[name] = map[string]any{
+			"discount":       discount,
+			"storage_mb":     a.StorageMB,
+			"retention_days": a.RetentionDays,
+		}
+	}
+	return out
+}
+
+// Seed 在首次启动时写入出厂配置与初始管理员。已存在的行不覆盖。
 func Seed(gdb *gorm.DB) error {
 	if err := seedAdmin(gdb); err != nil {
 		return err
@@ -284,7 +308,19 @@ func seedSystemConfig(gdb *gorm.DB) error {
 			"currency": "CNY",
 		})},
 		// 分组折扣：微比例（1e6 = 不打折）。取代原 group_ratios（倍率）。
-		{Key: "group_discount", Value: model.MustJSON(map[string]any{"default": 1000000, "vip": 900000})},
+		// 出厂内置四档：default（不打折）→ vip（9 折）→ svip（8 折）→ ssvip（7 折）。
+		// 长期存储分配由 groupcfg.DefaultStorageAllocations 统一给出，M69 存量迁移共用。
+		{Key: "group_discount", Value: model.MustJSON(defaultGroupDiscount())},
+		// 分组累充升级：内置四档全部参与自动升级（门槛单位：微）。
+		// 分组名单仍由 group_discount 维护；这里只是阈值 + 自动开关。
+		{Key: "group_tiers", Value: model.MustJSON(map[string]any{
+			"groups": map[string]any{
+				"default": map[string]any{"threshold": 0, "auto": true},
+				"vip":     map[string]any{"threshold": 200 * money.Scale, "auto": true},
+				"svip":    map[string]any{"threshold": 500 * money.Scale, "auto": true},
+				"ssvip":   map[string]any{"threshold": 1000 * money.Scale, "auto": true},
+			},
+		})},
 		{Key: "cny_per_usd", Value: model.MustJSON(7.2)},
 		// 单用户「余额 + 到账」硬闸（微）：默认 7,200 元。
 		// 它同时决定「自定义充值单笔上限」—— 到账 = 实付 + 赠送，所以单笔上限就是它本身。
@@ -295,6 +331,8 @@ func seedSystemConfig(gdb *gorm.DB) error {
 		// 逐单被压到 1 元（等于「赠金 5 元」永远发不满，运营会当成 bug 报），
 		// 也与 10 元的转出门槛不成比例。
 		{Key: "min_topup", Value: model.MustJSON(int64(10) * money.Scale)},
+		// 新用户注册赠送（微）：0 = 不赠送。默认 0，避免升级后意外发钱。
+		{Key: "register_bonus", Value: model.MustJSON(int64(0))},
 		{Key: "custom_topup_enabled", Value: model.MustJSON(true)},
 		// 支付渠道：默认**不预置任何渠道**。未填密钥的渠道只会给用户一个必然失败的选项，
 		// 初始化路径改为「管理台 → 计费与支付 → 添加支付渠道」。
@@ -393,7 +431,7 @@ func seedSystemConfig(gdb *gorm.DB) error {
 		// 两处默认值迟早会不一致，而症状是"新库能查、老库不能查"。
 		{Key: "release_manifest_url", Value: model.MustJSON("")},
 		{Key: "modality_defaults", Value: model.MustJSON(map[string]any{
-			"chat": "gpt-4o", "image": "gpt-image-1", "audio": "tts-1-hd", "video": "kling-v2-master",
+			"chat": "gpt-4o", "image": "gpt-image-1", "audio": "", "video": "kling-v2-master",
 			"embedding": "text-embedding-3-large", "rerank": "qwen3-reranker", "moderation": "omni-moderation",
 		})},
 	}

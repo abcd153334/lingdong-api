@@ -15,7 +15,6 @@ import (
 	"go.uber.org/zap"
 	"gorm.io/gorm"
 
-	"lingdong-api/internal/apidoc"
 	"lingdong-api/internal/assets/brandicon"
 	"lingdong-api/internal/db"
 	"lingdong-api/internal/model"
@@ -26,6 +25,8 @@ import (
 	"lingdong-api/internal/pkg/response"
 	"lingdong-api/internal/pkg/textx"
 	"lingdong-api/internal/service/audit"
+	"lingdong-api/internal/service/contract"
+	"lingdong-api/internal/service/contractderive"
 	iconsvc "lingdong-api/internal/service/icon"
 	"lingdong-api/internal/service/iconref"
 	"lingdong-api/internal/service/lifecycle"
@@ -39,6 +40,24 @@ import (
 var vendorPalette = []string{
 	"#6366F1", "#3B82F6", "#8B5CF6", "#F97316",
 	"#EC4899", "#06B6D4", "#10B981", "#F59E0B",
+}
+
+// rebuildContract 在商业事实/绑定变化后立即重编译契约。
+//
+// 失败只记录日志、不影响主操作：管理台仍能保存价格，下一次绑定或覆盖保存会再试。
+func rebuildContract(modelID string) {
+	if modelID == "" {
+		return
+	}
+	_, issues, err := contractderive.Rebuild(db.DB, modelID, 0)
+	if err != nil {
+		logger.L().Warn("重建模型契约失败", zap.String("model", modelID), zap.Error(err))
+		return
+	}
+	for _, issue := range issues {
+		logger.L().Warn("模型契约推导问题",
+			zap.String("model", modelID), zap.String("code", issue.Code), zap.String("message", issue.Message))
+	}
 }
 
 // adminModelItem 是管理台模型行。
@@ -73,9 +92,7 @@ type adminModelItem struct {
 	// Prices 是 9 条 token lane + 按次价（微），SpecPrice 是按规格价目。
 	Prices     model.Prices     `json:"prices"`
 	SpecPrices model.SpecPrices `json:"spec_prices"`
-	Endpoints  model.JSON       `json:"endpoints"`
-	// Capabilities 回显能力声明（NULL 表示「未声明」，前端据此显示「按事实推荐」按钮）。
-	Capabilities model.JSON `json:"capabilities"`
+	// 能力与端点由 model_contracts 持有，管理台在契约编辑器里回显。
 	// Tags 回显营销标签（**含已过期项**，运营要能续期或删除）。
 	// 不回显的后果与 description 一样：表单拿不到现值 → 保存一次就清空。
 	Tags []adminModelTagView `json:"tags"`
@@ -85,8 +102,11 @@ type adminModelItem struct {
 	MaxOutputTokens int `json:"max_output_tokens"`
 	// Version 是乐观锁版本号：编辑保存时必须回传，否则并发改价会静默覆盖。
 	Version int `json:"version"`
+	// ContractVersion 是 model_contracts.version；0 = 尚未配置契约。
+	ContractVersion uint64 `json:"contract_version"`
 	// Bindings 是**可路由**的绑定数（启用绑定 ∩ 启用渠道）；BindingsTotal 是绑定行数。
-	// 两个数并存的原因：出厂绑定停用，只有 Usable 时"没绑过"与"绑了没启用"都是 0。
+	// 两个数并存的原因：认领渠道上仍可能有停用的绑定、渠道也可能停用/熔断；
+	// 只看 Usable 时"没绑过"与"绑了但线路不可用"都是 0，运营无从判断下一步。
 	Bindings      int64 `json:"bindings"`
 	BindingsTotal int64 `json:"bindings_total"`
 	// PresetGroup 是出厂来源（"builtin.duomiapi" 等，空 = 运营自建）。
@@ -168,17 +188,11 @@ func ListAdminModels(c *gin.Context) {
 		}
 		enabledFilter = &v
 	}
-	// 两个新筛选：binding_state（可路由 / 有绑定但不可路由 / 未绑定）、
-	// endpoints_state（已声明 / 未声明）。facet 语义：summary 在**除这两个维度外**
-	// 的当前筛选上计算，否则点一下 chip 数字就变成另一种含义。
+	// 两个筛选：binding_state（可路由 / 有绑定但不可路由 / 未绑定）。
+	// facet 语义：summary 在**除该维度外**的当前筛选上计算，否则点一下 chip 数字就变成另一种含义。
 	bindingState := strings.TrimSpace(c.Query("binding_state"))
 	if bindingState != "" && bindingState != "usable" && bindingState != "bound_disabled" && bindingState != "unbound" {
 		response.FailDef(c, errs.InvalidParam.WithMessage("binding_state 只能是 usable / bound_disabled / unbound"))
-		return
-	}
-	endpointsState := strings.TrimSpace(c.Query("endpoints_state"))
-	if endpointsState != "" && endpointsState != "declared" && endpointsState != "empty" {
-		response.FailDef(c, errs.InvalidParam.WithMessage("endpoints_state 只能是 declared / empty"))
 		return
 	}
 	// bindingStateOf 返回「该筛选」对应的 SQL 条件（可路由 = 启用绑定 ∩ 启用渠道）。
@@ -187,15 +201,13 @@ func ListAdminModels(c *gin.Context) {
 		case "usable":
 			return func(qy *gorm.DB) *gorm.DB {
 				return qy.Where(`EXISTS (SELECT 1 FROM model_bindings b JOIN channels c ON c.id = b.channel_id
-					AND c.deleted_at IS NULL AND c.status = ?
-					WHERE b.model_id = models.id AND b.deleted_at IS NULL AND b.enabled)`, model.ChannelStatusEnabled)
+					WHERE b.model_id = models.id AND `+model.UsableBindingClause+`)`, model.UsableBindingStatus())
 			}
 		case "bound_disabled":
 			return func(qy *gorm.DB) *gorm.DB {
 				return qy.Where(`EXISTS (SELECT 1 FROM model_bindings b WHERE b.model_id = models.id AND b.deleted_at IS NULL)
 					AND NOT EXISTS (SELECT 1 FROM model_bindings b JOIN channels c ON c.id = b.channel_id
-					AND c.deleted_at IS NULL AND c.status = ?
-					WHERE b.model_id = models.id AND b.deleted_at IS NULL AND b.enabled)`, model.ChannelStatusEnabled)
+					WHERE b.model_id = models.id AND `+model.UsableBindingClause+`)`, model.UsableBindingStatus())
 			}
 		case "unbound":
 			return func(qy *gorm.DB) *gorm.DB {
@@ -221,16 +233,10 @@ func ListAdminModels(c *gin.Context) {
 		}
 		return qy
 	}
-	// scope 在 base 之上追加两个新筛选（summary 用 base，取数用 scope）。
+	// scope 在 base 之上追加 binding_state 筛选（summary 用 base，取数用 scope）。
 	scope := base()
 	if bindingState != "" {
 		scope = bindingStateOf(bindingState)(scope)
-	}
-	switch endpointsState {
-	case "declared":
-		scope = scope.Where("endpoints IS NOT NULL AND jsonb_array_length(endpoints) > 0")
-	case "empty":
-		scope = scope.Where("endpoints IS NULL OR jsonb_array_length(endpoints) = 0")
 	}
 	// B3：分页 + 排序同时下推（page 缺省/0 = 全量，配置页的模型下拉依赖该行为）。
 	//
@@ -271,26 +277,19 @@ func ListAdminModels(c *gin.Context) {
 		total = int64(len(models))
 	}
 
-	// summary 在 base（不含 binding_state / endpoints_state 两个维度）上算：
-	// no_route = 无可用渠道，no_endpoints = 未声明端点。点 chip 后数字不跳（facet 语义）。
+	// summary 在 base（不含 binding_state 维度）上算：
+	// no_route = 无可用渠道。点 chip 后数字不跳（facet 语义）。
 	var summary gin.H
 	{
-		var noRoute, noEndpoints int64
+		var noRoute int64
 		if err := base().
 			Where(`NOT EXISTS (SELECT 1 FROM model_bindings b JOIN channels c ON c.id = b.channel_id
-				AND c.deleted_at IS NULL AND c.status = ?
-				WHERE b.model_id = models.id AND b.deleted_at IS NULL AND b.enabled)`, model.ChannelStatusEnabled).
+				WHERE b.model_id = models.id AND `+model.UsableBindingClause+`)`, model.UsableBindingStatus()).
 			Count(&noRoute).Error; err != nil {
 			response.FailDef(c, errs.Internal)
 			return
 		}
-		if err := base().
-			Where("endpoints IS NULL OR jsonb_array_length(endpoints) = 0").
-			Count(&noEndpoints).Error; err != nil {
-			response.FailDef(c, errs.Internal)
-			return
-		}
-		summary = gin.H{"no_route": noRoute, "no_endpoints": noEndpoints}
+		summary = gin.H{"no_route": noRoute}
 	}
 
 	vendors, err := vendorList()
@@ -331,9 +330,10 @@ func ListAdminModels(c *gin.Context) {
 			}
 		}
 	}
+	contractVersions := contractVersionsOf(ids)
 	items := make([]adminModelItem, 0, len(models))
 	for i := range models {
-		it := toAdminModelItem(&models[i], vendorByID[models[i].Vendor], stats[models[i].ID], siteBase)
+		it := toAdminModelItem(&models[i], vendorByID[models[i].Vendor], stats[models[i].ID], siteBase, contractVersions[models[i].ID])
 		if bv, ok := onChannel[models[i].ID]; ok {
 			bound := bv
 			it.Binding = &bound
@@ -439,17 +439,7 @@ type adminModelReq struct {
 	// Icon 是模型图标 token："" = 清空（回到沿用供应商图标），nil = 不修改。
 	// 与 display_name / description 同类，必须是指针：modelcfg 的 Updates 是全列写。
 	Icon *string `json:"icon"`
-	// Endpoints 必须是指针：nil = 不修改，non-nil = 整组覆盖（`[]` = 明确清空）。
-	// 用非指针时，任何"只改价格"的保存都会把端点写成 NULL，
-	// 门户端点列表与文档右栏随之消失，而且不报错。
-	Endpoints *model.JSON `json:"endpoints"`
-	// Capabilities 是模型能力声明（封闭词表，见 apidoc/capability.go）。
-	//
-	// **必须是指针**：nil = 不修改（保持库内现值），non-nil = 整组覆盖
-	// （`[]` 表示明确声明「没有额外能力」）。用切片的零值当「未提供」会让每个
-	// 只改价格的保存把能力清成 `[]`，而 `[]` 与 NULL 语义不同 —— 启动期补齐
-	// 只补 NULL，于是「编辑一次模型，文档右栏的 TAB 全部消失」且没有任何报错。
-	Capabilities *model.JSON `json:"capabilities"`
+	// 能力与端点不在模型表单里：由 ContractDialog 写 model_contracts。
 	// Tags 是营销标签（数组顺序即展示顺序，最多 3 个）。
 	//
 	// **必须是指针**：nil = 不修改，non-nil = 整组覆盖（`[]` = 明确清空）。
@@ -508,6 +498,7 @@ func CreateAdminModel(c *gin.Context) {
 		return
 	}
 	audit.RecordOrWarn(db.DB, c.GetUint64("user_id"), "model.create", "model", created.ID, gin.H{"vendor": created.Vendor})
+	rebuildContract(created.ID)
 	// 新模型的出厂文档由重算补齐（Reconcile 会给新建的组补一份事实模板并直接发布）：
 	// 单独再调一次「按模型补文案」，判据与组级不同，迟早出现「补了又被组的规则盖掉」的拉锯。
 	reconcileDocs("model.create", created.ID)
@@ -515,7 +506,7 @@ func CreateAdminModel(c *gin.Context) {
 	// 绑定数用与列表同一个口径（`bindingCounts` = 启用绑定 ∩ 启用渠道）：
 	// 新建时带了 `initial_binding` 却回 0，前端刚建的模型立刻显示"未绑定"。
 	response.OK(c, gin.H{
-		"item":     toAdminModelItem(created, vendorOf(snap, created.Vendor), bindingStatOf(created.ID), iconref.BrowserBase),
+		"item":     toAdminModelItem(created, vendorOf(snap, created.Vendor), bindingStatOf(created.ID), iconref.BrowserBase, contractVersionOf(created.ID)),
 		"warnings": specPriceWarnings(created),
 	})
 }
@@ -579,6 +570,7 @@ func UpdateAdminModel(c *gin.Context) {
 		return
 	}
 	audit.RecordOrWarn(db.DB, c.GetUint64("user_id"), "model.update", "model", id, gin.H{"vendor": next.Vendor, "billing_mode": next.BillingMode})
+	rebuildContract(id)
 	// P2-20：改价必须留 before/after。原实现只记了 vendor/quota_type，价格争议发生时
 	// 无法回答「上一版是多少」，等于没有审计价值（ActionModelRatioUpdate 早已定义却从未使用）。
 	if before, after := modelPriceAudit(m), modelPriceAudit(next); !samePriceAudit(before, after) {
@@ -586,7 +578,7 @@ func UpdateAdminModel(c *gin.Context) {
 			gin.H{"before": before, "after": after})
 	}
 	reconcileDocs("model.update", id)
-	response.OK(c, gin.H{"item": toAdminModelItem(next, vendorOf2(next.Vendor), bindingStatOf(id), iconref.BrowserBase), "warnings": specPriceWarnings(next)})
+	response.OK(c, gin.H{"item": toAdminModelItem(next, vendorOf2(next.Vendor), bindingStatOf(id), iconref.BrowserBase, contractVersionOf(id)), "warnings": specPriceWarnings(next)})
 }
 
 // ToggleAdminModel 处理 PATCH /api/admin/models/{id}（仅切换启用态）。
@@ -637,11 +629,16 @@ func DeleteAdminModel(c *gin.Context) {
 		response.FailDef(c, errs.ModelProtected)
 		return
 	}
-	if err := db.DB.Where("id = ?", m.ID).Delete(&model.Model{}).Error; err != nil {
+	if err := db.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("model_id = ?", m.ID).Delete(&model.ModelContract{}).Error; err != nil {
+			return err
+		}
+		return tx.Where("id = ?", m.ID).Delete(&model.Model{}).Error
+	}); err != nil {
 		response.FailDef(c, errs.Internal)
 		return
 	}
-	pricing.InvalidatePricingCache()
+	contract.Invalidate()
 	audit.RecordOrWarn(db.DB, c.GetUint64("user_id"), "model.delete", "model", m.ID, nil)
 	reconcileDocs("model.delete", m.ID)
 	response.OK(c, nil)
@@ -706,7 +703,7 @@ func GetModelBindings(c *gin.Context) {
 		response.FailDef(c, errs.Internal)
 		return
 	}
-	endpoints := apidoc.DeclaredEndpoints(json.RawMessage(m.Endpoints))
+	endpoints := contractEndpointsOf(m.ID)
 	fit := make(map[string]bindingFit, len(adapterIDs))
 	for _, aid := range adapterIDs {
 		f := bindingFit{
@@ -732,9 +729,10 @@ func GetModelBindings(c *gin.Context) {
 
 // applyBindingsReq 是整组保存绑定的请求体。
 //
-// bindings 用独立 DTO 而不是直接 []modelcfg.Binding：enabled 必须能区分「没传」
-// 与「显式停用」。用 bool 会让「前端漏传 enabled」静默落成停用（GORM 零值陷阱的
-// 翻版）；用 *bool 保持与旧单条接口一致：nil = 启用。
+// bindings 用独立 DTO 而不是直接 []modelcfg.Binding：enabled 保持 *bool 形态以兼容
+// 旧前端/老 API 的三态契约（漏传不会因 bool 零值静默落成停用）。但新语义下人工
+// 提交的值在 toModelBinding 里一律归一为 true —— "勾选即绑定且启用"，唯一的
+// 停用能力是 AI 提案的 OpDisable（SetBindingEnabledTx），不经过这个入口。
 type applyBindingsReq struct {
 	Version  int                 `json:"version"`
 	Bindings []applyBindingInput `json:"bindings"`
@@ -748,18 +746,19 @@ type applyBindingInput struct {
 	Enabled       *bool  `json:"enabled"`
 }
 
-// toModelBinding 把 DTO 转成 modelcfg.Binding（缺省 enabled = 启用）。
+// toModelBinding 把 DTO 转成 modelcfg.Binding —— 人工路径的**唯一归一点**。
+//
+// enabled 恒 true：面板勾选即绑定且启用，不再提供"停用绑定"这个第二状态。
+// 不在这里读 in.Enabled 是刻意的：旧前端/老 API 仍可传 false，但新语义下它
+// 不再表达人工意愿；真正的停用只剩 AI 提案的 OpDisable（走 SetBindingEnabledTx，
+// 不经过 controller），那条入口的"最后一条绑定"保护原样保留。
 func (in applyBindingInput) toModelBinding() modelcfg.Binding {
-	enabled := true
-	if in.Enabled != nil {
-		enabled = *in.Enabled
-	}
 	return modelcfg.Binding{
 		ChannelID:     in.ChannelID,
 		UpstreamModel: in.UpstreamModel,
 		Weight:        in.Weight,
 		Priority:      in.Priority,
-		Enabled:       enabled,
+		Enabled:       true,
 	}
 }
 
@@ -809,7 +808,8 @@ func ApplyModelBindings(c *gin.Context) {
 			"added": diff.added, "removed": diff.removed, "updated": diff.updated,
 			"version": req.Version + 1,
 		})
-	// 绑定决定「模型是否在售」，文档归属必须跟着重算。
+	// 绑定决定「模型是否在售」与契约端点，文档归属必须跟着重算。
+	rebuildContract(m.ID)
 	reconcileDocs("model.binding", m.ID)
 	// version 必须回传：面板保存成功后继续改、再保存时要用新版本做 CAS，
 	// 缺了它前端还拿旧版本 → 一次必然的假 409（D2）。
@@ -1083,20 +1083,13 @@ func SearchUpstream(c *gin.Context) {
 
 // ---- 内部工具 ----
 
-// capabilitiesOf 校验并归一请求里的能力声明。
-//
-// 返回 (值, 是否提供, 错误)：**未提供**与**提供了非法值**必须分开 ——
-// 前者保持库内现值（改个价格不该动能力），后者 400（写进去就是永久错的文档）。
-func capabilitiesOf(req adminModelReq) ([]string, bool, error) {
-	if req.Capabilities == nil {
-		return nil, false, nil
+// contractEndpointsOf 返回契约声明的端点键（无契约行 = 无端点）。
+func contractEndpointsOf(modelID string) []string {
+	facts, err := contract.FactsOf(db.DB, modelID)
+	if err != nil {
+		return nil
 	}
-	raw := json.RawMessage(*req.Capabilities)
-	if err := apidoc.ValidateCapabilities(req.Modality, raw); err != nil {
-		return nil, true, err
-	}
-	caps := apidoc.NormalizeCapabilities(req.Modality, raw)
-	return apidoc.CapKeys(caps), true, nil
+	return contract.OperationEndpointsFromStrings(facts.Operations)
 }
 
 // reconcileDocs 是模型/绑定侧的统一后置入口（与渠道侧同一个管线）。
@@ -1126,26 +1119,6 @@ func modelInputOf(req adminModelReq) (modelcfg.Input, error) {
 	if req.BillingMode != nil {
 		in.BillingMode = strings.TrimSpace(*req.BillingMode)
 		in.BillingModeSet = true
-	}
-	if req.Endpoints != nil {
-		in.EndpointsSet = true
-		if raw := []byte(*req.Endpoints); len(raw) > 0 {
-			var eps []string
-			if err := json.Unmarshal(raw, &eps); err != nil {
-				return in, errors.New("端点列表格式不正确（应为字符串数组）")
-			}
-			in.Endpoints = eps
-		}
-	}
-	if req.Capabilities != nil {
-		caps, provided, err := capabilitiesOf(req)
-		if err != nil {
-			return in, err
-		}
-		if provided {
-			in.CapabilitiesSet = true
-			in.Capabilities = caps
-		}
 	}
 	if req.Tags != nil {
 		in.TagsSet = true
@@ -1265,7 +1238,7 @@ func requireVendor2(c *gin.Context, id string) (*model.Vendor, bool) {
 //
 // deliverable 由调用方**批量**算好传进来（列表页逐模型算就是 N+1）；单模型路径
 // 传 dialectsOfModel 的结果即可。stale 直接从价目派生，不查库。
-func toAdminModelItem(m *model.Model, v pricing.VendorItem, stat modelcfg.BindingStat, base string) adminModelItem {
+func toAdminModelItem(m *model.Model, v pricing.VendorItem, stat modelcfg.BindingStat, base string, contractVersion uint64) adminModelItem {
 	icon := brandicon.Effective(m.Icon, v.Icon)
 	return adminModelItem{
 		ID: m.ID, DisplayName: m.DisplayName, Description: m.Description, Vendor: m.Vendor,
@@ -1273,15 +1246,43 @@ func toAdminModelItem(m *model.Model, v pricing.VendorItem, stat modelcfg.Bindin
 		Icon: icon, IconOwn: m.Icon, IconURL: iconref.URL(base, icon),
 		Modality: m.Modality, BillingMode: m.BillingMode,
 		Enabled: m.Enabled, IsDefault: m.IsDefault, IsFree: m.IsFree,
-		Prices: m.Prices, SpecPrices: m.EffectiveSpecPrices(),
-		Endpoints: m.Endpoints, Capabilities: m.Capabilities,
+		Prices: m.Prices, SpecPrices: m.SpecPrices,
 		Tags:          adminTagsOf(m),
 		ContextWindow: m.ContextWindow, MaxOutputTokens: m.MaxOutputTokens,
-		Version:       m.Version,
-		Bindings:      stat.Usable,
-		BindingsTotal: stat.Total,
-		PresetGroup:   m.PresetGroup,
+		Version:         m.Version,
+		ContractVersion: contractVersion,
+		Bindings:        stat.Usable,
+		BindingsTotal:   stat.Total,
+		PresetGroup:     m.PresetGroup,
 	}
+}
+
+// contractVersionsOf 批量读取模型的契约版本（无行 = 0），避免列表 N+1。
+func contractVersionsOf(ids []string) map[string]uint64 {
+	out := make(map[string]uint64, len(ids))
+	if db.DB == nil || len(ids) == 0 {
+		return out
+	}
+	var rows []model.ModelContract
+	if err := db.DB.Select("model_id", "version").Where("model_id IN ?", ids).Find(&rows).Error; err != nil {
+		return out
+	}
+	for _, row := range rows {
+		out[row.ModelID] = row.Version
+	}
+	return out
+}
+
+// contractVersionOf 读取单个模型的契约版本（无行 = 0）。
+func contractVersionOf(modelID string) uint64 {
+	if db.DB == nil {
+		return 0
+	}
+	row, err := contract.Get(db.DB, modelID)
+	if err != nil {
+		return 0
+	}
+	return row.Version
 }
 
 // validateIcon 是管理台写路径的图标校验唯一入口：形状 + upload 对象存在性。

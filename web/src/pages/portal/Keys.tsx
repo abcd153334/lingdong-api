@@ -135,9 +135,9 @@ export function KeysPage() {
   const [form, setForm] = useState<KeyFormState>(() => emptyForm(defaultGroup));
   const [modelKw, setModelKw] = useState("");
   const [sugOpen, setSugOpen] = useState(false);
-  /** 一次性明文（创建 / 重置后），null 即关闭 */
-  // hosted：托管密钥的明文丢失后只能「轮换」，自建密钥可以「重置」。
-  // 两种凭证的补救路径不同，所以一次性弹窗的警示语不能共用一句。
+  /** 一次性明文（创建 / 重置 / 托管首次换取后），null 即关闭 */
+  // hosted：托管密钥明文常可取回（接口回显），但门户签发/轮换流程仍一次性展示；
+  // 自建密钥可「重置」。两种凭证的语境不同，一次性弹窗的警示语不能共用一句。
   const [secret, setSecret] = useState<{
     name: string;
     value: string;
@@ -326,16 +326,16 @@ export function KeysPage() {
     });
   };
 
-  /** 轮换托管密钥：换新明文 + 续期；旧明文在重叠窗口内仍可用（窗口由平台配置）。 */
+  /** 轮换托管密钥：换新明文；旧明文**立即失效**（无重叠窗口），切换节奏由接入方自己保证。 */
   const askRotate = async (key: ApiKeyItem) => {
     const ok = await confirmDialog({
       title: "轮换托管密钥",
       body: (
         <>
           确定轮换 <b>{key.name}</b>（<span className="mono">{key.key_prefix}…</span>）？<br />
-          轮换后立即生成新密钥，旧密钥仍可继续使用一段时间（默认 72 小时，以轮换结果为准）。
-          请在这段时间内把新明文配置到应用 —— 窗口结束后旧密钥将返回{" "}
-          <span className="mono">key_retired</span>，应用随即中断。
+          轮换后立即生成新密钥，<b style={{ color: "var(--danger)" }}>旧密钥立即失效</b>（没有重叠窗口）。
+          请先把新明文配置到应用、确认生效后再回来触发轮换 —— 轮换完成后应用必须立刻换用新明文，
+          否则请求将被拒绝。
         </>
       ),
       okText: "确认轮换",
@@ -354,13 +354,7 @@ export function KeysPage() {
           setShown((s) => ({ ...s, [key.id]: false }));
           setSecret({ name: key.name, value: data.plaintext, hosted: true });
         }
-        // 必须回显窗口终点：用户需要知道"还有多久必须换完"，
-        // 否则只能等应用报错才知道。
-        toast.success(
-          data.key.previous_expires_at
-            ? `托管密钥已轮换，旧密钥可用至 ${formatDateTime(data.key.previous_expires_at)}`
-            : "托管密钥已轮换，旧密钥已立即失效",
-        );
+        toast.success("托管密钥已轮换，旧密钥已立即失效");
       },
       onError: toastError,
     });
@@ -434,7 +428,7 @@ export function KeysPage() {
       const data = await issueMut.mutateAsync(slug);
       setIssueOpen(false);
       setIssueSlug("");
-      if (data.plaintext) {
+      if (data.key.created && data.plaintext) {
         setSecret({
           name: `${data.app.name} 的托管密钥`,
           value: data.plaintext,
@@ -443,8 +437,9 @@ export function KeysPage() {
         toast.success("已换取托管密钥");
         return;
       }
-      // 空明文 = 该应用下你本来就有一把，服务端没有生成新的。
-      // 这时**不能**弹一次性明文框：那会让人把空串当成密钥复制进配置。
+      // created=false = 你本来就持有该应用的托管密钥（接口此时也会回显实时明文）。
+      // **不能**弹一次性明文框：门户行为与接口能力分离，签发流程保持"不弹窗"，
+      // 明文取回走后端契约（rotate=false 回显），界面只做指引。
       toast.info(
         `你已经持有「${data.app.name}」的托管密钥（${data.key.prefix}…），` +
           "如需换新，请在下方密钥卡片上轮换",
@@ -560,7 +555,7 @@ export function KeysPage() {
           const isShown = !!shown[key.id];
           const full = plaintext[key.id];
           // 托管密钥：明文不可取（无常驻 reveal/copy），启停/删除被后端 409 拦截，
-          // 唯一操作是轮换（换新明文 + 续期）；禁用态只能联系平台解锁。
+          // 唯一操作是轮换（换新明文，旧明文立即失效）；禁用态只能联系平台解锁。
           const hosted = key.kind === "hosted";
           return (
             <div key={key.id} className={cn("key-card", key.status !== 1 && "disabled")}>
@@ -651,9 +646,9 @@ export function KeysPage() {
                   <span>{key.concurrency_limit ? `并发 ${key.concurrency_limit}` : "并发不限"}</span>
                   <span>
                     {key.expired_at
-                      ? // 托管密钥是「闲置过期」：活跃使用会自动续期，所以措辞是"有效期至"而不是"过期"——
-                        // 写成"过期"会让用户以为到期必断，去手工轮换（其实不必要）。
-                        `${hosted ? "有效期至" : "过期"} ${key.expired_at.slice(0, 10)}${hosted ? "（活跃自动续期）" : ""}`
+                      ? // 只有自建 KEY 会有显式 expired_at（托管密钥无有效期，恒 null）；
+                        // 写成"过期"对自建 KEY 是准确的：到期即拒。
+                        `过期 ${key.expired_at.slice(0, 10)}`
                       : "永不过期"}
                   </span>
                   {key.allow_ips?.length ? <span>IP 白名单 {key.allow_ips.length} 条</span> : null}
@@ -672,10 +667,10 @@ export function KeysPage() {
               <div className="kc-acts">
                 {hosted ? (
                   <>
-                    {/* 只有"换钥有意义"时才给按钮：启用中，或闲置超期（轮换即恢复）。
-                        平台封禁的钥轮换也不会解除，摆一个注定失败的按钮只会让人
-                        反复点、反复看到失败。 */}
-                    {key.status === 1 || key.disabled_reason === "expired" ? (
+                    {/* 只有启用中才给轮换按钮：平台封禁的钥轮换也不会解除，
+                        摆一个注定失败的按钮只会让人反复点、反复看到失败。
+                        （闲置超期成因已随时限机制移除，M66 后不再产生。） */}
+                    {key.status === 1 ? (
                       <button
                         type="button"
                         className="btn btn-sm"
@@ -689,18 +684,12 @@ export function KeysPage() {
                     ) : null}
                     {key.status !== 1 ? (
                       <span className="muted">
-                        {key.disabled_reason === "expired"
-                          ? "长期未使用已停用"
-                          : key.disabled_reason === "admin_block"
-                            ? "已被平台封禁"
-                            : "已停用"}
+                        {key.disabled_reason === "admin_block" ? "已被平台封禁" : "已停用"}
                         <Tip
                           text={
-                            key.disabled_reason === "expired"
-                              ? "超过有效期没有任何调用。点「轮换」即可重新启用。"
-                              : key.disabled_reason === "admin_block"
-                                ? "由平台管理员操作，轮换不会解除，需联系平台。"
-                                : "状态异常，请联系平台。"
+                            key.disabled_reason === "admin_block"
+                              ? "由平台管理员操作，轮换不会解除，需联系平台。"
+                              : "状态异常，请联系平台。"
                           }
                         />
                       </span>
@@ -914,7 +903,7 @@ export function KeysPage() {
         />
       </Dialog>
 
-      {/* 接入应用：用应用标识换取托管密钥（明文只回一次） */}
+      {/* 接入应用：用应用标识换取托管密钥（成功时返回实时明文；已持有则只做指引，不弹明文窗） */}
       <Dialog
         open={issueOpen}
         onClose={() => setIssueOpen(false)}
@@ -930,7 +919,7 @@ export function KeysPage() {
         ]}
       >
         <p className="dl-lead">
-          填写应用方给你的应用标识。换到的托管密钥只对该应用有效，调用都会算在这个应用名下；明文只显示一次。
+          填写应用方给你的应用标识。换到的托管密钥只对该应用有效，调用都会算在这个应用名下；首次换取会显示明文，请立即保存。
         </p>
         <Field label="应用标识" htmlFor="issue-slug">
           <Input

@@ -447,7 +447,7 @@ var mediaPaths = [][]string{
 // 三个形态都要支持：
 //   - 元素是字符串          → 直接当 URL；
 //   - 对象含 url/image_url/video_url/audio_url/file_url → 取第一个非空；
-//   - 对象含 b64_json        → 内联数据，只记解码后大小（内容不留存）。
+//   - 对象含 b64_json        → 内联数据，只记解码后大小；内容留在原始响应里供前端提取预览。
 //
 // 不做递归扫描兜底：{"id":123,"url":"docs"} 这类结构会被误判成媒体，
 // 一条假结果比没有结果更误导人。
@@ -538,12 +538,12 @@ func mediaItemOf(mod string, el any) (model.MediaItem, bool) {
 				mime = defaultMIME(mod)
 			}
 			// 内联 base64：**不存内容**，只记大小。
-			// 把 base64 塞进 text 列能让单条记录膨胀到几 MB，而它本来就能从响应原文之外
-			// 重新调用获得 —— 存下来只有坏处。
+			// 把 base64 塞进 text 列能让单条记录膨胀到几 MB；内容仍在原始响应里
+			// （响应侧脱敏保留 data:/b64），前端从原文提取后预览。
 			return model.MediaItem{
 				Kind: model.MediaKind(mime, "", mod), MIME: mime,
-				Bytes: int64(len(b64) * 3 / 4), ArtifactIndex: -1,
-				Note: "上游返回内联数据，内容未留存",
+				Bytes: int64(len(b64) * 3 / 4), ArtifactIndex: -1, Inline: true,
+				Note: "内联数据，可从原始响应预览",
 			}, true
 		}
 	}
@@ -561,7 +561,8 @@ func newMediaItem(mod, rawURL, mime string) model.MediaItem {
 	}
 	it := model.MediaItem{Kind: model.MediaKind(mime, rawURL, mod), MIME: mime, ArtifactIndex: -1}
 	if strings.HasPrefix(rawURL, "data:") {
-		it.Note = "上游返回内联数据，内容未留存"
+		it.Inline = true
+		it.Note = "内联数据，可从原始响应预览"
 		return it
 	}
 	it.URL = rawURL

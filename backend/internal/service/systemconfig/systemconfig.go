@@ -19,6 +19,7 @@ import (
 	"lingdong-api/internal/model"
 	"lingdong-api/internal/pkg/affcfg"
 	"lingdong-api/internal/pkg/errs"
+	"lingdong-api/internal/pkg/groupcfg"
 	"lingdong-api/internal/pkg/logger"
 	"lingdong-api/internal/pkg/money"
 	"lingdong-api/internal/pkg/netguard"
@@ -34,7 +35,7 @@ import (
 // Mask 是敏感字段的回显占位符；提交时字段值等于该串表示「保持原值不变」。
 const Mask = "******"
 
-// Keys 是冻结的键集（31 个）。
+// Keys 是冻结的键集（33 个）。
 //
 // 新增/删除键要同时改：seed、前端 AdminConfigValues、e2e config.spec 的键数断言、
 // docs/v1.1 的 system_config 键表。prototype/mock-data.js 是设计稿快照，不参与运行。
@@ -47,8 +48,8 @@ var Keys = []string{
 	// portal_enabled 是运营模式总开关（关闭 = 纯服务端：门户站点不可用，仅管理员可登录）。
 	// 放第一位：它决定「这套部署对外提供什么」，比任何业务参数都靠前。
 	"portal_enabled",
-	"site", "group_discount", "cny_per_usd", "balance_limit",
-	"min_topup", "custom_topup_enabled", "pay_channels", "retry_times",
+	"site", "group_discount", "group_tiers", "cny_per_usd", "balance_limit",
+	"min_topup", "register_bonus", "custom_topup_enabled", "pay_channels", "retry_times",
 	"file_retention_days", "poll_deadline_min", "logs_retention_days",
 	"archive_retention_days", "audit_retention_days", "rate_limit_defaults",
 	"auth_captcha", "auth_login", "auth_session", "auth_register",
@@ -59,6 +60,8 @@ var Keys = []string{
 	// 发布清单地址：一键更新据此判断"有没有新版本"。放通用页签（与站点品牌同屏，
 	// 因为它们都属于"这套部署对外是什么样子"）。
 	"release_manifest_url",
+	// 云端模型目录开关：运行时可改，避免 LD_CLOUD_MANIFEST 必须重启。
+	"cloud_manifest_enabled",
 }
 
 // 审计子动作映射：键变化时追加对应审计动作（G18 枚举）。
@@ -76,6 +79,7 @@ var auditByKey = map[string]string{
 	"auth_login":                audit.ActionConfigAuth,
 	"auth_session":              audit.ActionConfigAuth,
 	"auth_register":             audit.ActionConfigAuth,
+	"register_bonus":            audit.ActionConfigAuth,
 	"auth_mfa":                  audit.ActionConfigAuth,
 	"auth_event_retention_days": audit.ActionConfigAuth,
 }
@@ -101,6 +105,16 @@ func Read() map[string]any {
 		// 前端不维护第二份默认值。
 		if k == "uploads" {
 			out[k] = uploadcfg.Normalize(raw)
+			continue
+		}
+		// group_discount 与 uploads 同理：旧库存量是裸整数，前端需要完整对象形状。
+		// 解析失败时跳过（与 decode 失败的键一致），不在这里造默认分组。
+		if k == "group_discount" {
+			rules, err := groupcfg.Decode(raw)
+			if err != nil {
+				continue
+			}
+			out[k] = rules
 			continue
 		}
 		v, err := decode(raw)
@@ -142,7 +156,11 @@ func Update(ctx context.Context, gdb *gorm.DB, adminID uint64, values map[string
 		if p, ok := prev[k]; ok {
 			prevV, _ = decode(p)
 		}
-		merged, err := json.Marshal(restoreSensitive(v, prevV, k))
+		restored, rerr := restoreSensitive(v, prevV, k)
+		if rerr != nil {
+			return rerr
+		}
+		merged, err := json.Marshal(restored)
 		if err != nil {
 			return errs.InvalidParam
 		}
@@ -150,6 +168,15 @@ func Update(ctx context.Context, gdb *gorm.DB, adminID uint64, values map[string
 	}
 
 	// ② 逐键语义校验
+	// 旧客户端保存计费页签时只提交裸整数（不认识 storage_mb/retention_days）。
+	// 在落库前把合计结果归一成对象，并保留已有分组的存储字段，避免静默清零。
+	if raw, ok := next["group_discount"]; ok {
+		merged, err := groupcfg.NormalizeSubmission(raw, prev["group_discount"])
+		if err != nil {
+			return errs.InvalidParam.WithMessage(err.Error())
+		}
+		next["group_discount"] = merged
+	}
 	if err := validate(ctx, gdb, adminID, next, prev); err != nil {
 		return err
 	}
@@ -471,8 +498,9 @@ func checkNum(next map[string]json.RawMessage, key string, min float64) error {
 
 // microLabel 是金额类配置键的中文名（错误文案用）。
 var microLabel = map[string]string{
-	"balance_limit": "余额上限",
-	"min_topup":     "最低充值金额",
+	"balance_limit":  "余额上限",
+	"min_topup":      "最低充值金额",
+	"register_bonus": "注册赠送金额",
 }
 
 // checkMicro 校验金额类配置键：必须是**整数微**，非负且不越界。
@@ -559,13 +587,8 @@ func OrphanGroups(ctx context.Context, gdb *gorm.DB) []string {
 		return nil
 	}
 	known := make(map[string]bool)
-	if raw, ok := conf.System().Get("group_discount"); ok {
-		var m map[string]int64
-		if json.Unmarshal(raw, &m) == nil {
-			for k := range m {
-				known[k] = true
-			}
-		}
+	for name := range groupcfg.Rules() {
+		known[name] = true
 	}
 	var groups []string
 	// group 是 PostgreSQL 保留字：不加引号的 `group <> ''` 会直接 42601，
@@ -584,13 +607,15 @@ func OrphanGroups(ctx context.Context, gdb *gorm.DB) []string {
 	return out
 }
 
-// StorageScheme 是配置页渲染云存储渠道表单所需的 schema。//
-// 字段第三项是「是否必填」的 "1"/"0"，与 storageSchemes 的原样形态一致 ——
-// 转成 bool 只会多一层可能出错的转换。
+// StorageScheme 是配置页渲染云存储渠道表单所需的 schema。
+//
+// Fields 每项四元组：[键, 标签, 是否必填("1"/"0"), 是否敏感("1"/"0")]。
+// 敏感位由 storage.IsCredentialField 派生，前端据此渲染密码框——前端不再
+// 自建「哪些字段是密文」的清单（第二真相源），只信后端下发。
 type StorageScheme struct {
 	ID     string      `json:"id"`
 	Name   string      `json:"name"`
-	Fields [][3]string `json:"fields"`
+	Fields [][4]string `json:"fields"`
 }
 
 // storageSchemeOrder 是配置页的展示顺序（本地磁盘在最前：它是默认值）。
@@ -607,11 +632,21 @@ func StorageSchemes() []StorageScheme {
 		if !ok {
 			continue
 		}
-		f := make([][3]string, len(fields))
-		copy(f, fields)
+		f := make([][4]string, len(fields))
+		for i, ff := range fields {
+			f[i] = [4]string{ff[0], ff[1], ff[2], bool01(storage.IsCredentialField(ff[0]))}
+		}
 		out = append(out, StorageScheme{ID: id, Name: SchemeLabel(id), Fields: f})
 	}
 	return out
+}
+
+// bool01 把 bool 转成 "1"/"0"（与 channelField 的必填位形态一致）。
+func bool01(b bool) string {
+	if b {
+		return "1"
+	}
+	return "0"
 }
 
 // SchemeLabel 返回渠道的中文名（错误文案用；未知值回落原值）。
@@ -634,6 +669,45 @@ func SchemeLabel(scheme string) string {
 var smsSchemes = map[string][]channelField{
 	"aliyun":  {{"access_key_id", "AccessKey ID", "1"}, {"access_key_secret", "AccessKey Secret", "1"}, {"sign_name", "短信签名", "1"}, {"template_code", "模板 CODE", "1"}},
 	"tencent": {{"secret_id", "SecretId", "1"}, {"secret_key", "SecretKey", "1"}, {"sdk_app_id", "SDK App ID", "1"}, {"sign_name", "短信签名", "1"}, {"template_id", "模板 ID", "1"}},
+}
+
+// SmsScheme 是配置页渲染短信渠道表单所需的 schema，形态与 StorageScheme 一致
+// （Fields 四元组末位是敏感位，由 storage.IsCredentialField 派生）。
+type SmsScheme struct {
+	ID     string      `json:"id"`
+	Name   string      `json:"name"`
+	Fields [][4]string `json:"fields"`
+}
+
+// SmsSchemes 返回短信渠道 schema（唯一真相源 = smsSchemes）。
+//
+// 与 StorageSchemes 同理：前端不维护第二份短信字段列表，只信后端下发。
+func SmsSchemes() []SmsScheme {
+	ids := []string{"aliyun", "tencent"}
+	out := make([]SmsScheme, 0, len(ids))
+	for _, id := range ids {
+		fields, ok := smsSchemes[id]
+		if !ok {
+			continue
+		}
+		f := make([][4]string, len(fields))
+		for i, ff := range fields {
+			f[i] = [4]string{ff[0], ff[1], ff[2], bool01(storage.IsCredentialField(ff[0]))}
+		}
+		out = append(out, SmsScheme{ID: id, Name: smsSchemeLabel(id), Fields: f})
+	}
+	return out
+}
+
+// smsSchemeLabel 返回短信渠道中文名（未知值回落原值）。
+func smsSchemeLabel(scheme string) string {
+	switch scheme {
+	case "aliyun":
+		return "阿里云短信"
+	case "tencent":
+		return "腾讯云短信"
+	}
+	return scheme
 }
 
 // checkChannelRequired 仅校验当前选中渠道的必填参数（级联保存语义）。

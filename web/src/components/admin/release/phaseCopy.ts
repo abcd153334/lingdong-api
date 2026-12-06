@@ -11,11 +11,22 @@ import type { ReleaseJob, ReleasePhase, ReleaseStage } from "@/types";
 export const PHASE_COPY: Record<ReleasePhase, { title: string; sub: string }> = {
   off: {
     title: "未启用更新检查",
-    sub: "到「系统配置 → 版本与更新」填写发布清单地址后即可检查更新。",
+    sub: "在上方「更新源」里填发布清单地址，保存后即可检查更新。",
   },
   blocked: {
     title: "暂时无法更新",
     sub: "按下面的提示处理后再试。",
+  },
+  unchecked: {
+    // 不能写"已是最新"：这三种情况（刚启动 / 非 leader 副本 / 清单地址刚改）
+    // 都只是"还没查到"，把它们显示成最新会让人以为不需要升级。
+    title: "尚未检查更新",
+    sub: "还没有拿到发布清单。点「检查更新」获取一次结果。",
+  },
+  publishing: {
+    // 发布窗口：镜像可能还没推完。既不能点更新，也不该说"已是最新"。
+    title: "新版本正在发布",
+    sub: "构建与推送还在进行，完成后这里会自动出现「发现新版本」。",
   },
   idle: {
     title: "已是最新",
@@ -55,8 +66,8 @@ export const PHASE_COPY: Record<ReleasePhase, { title: string; sub: string }> = 
 export const STAGE_LABEL: Record<ReleaseStage, string> = {
   prepare: "下载进度",
   backup: "备份进度",
-  restart: "切换进度",
-  verify: "校验进度",
+  restart: "正在切换",
+  verify: "正在校验",
 };
 
 /** 清单抓取失败的原因（与后端 releasecheck.Kind* 一一对应）。 */
@@ -76,11 +87,21 @@ export const MANIFEST_ERROR: Record<string, string> = {
 export const BLOCKED_HINT: Record<string, string> = {
   not_configured: "先填写发布清单地址",
   manifest_error: "检查更新失败，见下方每个源的返回",
-  agent_offline: "更新程序没在运行：在服务器执行 sudo bash deploy/ld.sh updater",
-  agent_outdated: "更新程序版本过旧：在服务器执行 sudo bash deploy/ld.sh updater 升级后再试",
+  // 清单版本比见过的还旧：绝不能显示成"已是最新"，否则回退被伪装成正常。
+  manifest_regression: "发布清单的版本比已见过的更旧（疑似缓存回旧），已暂停更新",
+  agent_offline: "更新程序没在运行，按执行器类型启动后重试",
+  agent_outdated: "更新程序版本过旧，先升级再试",
   version_unparsable: "当前是内部构建版本，无法自动更新",
   no_update: "已经是最新版本",
 };
+
+/** 更新程序过旧时的一句话（按 executor 分流）。 */
+export function updaterOutdatedHint(executor: string | undefined): string {
+  if (executor === "dev") {
+    return "本地更新器版本过旧：重启 scripts/dev.ps1（它会用最新二进制重新拉起执行器）";
+  }
+  return "更新程序版本过旧：在部署机执行 sudo bash deploy/ld.sh updater 升级后再试";
+}
 
 /** 失败码 → 一句人话。技术细节留给服务器日志。 */
 export const FAIL_HINT: Record<string, string> = {
@@ -92,6 +113,7 @@ export const FAIL_HINT: Record<string, string> = {
   checkout_failed: "切换代码版本失败",
   preflight_failed: "环境检查没通过，按提示处理后再试",
   build_failed: "下载或构建更新包失败（检查服务器到镜像仓库的网络）",
+  deps_failed: "安装依赖失败（检查网络或镜像源）",
   backup_failed: "数据库备份失败，已中止（没有备份不升级）",
   disk_low: "磁盘空间不足（需要 12GB 以上），先清理旧镜像",
   switch_failed: "新版本启动失败，已自动回滚",
@@ -100,9 +122,13 @@ export const FAIL_HINT: Record<string, string> = {
   rollback_failed: "回滚也失败了，请立即人工处理",
   agent_offline: "更新程序没在运行，本次已作废",
   agent_lost: "与更新程序失去联系，本次已中止",
+  agent_stalled: "更新程序还在，但长时间没有进展，本次已中止（可重试）",
   interrupted_during_switch: "重启过程中失去联系，请确认后台是否还能打开",
   data_epoch_changed: "数据已迁移，回退时要连备份一起恢复",
   staged_expired: "暂存的更新包已过期，需要重新下载",
+  // 包是好的，只是"已就绪"这个状态没写进库。重试通常能成，不必让人去翻日志。
+  staged_write_failed: "更新包已就绪但状态没记上，请重新点一次",
+  cancelled: "已取消，可以重新提交",
 };
 
 /**
@@ -116,10 +142,6 @@ export function noteLinesOf(raw: string): string[] {
     .filter(Boolean);
 }
 
-export function cleanNote(raw: string): string {
-  return noteLinesOf(raw).join("\n");
-}
-
 export type Tone = "success" | "warning" | "danger" | "info";
 
 /**
@@ -131,9 +153,21 @@ export type Tone = "success" | "warning" | "danger" | "info";
 export function terminalView(job: ReleaseJob): { tone: Tone; title: string; note?: string } {
   const code = job.failure_code ?? "";
   if (job.status === "success") return { tone: "success", title: "已完成" };
+  // 取消不是失败：之前它写的是 status=failed，界面显示"更新失败 / 请查看服务器日志"，
+  // 而用户只是自己点了取消 —— 方向性错误比不显示更糟。
+  if (job.status === "cancelled") {
+    return { tone: "info", title: "已取消", note: "没有做任何变更，可以重新提交" };
+  }
   if (job.status === "manual_required") {
     if (code === "data_epoch_changed") {
-      return { tone: "success", title: "已完成", note: "数据已迁移，回退时要连备份一起恢复" };
+      // 成功路径从 v2.8.2 起写 success，不会再到这里。
+      // 走到这里说明是**回滚时**发现数据已迁移、放弃自动回滚 —— 容器可能停在
+      // 新版起不来的状态，必须按危险处理；原来它显示"已完成"（绿），是反向误导。
+      return {
+        tone: "danger",
+        title: "更新失败且未回滚",
+        note: job.message || "数据已迁移，无法只回退镜像；请确认服务是否在运行",
+      };
     }
     if (code === "interrupted_during_switch") {
       return {

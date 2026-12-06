@@ -11,7 +11,7 @@ import (
 //
 // 背景：`resolveGroupChannel` 在同名渠道被别的适配器占用时会返回 nil。旧实现
 // 仍然把 marker 写成目标版本 —— 于是"这次没绑上"被记成"已完成"，运营修好渠道
-// 后重启也不会再补绑定，模型永远是孤儿（列表显示「已绑定 · 未启用」或「未绑定」）。
+// 后重启也不会再补绑定，模型永远是孤儿（列表显示「线路未启用」或「未绑定」）。
 //
 // 这条用例同时钉住三件事：
 //  1. 失败时 version 不动、attempts 累加、原因可查；
@@ -113,8 +113,8 @@ func TestSeedBindsEveryModelOfGroup(t *testing.T) {
 				Take(&b).Error; err != nil {
 				t.Fatalf("组 %s 的模型 %s 没有绑定到本组渠道", g.MarkerKey, m.ID)
 			}
-			if b.Enabled {
-				t.Fatalf("组 %s 的模型 %s 出厂绑定必须停用", g.MarkerKey, m.ID)
+			if !b.Enabled {
+				t.Fatalf("组 %s 的模型 %s 出厂绑定必须启用（渠道停用+空密钥已是闸门）", g.MarkerKey, m.ID)
 			}
 		}
 	}

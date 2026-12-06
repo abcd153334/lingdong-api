@@ -178,17 +178,13 @@ func TestBuildRejectsBillingModeModalityMismatch(t *testing.T) {
 
 // TestFillMissingKeepsFactsWhenBillingModeChanges 守住本包最贵的一条历史缺陷。
 //
-// 计费方式变了，价格段理应不回填；但 endpoints / capabilities / enabled
-// 是"事实"，任何路径都不许丢。丢了不会报错，只会让门户端点消失、
-// 文档右栏 TAB 全没、停用模型被重新启用。
+// 计费方式变了，价格段理应不回填；但 enabled 是"事实"，任何路径都不许丢。
 func TestFillMissingKeepsFactsWhenBillingModeChanges(t *testing.T) {
 	inPrice := int64(1_000_000)
 	cur := &model.Model{
 		ID: "m", DisplayName: "m", Vendor: "v", Modality: "chat",
 		BillingMode: model.BillingModeTokens, Enabled: false,
-		Prices:       model.Prices{Input: &inPrice},
-		Endpoints:    model.MustJSON([]string{"chat/completions"}),
-		Capabilities: model.MustJSON([]string{"tool_call"}),
+		Prices: model.Prices{Input: &inPrice},
 	}
 	call := int64(2_000_000)
 	in := Input{
@@ -197,12 +193,6 @@ func TestFillMissingKeepsFactsWhenBillingModeChanges(t *testing.T) {
 		Prices: model.Prices{Call: &call},
 	}
 	FillMissing(&in, cur)
-	if !in.EndpointsSet || len(in.Endpoints) != 1 || in.Endpoints[0] != "chat/completions" {
-		t.Fatalf("端点被丢了：%+v", in.Endpoints)
-	}
-	if !in.CapabilitiesSet || len(in.Capabilities) != 1 || in.Capabilities[0] != "tool_call" {
-		t.Fatalf("能力被丢了：%+v", in.Capabilities)
-	}
 	if in.Enabled == nil || *in.Enabled {
 		t.Fatal("enabled 未沿用库内的 false：停用模型会被这次改价重新启用")
 	}
@@ -210,12 +200,6 @@ func TestFillMissingKeepsFactsWhenBillingModeChanges(t *testing.T) {
 	m, err := Build(in)
 	if err != nil {
 		t.Fatalf("Build 失败: %v", err)
-	}
-	if string(m.Endpoints) == "" || string(m.Endpoints) == "null" {
-		t.Fatalf("落库端点为空：%s", m.Endpoints)
-	}
-	if string(m.Capabilities) == "" || string(m.Capabilities) == "null" {
-		t.Fatalf("落库能力为空：%s", m.Capabilities)
 	}
 	if m.Enabled {
 		t.Fatal("落库 enabled 变成了 true")

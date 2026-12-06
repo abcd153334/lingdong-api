@@ -77,10 +77,7 @@ func TestValidateRejects(t *testing.T) {
 			delete(s.Types, "jpeg")
 			s.Compress.Format = FormatJPEG
 		}), "jpg 或 jpeg"},
-		{"WebP 但未启用 webp", mut(func(s *Settings) {
-			delete(s.Types, "webp")
-			s.Compress.Format = FormatWebP
-		}), "webp 后缀"},
+		{"WebP 已废弃（原生编码移除）", mut(func(s *Settings) { s.Compress.Format = FormatWebP }), "输出格式"},
 		{"日限越界", mut(func(s *Settings) { s.DailyLimitPerKey = 0 }), "日限"},
 		{"有效期越界", mut(func(s *Settings) { s.RetentionHours = 96 }), "有效期"},
 		{"在存上限越界", mut(func(s *Settings) { s.UserTotalMB = 0 }), "在存上限"},

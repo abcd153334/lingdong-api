@@ -10,6 +10,7 @@ import (
 	"lingdong-api/internal/db"
 	"lingdong-api/internal/model"
 	"lingdong-api/internal/pkg/logger"
+	"lingdong-api/internal/service/contract"
 	"lingdong-api/internal/service/pricing"
 )
 
@@ -116,6 +117,8 @@ func projectNode(b *NodeBundle, apiBase string, ms modelIndex) Node {
 type modelIndex struct {
 	rows        []model.Model
 	vendorNames map[string]string
+	// facts 是 model_contracts 的 features / operations；有契约行的模型优先读它。
+	facts map[string]contract.Facts
 }
 
 func loadModelIndex() modelIndex {
@@ -129,7 +132,16 @@ func loadModelIndex() modelIndex {
 		logger.L().Warn("读取在售模型失败（适用模型降级为空）", zap.Error(err))
 		return modelIndex{}
 	}
-	return modelIndex{rows: rows, vendorNames: vendorNamesOf(rows)}
+	ids := make([]string, 0, len(rows))
+	for i := range rows {
+		ids = append(ids, rows[i].ID)
+	}
+	facts, err := contract.FactsByModels(db.DB, ids)
+	if err != nil {
+		logger.L().Warn("读取模型契约事实失败（回落旧列）", zap.Error(err))
+		facts = map[string]contract.Facts{}
+	}
+	return modelIndex{rows: rows, vendorNames: vendorNamesOf(rows), facts: facts}
 }
 
 // ofNode 返回「这个节点适用于哪些模型」。
@@ -158,7 +170,8 @@ func (ms modelIndex) ofNode(n model.DocNode, eps []model.DocEndpoint) []NodeMode
 			return out
 		}
 		for i := range ms.rows {
-			facts := apidoc.FactsOf(&ms.rows[i])
+			// 能力与端点唯一来源是 model_contracts；没有契约行 = 无能力/无端点。
+			facts := contract.ModelFacts(ms.rows[i], ms.facts[ms.rows[i].ID])
 			for _, k := range kinds {
 				if apidoc.AppliesDoc(facts, k) {
 					out = append(out, ms.view(ms.rows[i]))

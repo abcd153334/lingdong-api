@@ -10,6 +10,7 @@ import (
 
 	"lingdong-api/internal/apicontract"
 	"lingdong-api/internal/apidoc"
+	"lingdong-api/internal/model"
 	"lingdong-api/internal/pkg/errs"
 )
 
@@ -38,6 +39,44 @@ func docEndpoints() []apicontract.Endpoint {
 		}
 	}
 	return out
+}
+
+// TestTransactionTypeEnumMatchesModel 守住「文档枚举 = 流水类型常量」。
+//
+// 不测的后果：新增 register_bonus 只改 model/controller，文档仍列出旧类型；
+// 接入方按文档传新类型被 400，或按旧文档写分支永远命中不到。
+// apicontract 生产包保持只依赖标准库，因此这里只在测试里 import model 做双向差集。
+func TestTransactionTypeEnumMatchesModel(t *testing.T) {
+	e, ok := apicontract.RuleFor("GET", "/api/user/transactions")
+	if !ok {
+		t.Fatal("找不到 GET /api/user/transactions 的契约声明")
+	}
+	var got []string
+	for _, p := range e.Doc().Params {
+		if p.Name == "type" {
+			got = p.Enum
+			break
+		}
+	}
+	if len(got) == 0 {
+		t.Fatal("billing.transactions 的 type 参数缺少 enum")
+	}
+	want := make(map[string]bool, len(model.TransactionTypes))
+	for _, v := range model.TransactionTypes {
+		want[v] = true
+	}
+	have := make(map[string]bool, len(got))
+	for _, v := range got {
+		have[v] = true
+		if !want[v] {
+			t.Fatalf("文档枚举含 model 未定义的类型 %q（model.TransactionTypes=%v）", v, model.TransactionTypes)
+		}
+	}
+	for _, v := range model.TransactionTypes {
+		if !have[v] {
+			t.Fatalf("文档枚举缺少流水类型 %q（当前=%v）", v, got)
+		}
+	}
 }
 
 // TestEveryEndpointHasDetail 保证每条端点都有第二层契约。
@@ -484,6 +523,8 @@ var confirmRiskEndpoints = map[string]bool{
 	"billing.redeem":             true, // 真的给账户入账（不可逆，码作废）
 	"tasks.cancel":               true, // 真的取消任务且不可撤回
 	"files.delete":               true, // 真的删对象存储且不可恢复
+	"storage.upload":             true, // 真写对象存储并占用分组容量
+	"storage.delete":             true, // 真的删对象存储且不可恢复
 }
 
 // TestTrialRiskIsExplicit 保证每条可试端点都标了风险，且高风险集合不缩水。

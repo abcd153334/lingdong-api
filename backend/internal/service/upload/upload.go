@@ -8,7 +8,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strconv"
 	"io"
 	"path/filepath"
 	"strings"
@@ -311,28 +310,32 @@ local v = redis.call("decr", KEYS[1])
 if v < 0 then redis.call("set", KEYS[1], 0) return 0 end
 return v`)
 
-// acquireConcurrency 上传并发闸（用户维度）。
-//
-// Redis 不可用/脚本报错时走**降额放行**（进程内 limit/6），不是全放行：
-// 上传是真写存储、真耗带宽的路径，Redis 一挂就无限并发，等于把最脆弱的时候
-// 交给任何一个登录用户。取向与 Key 维度两道闸（fail-local）一致。
+// acquireConcurrency 上传并发闸（用户维度），临时上传使用。
 func acquireConcurrency(limit int64, userID uint64) (func(), bool) {
+	return acquireConcurrencyScoped(concurrencyKeyPrefix, limit, userID)
+}
+
+// acquireConcurrencyScoped 是临时上传与长期存储共用的并发闸实现。
+//
+// 长期存储用独立前缀（ld:lt:cc:），因此两套接口的并发额度互不挤占；
+// 上限仍复用 uploads.concurrency，避免再引入一个需要解释的新配置。
+func acquireConcurrencyScoped(prefix string, limit int64, userID uint64) (func(), bool) {
 	if limit <= 0 {
 		return func() {}, true
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	key := fmt.Sprintf("%s%d", concurrencyKeyPrefix, userID)
+	key := fmt.Sprintf("%s%d", prefix, userID)
 	if !db.RedisReady() {
 		// 降级用**进程内信号量**而不是按分钟计数：这是「同时几个在传」，
 		// 换成速率会把「连着传 10 个、任何时刻只有 1 个在传」的用户拦下来。
-		return memlimit.Concurrent("upload:"+strconv.FormatUint(userID, 10), int(limit))
+		return memlimit.Concurrent(key, int(limit))
 	}
 	n, err := uploadAcquireScript.Run(ctx, db.RDB, []string{key},
 		int64(uploadCCLeakTTL/time.Millisecond)).Int64()
 	if err != nil {
 		metrics.Inc(metrics.NameRateLimitDegraded, "scope", "upload", "result", "allow")
-		return memlimit.Concurrent("upload:"+strconv.FormatUint(userID, 10), int(limit))
+		return memlimit.Concurrent(key, int(limit))
 	}
 	if n > limit {
 		uploadReleaseScript.Run(context.Background(), db.RDB, []string{key})
@@ -430,40 +433,7 @@ func openDirect(ctx context.Context, id string, scope *Scope, offset, length int
 	}
 	// 归属按记录走：切换过后端/桶之后，这条记录仍在**当初写入的那个位置**上。
 	ref := storage.Ref{Backend: rec.StorageBackend, Bucket: rec.StorageBucket, Key: rec.StorageKey}
-	if !ranged {
-		body, size, err := storage.OpenRef(ctx, ref)
-		if err != nil {
-			switch {
-			case errors.Is(err, storage.ErrObjectNotFound):
-				return nil, ErrExpired
-			case storageDead(err):
-				return nil, ErrStorageGone
-			}
-			return nil, ErrStorageUnavailable
-		}
-		return &Direct{Upload: &rec, Body: body, Size: size, Total: size}, nil
-	}
-	total := rec.SizeBytes
-	if total > 0 {
-		body, err := storage.OpenRangeRef(ctx, ref, offset, length)
-		switch {
-		case err == nil:
-			size := length
-			if size <= 0 {
-				size = total - offset
-			}
-			return &Direct{Upload: &rec, Body: body, Size: size, Total: total}, nil
-		case errors.Is(err, storage.ErrRangeUnsupported):
-			// 落到下面的「全量 + 跳过前缀」：语义正确，只是多读一些字节。
-		case errors.Is(err, storage.ErrObjectNotFound):
-			return nil, ErrExpired
-		case storageDead(err):
-			return nil, ErrStorageGone
-		default:
-			return nil, ErrStorageUnavailable
-		}
-	}
-	body, size, err := storage.OpenRef(ctx, ref)
+	body, size, total, err := openRefContent(ctx, ref, rec.SizeBytes, offset, length, ranged)
 	if err != nil {
 		switch {
 		case errors.Is(err, storage.ErrObjectNotFound):
@@ -473,23 +443,60 @@ func openDirect(ctx context.Context, id string, scope *Scope, offset, length int
 		}
 		return nil, ErrStorageUnavailable
 	}
+	return &Direct{Upload: &rec, Body: body, Size: size, Total: total}, nil
+}
+
+// openRefContent 是临时上传与长期存储共用的对象读取实现。
+//
+// 只回答「这段字节怎么取」：Range、全量、后端不支持 Range 时回落、对象缺失与
+// 后端配置消失的原样返回。调用方各自负责归属/过期校验与错误码映射。
+func openRefContent(ctx context.Context, ref storage.Ref, objectSize int64, offset, length int64, ranged bool) (io.ReadCloser, int64, int64, error) {
+	if !ranged {
+		body, size, err := storage.OpenRef(ctx, ref)
+		if err != nil {
+			return nil, 0, 0, err
+		}
+		return body, size, size, nil
+	}
+	total := objectSize
+	if total > 0 {
+		body, err := storage.OpenRangeRef(ctx, ref, offset, length)
+		switch {
+		case err == nil:
+			size := length
+			if size <= 0 {
+				size = total - offset
+			}
+			return body, size, total, nil
+		case errors.Is(err, storage.ErrRangeUnsupported):
+			// 落到下面的「全量 + 跳过前缀」：语义正确，只是多读一些字节。
+		case errors.Is(err, storage.ErrObjectNotFound):
+			return nil, 0, 0, err
+		case storageDead(err):
+			return nil, 0, 0, err
+		default:
+			return nil, 0, 0, err
+		}
+	}
+	body, size, err := storage.OpenRef(ctx, ref)
+	if err != nil {
+		return nil, 0, 0, err
+	}
 	if offset > 0 {
 		if _, err := io.CopyN(io.Discard, body, offset); err != nil {
 			body.Close()
-			return nil, ErrExpired
+			return nil, 0, 0, err
 		}
 	}
-	out := &Direct{Upload: &rec, Body: body, Total: size}
+	outSize := int64(-1)
 	switch {
 	case length > 0:
-		out.Size = length
-		out.Body = &limitedReadCloser{Reader: io.LimitReader(body, length), Closer: body}
+		outSize = length
+		body = &limitedReadCloser{Reader: io.LimitReader(body, length), Closer: body}
 	case size > 0:
-		out.Size = size - offset
-	default:
-		out.Size = -1
+		outSize = size - offset
 	}
-	return out, nil
+	return body, outSize, size, nil
 }
 
 // limitedReadCloser 把 LimitReader 与底层流句柄的关闭合并。
@@ -750,7 +757,12 @@ func SafeName(filename string) string {
 	return out
 }
 
-// storageKey 生成对象 key：files/{user_id}/{file_id}/{safe_name}。
+// storageKey 生成临时上传的对象 key：files/{user_id}/{file_id}/{safe_name}。
+func storageKey(userID uint64, id, safeName string) string {
+	return objectKey("files", userID, id, safeName)
+}
+
+// objectKey 是临时上传与长期存储共用的对象 key 生成器。
 //
 // 末段必须是文件名：云端地址是**跨域直链**，浏览器会忽略 `<a download>`，
 // 下载名只能取自 URL 末段（对象存储上的 Content-Disposition 需要签名参数，
@@ -759,7 +771,7 @@ func SafeName(filename string) string {
 // safeName 已由 SafeName 归一（只留 [A-Za-z0-9._-]），但仍要兜住 ".."/"."：
 // 归一后它们可能原样保留，而 ".." 段会被对象存储/网关折叠成上级路径，
 // 导致「写进去的 key」与「库里记的 key」不一致 —— 那种 404 几乎无法排查。
-func storageKey(userID uint64, id, safeName string) string {
+func objectKey(prefix string, userID uint64, id, safeName string) string {
 	if safeName == "" || safeName == "." || safeName == ".." {
 		safeName = "file"
 	}
@@ -767,7 +779,7 @@ func storageKey(userID uint64, id, safeName string) string {
 	if r := []rune(safeName); len(r) > 80 {
 		safeName = string(r[:80])
 	}
-	return fmt.Sprintf("files/%d/%s/%s", userID, id, safeName)
+	return fmt.Sprintf("%s/%d/%s/%s", prefix, userID, id, safeName)
 }
 
 // keyNames 批量取 KEY 名称（门户列表展示所属 KEY）。
@@ -778,6 +790,11 @@ func keyNames(ctx context.Context, rows []model.Upload) map[uint64]string {
 			ids = append(ids, rows[i].KeyID)
 		}
 	}
+	return keyNamesOfIDs(ctx, ids)
+}
+
+// keyNamesOfIDs 是 KEY 名称查询的唯一实现；临时上传与长期存储共用。
+func keyNamesOfIDs(ctx context.Context, ids []uint64) map[uint64]string {
 	out := map[uint64]string{}
 	if len(ids) == 0 {
 		return out

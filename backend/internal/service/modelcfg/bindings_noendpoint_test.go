@@ -30,10 +30,7 @@ func TestModelWithoutEndpointsCanBeBoundAndEnabled(t *testing.T) {
 	}
 	m, err := CreateTx(gdb, in, []Binding{{ChannelID: ch.ID, Weight: 10, Priority: 1, Enabled: true}})
 	if err != nil {
-		t.Fatalf("未声明端点的模型必须能带着绑定创建（表单没有端点项），实际：%v", err)
-	}
-	if len(decodeStrings(m.Endpoints)) != 0 {
-		t.Fatalf("没有端点声明时不能被凭空补上端点，实际 %s", string(m.Endpoints))
+		t.Fatalf("无契约的模型必须能带着绑定创建（契约随后配置），实际：%v", err)
 	}
 
 	// 绑定抽屉走的是整体替换（UpsertBindingTx → NormalizeReplace）。

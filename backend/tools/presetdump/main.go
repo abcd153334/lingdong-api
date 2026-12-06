@@ -28,9 +28,9 @@ import (
 	"gorm.io/gorm"
 	gormlogger "gorm.io/gorm/logger"
 
-	"lingdong-api/internal/apidoc"
 	"lingdong-api/internal/model"
 	channelsvc "lingdong-api/internal/service/channel"
+	"lingdong-api/internal/service/contract"
 )
 
 type docVendor struct {
@@ -180,7 +180,7 @@ func dump(gdb *gorm.DB, skip map[string]bool) ([]docGroup, int, []string, error)
 			if v.ID != "" {
 				vendorSeen[v.ID] = v
 			}
-			models = append(models, toDocModel(m, b))
+			models = append(models, toDocModel(gdb, m, b))
 		}
 
 		slug := uniqueSlug(usedSlug, slugOf(ch))
@@ -231,12 +231,10 @@ func vendorOf(gdb *gorm.DB, id string) (docVendor, error) {
 	}, nil
 }
 
-func toDocModel(m model.Model, b model.ModelBinding) docModel {
-	caps := decodeStrings(m.Capabilities)
-	outCaps := make([]string, 0, len(caps))
-	for _, c := range caps {
-		outCaps = append(outCaps, string(apidoc.Cap(c)))
-	}
+func toDocModel(gdb *gorm.DB, m model.Model, b model.ModelBinding) docModel {
+	// 能力与端点唯一来源是 model_contracts；没有契约行 = 空（不猜默认值）。
+	facts, _ := contract.FactsOf(gdb, m.ID)
+	outCaps := append([]string{}, facts.Features...)
 	tags := make([]model.ModelTag, 0)
 	if len(m.Tags) > 0 {
 		var parsed []model.ModelTag
@@ -263,32 +261,10 @@ func toDocModel(m model.Model, b model.ModelBinding) docModel {
 		ID: m.ID, DisplayName: m.DisplayName, Description: m.Description,
 		Vendor: m.Vendor, Icon: sanitizeIcon(m.Icon), Modality: m.Modality,
 		BillingMode: m.BillingMode, Prices: m.Prices, Spec: m.SpecPrices,
-		Endpoints: inferEndpoints(m.Modality, decodeStrings(m.Endpoints)), Caps: outCaps, Tags: tags,
+		Endpoints: contract.OperationEndpointsFromStrings(facts.Operations), Caps: outCaps, Tags: tags,
 		ContextWindow: m.ContextWindow, MaxOutputTokens: m.MaxOutputTokens,
 		BindingUpstream: upstream, BindingWeight: weight, BindingPriority: priority,
 	}
-}
-
-// inferEndpoints 补齐库存里缺失的端点。
-//
-// 现网存在"模型能用但 endpoints 为空"的行（历史创建时没填）。出厂配置不能把
-// 这个缺口一起复制：没有端点的模型在文档里没有入口，路由也找不到它。
-// 映射与 apidoc/kind.go 的 modalityEndpoints 同源（那里未导出，这里只做补空）。
-func inferEndpoints(modality string, endpoints []string) []string {
-	if len(endpoints) > 0 {
-		return endpoints
-	}
-	switch modality {
-	case "music":
-		return []string{"audio/music/generations"}
-	case "video":
-		return []string{"video/generations"}
-	case "image":
-		return []string{"images/generations"}
-	case "chat":
-		return []string{"chat/completions"}
-	}
-	return endpoints
 }
 
 // filterOptions 只保留「行为开关」，丢掉租户私有值。
@@ -337,17 +313,6 @@ func sanitizeIcon(icon string) string {
 func hasKeys(raw model.JSON) bool {
 	s := strings.TrimSpace(string(raw))
 	return s != "" && s != "[]" && s != "null" && s != "{}"
-}
-
-func decodeStrings(raw model.JSON) []string {
-	if len(raw) == 0 {
-		return nil
-	}
-	var out []string
-	if err := json.Unmarshal(raw, &out); err != nil {
-		return nil
-	}
-	return out
 }
 
 func slugOf(ch *model.Channel) string {

@@ -231,6 +231,8 @@ export interface AdminUserRow {
   email: string;
   phone: string;
   group: string;
+  /** 分组是否被管理员手动锁定（自动累计升级不再覆盖） */
+  group_manual: boolean;
   status: number;
   role: UserRole;
   balance: number;
@@ -415,7 +417,6 @@ export interface PricingModel {
   /** 按规格价目（微）；未配置为 null */
   spec_prices: SpecPrices | null;
   is_default: boolean;
-  endpoints: string[] | null;
   /**
    * 已配置的价格是否全为 0。决定是否打「免费」徽标，**不参与计价** ——
    * 计价永远读具体 lane 的数值，不看这个布尔。
@@ -557,8 +558,8 @@ export interface ApiKeyItem {
   /**
    * status=2 的成因，决定文案与恢复路径：
    * - `admin_block`：平台封禁，轮换不会解除
-   * - `expired`：闲置超期，轮换即可恢复
    * - 空串：启用中
+   * （`expired` 成因已随时限机制移除，M66 后不再产生。）
    */
   disabled_reason?: string;
   /** 该 KEY 的累计消费上限（微）；0 = 不限制 */
@@ -643,8 +644,13 @@ export interface AdminModelItem extends PricingModel {
   bindings_total: number;
   /** 出厂来源（"builtin.duomiapi" 等；空 = 运营自建）。只读展示，用于核对同 ID 模型的价目来源 */
   preset_group?: string;
-  /** 模型能力声明（NULL = 未声明，前端据此显示「按事实推荐」按钮） */
-  capabilities: string[] | null;
+  /**
+   * 契约版本（`model_contracts.version`）；0 / 缺省 = 尚未配置契约。
+   *
+   * 契约是能力 / 参数 / 操作 shape 的唯一真相源，已不再从 `models` 行下发
+   * capabilities / endpoints。列表据此显示「未配置契约」状态。
+   */
+  contract_version?: number | null;
   /** 营销标签（**含已过期项**，运营要能续期；过期项带 `expired`）。对外口径是 `ModelTag` */
   tags: AdminModelTag[];
   /** 乐观锁版本号：编辑保存时必须回传，否则并发改价会静默覆盖 */
@@ -691,10 +697,10 @@ export interface AdminModelsResult {
   page?: number;
   page_size?: number;
   /**
-   * 总控台概览两个诊断数（facet 语义：在「除 binding_state / endpoints_state 之外」的
-   * 当前筛选上聚合，点 chip 后数字不跳）。no_route = 无可用渠道，no_endpoints = 未声明端点。
+   * 总控台概览诊断数（facet 语义：点 chip 后数字不跳）。
+   * no_route = 无可用渠道。
    */
-  summary?: { no_route: number; no_endpoints: number };
+  summary?: { no_route: number };
 }
 
 /** 创建/编辑模型请求体 */
@@ -742,9 +748,6 @@ export interface AdminModelPayload {
    * 表单提交的是 `icon_own` 而不是展示值 `icon`，见 {@link AdminModelItem.icon_own}。
    */
   icon?: string;
-  /** 缺省 = 不改动；`[]` = 明确清空 */
-  endpoints?: string[] | null;
-  capabilities?: string[] | null;
   /**
    * 营销标签（数组顺序即展示顺序，最多 3 个）。
    *
@@ -989,7 +992,7 @@ export interface AdapterInfo {
   /**
    * 图标**可渲染地址**（空 = 首字占位）。
    *
-   * 只有内置适配器有值：自建规格画供应商的标会让人以为它是官方直连。
+   * 内置项来自静态元数据；自建规格来自 adapter_specs.icon（未配置则为空）。
    * 可选是因为渠道下拉等旧调用方的桩数据没有这个字段 —— 缺了就是首字，不是错。
    */
   icon_url?: string;
@@ -1034,6 +1037,10 @@ export interface AdapterSpecItem {
   label: string;
   vendor: string;
   adapter_id: string;
+  /** 图标 token（编辑回填用："" | builtin:<key> | upload:<id>） */
+  icon: string;
+  /** 图标可渲染地址（由后端 iconref 派生） */
+  icon_url: string;
   status: number;
   version: number;
   endpoints: string[];
@@ -1052,6 +1059,8 @@ export interface AdapterSpecPayload {
   status: number;
   /** 乐观锁：必须回传详情里的 version，否则并发覆盖会静默丢改动 */
   version: number;
+  /** 图标 token；"" = 清空 */
+  icon: string;
   /** DSL 原文（前端只做 JSON.parse，语义校验一律服务端） */
   spec: Record<string, unknown>;
 }
@@ -1059,8 +1068,8 @@ export interface AdapterSpecPayload {
 /** 规格影响面（删除确认框） */
 export interface AdapterSpecImpact {
   channel_count: number;
-  channels: { id: number; name: string; status: number }[];
-  models: { id: string; name: string; endpoints: string[] }[];
+  channels: { id: number; name: string; status: number; icon_url: string }[];
+  models: { id: string; name: string; endpoints: string[]; icon_url: string }[];
   missing_endpoints: string[];
 }
 
@@ -1251,6 +1260,8 @@ export interface CallMediaItem {
   bytes?: number;
   /** 异步任务产物序号（-1 = 非任务产物，走媒体代理） */
   artifact_index: number;
+  /** 上游内联数据（data:/b64_json）：没有 URL，内容在原始响应里，前端从原文提取预览 */
+  inline?: boolean;
   note?: string;
 }
 
@@ -1484,6 +1495,12 @@ export interface AdminTaskItem extends TaskItem {
   upstream_task_id?: string;
   /** 上游/平台记录的原始错误串（排障用）；对外只给分类文案 error.message */
   error_msg?: string;
+  /**
+   * 该任务对应调用记录的原始报文（仅管理台任务详情下发）。
+   *
+   * 与调用记录详情的 call_io 同形；门户任务对象没有这个字段。
+   */
+  call_io?: AdminCallIODetail;
 }
 
 /** 任务产物条目（序号 / 地址 / 类型 / 字节数；不含存储路径或上游签名链接） */
@@ -1816,6 +1833,8 @@ export interface TransactionItem {
   /** 变动后余额（微） */
   balance_after: number;
   reason: string;
+  /** 仅消费视图有值 */
+  model?: string;
   created_at: string;
 }
 
@@ -1873,6 +1892,11 @@ export interface PortalConfig {
    * 把正常站点挡在门外，比多放一个请求糟糕得多。
    */
   portal_enabled?: boolean;
+  /**
+   * 分组累充升级是否开启（只读投影）。
+   * false 时门户不渲染进度卡、也不请求 /portal/group-progress。
+   */
+  group_upgrade_enabled?: boolean;
   custom_topup_enabled: boolean;
   min_topup: number;
   /** 邮件通道就绪（用户中心「绑定邮箱」入口据此禁用；与注册渠道策略无关） */
@@ -2213,7 +2237,94 @@ export interface AuthMfaSettings {
   policy: "off" | "optional" | "required_for_admin";
 }
 
-/** GET /api/admin/config 的 config 段（32 键全量；敏感叶子以 Mask 脱敏回显） */
+/** GET /api/admin/config 的 config 段（33 键全量；敏感叶子以 Mask 脱敏回显） */
+/** 单个分组的累充策略。 */
+export interface GroupTierRule {
+  /** 累计门槛（微） */
+  threshold: number;
+  /** 是否参与自动升级；default 恒为 true（兜底档） */
+  auto: boolean;
+}
+
+/**
+ * 单个分组的计费与长期存储配置。
+ *
+ * 后端把旧的裸整数（`{"vip":900000}`）统一归一成该对象；`GroupDiscountValue`
+ * 仍保留数字形态，兼容滚动发布期间旧后端。
+ */
+export interface GroupDiscountRule {
+  /** 折扣（微比例，1_000_000 = 不打折） */
+  discount: number;
+  /** 每用户长期存储容量（MB）；0 = 不开放 */
+  storage_mb: number;
+  /** 长期存储有效期（天）；storage_mb > 0 时为 1–3650 */
+  retention_days: number;
+}
+
+/** group_discount 的值：新版对象 / 旧版裸整数。 */
+export type GroupDiscountValue = number | GroupDiscountRule;
+
+/** 兼容旧后端仍返回整数；仅供展示，不参与写回。 */
+export function discountMicroOf(v: GroupDiscountValue | null | undefined): number {
+  if (typeof v === "number") return v;
+  return v?.discount ?? 1_000_000;
+}
+
+/** GET /api/user/storage/usage 与 GET /api/admin/users/{id}/storage */
+export interface LongTermStorageUsage {
+  enabled: boolean;
+  group: string;
+  quota_mb: number;
+  retention_days: number;
+  used_bytes: number;
+  remaining_bytes: number;
+  file_count: number;
+}
+
+/** 长期存储文件项（上传/列表/详情共用）。 */
+export interface LongTermFileItem {
+  id: string;
+  filename: string;
+  safe_name: string;
+  size_bytes: number;
+  content_type: string;
+  /** 平台 `/sf/` 代理地址（云后端也不直接暴露对象存储地址） */
+  url: string;
+  key_id: number;
+  key_name?: string;
+  created_at: string;
+  expires_at: string;
+  remaining_seconds: number;
+}
+
+/** 分组累充升级配置（system_config.group_tiers）。分组名单仍来自 group_discount。 */
+export interface GroupTiersSettings {
+  groups: Record<string, GroupTierRule>;
+}
+
+/** 门户里程碑：分组、门槛、折扣与达成状态。 */
+export interface GroupTierLevel {
+  group: string;
+  threshold: number;
+  discount: number;
+  reached: boolean;
+  current: boolean;
+}
+
+/** GET /api/portal/group-progress */
+export interface GroupProgress {
+  enabled: boolean;
+  /** 分组被管理员手动锁定：仍返回档位，但累计充值不会自动改分组 */
+  manual?: boolean;
+  total_paid: number;
+  /** 已达最高档时为空串 */
+  next_group: string;
+  remaining: number;
+  top_threshold: number;
+  percent: number;
+  levels: GroupTierLevel[];
+}
+
 export interface AdminConfigValues {
   /** 运营模式总开关：false = 纯服务端（门户站点关闭，仅管理员可登录） */
   portal_enabled?: boolean;
@@ -2228,14 +2339,20 @@ export interface AdminConfigValues {
    *
    * 键 = 计费分组名（与用户/密钥的 group 字段对应）。这就是"分层定价"的全部配置，
    * 没有倍率、没有刻度、没有第二处能打折的地方。
+   *
+   * 值同时承载长期存储分配：`storage_mb`/`retention_days`；旧后端仍可能返回数字。
    */
-  group_discount: Record<string, number>;
+  group_discount: Record<string, GroupDiscountValue>;
+  /** 分组累充升级：阈值策略（分组名单仍只来自 group_discount）。 */
+  group_tiers: GroupTiersSettings;
   /** 参考汇率（只用于次币种展示与 OpenAI 协议报价，永不参与扣费） */
   cny_per_usd: number;
   /** 余额上限（微）；0 = 不限制 */
   balance_limit: number;
   /** 最低充值金额（微） */
   min_topup: number;
+  /** 新用户注册赠送金额（微，0 = 不赠送）。可选：兼容未保存过该键的旧配置。 */
+  register_bonus?: number;
   custom_topup_enabled: boolean;
   pay_channels: PayChannel[];
   retry_times: number;
@@ -2298,6 +2415,11 @@ export interface AdminConfigResult {
    */
   storage_schemes?: StorageScheme[];
   /**
+   * 短信渠道 schema（唯一真相源是后端 `systemconfig.smsSchemes`），与 storage_schemes 同理：
+   * 前端不维护第二份短信字段列表。
+   */
+  sms_schemes?: SmsScheme[];
+  /**
    * 当前**实际生效**的写入位置（后端 `storage.Effective()`）。
    *
    * 与 `config.storage.active` 不同：那个是表单草稿值，这个是进程里正在用的值。
@@ -2316,11 +2438,18 @@ export interface StorageEffective {
   writable: boolean;
 }
 
-/** 云存储渠道渲染 schema（fields = [键, 标签, 是否必填]） */
+/** 云存储渠道渲染 schema（fields = [键, 标签, 是否必填, 是否敏感]） */
 export interface StorageScheme {
   id: string;
   name: string;
-  fields: [string, string, string][];
+  fields: [string, string, string, string][];
+}
+
+/** 短信渠道渲染 schema（fields 四元组末位是敏感位，与 StorageScheme 同构） */
+export interface SmsScheme {
+  id: string;
+  name: string;
+  fields: [string, string, string, string][];
 }
 
 /** POST /api/admin/storage/test（探针结果；连通失败也返回 200） */
@@ -2730,12 +2859,36 @@ export interface AdminAppItem {
   /** 此刻生效的公告数 */
   notice_count: number;
   latest_release: AdminAppLatestRelease | null;
+  /** 是否存在对应的代码应用包（目录 + 注册表） */
+  has_module: boolean;
+  /** 应用包名称；无模块时为空串 */
+  module_name: string;
 }
 
 export interface AdminAppLatestRelease {
   version: string;
   published_at: string;
   force_update: boolean;
+}
+
+/** 运营页：最低用户组选项（阈值单位微）。 */
+export interface AdminAppOperationsGroup {
+  name: string;
+  threshold: number;
+}
+
+/** 应用运营配置（GET/PUT /admin/apps/{id}/operations）。 */
+export interface AdminAppOperations {
+  mode: "off" | "all" | "group";
+  min_group: string;
+  /** 分组升级是否已开启且配置合法；false 时不能选「按用户组开放」 */
+  group_upgrade_enabled: boolean;
+  groups: AdminAppOperationsGroup[];
+}
+
+export interface AdminAppOperationsPayload {
+  mode: "off" | "all" | "group";
+  min_group: string;
 }
 
 /**
@@ -2774,6 +2927,123 @@ export interface AdminAppBrand {
   support_url: string;
   privacy_url: string;
   terms_url: string;
+}
+
+/** 应用官网配置（GET/PUT /admin/apps/{id}/site）。 */
+export interface AdminAppSiteBrand {
+  name: string;
+  tagline: string;
+  description: string;
+  logo_url: string;
+  contact_email: string;
+}
+
+export interface AdminAppSiteHero {
+  video_url: string;
+  video_poster_url: string;
+  image_url: string;
+  preview_url: string;
+}
+
+export interface AdminAppSiteDemo {
+  video_url: string;
+  video_poster_url: string;
+}
+
+export interface AdminAppSiteGallery {
+  video_url: string;
+  image_url: string;
+  poster_auto: boolean;
+  alt: string;
+  sort: number;
+}
+
+export interface AdminAppSiteTutorial {
+  title: string;
+  url: string;
+  kind: "link" | "video";
+  poster_url: string;
+  sort: number;
+}
+
+export interface AdminAppSiteNavLink {
+  label: string;
+  href: string;
+  sort: number;
+}
+
+export interface AdminAppSiteImage {
+  slot_key: string;
+  url: string;
+  alt: string;
+}
+
+export interface AdminAppSiteDownload {
+  windows_url: string;
+  windows_url_effective: string;
+  mac_url: string;
+  version: string;
+  release_notes: string;
+}
+
+export interface AdminAppSiteSeo {
+  title: string;
+  description: string;
+  og_image_url: string;
+}
+
+export interface AdminAppSiteContact {
+  qq_group: string;
+  qq_support: string;
+  qr_url: string;
+}
+
+export interface AdminAppSiteFiling {
+  icp: string;
+  police: string;
+}
+
+export interface AdminAppSite {
+  app_id: number;
+  slug: string;
+  enabled: boolean;
+  brand: AdminAppSiteBrand;
+  favicon_url: string;
+  hero: AdminAppSiteHero;
+  demo: AdminAppSiteDemo;
+  gallery: AdminAppSiteGallery[];
+  tutorials: AdminAppSiteTutorial[];
+  nav_links: AdminAppSiteNavLink[];
+  download: AdminAppSiteDownload;
+  seo: AdminAppSiteSeo;
+  contact: AdminAppSiteContact;
+  filing: AdminAppSiteFiling;
+  images: AdminAppSiteImage[];
+  updated_at?: string;
+}
+
+/** PUT /admin/apps/{id}/site 的请求体（不含品牌与版本派生字段）。 */
+export interface AdminAppSitePayload {
+  enabled: boolean;
+  favicon_url: string;
+  hero: AdminAppSiteHero;
+  demo: AdminAppSiteDemo;
+  gallery: AdminAppSiteGallery[];
+  tutorials: AdminAppSiteTutorial[];
+  nav_links: AdminAppSiteNavLink[];
+  images: AdminAppSiteImage[];
+  download_windows_url: string;
+  download_mac_url: string;
+  seo: AdminAppSiteSeo;
+  contact: AdminAppSiteContact;
+  filing: AdminAppSiteFiling;
+}
+
+export interface AdminAppSiteAsset {
+  asset: string;
+  url: string;
+  mime: string;
+  size: number;
 }
 
 /** PUT /admin/apps/{id}/brand 的请求体（logo 传令牌，不传 URL） */
@@ -2877,174 +3147,6 @@ export interface AdminAppKeyItem {
   /** 轮换时间；未轮换为空串 */
   rotated_at: string;
 }
-
-/* ============================================================
-   应用插件（声明式）
-   ============================================================ */
-
-/**
- * 插件字段描述。
- *
- * 这是**后端编译下来的产物**，不是前端对 manifest 的解释：前端拿到它就能渲染，
- * 不需要知道 manifest 里 `columns` 写的是字段名、`type` 有哪些取值。
- */
-export interface PluginField {
-  key: string;
-  label: string;
-  /** string / text / int / bool / enum / date / link */
-  type: string;
-  required: boolean;
-  maxLen: number;
-  options?: string[];
-  default?: unknown;
-  /** 字段下方的常驻说明（填什么）；与 error 同一位置，错误优先 */
-  help?: string;
-  /** 输入框占位提示 */
-  placeholder?: string;
-  /** 表单里禁改（**不是安全边界**，服务端判据仍只有 manifest 与安装状态） */
-  readOnly?: boolean;
-  /** 仅 int：允许范围 */
-  min?: number;
-  max?: number;
-}
-
-/** 表单分段（投影后每个字段恰好出现一次，未声明的字段已被追加到末段） */
-export interface PluginFormSection {
-  /** 空串 = 不渲染段头（未声明 form 的实体就是这种） */
-  title: string;
-  columns: 1 | 2;
-  fields: string[];
-}
-
-/** 列表列（已解析成 label/type，前端不再回查字段表） */
-export interface PluginColumn {
-  key: string;
-  label: string;
-  type: string;
-}
-
-/** 可排序白名单的一项（`order` 是该字段被选中时的默认方向） */
-export interface PluginSort {
-  key: string;
-  label: string;
-  type: string;
-  order: "asc" | "desc";
-}
-
-/**
- * 可筛选白名单的一项。
- *
- * `op` 是**行为声明**：前端按它选控件（eq→下拉/开关三态、range→两个输入框、
- * contains→搜索框），服务端按它拼 WHERE。不要在类型上再推一遍算子逻辑。
- */
-export interface PluginFilter {
-  key: string;
-  label: string;
-  type: string;
-  op: "eq" | "range" | "contains";
-}
-
-export interface PluginEntity {
-  key: string;
-  name: string;
-  /** 业务唯一字段；空串表示没有 */
-  unique: string;
-  fields: PluginField[];
-  list: {
-    columns: PluginColumn[];
-    /** create / update / delete / export / batch_delete */
-    actions: string[];
-    /** 可排序白名单（首项是默认排序）；空数组 = 只能按创建顺序 */
-    sort: PluginSort[];
-    /** 可筛选白名单 */
-    filters: PluginFilter[];
-  };
-  /** 表单布局：恒至少一段，前端直接遍历 */
-  form: { sections: PluginFormSection[] };
-  /** 可直接对外读取的字段 key；空数组 = 这个对象不对外 */
-  public: string[];
-}
-
-/** 插件目录项（列表用，不含 manifest 全文） */
-export interface AdminAppPluginItem {
-  key: string;
-  name: string;
-  version: string;
-  api_version: number;
-  /** 1 可用 / 2 下架 */
-  status: number;
-  source: string;
-  icon: string;
-  icon_url: string;
-  installs: number;
-  lock_version: number;
-  updated_at: string;
-}
-
-/** 某应用已安装的一行（含已卸载：它的入口要用来"重新启用 / 清除数据"） */
-export interface AdminAppPluginInstall {
-  plugin_key: string;
-  name: string;
-  version: string;
-  plugin_version: string;
-  /** 存储令牌（写回用），不是渲染地址；渲染只认 plugin.icon_url */
-  icon: string;
-  /** 1 启用 / 2 停用 / 3 已卸载 */
-  status: number;
-  /** 对外只读开关：开启后终端可免凭证读取 manifest 白名单字段 */
-  public_enabled: boolean;
-  config: Record<string, unknown>;
-  lock_version: number;
-  record_count: number;
-  updated_at: string;
-}
-
-/** 泛化路由页面的唯一数据源 */
-export interface AdminAppPluginDetail {
-  install: AdminAppPluginInstall;
-  /** 所属应用（页面标题要写清"哪个应用的哪个插件"） */
-  app: { id: number; slug: string; name: string };
-  plugin: {
-    key: string;
-    name: string;
-    version: string;
-    api_version: number;
-    icon: string;
-    icon_url: string;
-    config: PluginField[];
-    entities: PluginEntity[];
-    limits: { maxRecords: number };
-  };
-  /** 目录已升级、本应用仍按旧版写入过：页面顶部出横幅 */
-  drift: { installed: string; current: string } | null;
-  /** 当前 manifest 声明为必填、但这条安装里没有值的配置键（升级新增必填项后会出现） */
-  config_missing: string[];
-  record_count: number;
-  catalog_disabled: boolean;
-}
-
-/** 插件记录：对外身份只有 record_key（内部 id 不下发） */
-export interface AdminAppPluginRecord {
-  record_key: string;
-  data: Record<string, unknown>;
-  version: number;
-  created_at: string;
-  updated_at: string;
-}
-
-/** 导入/预检结果：Applied=false 表示这是预检 */
-export interface AdminAppPluginImportResult {
-  key: string;
-  name: string;
-  version: string;
-  lock_version: number;
-  created: boolean;
-  applied: boolean;
-  problems: { path: string; message: string }[];
-  breaking: { path: string; message: string }[];
-  affected: { entity: string; field: string; records: number; reason: string }[];
-}
-
 
 /* ============================================================
    开放接口手册（管理台只读）
@@ -3231,6 +3333,16 @@ export interface ReleaseManifest {
   /** 上面那份 `latest` 是什么时候抓到的（RFC3339，仅 latest_stale 时有） */
   latest_seen_at?: string;
   update_available: boolean;
+  /**
+   * 清单里的提交与当前运行的是**同一份代码**（只比对 git commit）。
+   *
+   * dev 构建常见：本地 tag 自述是 v2.8.1，但构建的提交已包含 v2.8.2 的内容。
+   * 此时判定"无需更新"是对的，界面必须解释这层关系，否则"v2.8.1 → v2.8.2
+   * 却显示已是最新"看起来像 bug。
+   */
+  same_build?: boolean;
+  /** 用户是否设过自己的发布源。true 时输入框不预填地址，只提示"已自定义"。 */
+  custom?: boolean;
   /** 当前版本是否是可比较的版本号（本地 dev 构建为 false） */
   comparable: boolean;
 }
@@ -3239,6 +3351,8 @@ export interface ReleaseManifest {
 export interface ReleaseJob {
   id: number;
   target_tag: string;
+  /** 备份路径：message 让你"连带恢复备份"时，至少要知道恢复哪一份。 */
+  backup_path?: string;
   status:
     | "queued"
     | "fetching"
@@ -3268,13 +3382,17 @@ export interface ReleaseJob {
 /** 按钮被禁用的原因（前端只按它取文案，不重算规则） */
 export type ReleaseBlockedReason =
   | ""
-  | "already_running"
   | "not_configured"
   | "manifest_error"
+  // 清单抓到了但比见过的最高版本还旧（CDN 回旧 / 被改回）。最危险的一种，必须有独立文案。
+  | "manifest_regression"
   | "version_unparsable"
   | "no_update"
   | "agent_offline"
-  | "agent_outdated";
+  | "agent_outdated"
+  // 还没检查过 / 清单声明正在发布 —— 两者都不等于"已是最新"。
+  | "unchecked"
+  | "publishing";
 
 /**
  * 更新阶段。**唯一状态源**：后端 releaseupdate.Evaluate 给出，前端只做渲染。
@@ -3285,6 +3403,8 @@ export type ReleaseBlockedReason =
 export type ReleasePhase =
   | "off"
   | "blocked"
+  | "unchecked"
+  | "publishing"
   | "idle"
   | "available"
   | "preparing"
@@ -3301,6 +3421,8 @@ export interface ReleaseProgress {
   stage: ReleaseStage;
   /** 已按当前阶段归一化到 0-100 */
   percent: number;
+  /** true = 无可信百分比（切换/校验），前端显示进行中而不是数字。后端判定，前端只渲染。 */
+  indeterminate?: boolean;
 }
 
 /** 已下载待重启的包（phase=ready 时才有） */
@@ -3312,7 +3434,17 @@ export interface ReleaseStaged {
 }
 
 export interface ReleaseInfo {
-  current: { version: string; node: string; mode: string };
+  current: {
+    version: string;
+    node: string;
+    mode: string;
+    /** 运行提交号（本地构建才有；镜像内无） */
+    commit?: string;
+    /** 构建时工作区是否有未提交改动 */
+    dirty?: boolean;
+    /** 部署环境（dev/test/prod），仅用于文案分流 */
+    env?: string;
+  };
   /** 唯一状态源（见 ReleasePhase） */
   phase: ReleasePhase;
   /** 仅 preparing/applying 时有 */
@@ -3327,6 +3459,8 @@ export interface ReleaseInfo {
     version?: string;
     /** true = 更新程序太旧，不认识"下载/重启"两段式 */
     outdated?: boolean;
+    /** 执行器种类：agent（生产 Docker）或 dev（本地脚本） */
+    executor?: string;
   };
   manifest: ReleaseManifest;
   update: {

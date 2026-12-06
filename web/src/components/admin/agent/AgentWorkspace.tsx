@@ -15,10 +15,11 @@ import {
 import { AgentComposer } from "./AgentComposer";
 import { AgentDocsDialog } from "./AgentDocsDialog";
 import { AgentModelDialog } from "./AgentModelDialog";
+import { AgentPendingDock } from "./AgentPendingDock";
 import { AgentRail } from "./AgentRail";
 import { AgentSettingsDialog } from "./AgentSettingsDialog";
 import { AgentThread } from "./AgentThread";
-import { buildTurns, hasAssistantAfter } from "./turns";
+import { buildTurns, hasAssistantAfter, type Segment } from "./turns";
 import { useAgentRun } from "./useAgentRun";
 import { AgentScopeProvider } from "./scope";
 
@@ -46,8 +47,9 @@ export function AgentWorkspace({
    */
   heading?: boolean;
   /**
-   * 入口作用域：从「新建适配器」进来时传 `["adapter_spec"]`。
-   * 由 apply 请求带给后端做越界校验（见 agent.EnforceScope）；这里只负责传递。
+   * 入口作用域：从「新建适配器」进来时传 ADAPTER_ENTRY_SCOPE
+   * （供应商/规格/渠道/模型/绑定五类）。由 apply 请求带给后端做越界校验
+   * （见 agent.EnforceScope）；这里只负责传递。
    */
   scope?: readonly string[];
 } = {}) {
@@ -104,6 +106,33 @@ export function AgentWorkspace({
 
   const turns = useMemo(() => buildTurns(items, liveTurn), [items, liveTurn]);
 
+  // 输入框上方的待处理卡：只取当前仍可操作的一张提问 + 一条 draft 提案。
+  // 时间线里的原始卡由 AgentTurn/AgentThread 默认收起，避免两处都抢注意力。
+  const orphanAsk = run.live ? null : (messages.data?.pending_ask ?? null);
+  const pendingAsk = useMemo<Extract<Segment, { kind: "ask" }> | undefined>(() => {
+    const segs = run.live?.segments ?? [];
+    for (let i = segs.length - 1; i >= 0; i--) {
+      const s = segs[i];
+      if (s.kind === "ask" && s.status === "pending") return s;
+    }
+    if (!orphanAsk) return undefined;
+    return {
+      kind: "ask",
+      askId: orphanAsk.id,
+      question: orphanAsk.ask.question,
+      why: orphanAsk.ask.why,
+      options: orphanAsk.ask.options,
+      multi: orphanAsk.ask.multi,
+      allowFree: orphanAsk.ask.allow_free_text,
+      status: "pending",
+      expiresIn: orphanAsk.ask.expires_in,
+    };
+  }, [run.live, orphanAsk]);
+  const pendingProposal = useMemo(
+    () => (proposals.data?.items ?? []).find((p) => p.status === "draft"),
+    [proposals.data],
+  );
+
   // 落库完成后收掉实时轮的状态（不然 `running`/`error` 还挂在 setState 里，
   // 下一次发送前的"是否在跑"判断会带上上一轮的残影）。
   //
@@ -133,6 +162,13 @@ export function AgentWorkspace({
     baseRef.current = lastId;
     setInput("");
     void run.send({ content: text, docIds: quoted.length > 0 ? quoted : undefined });
+  };
+
+  const onAnswerAsk = (id: number, status: string, answer?: string) => {
+    run.settleAsk(id, status, answer);
+    // 孤儿卡不在实时轮里，作答后要靠重取消息把它换成终态。
+    // 有实时轮时不能重取：那会把正在流式的那一轮顶掉。
+    if (!run.running) void messages.refetch();
   };
 
   const onCreate = () => {
@@ -241,15 +277,17 @@ export function AgentWorkspace({
             if (!run.running) void run.send({ content: text });
           }}
           onOpenSettings={() => setDialog("settings")}
-          onAnswerAsk={(id, status, answer) => {
-            run.settleAsk(id, status, answer);
-            // 孤儿卡不在实时轮里，作答后要靠重取消息把它换成终态。
-            // 有实时轮时不能重取：那会把正在流式的那一轮顶掉。
-            if (!run.running) void messages.refetch();
-          }}
-          orphanAsk={run.live ? null : (messages.data?.pending_ask ?? null)}
+          onAnswerAsk={onAnswerAsk}
+          orphanAsk={orphanAsk}
           onPick={setInput}
           onOpenDocs={() => setDialog("docs")}
+        />
+
+        <AgentPendingDock
+          ask={pendingAsk}
+          proposal={pendingProposal}
+          sessionId={currentId}
+          onAnswerAsk={onAnswerAsk}
         />
 
         <AgentComposer

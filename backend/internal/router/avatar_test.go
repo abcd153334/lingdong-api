@@ -127,15 +127,15 @@ func TestAvatarUploadAndClear(t *testing.T) {
 		t.Fatalf("错误码应为 file_type_unsupported，实际 %q", code)
 	}
 
-	// ② 正常 png：200，且入库的是 webp data URL。
+	// ② 正常 png：200，且入库的是 jpeg data URL。
 	body, ct := avatarMultipart(t, "file", "a.png", pngBytes(t, 200, 120))
 	rec := avatarDo(t, r, http.MethodPost, "/api/portal/me/avatar", ct, body, cookies, csrf)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("上传应 200，实际 %d %s", rec.Code, rec.Body.String())
 	}
 	saved := avatarURLOf(t, rec)
-	if !strings.HasPrefix(saved, "data:image/webp;base64,") {
-		t.Fatalf("入库值必须是 webp data URL，实际前缀 %q", saved[:min(len(saved), 32)])
+	if !strings.HasPrefix(saved, "data:image/jpeg;base64,") {
+		t.Fatalf("入库值必须是 jpeg data URL，实际前缀 %q", saved[:min(len(saved), 32)])
 	}
 
 	// ③ 投影：/api/portal/me 必须回同一个值。

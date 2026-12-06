@@ -23,7 +23,7 @@ var imageFamilies = []string{FamilyImagesGptImage, FamilyImagesNanoBanana, Famil
 var imageSubmitFieldBudget = map[string]int{
 	FamilyImagesGptImage:   11,
 	FamilyImagesNanoBanana: 8,
-	FamilyImagesSeedream:   18,
+	FamilyImagesSeedream:   22,
 }
 
 // imageDocRef 是一篇图片文档 + 它所属的族（FamilyEndpoint 本身不带族名）。

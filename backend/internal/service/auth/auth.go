@@ -8,19 +8,25 @@ import (
 	"context"
 	"errors"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
+	"go.uber.org/zap"
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
 
+	"lingdong-api/internal/conf"
 	"lingdong-api/internal/db"
 	"lingdong-api/internal/model"
 	"lingdong-api/internal/pkg/errs"
+	"lingdong-api/internal/pkg/logger"
+	"lingdong-api/internal/pkg/money"
 	"lingdong-api/internal/pkg/pgerr"
 	"lingdong-api/internal/service/apikey"
 	"lingdong-api/internal/service/authcfg"
 	"lingdong-api/internal/service/authevent"
+	"lingdong-api/internal/service/billing"
 	"lingdong-api/internal/service/captcha"
 	"lingdong-api/internal/service/mfa"
 	"lingdong-api/internal/service/session"
@@ -249,9 +255,48 @@ func (s *Service) Register(ctx context.Context, in RegisterInput) (*model.User, 
 	} else {
 		u.Email = target
 	}
-	// aff_code 列带唯一索引：新用户必须保持 NULL，否则空串会互相冲突。
-	if err := s.gdb.WithContext(ctx).Omit("aff_code").Create(&u).Error; err != nil {
-		return nil, mapDuplicate(err)
+	// 注册赠送与建号必须同事务：要么账号和赠金都在，要么都不在。
+	// 赠金金额来自顶层 register_bonus，脏配置不能阻断注册：
+	//   - 非法/超范围 → 按 0 处理并告警；
+	//   - 超过余额上限 → 按上限截断并告警（保存期已拦截，这里只兜底运行期改配）。
+	bonus := rp.RegisterBonus
+	limit := int64(0)
+	if bonus > 0 {
+		if err := money.Check(bonus); err != nil {
+			logger.L().Warn("注册赠送金额非法，本次不发放",
+				zap.Int64("bonus", bonus), zap.Error(err))
+			bonus = 0
+		} else if limit = conf.BalanceLimitFor(0); limit > 0 && bonus > limit {
+			logger.L().Warn("注册赠送金额超过当前余额上限，按上限发放",
+				zap.Int64("bonus", bonus), zap.Int64("limit", limit))
+			bonus = limit
+		}
+	}
+
+	err = s.gdb.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// aff_code 列带唯一索引：新用户必须保持 NULL，否则空串会互相冲突。
+		if err := tx.Omit("aff_code").Create(&u).Error; err != nil {
+			return mapDuplicate(err)
+		}
+		if bonus <= 0 {
+			return nil
+		}
+		reason := "新用户注册赠送"
+		if bonus < rp.RegisterBonus {
+			reason = "新用户注册赠送（按余额上限截断）"
+		}
+		return billing.CreditTx(tx, billing.CreditInput{
+			UserID: u.ID, Amount: bonus,
+			Type: model.TxnRegisterBonus, RefType: model.RefTypeUser,
+			RefID: strconv.FormatUint(u.ID, 10), Reason: reason,
+			Cap: limit,
+		})
+	})
+	if err != nil {
+		return nil, err
+	}
+	if bonus > 0 {
+		u.Balance = bonus
 	}
 
 	// 事件在**创建成功之后**记录（事务已提交）：在事务内入队会记下回滚的注册。

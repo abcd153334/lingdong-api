@@ -89,7 +89,7 @@ func TestMediaFromBodyShapes(t *testing.T) {
 	}
 }
 
-// TestMediaFromBodyB64 内联数据只记大小，不留内容（零转存红线）。
+// TestMediaFromBodyB64 内联数据只记大小，不复制字节；标记从原始响应预览。
 func TestMediaFromBodyB64(t *testing.T) {
 	got := mediaFromBody(kindImagesGenerations, []byte(
 		`{"data":[{"b64_json":"aGVsbG8gd29ybGQ=","mime_type":"image/png"}]}`))
@@ -99,11 +99,14 @@ func TestMediaFromBodyB64(t *testing.T) {
 	if got[0].URL != "" {
 		t.Fatalf("内联数据不得有 URL，实际 %q", got[0].URL)
 	}
+	if !got[0].Inline {
+		t.Fatal("内联数据应标记 Inline")
+	}
 	if got[0].Bytes <= 0 {
 		t.Fatalf("应记录解码后大小，实际 %d", got[0].Bytes)
 	}
 	if got[0].Note == "" {
-		t.Fatal("必须说明内容未留存")
+		t.Fatal("必须说明可从原始响应预览")
 	}
 }
 

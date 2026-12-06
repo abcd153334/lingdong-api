@@ -152,6 +152,12 @@ func render(tpl string, vars map[string]string) string {
 }
 
 // smsChannelField 是渠道专属参数 schema 的展示项（校验/就绪判定共用）。
+//
+// 注意：这里与 systemconfig.smsSchemes 是**职责不同**的两份清单，不是第三真相源：
+//   - systemconfig.smsSchemes 驱动管理台表单渲染（含必填/敏感位），由 SmsSchemes() 下发；
+//   - 本清单仅服务发送侧的就绪校验/缺参提示（无需必填/敏感位）。
+//
+// 两者字段名必须同步，但用途与结构不同，刻意不复用同一个 map。
 type smsChannelField struct{ Key, Label string }
 
 var smsSchemes = map[string][]smsChannelField{

@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-// 本文件是**模型族**的唯一声明处：族有哪些、叫什么、在哪个板块、是不是已上架。
+// 本文件是**模型族**的唯一声明处：族有哪些、叫什么、在哪个板块。
 //
 // 族**不携带接口清单**（曾经的 `Kinds` / `Variants` / `Caps` / `ReadFaces` 都已删除）：
 // 接口文档按「族」各自成篇（见 family_endpoints.go），族的页面顺序就是那份清单的顺序，
@@ -66,11 +66,6 @@ type FamilyDoc struct {
 	// 为什么是子串不是前缀：平台对外 ID 常带厂商前缀（`doubao-seedream-5-0`），
 	// 而族名是 `seedream`；按前缀匹配会漏掉全部带前缀的模型。
 	Match []string
-	// PendingKinds 是这一族**将来会写、现在还没写**的端点（只在 Deferred 时有意义）。
-	//
-	// 它不参与任何渲染：唯一用途是让「每篇登记过的文档都得有节点收录」这条门禁
-	// 知道"这条路由是故意空着的"，而不是漏写。上架时把端点写进 family_*.go 并删掉这里。
-	PendingKinds []Kind
 	// AsyncSubmit 表示这一族的提交端点支持 `async: true` 转任务（**协议属性**）。
 	//
 	// 为什么必须按族声明，而不是继续用端点契约里的 AcceptsAsync：
@@ -80,13 +75,6 @@ type FamilyDoc struct {
 	//
 	// 视频 / 音乐族不读这个字段（它们的 `Phase == PhaseSubmit` 本身就是"提交即任务"）。
 	AsyncSubmit bool
-	// Deferred 表示这一族**暂不上架**：工作目录里没有权威的官方接口文档，
-	// 内容无法核实，因此不建节点、不出现在文档站。
-	//
-	// 为什么用标志而不是直接删掉声明：删掉之后「这一族存在过」这件事就没有任何
-	// 记录，下一个人会重新按印象编一份内容；而 Deferred 会一直出现在
-	// `TestEveryActiveFamilyHasDocs` 的豁免名单里，逼着补齐文档才能上架。
-	Deferred bool
 }
 
 // familyDocList 是全部族的声明，**顺序即侧栏顺序**（再按板块聚簇排序）。
@@ -107,7 +95,7 @@ var familyDocList = []FamilyDoc{
 	},
 	{
 		Key: FamilyImagesSeedream, Section: "images", Title: "Seedream", Sort: 30,
-		Summary: "Seedream 原生报文：size 与 sequential_image_generation 表达尺寸与张数。",
+		Summary: "Seedream 原生报文：size / layer_decomposition 表达尺寸与产物形态。",
 		Match:   []string{"seedream"},
 		// 方舟的 images/generations 只有同步形态（官方文档里没有任务号、没有查询接口）。
 		// 写 true 就是替上游承诺一个它没有的能力：发布闸门会要求页面写 async 字段与
@@ -156,11 +144,11 @@ var familyDocList = []FamilyDoc{
 
 	// ── 音频 ──
 	{
-		Key: FamilyAudioIndexTTS, Section: "audio", Title: "IndexTTS", Sort: 10,
-		Summary:      "语音合成：请求直接返回音频二进制。",
-		Match:        []string{"indextts"},
-		Deferred:     true, // 同上
-		PendingKinds: []Kind{KindAudioSpeech},
+		// key 是历史稳定标识（audio-indextts）：该族从未上架，但节点 key/URL 一旦发布
+		// 不宜再改；页面内容是统一 TTS 接口，不绑定具体厂商。
+		Key: FamilyAudioIndexTTS, Section: "audio", Title: "语音合成", Sort: 10,
+		Summary: "文本转语音：支持原生音色与参考音频克隆，JSON 与 multipart 均可。",
+		Match:   []string{"indextts"},
 	},
 	{
 		// 这一族当前没有在售模型（库里的 whisper-1 未启用），但两个端点
@@ -172,19 +160,14 @@ var familyDocList = []FamilyDoc{
 	},
 }
 
-// FamilyDocs 返回**已上架**的族（顺序 = 侧栏顺序：先按板块，再按 Sort）。
+// FamilyDocs 返回全部族（顺序 = 侧栏顺序：先按板块，再按 Sort）。
 //
 // 排序在代码里做一次而不是靠字面量顺序：两侧栏顺序表（`sectionOrderList`）已经
 // 是板块的唯一顺序来源，族再维护一份「声明顺序」就会与它对不上，
 // 而表现只是「音频板块跑到视频后面」，没有任何报错。
 func FamilyDocs() []FamilyDoc {
-	out := make([]FamilyDoc, 0, len(familyDocList))
-	for _, f := range familyDocList {
-		if f.Deferred {
-			continue
-		}
-		out = append(out, f)
-	}
+	out := make([]FamilyDoc, len(familyDocList))
+	copy(out, familyDocList)
 	sort.SliceStable(out, func(i, j int) bool {
 		a, b := sectionRank(out[i].Section), sectionRank(out[j].Section)
 		if a != b {
@@ -192,13 +175,6 @@ func FamilyDocs() []FamilyDoc {
 		}
 		return out[i].Sort < out[j].Sort
 	})
-	return out
-}
-
-// AllFamilyDocs 返回全部族（含暂未上架的），只给测试与「这一族存在吗」的查表用。
-func AllFamilyDocs() []FamilyDoc {
-	out := make([]FamilyDoc, len(familyDocList))
-	copy(out, familyDocList)
 	return out
 }
 
@@ -212,7 +188,7 @@ func sectionRank(id string) int {
 	return len(sectionOrderList)
 }
 
-// FamilyDocOf 按 key 取族（含暂未上架的族：库里可能还留着它的旧节点）。
+// FamilyDocOf 按 key 取族。
 func FamilyDocOf(key string) (FamilyDoc, bool) {
 	for _, f := range familyDocList {
 		if f.Key == key {

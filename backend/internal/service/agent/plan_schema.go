@@ -46,8 +46,6 @@ var planFieldNotes = map[string]map[string]string{
 		"modality":              "见 schema_get(all).modalities；决定可用端点与计费方式",
 		"billing_mode":          "tokens 按量 / call 按次 / spec 按规格；必须与 modality 匹配",
 		"enabled":               "是否上架；新建省略 = 上架",
-		"endpoints":             "端点键必须来自 schema_get(endpoints)；留空则按模态派生",
-		"capabilities":          "封闭词表；影响文档右栏的预设 TAB",
 		"tags":                  "营销标签（最多 3 个，数组顺序即展示顺序）；每项 {label, color, until?}，color 取 12 色板 key 或 #RRGGBB，until 为空表示长期有效",
 		"spec_prices":           "billing_mode=spec 必填；内部金额单位是**微**（1 单位货币 = 1e6 微）；档位键大小写有严格规定（见 40-pricing 知识包）",
 		"call_price":            "按次计费的单价，单位微/次（billing_mode=call）",

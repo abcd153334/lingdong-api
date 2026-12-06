@@ -57,8 +57,9 @@ func relayRequestIn(c *gin.Context, kind endpointKind, codec ingressCodec) {
 	}
 
 	spec := specOf(kind)
+	contentType := c.Request.Header.Get("Content-Type")
 	limit := int64(middleware.MaxRelayBodyBytes)
-	if spec.multipart {
+	if acceptsMultipartInput(kind, contentType) {
 		// multipart 端点的整包上限同样来自上传配置（不再有第二个常量）。
 		limit = middleware.UploadBodyCap()
 	}
@@ -123,9 +124,12 @@ func relayRequestIn(c *gin.Context, kind endpointKind, codec ingressCodec) {
 		}
 		wireBody = folded
 	}
-	contentType := c.Request.Header.Get("Content-Type")
 	var head relayHead
 	switch {
+	case kind == kindAudioSpeech && isMultipartBody(contentType):
+		// audio/speech 是「JSON 端点也收 multipart」：先把表单头解析出来拿模型，
+		// 入参归一化在模型校验之后进行（见 prepareAudioSpeechInput）。
+		head, err = parseMultipartHead(contentType, body)
 	case !spec.multipart:
 		err = json.Unmarshal(wireBody, &head)
 	case jsonBodyAllowed(kind) && !isMultipartBody(contentType):
@@ -203,6 +207,31 @@ func relayRequestIn(c *gin.Context, kind endpointKind, codec ingressCodec) {
 		return
 	}
 
+	// TTS 入参归一化（Phase A）：JSON / multipart 统一成内部 JSON。
+	//
+	// 必须在模型与白名单校验之后、计费估算之前：
+	//   - 归一化要读模型契约判断 reference_audio 能力；
+	//   - input 要在 Estimate 之前写回 head（按字符计费需要它）。
+	// 参考音频文件此时**不落盘**，等选路成功后再上传（Phase B）。
+	var audioIn *audioSpeechInput
+	if kind == kindAudioSpeech {
+		var nerr error
+		audioIn, nerr = prepareAudioSpeechInput(wireBody, body, contentType, head.Model)
+		if nerr != nil {
+			var ce *CallerParamError
+			if errors.As(nerr, &ce) {
+				gateway.FailDef(c, errs.InvalidParam.WithMessage(ce.Msg))
+			} else {
+				gateway.FailDef(c, errs.Internal)
+			}
+			return
+		}
+		wireBody = audioIn.jsonBody()
+		contentType = "application/json"
+		// multipart 的 head 不含 input；归一化后重新解析，供 specUsageOf 按字符估算。
+		_ = json.Unmarshal(wireBody, &head)
+	}
+
 	group := effectiveGroup(k, u)
 	snap := buildSnapshot(item, groupDiscount(cat, group))
 	promptEst, completionEst := estimateTokens(head, kind, item.MaxOutputTokens)
@@ -233,7 +262,7 @@ func relayRequestIn(c *gin.Context, kind endpointKind, codec ingressCodec) {
 			return
 		}
 	}
-	specUsage := specUsageOf(kind, head, imageSize, imageMaxN(snap.SpecPrice), imageCapsOf(item))
+	specUsage := specUsageOf(kind, head, imageSize, imageMaxN(snap.SpecPrice), imageCapsOf(head.Model))
 	// 注：这里以前有两道「能力闸门」（stream / layer_decomposition）。
 	// 产品决定「模型支持什么由用户与官方文档决定」后已删除：
 	// 不支持的组合由上游拒绝，平台只按实际交付结算（stream 回落整段 JSON 时
@@ -280,6 +309,12 @@ func relayRequestIn(c *gin.Context, kind endpointKind, codec ingressCodec) {
 	}
 	if len(candidates) == 0 {
 		// 候选为空是运营侧事实（模型没绑渠道 / 全被冷却），对外只表达「这个模型现在用不了」。
+		// 内部必须留下可定位的事实：只报 503 会让“模型明明绑了渠道”变成无法排查的黑洞。
+		logger.L().Warn("模型没有可用渠道",
+			zap.String("model", head.Model),
+			zap.String("group", group),
+			zap.Uint64("key_id", k.ID),
+			zap.String("user_group", u.Group))
 		gateway.FailDef(c, errs.ModelUnavailable)
 		return
 	}
@@ -292,10 +327,33 @@ func relayRequestIn(c *gin.Context, kind endpointKind, codec ingressCodec) {
 		}
 	}
 
+	// TTS 入参归一化（Phase B）：选路成功后才上传参考音频。
+	//
+	// 放在 Freeze 之前：
+	//   - 无可用渠道、价格缺失、估算失败都不会消耗用户上传额度；
+	//   - 上传失败时尚未冻结，无需释放。
+	if audioIn != nil && audioIn.pendingRef != nil {
+		if err := materializeAudioSpeechReference(c, audioIn); err != nil {
+			var ce *CallerParamError
+			if errors.As(err, &ce) {
+				gateway.FailDef(c, errs.InvalidParam.WithMessage(ce.Msg))
+			} else {
+				gateway.FailDef(c, errs.Internal)
+			}
+			return
+		}
+		wireBody = audioIn.jsonBody()
+	}
+
 	// 渠道交付能力过滤：把「上游根本做不出这个尺寸」的候选先摘掉。
 	//
 	// 在这里而不是适配器里，是因为冻结发生在下一行：适配器要到 dispatch 才被调用，
 	// 那时钱已经冻了、图已经承诺了，再 400 就是一次无效流水。
+	idemKey := strings.TrimSpace(c.GetHeader("Idempotency-Key"))
+	if len([]rune(idemKey)) > 128 {
+		gateway.FailDef(c, errs.InvalidParam.WithMessage("Idempotency-Key 最多 128 个字符"))
+		return
+	}
 	// 两级原子预扣。
 	sess, err := billingService().Freeze(c.Request.Context(), billing.FreezeInput{
 		UserID: u.ID, KeyID: k.ID, Model: head.Model, Modality: modality, Group: group,
@@ -313,7 +371,7 @@ func relayRequestIn(c *gin.Context, kind endpointKind, codec ingressCodec) {
 		// 作用域取路由模板（而不是完整路径）：`/v1/images/generations` 与
 		// `/v1/images/edits` 是两个不同的端点，同一个键在两边互不影响；
 		// 用模板还能避免把路径参数（任务号之类）算进作用域。
-		IdemKey:   strings.TrimSpace(c.GetHeader("Idempotency-Key")),
+		IdemKey:   idemKey,
 		IdemScope: strings.TrimSpace(c.FullPath()),
 	})
 	if err != nil {
@@ -322,6 +380,8 @@ func relayRequestIn(c *gin.Context, kind endpointKind, codec ingressCodec) {
 		// 平台不存响应体，回放就必须再造一次，那是另一套真值源。
 		var idem *billing.ErrIdemReplay
 		if errors.As(err, &idem) {
+			// 重复提交也把首次的 usage id 交给客户端，账单页可直接打开同一条记录。
+			c.Header("X-Lingdong-Usage-Id", strconv.FormatUint(idem.UsageID, 10))
 			// 措辞不写"相同请求"：平台**没有存请求体**，无法判断这次是不是同一个请求。
 			// 同一个键换了参数再来，结论仍然是"这个键已经用过"（否则幂等就靠猜）。
 			gateway.FailDef(c, errs.IdempotentReplay.WithMessage(fmt.Sprintf(
@@ -351,6 +411,9 @@ func relayRequestIn(c *gin.Context, kind endpointKind, codec ingressCodec) {
 	// 不在这里判断"是否已结算"：Settle 成功与否由 ledger 的 status 决定，
 	// ReleaseByUsageID 自己对已终态的 usage 返回 released=false（幂等）。
 	defer guardFreezeOnPanic(c, sess)
+	// 计费记录号是所有客户端（同步/SSE）统一的对账入口；响应头在 dispatch 前
+	// 写出，流式客户端也能在首帧前读到。任务链路由 TaskFlat.usage_id 提供。
+	c.Header("X-Lingdong-Usage-Id", strconv.FormatUint(sess.UsageID, 10))
 	// 报文采集器绑定到本次 usage；正文在响应写出之后落库（不影响客户端等待时间）。
 	//
 	// 采集器拿的是**客户端原文**（req_raw）；实际出站报文由下面的传输层 tap
@@ -371,6 +434,11 @@ func relayRequestIn(c *gin.Context, kind endpointKind, codec ingressCodec) {
 		c.Request = c.Request.WithContext(netguard.WithBodyTap(c.Request.Context(), rec))
 	}
 
+	// 对话端点的思考参数是“调用方可见、上游不可见”：在这里剥离并按模型预设注入。
+	// 放在冻结/选路之后、派发之前：它不影响计费，也不能改变渠道选择。
+	if kind == kindChat && json.Valid(wireBody) {
+		wireBody = applyReasoningInjection(head.Model, wireBody)
+	}
 	dispatch(c, kind, sess, candidates, wireBody, contentType, specUsage, head.Stream.Bool(),
 		promptCompletionEst{Prompt: promptEst, Completion: completionEst}, billingModeOf(item), head.Model, codec,
 		declaredImageCount(head, imageMaxN(snap.SpecPrice), snap.SpecPrice.MaxN != nil && *snap.SpecPrice.MaxN > 0), &imageSize)
@@ -673,7 +741,7 @@ func dispatch(c *gin.Context, kind endpointKind, sess *billing.Session, candidat
 			recordAttempt(cand, ref, attemptOutcome, StatusOf(err))
 			// 连接失败/超时（没拿到任何响应）才换 key：上游 5xx 换 key 大概率还是 5xx，
 			// 只会多付一次上游调用。
-			if shouldSwitchKey(attemptOutcome, StatusOf(err), cand.Channel.SwitchKeyRetry,
+			if failoverAllowed(kind) && shouldSwitchKey(attemptOutcome, StatusOf(err), cand.Channel.SwitchKeyRetry,
 				maxAttempts-upstreamCalls) {
 				queue = insertKeyRetry(queue, qi, cand, exclude, ref.ID)
 			}
@@ -775,6 +843,16 @@ func dispatch(c *gin.Context, kind endpointKind, sess *billing.Session, candidat
 				releaseSession(c, sess, http.StatusBadGateway, cand, "", start, cm.errMsg, cm)
 				gateway.FailDefMsg(c, errs.UpstreamBodyError,
 					"上游返回的响应过大，本次未产生结果，未扣费；请勿直接重试")
+				return
+			}
+			// 多模态上游一提交就可能计费：连接中断时不换渠道，避免重复生成/重复上游成本。
+			if !failoverAllowed(kind) {
+				cm.setErr(err.Error(), "上游连接中断，结果未知", cand.Channel, ref.Key)
+				cm.anomaly = appendFlag(cm.anomaly, model.AnomalySubmitAmbiguous)
+				r.Release()
+				releaseSession(c, sess, http.StatusBadGateway, cand, "", start, cm.errMsg, cm)
+				gateway.FailDefMsg(c, errs.UpstreamSubmitAmbiguous,
+					"上游连接中断，任务可能已提交；请勿直接重试，先到调用记录确认")
 				return
 			}
 			// 插件错误串同样脱敏：它会写进 usages.error_msg（门户可见 + CSV 导出）。
@@ -950,14 +1028,14 @@ func dispatch(c *gin.Context, kind endpointKind, sess *billing.Session, candidat
 		// 同渠道换 key 重试（默认关）：401 说明这把 key 废了、429 说明它被限流，
 		// 换同渠道另一把往往立刻成功；比"降级到下一层渠道"更保优先级，
 		// 也避免把一个还有好几把好 key 的渠道整体跳过。
-		if shouldSwitchKey(o, resp.status, cand.Channel.SwitchKeyRetry, maxAttempts-upstreamCalls) {
+		if failoverAllowed(kind) && shouldSwitchKey(o, resp.status, cand.Channel.SwitchKeyRetry, maxAttempts-upstreamCalls) {
 			lastErr = upstreamSnippet(resp.body, cand.Channel, ref.Key)
 			r.Release()
 			queue = insertKeyRetry(queue, qi, cand, exclude, ref.ID)
 			continue
 		}
 		// 已发生的尝试次数 = upstreamCalls（decideAfterResponse 的 attempt 是 0-based）。
-		if decideAfterResponse(resp.status, upstreamCalls-1, maxAttempts, false) == decideRetry {
+		if failoverAllowed(kind) && decideAfterResponse(resp.status, upstreamCalls-1, maxAttempts, false) == decideRetry {
 			lastErr = upstreamSnippet(resp.body, cand.Channel, ref.Key)
 			r.Release()
 			continue
@@ -965,6 +1043,10 @@ func dispatch(c *gin.Context, kind endpointKind, sess *billing.Session, candidat
 		// 上游错误原文留存在 call_io 与 usages.error_msg（管理台按 request_id 可查全文），
 		// 但**不再回传给调用方**：上游报文里既有上游模型名（`doubao-seedance-2-0-260128`），
 		// 也有上游自己的主机与产品名，原样透传等于把供应链交给终端用户。
+		if !failoverAllowed(kind) {
+			// 图片/语音 5xx 也可能已提交；不重试的同时给对账留下歧义标记。
+			cm.anomaly = appendFlag(cm.anomaly, model.AnomalySubmitAmbiguous)
+		}
 		cm.setErr(string(resp.body), upstreamSnippet(resp.body, cand.Channel, ref.Key), cand.Channel, ref.Key)
 		releaseSession(c, sess, resp.status, cand, "", start, cm.errMsg, cm)
 		if resp.status == http.StatusTooManyRequests {
@@ -1175,4 +1257,14 @@ func writeResponse(c *gin.Context, r *relayResult) (int64, error) {
 	}
 	n, err := c.Writer.Write(r.body)
 	return int64(n), err
+} // failoverAllowed 区分「可安全重试的只读/同步文本」与「一提交就可能计费的多模态」。
+// 图片/语音上游收到 5xx 或连接重置时，可能已经完成提交；换渠道等于再付一次上游成本。
+func failoverAllowed(kind endpointKind) bool {
+	switch kind {
+	case kindImagesGenerations, kindImagesEdits, kindImagesVariations,
+		kindAudioSpeech, kindAudioTranscriptions, kindAudioTranslations:
+		return false
+	default:
+		return true
+	}
 }

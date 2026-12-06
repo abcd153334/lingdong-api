@@ -43,31 +43,41 @@ var appScopeDecl = map[string]scopeKind{
 	"POST /api/user/password/reset":              scopeNone,
 
 	// ---- 只读账户面（会话票或 API KEY）----
-	"GET /api/user/self":                      scopeAccount, // 账户额度；hosted 已脱敏 PII
-	"GET /api/user/usage":                     scopeApp,     // hosted 覆盖 key_id
-	"GET /api/user/usage/summary":             scopeApp,
-	"GET /api/user/usage/export":              scopeApp,
-	"GET /api/user/usage/:id":                 scopeApp,
-	"GET /api/user/transactions":              scopeApp, // 按 app_id 收口
-	"GET /api/user/packages":                  scopeAccount,
-	"GET /api/user/orders":                    scopeApp,
-	"GET /api/user/orders/:id":                scopeApp,
-	"GET /api/user/orders/:id/qrcode":         scopeApp,
-	"GET /api/user/tasks":                     scopeApp,
-	"GET /api/user/tasks/:id":                 scopeApp,
-	"GET /api/user/tasks/:id/contents/:index": scopeApp,
-	"GET /api/user/files":                     scopeApp,
-	"GET /api/user/apps":                      scopeApp, // hosted 时只返回本应用
+	"GET /api/user/self":                           scopeAccount, // 账户额度；hosted 已脱敏 PII
+	"GET /api/user/group-progress":                 scopeAccount, // 累计充值只记在账号上，不按应用拆分
+	"GET /api/user/usage":                          scopeApp,     // hosted 覆盖 key_id
+	"GET /api/user/usage/summary":                  scopeApp,
+	"GET /api/user/usage/export":                   scopeApp,
+	"GET /api/user/usage/:id":                      scopeApp,
+	"GET /api/user/transactions":                   scopeApp, // 按 app_id 收口
+	"GET /api/user/packages":                       scopeAccount,
+	"GET /api/user/orders":                         scopeApp,
+	"GET /api/user/orders/:id":                     scopeApp,
+	"GET /api/user/orders/:id/qrcode":              scopeApp,
+	"GET /api/user/tasks":                          scopeApp,
+	"GET /api/user/tasks/:id":                      scopeApp,
+	"GET /api/user/tasks/:id/contents/:index":      scopeApp,
+	"GET /api/user/files":                          scopeApp,
+	"GET /api/user/storage/files":                  scopeApp,
+	"GET /api/user/storage/files/:id":              scopeApp,
+	"GET /api/user/storage/usage":                  scopeAccount, // 配额是账号级聚合，不返回文件名
+	"GET /api/user/apps":                           scopeApp,     // hosted 时只返回本应用
+	"GET /api/user/apps/:slug/local-models":        scopeApp,     // hosted 只允许本应用 slug
+	"GET /api/user/apps/:slug/local-models/stream": scopeApp,
 
 	// ---- 写面（AuthWriter + scope）----
-	"POST /api/user/orders":           scopeApp,
-	"POST /api/user/redeem":           scopeAccount, // 兑换码充进共享余额，无 app 归属
-	"POST /api/user/tasks/:id/cancel": scopeApp,
-	"DELETE /api/user/files/:id":      scopeApp,
+	"POST /api/user/orders":              scopeApp,
+	"POST /api/user/redeem":              scopeAccount, // 兑换码充进共享余额，无 app 归属
+	"POST /api/user/tasks/:id/cancel":    scopeApp,
+	"DELETE /api/user/files/:id":         scopeApp,
+	"POST /api/user/storage/files":       scopeApp,
+	"DELETE /api/user/storage/files/:id": scopeApp,
 
 	// ---- 仅会话票（hosted 密钥不可达）----
 	"POST /api/user/logout":                      scopeAccount,
 	"POST /api/user/password/change":             scopeAccount,
+	"POST /api/user/me/avatar":                   scopeAccount, // 头像属用户 PII，与 self 置空同一条边界
+	"DELETE /api/user/me/avatar":                 scopeAccount,
 	"POST /api/user/contact/code":                scopeAccount,
 	"POST /api/user/contact/bind":                scopeAccount,
 	"GET /api/user/redeems":                      scopeAccount,

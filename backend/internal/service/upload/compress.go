@@ -11,8 +11,8 @@ import (
 	"io"
 
 	"github.com/disintegration/imaging"
-	"github.com/gen2brain/webp"
 	"go.uber.org/zap"
+	"golang.org/x/image/webp"
 
 	"lingdong-api/internal/pkg/logger"
 	"lingdong-api/internal/pkg/metrics"
@@ -151,10 +151,9 @@ func encodeAs(raw []byte, ext, format string, quality int) (out []byte, reason s
 			return nil, "failed"
 		}
 	case uploadcfg.FormatWebP:
-		if err := webp.Encode(&buf, img, webp.Options{Quality: quality}); err != nil {
-			logger.L().Warn("WebP 编码失败，按原样上传", zap.Error(err))
-			return nil, "failed"
-		}
+		// 纯 Go 没有 WebP 编码器，原生 FFI 方案（gen2brain/webp）已在 Linux/Windows
+		// 上整进程崩溃，故彻底移除；配置命中此档时按「没压成」原样上传。
+		return nil, "skipped"
 	default: // png
 		enc := png.Encoder{CompressionLevel: png.BestCompression}
 		if err := enc.Encode(&buf, img); err != nil {

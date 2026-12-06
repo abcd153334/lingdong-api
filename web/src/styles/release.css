@@ -203,3 +203,54 @@
     padding: 14px;
   }
 }
+
+/* 不可观测阶段（正在切换 / 正在校验）的不确定条。
+   这两段没有真实百分比 —— 用一条往复的滑块表达"在动，但不知道还有多久"，
+   比一个恒定的 0% 更容易被正确理解。 */
+.rel-bar--indet > i {
+  width: 35% !important;
+  animation: rel-indet 1.2s ease-in-out infinite;
+}
+
+@keyframes rel-indet {
+  0% { margin-left: 0; }
+  50% { margin-left: 65%; }
+  100% { margin-left: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rel-bar--indet > i { animation-duration: 3s; }
+}
+
+/* 头部里的更新源：**复用** .dl-head__extra 自带的 flex 行，不再套一层容器。
+   多套一层就多一个"这一层有没有正确成为 flex 容器"的失败点 —— 上一版
+   正是因此排成了竖排（输入框一行、按钮一行、问号一行）。 */
+.dialog .dl-head__extra {
+  align-items: center;
+  gap: 6px;
+}
+.dl-head__extra .rel-upstream-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 420px;
+  height: 28px;
+  padding: 0 8px;
+  font-size: 12px;
+}
+.dl-head__extra .rel-upstream-btn {
+  flex: none;
+  height: 28px;
+}
+.rel-upstream-tip {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  color: var(--t3);
+  font-size: 10px;
+  line-height: 14px;
+  text-align: center;
+  cursor: help;
+  user-select: none;
+}

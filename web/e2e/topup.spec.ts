@@ -1,6 +1,6 @@
 /** S20 契约级（stub）用例：page.route 打桩后端响应，验证前端区块渲染与请求契约；真实后端联调用例见 real-backend.spec.ts */
 import { expect, test, type Page } from "@playwright/test";
-import { envelope, expectNoHScroll, seedAuth } from "./helpers";
+import { envelope, expectNoHScroll, seedAuth, PORTAL_CONFIG } from "./helpers";
 
 /** 门户用户信息（钱包 hero 与门户 chrome 共用） */
 const ME = {
@@ -121,6 +121,57 @@ interface StubState {
   paid: boolean;
   redeemError: boolean;
 }
+
+/**
+ * 累充进度桩件：门户只展示参与自动升级的组（default 是 0 门槛兜底档），
+ * 折扣由服务端从 group_discount 派生后下发。
+ */
+const GROUP_PROGRESS = {
+  enabled: true,
+  total_paid: 120_000_000,
+  next_group: "vvip",
+  remaining: 80_000_000,
+  top_threshold: 300_000_000,
+  percent: 40,
+  levels: [
+    { group: "default", threshold: 0, discount: 1_000_000, reached: true, current: false },
+    { group: "vip", threshold: 100_000_000, discount: 900_000, reached: true, current: false },
+    { group: "vvip", threshold: 200_000_000, discount: 800_000, reached: false, current: false },
+    { group: "svip", threshold: 300_000_000, discount: 700_000, reached: false, current: false },
+  ],
+};
+
+/** 开关累充升级：门户配置决定是否渲染/请求进度 */
+async function stubTierProgress(
+  page: Page,
+  on: boolean,
+  calls: string[],
+  progress: typeof GROUP_PROGRESS = GROUP_PROGRESS,
+): Promise<void> {
+  await page.route("**/api/portal/config**", (route) =>
+    route.fulfill({ json: envelope({ ...PORTAL_CONFIG, group_upgrade_enabled: on }) }),
+  );
+  await page.route("**/api/portal/group-progress**", (route) => {
+    calls.push(route.request().url());
+    return route.fulfill({ json: envelope(progress) });
+  });
+}
+
+/** 阈值密集（相邻 <10%）的桩件：标签必须交错两行，用来验证不撑高余额卡 */
+const DENSE_PROGRESS = {
+  ...GROUP_PROGRESS,
+  total_paid: 105_000_000,
+  next_group: "vvip",
+  remaining: 5_000_000,
+  top_threshold: 200_000_000,
+  percent: 52,
+  levels: [
+    { group: "default", threshold: 0, discount: 1_000_000, reached: true, current: false },
+    { group: "vip", threshold: 100_000_000, discount: 900_000, reached: true, current: false },
+    { group: "vvip", threshold: 110_000_000, discount: 800_000, reached: false, current: false },
+    { group: "svip", threshold: 200_000_000, discount: 700_000, reached: false, current: false },
+  ],
+};
 
 /** 打桩：钱包页所需的全部门户端点（按路径分流，避免路由顺序耦合） */
 async function stubWallet(page: Page, state: StubState): Promise<void> {
@@ -261,6 +312,106 @@ test.describe("S9 钱包 · 门户", () => {
 
     await dialog.getByRole("button", { name: "完成" }).click();
     await expect(dialog).not.toBeVisible();
+  });
+
+  test("累充进度内嵌余额卡：里程碑含折扣、无冗余文案、不撑高卡片", async ({ page }) => {
+    const state: StubState = { paid: false, redeemError: false };
+    const calls: string[] = [];
+    await seedAuth(page);
+    await stubWallet(page, state);
+    await stubTierProgress(page, true, calls);
+
+    await page.goto("/topup");
+    const hero = page.getByTestId("wallet-hero");
+    await expect(page.getByTestId("balance-progress")).toBeVisible();
+
+    // 进度与里程碑都嵌在余额卡内：累计 / 下一档 / 差多少
+    await expect(hero).toContainText("累计充值");
+    await expect(hero).toContainText("$120.00 / $200.00");
+    await expect(hero).toContainText("距离 vvip 还差 $80.00");
+    // 每个里程碑展示「分组名 + 门槛 + 折扣」（折扣由服务端按 group_discount 派生）
+    await expect(hero).toContainText("$100.00 · 9 折");
+    await expect(hero).toContainText("$200.00 · 8 折");
+
+    // 旧版的统计口径说明、更新时间、状态行都是多余的，不应出现在卡内
+    for (const text of ["仅统计已支付", "退款成功后", "自动升级中", "数据更新于", "永久有效"]) {
+      await expect(hero).not.toContainText(text);
+    }
+
+    // 字号按右栏可用空间定：主标题 16px，里程碑名称 14px（11px 只是「能看见」）
+    const topPx = await page.locator(".bp-top").evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+    expect(topPx).toBeGreaterThanOrEqual(16);
+    // 名称与圆点水平对齐：每个名称的中心必须落在其 left% 对应的坐标上
+    const offsets = await page.evaluate(() => {
+      const box = document.querySelector(".bp-labels")!.getBoundingClientRect();
+      return [...document.querySelectorAll(".bp-label")].map((el) => {
+        const p = parseFloat((el as HTMLElement).style.left) / 100;
+        const name = el.querySelector(".bp-name")!.getBoundingClientRect();
+        return Math.abs(name.x + name.width / 2 - (box.x + p * box.width));
+      });
+    });
+    for (const d of offsets) expect(d).toBeLessThanOrEqual(1.5);
+    // 名称加粗 + 每档一枚徽标；default 是兜底档，不进入里程碑
+    const nameWeight = await page
+      .locator(".bp-name")
+      .first()
+      .evaluate((el) => getComputedStyle(el).fontWeight);
+    expect(Number(nameWeight)).toBeGreaterThanOrEqual(700);
+    await expect(page.locator(".bp-name svg")).toHaveCount(3);
+    await expect(page.locator(".bp-label", { hasText: "default" })).toHaveCount(0);
+
+    const withProgress = (await hero.boundingBox())!.height;
+
+    // 关闭后：进度与里程碑完全消失、不请求进度接口，余额卡高度不变
+    calls.length = 0;
+    await stubTierProgress(page, false, calls);
+    await page.reload();
+    await expect(page.getByTestId("wallet-balance")).toHaveText("$10.00");
+    await expect(page.getByTestId("balance-progress")).toHaveCount(0);
+    expect(calls, "功能关闭时不应请求进度接口").toHaveLength(0);
+    const withoutProgress = (await hero.boundingBox())!.height;
+
+    expect(Math.abs(withProgress - withoutProgress), "内嵌进度不应撑高余额卡").toBeLessThanOrEqual(2);
+
+    // 阈值密集时标签交错两行（轨道下边距已收窄补偿），仍不得撑高卡片
+    await stubTierProgress(page, true, calls, DENSE_PROGRESS);
+    await page.reload();
+    await expect(page.getByTestId("balance-progress")).toBeVisible();
+    await expect(page.locator(".bp-labels.stagger")).toHaveCount(1);
+    const denseHeight = (await hero.boundingBox())!.height;
+    expect(Math.abs(denseHeight - withoutProgress), "密集阈值交错也不应撑高余额卡").toBeLessThanOrEqual(2);
+  });
+
+  test("兑换码入账后里程碑即时刷新（无需手动刷新页面）", async ({ page }) => {
+    const state: StubState = { paid: false, redeemError: false };
+    await seedAuth(page);
+    await stubWallet(page, state);
+
+    // 进度桩件可切换：兑换前 total=0（下一档 vip 100 元）；兑换后后端已计入并升档
+    let progress = {
+      ...GROUP_PROGRESS,
+      total_paid: 0,
+      next_group: "vip",
+      remaining: 100_000_000,
+      percent: 0,
+    };
+    await page.route("**/api/portal/config**", (route) =>
+      route.fulfill({ json: envelope({ ...PORTAL_CONFIG, group_upgrade_enabled: true }) }),
+    );
+    await page.route("**/api/portal/group-progress**", (route) =>
+      route.fulfill({ json: envelope(progress) }),
+    );
+
+    await page.goto("/topup");
+    const hero = page.getByTestId("wallet-hero");
+    await expect(hero).toContainText("$0.00 / $100.00");
+
+    // 兑换成功 = 余额与累计都变了：进度查询必须被失效并重取
+    progress = GROUP_PROGRESS;
+    await page.getByRole("tab", { name: "兑换码" }).click();
+    await page.locator("#redeem-code").fill("ABCD-EFGH-IJKL");
+    await page.getByRole("button", { name: "兑换", exact: true }).click();
+    await expect(hero).toContainText("$120.00 / $200.00");
   });
 
   test("虎皮椒扫码：收银台展示后端代理后的二维码", async ({ page }) => {
@@ -498,6 +649,22 @@ test.describe("S9 钱包 · 375px", () => {
     expect(first && second && Math.abs(first.y - second.y) < 4, "套餐应同排双列").toBeTruthy();
 
     await expect(page.getByTestId("aff-code")).toHaveText("ABCD2345");
+
+    await expectNoHScroll(page, "375px 出现横向溢出");
+  });
+
+  test("移动端累充里程碑只保留当前/下一档，且无横向滚动", async ({ page }) => {
+    const state: StubState = { paid: false, redeemError: false };
+    const calls: string[] = [];
+    await seedAuth(page);
+    await stubWallet(page, state);
+    await stubTierProgress(page, true, calls);
+
+    await page.goto("/topup");
+    await expect(page.getByTestId("balance-progress")).toBeVisible();
+    // 窄屏隐藏非当前/下一档，避免标签在 375px 互相压字
+    await expect(page.locator(".bp-label", { hasText: "8 折" })).toBeVisible();
+    await expect(page.locator(".bp-label", { hasText: "9 折" })).toBeHidden();
 
     await expectNoHScroll(page, "375px 出现横向溢出");
   });

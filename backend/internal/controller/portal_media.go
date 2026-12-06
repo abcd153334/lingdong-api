@@ -32,20 +32,6 @@ const (
 
 // PortalUsageMedia 处理 GET /api/portal/usage/:id/media/:index：
 // 把同步调用的产物（上游直链）经由本域转出。
-//
-// 为什么必须代理而不是直接下发 URL：
-//   - 直链域名本身就在说明"背后是谁"（`*.duomi.*` / `*.volces.com`），一个 img 标签就够了；
-//   - 上游链接普遍带签名与有效期，下线后门户就只剩一张坏图；
-//   - 反过来，代理之后前端只需要「记录 id + 序号」，与异步任务的产物端点同形。
-//
-// 安全约束：
-//   - 越权统一 404（回 403 等于确认这条记录存在）；
-//   - 只读 `call_io.media[index].url`（调用当时落库的上游产物地址），不接受调用方传 URL；
-//   - 出站走 netguard（解析后 IP 校验 + 限跳重定向），体积上限 64 MiB，不落盘不转存；
-//   - Content-Type 过 safeArtifactContentType 白名单，非白名单降级为附件下载 + nosniff。
-//
-// 限流：不再单独开桶。/api 组已有全局限流（rate_limit_defaults，默认 60/min/IP），
-// 媒体请求同样计入；再挂一个 600/min 的独立桶在全局桶之下永远不会触发，只是死代码。
 func PortalUsageMedia(c *gin.Context) {
 	userID := c.GetUint64("user_id")
 	if userID == 0 {
@@ -57,16 +43,11 @@ func PortalUsageMedia(c *gin.Context) {
 		response.FailDef(c, errs.NotFound)
 		return
 	}
-	// 序号允许 0（uintParam 会拒 0）。
-	idx, err := strconv.Atoi(strings.TrimSpace(c.Param("index")))
-	if err != nil || idx < 0 {
-		response.FailDef(c, errs.InvalidParam)
+	idx, ok := usageMediaIndex(c)
+	if !ok {
 		return
 	}
-
 	// 作用域写进 SQL（DetailByIDForUser），不是查完再判 user_id。
-	// 本处理函数只读 call_io.media，任务对象用不到；contentBase 仍按本入口传，
-	// 免得将来有人复用这行代码时拿到空链接。
 	d, derr := logs.DetailByIDForUser(c.Request.Context(), id, userID, iconref.BrowserBase, taskContentBase(c))
 	if derr != nil {
 		response.FailDef(c, errs.Internal)
@@ -76,13 +57,73 @@ func PortalUsageMedia(c *gin.Context) {
 		response.FailDef(c, errs.NotFound)
 		return
 	}
-	if d.IO == nil || idx >= len(d.IO.Media) {
+	serveUsageMedia(c, d, idx)
+}
+
+// AdminUsageMedia 处理 GET /api/admin/logs/:id/media/:index：
+// 管理台同步产物代理。管理台不再直连上游慢/防盗链的 CDN，但也不向浏览器
+// 暴露上游地址：只代理字节。
+//
+// 归档记录与热记录都可能有 call_io（call_io 不随 usages 归档搬表），
+// 因此 scope 缺省时先查 hot，再回退 archive。
+func AdminUsageMedia(c *gin.Context) {
+	id, ok := uintParam(c, "id")
+	if !ok {
+		response.FailDef(c, errs.NotFound)
+		return
+	}
+	idx, ok := usageMediaIndex(c)
+	if !ok {
+		return
+	}
+	scope := strings.TrimSpace(c.Query("scope"))
+	if scope != logs.ScopeArchive {
+		scope = logs.ScopeHot
+	}
+	d, derr := logs.DetailByID(c.Request.Context(), scope, id, iconref.BrowserBase, taskContentBase(c))
+	if derr != nil {
+		response.FailDef(c, errs.Internal)
+		return
+	}
+	if d == nil && scope == logs.ScopeHot {
+		d, derr = logs.DetailByID(c.Request.Context(), logs.ScopeArchive, id, iconref.BrowserBase, taskContentBase(c))
+		if derr != nil {
+			response.FailDef(c, errs.Internal)
+			return
+		}
+	}
+	if d == nil {
+		response.FailDef(c, errs.NotFound)
+		return
+	}
+	serveUsageMedia(c, d, idx)
+}
+
+// usageMediaIndex 解析媒体序号（允许 0）。
+func usageMediaIndex(c *gin.Context) (int, bool) {
+	idx, err := strconv.Atoi(strings.TrimSpace(c.Param("index")))
+	if err != nil || idx < 0 {
+		response.FailDef(c, errs.InvalidParam)
+		return 0, false
+	}
+	return idx, true
+}
+
+// serveUsageMedia 是门户与管理台共用的代理实现（鉴权与归属校验由调用方完成）。
+//
+// 安全约束：
+//   - 只读 `call_io.media[index].url`，不接受调用方传 URL；
+//   - 出站走 netguard（解析后 IP 校验 + 限跳重定向），体积上限 64 MiB，不落盘不转存；
+//   - Content-Type 过 safeArtifactContentType 白名单，非白名单降级为附件下载 + nosniff。
+func serveUsageMedia(c *gin.Context, d *logs.Detail, idx int) {
+	if d == nil || d.IO == nil || idx >= len(d.IO.Media) {
 		response.FailDef(c, errs.FileNotFound)
 		return
 	}
 	raw := strings.TrimSpace(d.IO.Media[idx].URL)
 	if raw == "" {
-		// 内联数据未留存 / 产物已被上游清理：对前端语义等同于"已过期"。
+		// 内联数据不落媒体副本，走原始响应在详情页预览；产物已被上游清理时
+		// 对前端语义等同于"已过期"。
 		response.FailDef(c, errs.FileExpired)
 		return
 	}

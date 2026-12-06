@@ -12,14 +12,17 @@ import (
 	"image/png"
 	"strings"
 	"testing"
-
-	"github.com/gen2brain/webp"
 )
+
+// webpFixtureB64 是一张 64×64 的合法 WebP（ffmpeg libwebp 生成）。
+// 项目已移除原生 WebP 编码器（gen2brain/webp 多平台整进程崩溃），纯 Go 侧没有
+// WebP 编码器可用，所以「webp 输入」用固件字节而不是现场编码。
+const webpFixtureB64 = "UklGRkwAAABXRUJQVlA4IEAAAACwAwCdASpAAEAAPjEYi0QiIaERBAAgAwS0gDsAABA3U1AFeIW5AAD+7L2P/iF3sbb//9/qv/Bnf/Bnf9iwAAAA"
 
 // avatarDataURLBody 剥掉 data URL 前缀并解码。
 func avatarDataURLBody(t *testing.T, s string) []byte {
 	t.Helper()
-	const prefix = "data:image/webp;base64,"
+	const prefix = "data:image/jpeg;base64,"
 	if !strings.HasPrefix(s, prefix) {
 		t.Fatalf("头像必须以 %s 开头，实际 %q", prefix, s[:min(len(s), 40)])
 	}
@@ -48,9 +51,9 @@ func TestEncodeAvatarNormalizesToSquare(t *testing.T) {
 		t.Fatalf("编码失败: %v", err)
 	}
 	body := avatarDataURLBody(t, got)
-	cfg, err := webp.DecodeConfig(bytes.NewReader(body))
+	cfg, err := jpeg.DecodeConfig(bytes.NewReader(body))
 	if err != nil {
-		t.Fatalf("输出不是 webp: %v", err)
+		t.Fatalf("输出不是 jpeg: %v", err)
 	}
 	if cfg.Width != AvatarEdge || cfg.Height != AvatarEdge {
 		t.Fatalf("输出尺寸必须 %d×%d，实际 %d×%d", AvatarEdge, AvatarEdge, cfg.Width, cfg.Height)
@@ -71,11 +74,11 @@ func TestEncodeAvatarAcceptsJPEGAndWebP(t *testing.T) {
 	if err := jpeg.Encode(&jpg, src, &jpeg.Options{Quality: 90}); err != nil {
 		t.Fatalf("构造 jpeg 失败: %v", err)
 	}
-	var wp bytes.Buffer
-	if err := webp.Encode(&wp, src, webp.Options{Quality: 90}); err != nil {
-		t.Fatalf("构造 webp 失败: %v", err)
+	wp, err := base64.StdEncoding.DecodeString(webpFixtureB64)
+	if err != nil {
+		t.Fatalf("解码 webp 固件失败: %v", err)
 	}
-	for name, raw := range map[string][]byte{"jpeg": jpg.Bytes(), "webp": wp.Bytes()} {
+	for name, raw := range map[string][]byte{"jpeg": jpg.Bytes(), "webp": wp} {
 		if _, err := EncodeAvatar(raw); err != nil {
 			t.Fatalf("%s 应被接受：%v", name, err)
 		}
@@ -126,7 +129,7 @@ func TestEncodeAvatarFlattensTransparency(t *testing.T) {
 	if err != nil {
 		t.Fatalf("编码失败: %v", err)
 	}
-	img, err := webp.Decode(bytes.NewReader(avatarDataURLBody(t, got)))
+	img, err := jpeg.Decode(bytes.NewReader(avatarDataURLBody(t, got)))
 	if err != nil {
 		t.Fatalf("解码输出失败: %v", err)
 	}

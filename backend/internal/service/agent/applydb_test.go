@@ -62,6 +62,11 @@ func withAgentDB(t *testing.T) *gorm.DB {
 	// （文档站本身与模型解耦，apply 之后不再触发任何文档重算。）
 	if err := gdb.AutoMigrate(
 		&model.Vendor{}, &model.AdapterSpec{}, &model.Channel{}, &model.Model{}, &model.ModelBinding{},
+		// 模型契约/能力：apply 的模型落库与绑定覆盖校验都会读写这两张表。
+		// 漏迁会让绑定校验在事务里撞 "relation does not exist"，后续操作被
+		// PostgreSQL 统一报成 25P02（current transaction is aborted），
+		// 看起来像绑定失败，实际是测试 schema 少表。
+		&model.ModelContract{}, &model.ModelCapabilityConfig{},
 		// v7 文档内容（AI 的 doc_* 工具直接读写这几张表）。
 		&model.DocSection{}, &model.DocNode{}, &model.DocEndpoint{},
 		&model.DocEndpointField{}, &model.DocFieldEnum{}, &model.DocResponseVariant{},

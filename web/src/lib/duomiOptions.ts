@@ -102,7 +102,7 @@ export const DUOMI_PATH_ITEMS: [DuomiPathKey, string][] = [
   ["gptimage.poll", "GPT Image 查询路径前缀"],
   ["suno.submit", "SUNO 作曲提交路径"],
   ["suno.feed", "SUNO 查询路径"],
-  ["suno.lyrics", "SUNO 歌词提交路径"],
+  ["suno.lyrics", "SUNO 写词提交路径"],
 ];
 
 /** 路径长度上限（与后端 duomiMaxPathLen 一致） */

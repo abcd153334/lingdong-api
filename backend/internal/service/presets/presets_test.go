@@ -1,6 +1,7 @@
 package presets
 
 import (
+	"encoding/json"
 	"os"
 	"sort"
 	"strconv"
@@ -16,11 +17,15 @@ import (
 	"lingdong-api/internal/assets/brandicon"
 	"lingdong-api/internal/conf"
 	"lingdong-api/internal/model"
+	"lingdong-api/internal/modelcontract"
+	"lingdong-api/internal/pkg/money"
 	"lingdong-api/internal/service/billing"
+	"lingdong-api/internal/service/contractderive"
 )
 
 // 本文件守的是内置预设的**三条语义**（少任何一条都会让运营踩坑）：
-//  1. 写入即停用：模型 / 渠道 / 绑定全部不可用，等运营填自己的密钥；
+//  1. 写入即"待开通"：模型与渠道停用、渠道空密钥；全新出厂渠道上的绑定启用，
+//     运营填密钥 + 启渠道 + 启模型三步即可用；认领的运营渠道上的绑定保持停用；
 //  2. 只写一次：第二次启动不重复插入；
 //  3. 删除不复活：运营删掉的模型不会被下一次启动塞回来。
 //
@@ -95,7 +100,7 @@ func seedModelCount() int {
 
 func seedChannelCount() int { return len(presetGroups()) }
 
-// ① 写入内容与启用态：全部停用、密钥为空、绑定齐全。
+// ① 写入内容与启用态：模型与渠道停用、密钥为空、绑定启用。
 func TestSeedWritesDisabledPresets(t *testing.T) {
 	gdb := withPresetDB(t)
 	enablePresets(t)
@@ -132,11 +137,6 @@ func TestSeedWritesDisabledPresets(t *testing.T) {
 		}
 		if m.BillingMode != want {
 			t.Fatalf("模型 %s 计费方式应为 %q，实际 %q", m.ID, want, m.BillingMode)
-		}
-		// 能力可以合法为空（纯对话模型没有额外能力），但不能是 NULL ——
-		// NULL 表示"没声明过"，文档侧栏会少 TAB。
-		if string(m.Capabilities) == "null" {
-			t.Fatalf("模型 %s 缺能力声明（NULL）：文档侧栏会少 TAB 且无报错", m.ID)
 		}
 		if want == model.BillingModeSpec && m.SpecPrices.Kind == "" {
 			t.Fatalf("模型 %s 缺价目结构：保存期校验会直接拒", m.ID)
@@ -187,8 +187,8 @@ func TestSeedWritesDisabledPresets(t *testing.T) {
 			t.Fatalf("%s 组应有 %d 条绑定，实际 %d", g.MarkerKey, len(g.Models), len(bindings))
 		}
 		for _, b := range bindings {
-			if b.Enabled {
-				t.Fatalf("绑定 %s 必须默认停用", b.ModelID)
+			if !b.Enabled {
+				t.Fatalf("绑定 %s 必须默认启用：渠道停用 + 空密钥已是流量闸门，绑定无需再停一道", b.ModelID)
 			}
 		}
 	}
@@ -252,8 +252,8 @@ func TestSeedDoesNotResurrect(t *testing.T) {
 // 而现象只是"某天开始这个模型调不通了"。
 //
 // 绑定是**唯一**要补的东西（出厂必绑）：以前这里直接跳过，于是新渠道组
-// 一个模型都绑不上，运营看到的是"适配器下没有模型"。补的是停用绑定 ——
-// 不进选路，也不改变模型原本挂在哪条线上。
+// 一个模型都绑不上，运营看到的是"适配器下没有模型"。补的是启用绑定 ——
+// 渠道仍停用且空密钥，不进选路，也不改变模型原本挂在哪条线上。
 func TestSeedDoesNotHijackExistingModel(t *testing.T) {
 	gdb := withPresetDB(t)
 	enablePresets(t)
@@ -291,10 +291,10 @@ func TestSeedDoesNotHijackExistingModel(t *testing.T) {
 		t.Fatalf("读取绑定失败: %v", err)
 	}
 	if len(bindings) != 1 {
-		t.Fatalf("应为运营自建的同 ID 模型补一条停用绑定（出厂必绑），实际 %d 条", len(bindings))
+		t.Fatalf("应为运营自建的同 ID 模型补一条绑定（出厂必绑），实际 %d 条", len(bindings))
 	}
-	if bindings[0].Enabled {
-		t.Fatal("出厂补的绑定必须停用：启用等于把这个模型接到一条空密钥渠道")
+	if !bindings[0].Enabled {
+		t.Fatal("出厂补的绑定必须启用：渠道仍停用且空密钥，不会放流")
 	}
 
 	var total int64
@@ -328,7 +328,7 @@ func TestSeedRespectsFlag(t *testing.T) {
 }
 
 // 运营已有同适配器的渠道（在跑流量）：预设必须**复用**它，一个字段都不许改，
-// 新增绑定必须是停用的，且**运营自己的绑定不能被关掉**。
+// 新增绑定必须保持停用（认领渠道不覆盖既有分流），且**运营自己的绑定不能被关掉**。
 //
 // 最后一条是本次重构修掉的隐患：旧代码按 channel_id 全量置停用，复用场景下会把
 // 运营自己启用的绑定一起关掉，现象是"某天开始模型全调不通"。
@@ -584,9 +584,16 @@ func TestArkSeedsAllowAutoDuration(t *testing.T) {
 // 而那时平台已经冻结成功，于是变成"反复冻结-退款"。
 func TestArkSeedsTierSets(t *testing.T) {
 	want := map[string][]string{
+		"doubao-seedream-5-5-261028":       {"1K", "1.5K", "2K"},
 		"doubao-seedream-5-0-pro-260628":   {"1K", "1.5K", "2K"},
 		"doubao-seedream-5-0-flash-260915": {"1K", "1.5K", "2K"},
 		"doubao-seedream-5-0-260128":       {"2K", "3K", "4K"},
+	}
+	// 图层拆分模型的收费上限（1 底图 + 图层数）：5.0 pro/flash=17，5.5=100。
+	layerMax := map[string]int64{
+		"doubao-seedream-5-5-261028":       100,
+		"doubao-seedream-5-0-pro-260628":   17,
+		"doubao-seedream-5-0-flash-260915": 17,
 	}
 	seen := 0
 	for _, s := range arkModelSeeds() {
@@ -599,15 +606,17 @@ func TestArkSeedsTierSets(t *testing.T) {
 		if strings.Join(got, ",") != strings.Join(expect, ",") {
 			t.Fatalf("%s 档位集合 = %v，期望 %v", s.ID, got, expect)
 		}
-		// 声明了图层拆分的模型，max_n 必须容得下 1 底图 + 16 图层。
-		// 只对声明了该能力的模型断言：lite 没有图层拆分，它的 15 是组图张数上限。
 		if hasCap(s.Caps, apidoc.CapImageLayer) {
-			if s.Spec.MaxN == nil || *s.Spec.MaxN != billing.ImageLayerDecompMax {
-				t.Fatalf("%s：声明了图层拆分，max_n 应为 %d，实际 %s",
-					s.ID, billing.ImageLayerDecompMax, intPtrText(s.Spec.MaxN))
+			wantMax, has := layerMax[s.ID]
+			if !has {
+				t.Fatalf("%s：新增图层模型必须登记 max_n 期望", s.ID)
 			}
-		} else if s.Spec.MaxN != nil && *s.Spec.MaxN >= billing.ImageLayerDecompMax {
-			t.Fatalf("%s：没有图层拆分能力，max_n 不该放到 %d（那是一次调用 17 张的收费上限）",
+			if s.Spec.MaxN == nil || *s.Spec.MaxN != wantMax {
+				t.Fatalf("%s：声明了图层拆分，max_n 应为 %d，实际 %s",
+					s.ID, wantMax, intPtrText(s.Spec.MaxN))
+			}
+		} else if s.Spec.MaxN != nil && *s.Spec.MaxN >= 17 {
+			t.Fatalf("%s：没有图层拆分能力，max_n 不该放到 %d（那是一次调用多张的收费上限）",
 				s.ID, *s.Spec.MaxN)
 		}
 	}
@@ -662,4 +671,170 @@ func intPtrText(v *int64) string {
 		return "未配置"
 	}
 	return strconv.FormatInt(*v, 10)
+}
+
+// TestArk55SeedPriceAndPixels 锁定 5.5 的出厂价与官方像素矩阵。
+func TestArk55SeedPriceAndPixels(t *testing.T) {
+	var found *presetModel
+	for _, s := range arkModelSeeds() {
+		if s.ID == "doubao-seedream-5-5-261028" {
+			m := s
+			found = &m
+			break
+		}
+	}
+	if found == nil {
+		t.Fatal("缺少 doubao-seedream-5-5-261028 出厂模型")
+	}
+	if found.Spec.RefImagePrice == nil || *found.Spec.RefImagePrice != money.MustParse("0.05") {
+		t.Fatalf("5.5 输入图单价应为 0.05，实际 %v", found.Spec.RefImagePrice)
+	}
+	if found.Spec.MaxN == nil || *found.Spec.MaxN != 100 {
+		t.Fatalf("5.5 max_n 应为 100，实际 %s", intPtrText(found.Spec.MaxN))
+	}
+	if found.Capability == nil || len(found.Capability.Pixels) != 3 {
+		t.Fatalf("5.5 应预置 1K/1.5K/2K 三档像素，实际 %+v", found.Capability)
+	}
+	for tier, aspects := range found.Capability.Pixels {
+		for _, aspect := range seedreamAspects() {
+			if strings.TrimSpace(aspects[aspect]) == "" {
+				t.Fatalf("5.5 像素矩阵缺格：%s × %s", tier, aspect)
+			}
+		}
+	}
+}
+
+// TestArkSeedsContractFeatures 锁定出厂规则编译后的 features。
+//
+// 这段测试覆盖「渠道停用 → Collect 无 facts → SuggestRules edit=false」的真实冷启动路径：
+// 必须靠 ApplyCaps 把 i2i/layer/native 补回来，否则新库契约会缺能力。
+func TestArkSeedsContractFeatures(t *testing.T) {
+	byID := map[string]presetModel{}
+	for _, s := range arkModelSeeds() {
+		byID[s.ID] = s
+	}
+	cases := []struct {
+		id   string
+		want []string
+	}{
+		{"doubao-seedream-5-5-261028", []string{"t2i", "i2i", "image_layer", "image_native"}},
+		{"doubao-seedream-5-0-pro-260628", []string{"t2i", "i2i", "image_layer", "image_native"}},
+		{"doubao-seedream-5-0-260128", []string{"t2i", "i2i", "image_group", "image_stream", "image_web_search", "image_native"}},
+	}
+	for _, c := range cases {
+		p, ok := byID[c.id]
+		if !ok {
+			t.Fatalf("缺少模型 %s", c.id)
+		}
+		m := model.Model{ID: p.ID, Modality: p.Modality, BillingMode: model.BillingModeSpec, SpecPrices: p.Spec}
+		rules := contractderive.SuggestRules(m, nil)
+		rules = contractderive.ApplyCaps(rules, p.Caps)
+		applyPresetCapability(&rules, p.Capability)
+		var extra []byte
+		if len(p.ExtraParams) > 0 {
+			extra, _ = json.Marshal(p.ExtraParams)
+		}
+		payload, issues := contractderive.Compile(m, rules, extra, nil)
+		if len(issues) > 0 {
+			t.Fatalf("%s 契约编译有问题：%+v", c.id, issues)
+		}
+		got := make([]string, 0, len(payload.Capabilities.Features))
+		for _, f := range payload.Capabilities.Features {
+			got = append(got, string(f))
+		}
+		sort.Strings(got)
+		want := append([]string(nil), c.want...)
+		sort.Strings(want)
+		if strings.Join(got, ",") != strings.Join(want, ",") {
+			t.Fatalf("%s features = %v，期望 %v", c.id, got, want)
+		}
+		// Ark 只有 /images/generations；不能因为 Edit=true 就承诺 /images/edits。
+		if len(payload.Operations) != 1 || payload.Operations[0].Shape != modelcontract.ImageGenerate {
+			t.Fatalf("%s operations = %+v，期望只有 image.generate", c.id, payload.Operations)
+		}
+	}
+}
+
+// TestArkVideoSeeds 锁定 Seedance 2.x 的官方秒价与能力。
+func TestArkVideoSeeds(t *testing.T) {
+	byID := map[string]presetModel{}
+	for _, s := range arkModelSeeds() {
+		byID[s.ID] = s
+	}
+	cases := []struct {
+		id    string
+		want  map[string]int64
+		maxS  int64
+		refIm int64
+	}{
+		{"doubao-seedance-2-5-260628", map[string]int64{"480p": 670000, "720p": 1510000, "1080p": 3740000, "4k": 6030000}, 30, 30},
+		{"doubao-seedance-2-0-260128", map[string]int64{"480p": 460000, "720p": 990000, "1080p": 2480000, "4k": 5050000}, 15, 9},
+		{"doubao-seedance-2-0-fast-260128", map[string]int64{"480p": 370000, "720p": 800000}, 15, 9},
+		{"doubao-seedance-2-0-mini-260615", map[string]int64{"480p": 230000, "720p": 500000}, 15, 9},
+	}
+	for _, c := range cases {
+		p, ok := byID[c.id]
+		if !ok {
+			t.Fatalf("缺少模型 %s", c.id)
+		}
+		for tier, want := range c.want {
+			if got := p.Spec.SecondPrice[tier]; got != want {
+				t.Fatalf("%s %s 秒价 = %d，期望 %d", c.id, tier, got, want)
+			}
+		}
+		if p.Spec.MaxSeconds == nil || *p.Spec.MaxSeconds != c.maxS {
+			t.Fatalf("%s max_seconds 应为 %d", c.id, c.maxS)
+		}
+		if p.Capability == nil || p.Capability.RefImagesMax != c.refIm {
+			t.Fatalf("%s 参考图上限应为 %d", c.id, c.refIm)
+		}
+		m := model.Model{ID: p.ID, Modality: p.Modality, BillingMode: model.BillingModeSpec, SpecPrices: p.Spec}
+		rules := contractderive.SuggestRules(m, nil)
+		rules = contractderive.ApplyCaps(rules, p.Caps)
+		applyPresetCapability(&rules, p.Capability)
+		var extra []byte
+		if len(p.ExtraParams) > 0 {
+			extra, _ = json.Marshal(p.ExtraParams)
+		}
+		payload, issues := contractderive.Compile(m, rules, extra, nil)
+		if len(issues) > 0 {
+			t.Fatalf("%s 契约编译有问题：%+v", c.id, issues)
+		}
+		feat := map[string]bool{}
+		for _, f := range payload.Capabilities.Features {
+			feat[string(f)] = true
+		}
+		for _, want := range []string{"t2v", "i2v", "first_last", "ref_audio", "ref_video", "video_audio", "video_native"} {
+			if !feat[want] {
+				t.Fatalf("%s 缺 feature %s（实际 %v）", c.id, want, feat)
+			}
+		}
+	}
+}
+
+// TestArkImageSeedsPrices 锁定四张图片模型的官方参考价。
+func TestArkImageSeedsPrices(t *testing.T) {
+	byID := map[string]presetModel{}
+	for _, s := range arkModelSeeds() {
+		byID[s.ID] = s
+	}
+	check := func(id string, want map[string]int64) {
+		p, ok := byID[id]
+		if !ok {
+			t.Fatalf("缺少模型 %s", id)
+		}
+		for tier, v := range want {
+			if got := p.Spec.TierPrice[tier]; got != v {
+				t.Fatalf("%s %s = %d，期望 %d", id, tier, got, v)
+			}
+		}
+	}
+	check("doubao-seedream-5-5-261028", map[string]int64{"1K": 130000, "1.5K": 130000, "2K": 230000})
+	check("doubao-seedream-5-0-pro-260628", map[string]int64{"1K": 300000, "1.5K": 300000, "2K": 450000})
+	check("doubao-seedream-5-0-flash-260915", map[string]int64{"1K": 120000, "1.5K": 120000, "2K": 120000})
+	check("doubao-seedream-5-0-260128", map[string]int64{"2K": 220000, "3K": 220000, "4K": 220000})
+	if p := byID["doubao-seedream-5-0-pro-260628"]; p.Spec.RefImageFree == nil || *p.Spec.RefImageFree != 1 ||
+		p.Spec.RefImagePrice == nil || *p.Spec.RefImagePrice != money.MustParse("0.02") {
+		t.Fatalf("5.0 pro 应为首张免费、第 2 张起 0.02：free=%v price=%v", p.Spec.RefImageFree, p.Spec.RefImagePrice)
+	}
 }

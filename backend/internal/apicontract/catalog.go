@@ -132,6 +132,32 @@ var catalog = []Endpoint{
 		Media: MediaJSON,
 		Notes: "余额字段是否下发取决于该 API KEY 的「允许查询账户额度」开关；会话票恒可见",
 	},
+	{
+		Key: "account.group_progress", Group: GroupAccount, Title: "查询累计充值分组成长进度",
+		Method: "GET", Path: "/api/user/group-progress", Auth: AuthReader,
+		Media: MediaJSON,
+		Notes: "与门户钱包进度卡同一实现（`GET /api/portal/group-progress` 的 Bearer 镜像），" +
+			"仅把口径从 Cookie 换成会话票/API KEY。未开启累计充值自动升级时 `enabled=false`，" +
+			"客户端应整卡隐藏；`manual=true` 表示分组由管理员手工设定，不参与自动升降档",
+	},
+	{
+		Key: "account.avatar_upload", Group: GroupAccount, Title: "上传当前账号头像",
+		Method: "POST", Path: "/api/user/me/avatar", Auth: AuthSession,
+		Media:       MediaJSON,
+		Idempotency: "**非幂等**（覆盖式）：每次上传都覆盖当前头像，成功响应恒为最新 data URL",
+		Notes: "请求为 multipart/form-data，字段 `file`；PNG/JPEG/WebP，≤2MB。" +
+			"服务端居中裁切为 128×128 WebP（data URL ≤24KB），可直接 `<img src>`。" +
+			"仅会话票可用：API KEY 一律 403 session_required —— 头像属用户 PII，" +
+			"与 `GET /api/user/self` 对托管密钥恒下发空串是同一条边界。" +
+			"与门户端点（浏览器 Cookie 面）是同一实现，行为完全一致",
+	},
+	{
+		Key: "account.avatar_delete", Group: GroupAccount, Title: "删除当前账号头像",
+		Method: "DELETE", Path: "/api/user/me/avatar", Auth: AuthSession,
+		Media:       MediaJSON,
+		Idempotency: "幂等：无头像时同样返回成功",
+		Notes:       "删除后 `GET /api/user/self` 的 `avatar_url` 为空串，客户端回落默认头像",
+	},
 
 	// ---------------- 安全（仅会话票） ----------------
 	{
@@ -302,6 +328,39 @@ var catalog = []Endpoint{
 		Method: "GET", Path: "/api/user/files", Auth: AuthReader,
 		Media: MediaJSON, Notes: "跨全部密钥；可按 key_id 过滤；直链域名由平台配置决定，不要用响应里的 Host 推断",
 	},
+	{
+		Key: "storage.upload", Group: GroupFiles, Title: "长期存储上传",
+		Method: "POST", Path: "/api/user/storage/files", Auth: AuthWriter, Scope: ScopeFileWrite,
+		Media: MediaJSON,
+		Notes: "请求为 multipart/form-data，字段 `file`；复用现有上传的图片压缩、类型/魔数/单文件上限。" +
+			"容量与有效期由用户当前分组分配；未分配返回 storage_disabled，容量不足返回 storage_quota_exceeded。" +
+			"`url` 统一为平台 `/sf/{id}/{name}`（由平台代理读取并校验过期，云后端不直接下发对象存储地址）。",
+	},
+	{
+		Key: "storage.list", Group: GroupFiles, Title: "查询长期存储文件",
+		Method: "GET", Path: "/api/user/storage/files", Auth: AuthReader,
+		Media: MediaJSON,
+		Notes: "跨全部密钥；可按 key_id 过滤；只返回未过期文件；直链域名以响应为准。",
+	},
+	{
+		Key: "storage.get", Group: GroupFiles, Title: "查询长期存储文件详情",
+		Method: "GET", Path: "/api/user/storage/files/:id", Auth: AuthReader,
+		Media: MediaJSON,
+		Notes: "只返回元信息，不返回字节；不存在/已过期/非本归属统一 file_not_found。",
+	},
+	{
+		Key: "storage.delete", Group: GroupFiles, Title: "删除长期存储文件",
+		Method: "DELETE", Path: "/api/user/storage/files/:id", Auth: AuthWriter, Scope: ScopeFileWrite,
+		Media:       MediaEmpty,
+		Idempotency: "**非幂等**：删除成功后重复调用返回 file_not_found；与到期清理并发时可能仍返回 204",
+		Notes:       "删除会同时移除对象存储里的实体并释放容量，不可恢复；已过期文件按不存在处理",
+	},
+	{
+		Key: "storage.usage", Group: GroupFiles, Title: "查询长期存储用量",
+		Method: "GET", Path: "/api/user/storage/usage", Auth: AuthReader,
+		Media: MediaJSON,
+		Notes: "配额与有效期来自当前用户分组的 group_discount 配置；未分配时 enabled=false，但已用/文件数仍会返回。",
+	},
 
 	// ---------------- 应用 ----------------
 	//
@@ -341,15 +400,21 @@ var catalog = []Endpoint{
 			"无已发布版本时 `release` 为 `null`，终端据此隐藏「检查更新」。",
 	},
 	{
-		Key: "apps.plugin_records", Group: GroupApp, Title: "查询应用插件的公开数据",
-		Method: "GET", Path: "/api/apps/:slug/p/:plugin/:entity", Auth: AuthOpen,
+		Key: "apps.site", Group: GroupApp, Title: "查询应用官网公开配置",
+		Method: "GET", Path: "/api/apps/:slug/site", Auth: AuthOpen,
 		Media:  MediaJSON,
-		Public: &PublicPolicy{RouteLimit: 120, MaxAge: 30},
-		Notes: "**不需要凭证，但默认关闭**：要同时满足「管理台给该应用打开了对外只读」" +
-			"与「manifest 的 `entities[].public` 声明了字段白名单」才下发数据，否则一律 404 —— " +
-			"不区分「没这个插件 / 没打开 / 对象没声明」，区分它们就是给匿名调用方一份枚举面。" +
-			"只回白名单里的字段：`data` 里不会出现未声明的列，也不含写入用的版本号。" +
-			"分页 `page` / `page_size`（默认 20、上限 50），越界按边界收敛而不是报错。",
+		Public: &PublicPolicy{RouteLimit: 300, MaxAge: 30},
+		Notes: "**不需要凭证**。返回官网所需的品牌、首屏、作品、教程、导航、下载、SEO、联系与备案配置。" +
+			"品牌字段复用应用品牌；下载版本来自最近发布；媒资地址是**绝对地址**，可直接用于独立部署的官网。" +
+			"官网关闭时返回 `{enabled:false, brandName}` 兼容形态。",
+	},
+	{
+		Key: "apps.asset", Group: GroupApp, Title: "读取应用官网友好媒资",
+		Method: "GET", Path: "/api/apps/:slug/assets/:assetID", Auth: AuthOpen,
+		Media:  MediaBinary,
+		Public: &PublicPolicy{RouteLimit: 600, MaxAge: 31536000},
+		Notes: "**不需要凭证**。官网模块上传的图片/视频，按内容 sha256 发 ETag；" +
+			"支持 Range/206（视频拖动）。云端存储可直接 302 到公开地址，本地存储流式输出。",
 	},
 	{
 		Key: "apps.list", Group: GroupApp, Title: "查询我已接入的应用",
@@ -358,35 +423,54 @@ var catalog = []Endpoint{
 		Notes: "只返回**已持有托管密钥**的应用；app_id 用于按应用过滤用量与订单",
 	},
 	{
+		Key: "apps.local_models", Group: GroupApp, Title: "查询自定义模型使用策略",
+		Method: "GET", Path: "/api/user/apps/:slug/local-models", Auth: AuthReader,
+		Media: MediaJSON,
+		Notes: "返回当前用户在该应用下是否可使用**自定义模型**（任意厂商模型与 ComfyUI 本机服务）。" +
+			"策略由应用运营配置决定（关闭 / 全部开放 / 按用户组开放），" +
+			"管理员与普通用户同一策略，不存在隐式绕过。" +
+			"桌面端应在登录与定期刷新时读取；服务端不可达时沿用本地缓存，无缓存按关闭处理。",
+	},
+	{
+		Key: "apps.local_models_stream", Group: GroupApp, Title: "订阅自定义模型策略变更",
+		Method: "GET", Path: "/api/user/apps/:slug/local-models/stream", Auth: AuthReader,
+		Media: MediaJSON,
+		Notes: "SSE 长连接：连接建立后先下发一次 `policy`，服务端每 5 秒重算一次，" +
+			"配置或用户分组变化时再下发 `policy`；15 秒 `ping` 保活。" +
+			"桌面端据此实时更新自定义模型权限，无需重启客户端。" +
+			"连接断开后客户端应按 3s→60s 退避重连，并保留现有轮询兜底。",
+	},
+	{
 		Key: "apps.hosted_key", Group: GroupApp, Title: "签发应用托管密钥",
 		Method: "POST", Path: "/api/user/apps/:slug/hosted-key", Auth: AuthSession,
 		Media: MediaJSON,
-		Idempotency: "同一应用重复调用返回同一把密钥（plaintext 为空串）；" +
-			"rotate=true 才换新的：新明文立即生效，旧明文进入重叠窗口（默认 72h，可配 0–720），" +
-			"窗口内旧明文仍可用，也可用旧明文自救轮换（但窗口不延长）",
-		Notes: "**只认会话票**：明文只在首次签发/轮换时返回一次，平台不提供回显，丢了只能轮换。" +
+		Idempotency: "同一应用重复调用返回**同一把密钥及其实时明文**（rotate=false）；" +
+			"rotate=true 才换新的：新明文立即生效，**旧明文立即失效**（无重叠窗口）——" +
+			"必须先分发新钥、确认生效后再轮换",
+		Notes: "**只认会话票**：明文可随时经本接口取回（已持有可用钥时解密回显），" +
+			"每次明文交付都写 key.reveal 审计。" +
 			"应用停用只拒绝**首次签发**，已签发的密钥仍可用且仍可轮换；" +
-			"但平台管理员设置的封禁（disabled_reason=admin_block）轮换**不会**解除，需联系平台解锁",
+			"但平台管理员设置的封禁（disabled_reason=admin_block）**不**回显也**不会**被轮换解除，需联系平台解锁",
 	},
 	{
 		Key: "keys.self_rotate", Group: GroupAccount, Title: "自举轮换托管密钥",
 		Method: "POST", Path: "/api/user/key/rotate", Auth: AuthHostedKey,
 		Media: MediaJSON,
 		Idempotency: "**非幂等**：每次调用都生成新明文。" +
-			"同一把钥 10 分钟内重复调用返回 409 key_rotate_busy（当前钥仍有效，不要重试）",
+			"并发轮换由服务端 CAS 保护，冲突时返回 409 key_rotate_busy（稍后重试）",
 		Notes: "只认应用托管密钥（会话票一律 401、自建 KEY 一律 403）。" +
-			"用当前有效的钥换一把新的：新明文立即生效，旧明文进入重叠窗口；" +
-			"窗口期**旧钥也可调用**（自救），但窗口不延长。" +
+			"用当前有效的钥换一把新的：新明文立即生效，**旧明文立即失效**。" +
 			"**明文只返回给发起调用的实例** —— 多副本部署必须自行分发（配置中心/Secrets Manager）。",
 	},
 	{
 		Key: "keys.health", Group: GroupAccount, Title: "自检托管密钥",
 		Method: "GET", Path: "/api/user/key/health", Auth: AuthHostedKey,
 		Media: MediaJSON,
-		Notes: "只认应用托管密钥，且**只验明文、不判能否使用**：被平台封禁、闲置超期、" +
+		Notes: "只认应用托管密钥，且**只验明文、不判能否使用**：被平台封禁、" +
 			"来源 IP 不符的钥同样能查到，这正是它存在的意义 —— 回答\"为什么用不了\"。" +
 			"它**不放行任何数据调用**（同一把钥打数据端点仍按鉴权结果拒绝）。" +
-			"返回有效期剩余、重叠窗口剩余、禁用成因、IP 白名单、额度上限与账号状态；" +
+			"返回禁用成因、IP 白名单、额度上限与账号状态；" +
+			"有效期字段（expired_at / previous_expires_at）恒为 null（托管密钥永不过期，字段保留为兼容）；" +
 			"**没有 `healthy` 布尔**（那只是几个事实的再组合，会与事实漂移）。",
 	},
 
@@ -475,8 +559,11 @@ var notExposed = []NotExposed{
 			"请直接兑换：失败时 redeem_invalid / redeem_used / redeem_expired 已经能区分原因",
 	},
 	{
-		Method: "POST", Path: "/api/user/files", Title: "上传文件",
-		Reason: "上传是独立攻击面（配额、扫描、临时存储），本期请使用推理接口自带的文件参数",
+		Method: "POST", Path: "/api/user/files", Title: "上传临时文件",
+		Reason: "临时上传是独立攻击面（全局日限/72h 临时存储），本期不开放。" +
+			"需要长期存储的接入方请使用 `POST /api/user/storage/files`（按用户组分配容量与有效期）。" +
+			"例外：头像上传（`POST /api/user/me/avatar`）不受此限 —— 服务端转码为固定" +
+			"128×128 data URL 直接覆盖用户标量，不落对象存储、无配额与临时存储，攻击面已消解",
 	},
 	{
 		Title: "应用的新建、改名、停用、品牌与公告维护",

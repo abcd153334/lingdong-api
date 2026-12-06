@@ -26,10 +26,12 @@ function fixture(): AdminConfigValues {
       currency_symbol: "¥",
     },
     release_manifest_url: "",
-    group_discount: { default: 1_000_000 },
+    group_discount: { default: { discount: 1_000_000, storage_mb: 0, retention_days: 0 } },
+    group_tiers: { groups: { default: { threshold: 0, auto: true } } },
     cny_per_usd: 7.2,
     balance_limit: 0,
     min_topup: 1_000_000,
+    register_bonus: 0,
     custom_topup_enabled: true,
     pay_channels: [],
     retry_times: 3,
@@ -173,16 +175,22 @@ describe("配置页签归属表", () => {
     // 支付渠道与计费互不牵连：改渠道只脏支付页签
     const form3 = fixture();
     form3.pay_channels = [];
-    form3.group_discount = { default: 900_000 };
+    form3.group_discount = { default: { discount: 900_000, storage_mb: 0, retention_days: 0 } };
     expect(configTabDirty("billing", form3, baseline)).toBe(true);
     expect(configTabDirty("pay", form3, baseline)).toBe(false);
   });
 
   it("记录型字段改键序不算改动", () => {
     const baseline = fixture();
-    baseline.group_discount = { a: 1_000_000, b: 900_000 };
+    baseline.group_discount = {
+      a: { discount: 1_000_000, storage_mb: 0, retention_days: 0 },
+      b: { discount: 900_000, storage_mb: 0, retention_days: 0 },
+    };
     const form = fixture();
-    form.group_discount = { b: 900_000, a: 1_000_000 };
+    form.group_discount = {
+      b: { discount: 900_000, storage_mb: 0, retention_days: 0 },
+      a: { discount: 1_000_000, storage_mb: 0, retention_days: 0 },
+    };
     expect(configTabDirty("billing", form, baseline)).toBe(false);
   });
 
@@ -211,6 +219,8 @@ describe("保存失败 → 定位页签", () => {
 
   it("中文标签走领域词表", () => {
     expect(tabOfMessage("余额上限必须是整数（单位：微，1 元 = 1000000 微）")).toBe("billing");
+    // 赠金同时在“通用”卡片里，错误文案会同时含“余额上限”；必须优先跳通用。
+    expect(tabOfMessage("注册赠送金额不能超过单用户余额上限")).toBe("general");
     expect(tabOfMessage("默认模型「audio」与模型模态不符")).toBe("models");
     expect(tabOfMessage("支付方式不能为空")).toBe("pay");
     expect(tabOfMessage("会话绝对有效期必须是正整数")).toBe("security");

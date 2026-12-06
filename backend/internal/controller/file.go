@@ -247,8 +247,11 @@ func FileDirect(c *gin.Context) {
 
 // directID 从 /f/{id}/{safe_name} 解出 file_id（ULID 26 位封顶，形态不符一律判过期）。
 // 缺 safe_name 段（如 /f/{id}）同样判过期：契约只承认 /f/{id}/{name} 这一种形态。
-func directID(path string) string {
-	rest := strings.TrimPrefix(path, "/f/")
+func directID(path string) string { return directIDForPrefix(path, "/f/") }
+
+// directIDForPrefix 是 /f/ 与 /sf/ 共用的 ID 解析实现。
+func directIDForPrefix(path, prefix string) string {
+	rest := strings.TrimPrefix(path, prefix)
 	i := strings.IndexByte(rest, '/')
 	if i < 0 {
 		return ""
@@ -344,6 +347,10 @@ func uploadFailDefOf(err error) errs.Def {
 		return errs.StorageUnavailable
 	case errors.Is(err, upload.ErrStorageGone):
 		return errs.StorageBackendMissing
+	case errors.Is(err, upload.ErrLongTermStorageDisabled):
+		return errs.StorageDisabled
+	case errors.Is(err, upload.ErrLongTermQuotaExceeded):
+		return errs.StorageQuotaExceeded
 	}
 	return errs.Internal
 }

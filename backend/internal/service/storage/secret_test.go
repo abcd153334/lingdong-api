@@ -260,19 +260,69 @@ func TestSealCoversPayChannels(t *testing.T) {
 
 // TestSealLeavesUnregisteredKeyUntouched 未登记的配置键原样返回。
 //
-// 「猜」比不加密更危险：给 email/sms 里的非密文字段套上密文，等于把配置页
+// 「猜」比不加密更危险：给未登记键里的非密文字段套上密文，等于把配置页
 // 变成一个永远解析失败的 JSON（而错误信息只会说「格式不合法」）。
 // 要加密某个键，就在 scope.go 里显式登记一行。
+//
+// 注意：email/sms 现已登记在作用域表（见 scope.go），不能再当「未登记键」示例。
 func TestSealLeavesUnregisteredKeyUntouched(t *testing.T) {
 	withEncryptionKey(t)
-	in := `{"smtp_password":"p@ss","access_key":"AK"}`
-	out, failed, err := SealSecrets("email", json.RawMessage(in))
+	in := `{"content":"hello","flag":"1"}`
+	out, failed, err := SealSecrets("announcements", json.RawMessage(in))
 	if err != nil || len(failed) > 0 {
 		t.Fatalf("未登记键不应报错: err=%v failed=%v", err, failed)
 	}
 	if string(out) != in {
 		t.Fatalf("未登记的键必须原样返回，实际 %s", out)
 	}
+}
+
+// TestSealEmailSms 邮件与短信的凭据字段应被封印，且 seal→unseal 往返还原明文。
+func TestSealEmailSms(t *testing.T) {
+	withEncryptionKey(t)
+	// email：扁平对象，password 是顶层标量。
+	emailIn := `{"enabled":true,"smtp_host":"smtp.example.com","smtp_port":465,"username":"u","password":"p@ss","from_addr":"a@b.c"}`
+	sealed, failed, err := SealSecrets("email", json.RawMessage(emailIn))
+	if err != nil || len(failed) > 0 {
+		t.Fatalf("email 封印失败: err=%v failed=%v", err, failed)
+	}
+	if string(sealed) == emailIn {
+		t.Fatalf("email 的 password 应被加密，实际未变")
+	}
+	plain, failed, err := UnsealSecrets("email", sealed)
+	if err != nil || len(failed) > 0 {
+		t.Fatalf("email 解封失败: err=%v failed=%v", err, failed)
+	}
+	if !jsonContains(plain, "p@ss") {
+		t.Fatalf("email 解封后应还原明文 password，实际 %s", plain)
+	}
+	// 幂等：再封一次不改变内容。
+	twice, _, _ := SealSecrets("email", sealed)
+	if string(twice) != string(sealed) {
+		t.Fatalf("email 重复封印不得改变内容")
+	}
+
+	// sms：{active, channels:{aliyun:{access_key_id, access_key_secret}}}。
+	smsIn := `{"enabled":true,"active":"aliyun","channels":{"aliyun":{"access_key_id":"AK","access_key_secret":"SK","sign_name":"s"}}}`
+	ssealed, sfailed, serr := SealSecrets("sms", json.RawMessage(smsIn))
+	if serr != nil || len(sfailed) > 0 {
+		t.Fatalf("sms 封印失败: err=%v failed=%v", serr, sfailed)
+	}
+	if string(ssealed) == smsIn {
+		t.Fatalf("sms 的凭据应被加密，实际未变")
+	}
+	splain, sfailed, serr := UnsealSecrets("sms", ssealed)
+	if serr != nil || len(sfailed) > 0 {
+		t.Fatalf("sms 解封失败: err=%v failed=%v", serr, sfailed)
+	}
+	if !jsonContains(splain, "AK") || !jsonContains(splain, "SK") {
+		t.Fatalf("sms 解封后应还原明文凭据，实际 %s", splain)
+	}
+}
+
+// jsonContains 判断 json.RawMessage 的字符串里含子串（仅用于测试断言）。
+func jsonContains(raw json.RawMessage, sub string) bool {
+	return strings.Contains(string(raw), sub)
 }
 
 // TestSecretConfigKeysAreDistinct 作用域表不得重复登记同一个键。
@@ -287,7 +337,7 @@ func TestSecretConfigKeysAreDistinct(t *testing.T) {
 		}
 		seen[k] = true
 	}
-	for _, must := range []string{"storage", "pay_channels"} {
+	for _, must := range []string{"storage", "pay_channels", "email", "sms"} {
 		if !seen[must] {
 			t.Fatalf("%s 必须登记在凭据作用域里（否则其凭据会明文落库）", must)
 		}

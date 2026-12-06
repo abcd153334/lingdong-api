@@ -29,6 +29,18 @@ bash deploy/ld.sh up
 
 ---
 
+## 0. 桌面端调用日志前置（报文留存）
+
+桌面端「AI 模型管理 → 调用日志」的云端请求/响应正文来自服务端 `call_io`：
+
+- 需要 `deploy/.env` 显式设置 `LD_CALL_IO=1`（模板已开启）；不开启时账单/耗时/token 仍可见，
+  详情会提示「未开启调用报文留存或已过保留期」。
+- 正文默认 `LD_CALL_IO_BODY=full`（脱敏后保存）；合规收紧可改 `meta`（只留结构摘要）。
+- 默认保留 7 天（`LD_CALL_IO_RETENTION_DAYS`）；超过后详情只剩账单。
+- 需要逐帧 SSE 原文时额外设 `LD_CALL_IO_SSE=1`（存储成本更高）；默认只留聚合后的最终文本与帧数。
+
+---
+
 ## 1. 它长什么样
 
 | 容器 | 作用 | 对外 |
@@ -162,7 +174,12 @@ bash deploy/scripts/restore.sh deploy/backups/<时间戳>/xxx.dump \
 ### A. 命令行（适合脚本与无人值守）
 
 ```bash
-# 用发布镜像升级 / 回滚（推荐）：本地没有该 tag 会自动拉，拉不到会明确报错且不做任何变更
+# 升级前必须先把源码与编排切到目标 tag：
+#   upgrade.sh 用的是**工作区里的 docker-compose.yml**。不 checkout 会出现
+#   "镜像是新版、编排是旧版"—— 新加的环境变量/端口不会生效。脚本会警告，但不会替你切。
+git fetch --tags --force && git checkout <TAG>
+
+# 用发布镜像升级（推荐）：本地没有该 tag 会自动拉，拉不到会明确报错且不做任何变更
 bash deploy/scripts/upgrade.sh <TAG> --app-only
 
 # 自己构建（改了代码 / 离线）
@@ -170,13 +187,19 @@ bash deploy/scripts/tag-release.sh <TAG>       # 构建 + 记账到 deploy/.rele
 bash deploy/scripts/upgrade.sh <TAG> --app-only
 ```
 
-`upgrade.sh` 的顺序是：体检 → 备份（失败即中止）→ 只切应用容器 → 等健康并**核对版本 + 深探 DB**。
+`upgrade.sh` 的顺序是：**preflight（体检）→ 备份（失败即中止）→ 切换应用容器 → 等健康并核对版本 + 深探 DB**。
 失败会直接打印可执行的回滚命令。
 
-回滚：`bash deploy/scripts/upgrade.sh <上一版> --app-only`。
-若这一步提示 `data_epoch` 变了（跑过数据迁移），只回退镜像不够，必须连带恢复备份。
+**`--app-only` 不要省**：不带它会执行全量 `up -d`，一旦新 tag 改动了 postgres/redis 段，
+数据库容器会被重建（`upgrade.sh` 头部注释记录过这类事故）。
 
-### B. 管理台一键更新（先装一次执行器）
+回滚：先 checkout 上一版，再 `bash deploy/scripts/upgrade.sh <上一版> --app-only --no-backup`。
+
+**`upgrade.sh` 不会替你判断 `data_epoch` 是否变过** —— 它只读取并打印 `.release` 里的值。
+回滚前请自行确认有没有跑过数据迁移；跑过就必须连备份一起恢复（`restore.sh`），
+只回退镜像会得到「旧代码 + 新数据」。管理台的一键更新会自动比较，手工回滚不会。
+
+### B. 管理台一键更新（两段式：先下载，再重启）
 
 装一次就够了，之后在管理台点按钮：
 
@@ -185,27 +208,95 @@ sudo bash deploy/ld.sh updater              # 装（自动带上当前部署目�
 sudo bash deploy/ld.sh updater uninstall    # 卸（任务表与备份不受影响）
 ```
 
-**升级应用会连带升级执行器**：运行副本在 `/opt/lingdong/updater`（故意放在仓库之外，
-否则更新过程的 `checkout` 会改写正在执行的脚本），而仓库里的那份随升级一起变。两者
-哈希不一致时，agent 会在**启动时**或**一趟更新跑完之后**同步自己，然后退出让
-systemd 拉起新的一份 —— 正常情况不需要人工干预。语法检查没过会保留旧版本并打 WARN。
+侧栏顶部站名右侧点版本号 → 「版本与更新」。按钮是**两段**：
 
-侧栏顶部站名右侧点版本号 → 「版本与更新」。「立即更新」能不能点由后端判定，
-灰着时弹窗会直接写原因：清单没配 / 执行器离线 / 已是最新 / 有任务在跑 / 版本号不可比。
+| 步骤 | 按钮 | 实际动作 | 对服务的影响 |
+|---|---|---|---|
+| 1 | **下载更新** | 拉取/构建镜像，只写 `deploy/.release.staged` | 不改运行版本、不改回滚点、**不中断服务** |
+| 2 | **重启并更新** | 备份 → 切换 → 校验 → 比对 `data_epoch` → 回收旧镜像 | 接口中断约 1 分钟；失败自动回滚 |
 
-执行器的执行序列（失败自动回滚）：
+灰着时弹窗会直接写原因。真实原因码只有这些：
+
+`not_configured`（清单没配）/ `manifest_error`（清单抓不到）/ `manifest_regression`（清单回退到旧版本）/
+`version_unparsable`（版本号不可比）/ `no_update`（已是最新）/ `agent_offline`（执行器没在跑）/
+`agent_outdated`（执行器协议过旧）。
+
+"有任务在跑"**不在**这张表里 —— 它表现为 `preparing` / `ready` / `applying` 阶段，
+或在提交时返回 `releaseupdate_in_progress`。
+
+**执行器是怎么自升级的**：每次成功切换后，从新镜像 `docker cp /app/server` 再 `rename`
+原子替换自身（运行副本在 `/opt/lingdong/updater`，故意放在仓库之外 —— 否则更新的
+`checkout` 会改写正在执行的脚本）。**没有"哈希比较"这回事**；启动时只做一件事：
+修复上次替换中断留下的 `.next` / `.prev`。
+
+**什么时候必须重装执行器**：只有 `AgentModeVersion` 上调时。旧执行器会被永久判成
+`agent_outdated`（协议版本对不上，自升级的前提就不成立）。判据：
+
+```bash
+sudo bash deploy/ld.sh updater status   # 心跳里的协议版本应等于当前代码里的常量
+```
+
+正常升级成功后**不需要**人工重装。
+
+执行器的执行序列（两段，失败自动回滚）：
 
 ```
-fetch → 校验 tag → 查脏工作区 → 记回退镜像 → 磁盘检查
-→ checkout → 体检 → 准备镜像（优先拉预构建，拉不到才本地构建）
-→ 备份 → 只切应用容器 → 核对版本 + 深探 DB → 比对 data_epoch
+Prepare（下载段）
+  Capture 回退点 → 校验 tag/commit → 查脏工作区 → 磁盘检查
+  → checkout → preflight.sh → tag-release.sh --pull --stage
+  → 只写 .release.staged → 还原工作区
+
+Apply（切换段，用户点「重启并更新」后）
+  backup.sh → 再次 checkout → upgrade.sh --from-staged --app-only --no-backup --no-preflight
+  → 健康校验（版本 + 深探 DB）→ 比对 data_epoch → 回收旧镜像 → 自升级执行器
 ```
+
+### C. 版本号与发布
+
+`vMAJOR.MINOR.PATCH`：
+
+- **MAJOR**：破坏兼容（协议版本上调、数据迁移不可逆）
+- **MINOR**：新增功能，向后兼容
+- **PATCH**：修复
+
+打 tag 即发布：CI 构建多架构镜像 → 推 GHCR → 更新 `release-manifest` 分支。
+`tag-release.sh` 与 CI 必须接受同一形状 `^v[0-9]+\.[0-9]+\.[0-9]+$`。
+
+发布后 5 项验收：
+
+1. `deploy/.release` 的 `version` 与 `/api/health` 的 `version` 一致
+2. `bash deploy/scripts/healthcheck.sh --expect-version <TAG> --require-db` 通过
+3. 三个容器都是 `healthy`
+4. `data_epoch` 与升级前一致（不一致则已知情并备份在手）
+5. 抽一条真实请求（登录或一段对话）确认业务可用
 
 **发布清单**是"有没有新版本"的唯一来源。出厂默认指向官方清单，所以克隆部署的实例
 开箱即可检查更新；fork 后想跟自己的发布，在「系统配置 → 版本与更新」里换地址，
 填 `off` 则彻底关闭（连自动检查也不出站）。
 
-### C. 用自己的镜像
+### D. 本地开发环境一键更新（无 Docker）
+
+本机 `go run` / `pnpm dev` 的开发者，更新不需要容器：本地执行器用「git + go build +
+进程替换」完成同样的两段式更新（下载与重启分开、失败自动回滚、旧二进制可秒回）。
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev.ps1
+```
+
+**不需要另开窗口跑执行器**：后端启动时会以子进程方式拉起 `lingdong-api updater --kind dev`，
+它退出后按退避重启（成功切换后的退出会立刻用新二进制重启）。`LD_UPDATER=external` 可关闭自动拉起。
+
+与管理台里的「版本与更新」配对：生产环境靠 `ld.sh updater` 装的 agent 领取
+`executor=agent` 的任务，本地靠上面这个脚本领取 `executor=dev` 的任务，两者不互抢。
+
+约束：
+- `APP_ENV` 必须是 `dev`/`test`；生产形态（agent）不做本地 `.env` 兜底，避免误读开发配置；
+- 脏工作区拒绝更新，**不自动 stash**；构建在独立 `git worktree`（`.dev/build/<tag>`）里做，
+  失败时主工作区一个字节都不动；
+- 切换只能 `rename`（Windows 允许给运行中的 exe 改名，但不允许覆盖），`.prev` 是唯一备份；
+- 回滚用 `.prev` 里的旧二进制 + `checkout` 回切换前的 commit，不重新编译。
+
+### E. 用自己的镜像
 
 `ld.sh up` 与 `upgrade.sh` 默认拉 `ghcr.io/abcd153334/lingdong-api:<TAG>` 预构建镜像。
 想换成自己构建的，两种做法：
@@ -218,7 +309,7 @@ bash deploy/scripts/tag-release.sh v1.0.0
 LD_IMAGE=registry.example.com/you/lingdong-api
 ```
 
-镜像由 `deploy/Dockerfile` 单文件多阶段构建，前端静态资源 `go:embed` 进二进制，
+镜像由 `deploy/backend.Dockerfile` 单文件多阶段构建，前端静态资源 `go:embed` 进二进制，
 所以产出只有一个应用镜像（没有独立的 web 容器，也没有 nginx）。
 
 清单地址同样可以指向你自己的：管理台「系统配置 → 版本与更新」改地址，
@@ -257,22 +348,29 @@ curl -sS http://127.0.0.1:8088/api/health?deep=1
 口令存的是 bcrypt，从库里读不出原文。库还在就新建一个管理员重置（或从上一次备份恢复）；
 `down -v` 重建过库的话，下个启动会重新建 admin，又是 `admin123`。
 
-**「立即更新」按钮灰着？**
-按钮能不能点由后端判定，弹窗会写原因，按原因处理：
+**按钮灰着？**
+「下载更新」/「重启并更新」能不能点由后端判定，弹窗会写原因，按原因处理：
 
 | `blocked_reason` | 怎么办 |
 |---|---|
 | `not_configured` | 清单地址被设成了 `off`（留空即用官方清单） |
-| `agent_offline` | 执行器没装或没起：`sudo bash deploy/ld.sh updater`，再 `systemctl status ld-updater` |
+| `agent_offline` | 执行器没装或没起：`sudo bash deploy/ld.sh updater`，再 `systemctl status lingdong-updater` |
+| `agent_outdated` | 执行器协议过旧（`AgentModeVersion` 上调过）：重跑 `sudo bash deploy/ld.sh updater` |
 | `no_update` | 真的是最新版（`update_available=false`） |
 | `manifest_error` | 抓不到清单：看 `error_kind`（`blocked` = 非 https/内网、`http_status` = 404 或重定向、`timeout` = 出站被拦） |
-| `already_running` | 有一个任务在跑；排队中的可以取消，执行中的不行 |
+| `manifest_regression` | 清单退回到比当前更旧的版本（CDN 缓存了旧文件）：检查清单地址的内容 |
+| `version_unparsable` | 有一侧版本号不是 `vX.Y.Z`：本地 dev 构建常见，见下方"同一提交不同 tag" |
 
-**点了「立即更新」之后什么都没发生？**
-先确认执行器还活着：`systemctl status ld-updater`。它停了任务会一直 `queued`，
+"有任务在跑"**不是** `blocked_reason` —— 它表现为 `preparing` / `ready` / `applying` 阶段，
+或提交时返回 `releaseupdate_in_progress`。
+
+**点了「重启并更新」之后什么都没发生？**
+先确认执行器还活着：`systemctl status lingdong-updater`。它停了，任务会一直 `queued`，
 60 秒后被后端判 `agent_offline`（弹窗里能看到这个失败码）。
-另一种情况是执行器版本比仓库旧：它会自己同步并重启（`journalctl -u ld-updater | grep 同步`
-能看到），若日志里是"语法不通过，保留当前版本"，就说明仓库里那份有语法错，需要人工看。
+
+如果日志（`journalctl -u lingdong-updater`）里是"语法不通过，保留当前版本"，
+说明仓库里那份执行器二进制有语法错，需要人工看 —— 正常情况下它会用新镜像里的
+`/app/server` 原子替换自己，不需要重装。
 
 **一键更新中途失败，站点是好的吗？**
 是。更新只在最后一步切容器，之前任何一步失败都会把检出恢复原样、容器与库都没动。

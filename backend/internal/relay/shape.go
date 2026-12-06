@@ -108,6 +108,12 @@ func shapeFrame(kind endpointKind, modelID, respID string, data []byte) []byte {
 		return data
 	}
 	changed := false
+	// 错误帧统一脱敏：上游错误正文可能含产品名/主机/内部请求 id，
+	// 归一化后再交给客户端；正常帧不受影响。
+	if _, exists := top["error"]; exists {
+		top["error"] = json.RawMessage(`{"code":"upstream_error","message":"上游请求失败，请稍后重试"}`)
+		changed = true
+	}
 	if rule.idPrefix != "" && respID != "" {
 		if _, exists := top["id"]; exists {
 			if enc, err := marshalNoEsc(rule.idPrefix + respID); err == nil {

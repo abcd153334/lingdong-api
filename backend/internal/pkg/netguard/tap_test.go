@@ -36,6 +36,62 @@ func (c *captureTap) NoteUpstreamResponse(_ context.Context, status int) {
 	c.status = status
 }
 
+// captureResponseTap 同时采集请求体与响应体（异步任务提交/轮询用）。
+type captureResponseTap struct {
+	captureTap
+	respBody      []byte
+	respTruncated bool
+	respCalls     int
+}
+
+func (c *captureResponseTap) NoteUpstreamResponseBody(_ context.Context, _ int, body []byte, truncated bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.respCalls++
+	c.respBody = append([]byte(nil), body...)
+	c.respTruncated = truncated
+}
+
+// TestWrapTapCapturesBodylessGETResponse 锁住轮询链路：
+//
+// 轮询是 GET，没有请求体；如果 tap 仍按旧逻辑直接放行，上游响应永远采不到。
+// 只有实现了 ResponseBodyTap 的 tap 才会走响应采集，普通 ioRecorder 行为不变。
+func TestWrapTapCapturesBodylessGETResponse(t *testing.T) {
+	const payload = `{"status":"succeeded","result_url":"https://cdn.test/a.png"}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(payload))
+	}))
+	defer srv.Close()
+
+	tap := &captureResponseTap{}
+	client := &http.Client{Transport: WrapTap(http.DefaultTransport)}
+	req, err := http.NewRequestWithContext(
+		WithBodyTap(context.Background(), tap), http.MethodGet, srv.URL+"/v1/tasks/up-1", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+
+	if string(got) != payload {
+		t.Fatalf("上游响应体被修改：%q", got)
+	}
+	if tap.calls != 0 {
+		t.Fatalf("GET 没有请求体，不应记 NoteUpstreamRequest，实际 %d 次", tap.calls)
+	}
+	if string(tap.respBody) != payload || tap.respCalls != 1 {
+		t.Fatalf("响应体未采集：calls=%d body=%q", tap.respCalls, tap.respBody)
+	}
+	if tap.status != http.StatusOK {
+		t.Fatalf("状态码未记录：%d", tap.status)
+	}
+}
+
 // TestWrapTapDoesNotConsumeBody 是最重要的一条：
 //
 // 如果实现读的是 req.Body 而不是 req.GetBody()，上游会收到空体 ——

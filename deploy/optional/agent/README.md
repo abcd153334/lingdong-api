@@ -1,121 +1,67 @@
-# ld-updater（宿主机更新程序）
+# 一键更新执行器（`lingdong-api updater`）
 
-一键更新的**执行者**。后端只写一条任务行，本程序领取后按固定顺序执行：
-拉代码 → 体检 → 构建 → 备份 → 切换 → 校验，失败自动回滚。
+后端只写一条任务行，执行器领取后按固定顺序执行：拉代码 → 体检 → 构建 → 备份 → 切换 → 校验，失败自动回滚。
 
-## 为什么它不是后端的一部分
+## 它是什么
 
-后端容器里没有 Docker 控制权，也不该有：把 `docker.sock` 挂进一个对外提供 API 的进程，
-等于用一个 RCE 换一个按钮。所以执行者必须独立、在宿主机上、且只认本地白名单脚本。
+**同一个后端二进制的一个子命令**，不是第二个程序：
+
+```bash
+/opt/lingdong/updater/lingdong-api updater          # systemd 常驻（生产）
+lingdong-api updater --once --dry-run --kind dev    # 排障：只打印将执行的命令
+```
+
+为什么不做成独立程序：执行器与后端**必须同源**。拆开就会出现"执行器 v2.4 + 后端 v2.6"的组合，而更新协议本身在变（两段式 prepare/apply、失败码、进度刻度）—— 版本错配的表现是"更新卡住"，且看不出原因。
+
+## 为什么它必须独立于后端进程
+
+后端容器里没有 Docker 控制权，也不该有：把 `docker.sock` 挂进一个对外提供 API 的进程，等于用一个 RCE 换一个按钮。所以执行器在宿主机上、以 root 运行，只调 `deploy/scripts/*` 里的白名单脚本。
+
+同理它不能是后端的 goroutine：`apply` 要杀掉后端并替换它的二进制，"新版起不来"时必须还有活着的进程做回滚。
 
 ## 为什么装到 `/opt/lingdong/updater`
 
-一次更新会 `git checkout` 整个工作区。若 agent 脚本本身在仓库里，checkout 会在它
-**执行途中**改写文件 —— bash 按字节偏移继续读，结果是 "unexpected EOF" 或执行到半截语句。
-仓库里的 `deploy/optional/agent/` 只是发布源；运行副本必须在仓库之外，且不 `source` 仓库里任何文件
-（`lib/common.sh` 会随版本变，而正在跑的 agent 是旧版本）。
+一次更新会 `git checkout` 工作区。运行中的程序不能依赖"自己的工作目录不会被改写"，更不能用 `bash` 边读边执行一个正在被替换的脚本（会读到半截语句）。运行副本必须在仓库之外。
 
-## 安装
+`install.sh` 从**当前发布镜像**里抽 `/app/server` 装到该路径 —— 抽出来的就是"这次要跑的那一版"，不需要另发安装包，也就不会版本错配。
 
-```bash
-sudo bash deploy/ld.sh updater              # 推荐：自动带上当前部署目录
-sudo bash deploy/ld.sh updater uninstall    # 卸载（任务表与备份不受影响）
-```
-
-等价的底层命令（要自己确认路径时）：
+## 安装 / 升级
 
 ```bash
-sudo bash deploy/optional/agent/install.sh --repo /opt/lingdong-api/app
+sudo bash deploy/ld.sh updater            # 装或重装（幂等），装完自动重启服务
+sudo bash deploy/ld.sh updater status     # systemd 状态 + 库里最近心跳
+sudo bash deploy/ld.sh updater uninstall  # 卸载（任务表与备份不受影响）
 ```
 
-注意 `install.sh` 的 `--repo` 默认值是 `/opt/lingdong/app`，而本书的部署目录是
-`/opt/lingdong-api/app` —— 路径写错的表现是"装了但一直 `agent_offline`"，
-所以优先用 `ld.sh updater`（它按当前脚本位置推导，不会错）。
+**升级应用后通常不需要重装执行器**：切换成功后它会用新镜像里的 `/app/server` 原子替换自己（`rename`，不是"哈希比较"），再由 systemd 拉起。启动时只修一件事：上次替换中断留下的 `.next` / `.prev`。
 
-前置（脚本会检查并在缺项时拒绝）：
+**只有一种情况必须重装**：`AgentModeVersion` 上调（协议版本变了）。此时旧执行器会被永久判成 `agent_outdated` —— 因为自升级的前提是"它认得新协议"。判据：
 
-| 项 | 要求 |
-|---|---|
-| Docker | Engine ≥ 24 + compose v2 |
-| git | 能 `fetch` 远端（只读 deploy key 即可） |
-| 生产目录 | **独立 clone**，不是开发目录 |
-| `.env` | 已按 `deploy/.env.example` 生成（4 必填） |
-| postgres | 容器已运行 |
+```bash
+sudo bash deploy/ld.sh updater status    # 心跳里的协议版本应等于当前代码里的常量
+```
 
-## 工作方式
+拿不准时重跑一次 `sudo bash deploy/ld.sh updater` 也是安全的（幂等），它只是把"版本对得上"这件事变成确定的。
 
-- 每 `INTERVAL`（默认 5 秒）查一次 `release_update_jobs` 里有没有 `queued` 任务。
-- 准备镜像时**优先拉 GHCR 上的预构建镜像**（几十秒），拉不到才本地构建（3–8 分钟）。
-  两条路都只经 `tag-release.sh` 一个入口 —— 它同时写 `.release`（version/commit/
-  image_id/data_epoch/previous），另写一份就是两套真相。- 领取用一条 `UPDATE ... WHERE id=(SELECT ... FOR UPDATE SKIP LOCKED) RETURNING`，
-  不靠"先查再写"，也不依赖 flock 来保证唯一（flock 只防同机两个进程）。
-- 领取后启一个**独立子进程**每 10 秒刷新 `last_heartbeat_at`。
-  必须是独立进程：构建是 3–8 分钟的阻塞调用，主循环在这期间刷新不了心跳，
-  否则后端会在第 90 秒把任务判成"失联"，而机器其实在正常构建。
-- 每 15 秒 upsert `release_agent_state`（后台据此回答"这台机器装没装更新程序"）。
+## 它怎么连数据库
 
-## 状态与失败
+直连宿主回环端口（compose 把 PG 发布到 `127.0.0.1:${PG_HOST_PORT:-55432}`），配置在 `/etc/lingdong/updater.conf`（权限 600，含口令）。
 
-| 状态 | 含义 | 谁来收尾 |
-|---|---|---|
-| `queued` | 已提交，等 agent 领取 | 60s 无人领 → 后端置 `failed(agent_offline)` |
-| `fetching` / `building` / `backing_up` | 切换前 | 心跳停 90s → `failed(agent_lost)` |
-| `switching` / `verifying` | 切换与校验 | 心跳停 90s–180s → `manual_required` |
-| `success` / `failed` / `rolled_back` / `manual_required` | 终态 | — |
+不走 `docker compose exec postgres psql` 的原因：docker 出问题时，那条路连"把失败原因写回任务表"都做不到，而那时最需要它。
 
-**没有"续跑"**：agent 重启后只继续轮询新任务。被中断的那一笔由后端按心跳判死。
-理由是切换中断不可安全续跑（不知道容器停在新旧之间），猜一个比停下来更危险。
+## 自升级与启动自检
 
-失败码：`tag_invalid`、`tag_not_found`、`commit_mismatch`、`dirty_worktree`、
-`fetch_failed`、`checkout_failed`、`preflight_failed`、`build_failed`、`backup_failed`、
-`disk_low`、`switch_failed`、`verify_failed`、`rollback_unavailable`、`rollback_failed`、
-`data_epoch_changed`、`interrupted_during_switch`、`agent_offline`、`agent_lost`。
+- 切换成功后：`docker cp <新镜像>:/app/server → <self>.next` → 当前文件备份为 `.prev` → `rename(next, self)` → 退出
+- 下次启动时自检：`.next` 补齐半完成的替换，或从 `.prev` 恢复（断电/被 kill 的现场）
+- 失败只记日志，不影响已完成的更新结果
 
 ## 排障
 
 ```bash
-journalctl -u ld-updater -f                    # 实时日志
-systemctl status ld-updater                    # 最近一次退出原因
-bash /opt/lingdong/updater/ld-updater.sh --dry-run --tag v2.2.0   # 只打印命令序列
+journalctl -u lingdong-updater -f          # 生产
+tail -f <repo>/.dev/logs/updater.log       # 本地（由后端 supervise 拉起）
 ```
 
-| 现象 | 原因 | 处置 |
-|---|---|---|
-| 管理台一直"已提交，等待更新程序领取"，60s 后失败 | 没装 / 没启 / 连不上库 | `systemctl status ld-updater`，看 `journalctl` |
-| `dirty_worktree` | 生产目录有未提交改动 | 查明来源（热修？手工改配置？）后再更新；**不要**用 `checkout -f` |
-| `tag_not_found` | 远端没有这个 tag | 先 `git push --tags` |
-| `commit_mismatch` | tag 被移动过 | 重新发布一个 tag；核对清单里的 `commit` |
-| `rollback_unavailable` | 上一版镜像已被清理 | 恢复镜像保留策略（默认保留当前+上一版+2 个） |
-| `manual_required(data_epoch_changed)` | 期间跑过数据迁移 | 按 `docs/deployment/upgrade.md` 做"镜像 + 数据"双回滚 |
+常见失败码与含义见 `web/src/components/admin/release/phaseCopy.ts` 的 `FAIL_HINT`（与 `backend/internal/service/releaseupdate/codes.go` 一一对应，有契约测试守住）。
 
-## 升级 agent 自身
-
-agent 的运行副本在 `/opt/lingdong/updater`，而仓库里的那份（`deploy/optional/agent/`）
-会随每次应用升级一起更新。两者不一致时，agent **自己会同步**：
-
-- 启动时发现不一致 → `WARN 更新程序与仓库版本不一致（旧 → 新），自动同步` → 退出，
-  systemd 按 `Restart=always` 拉起新的一份；
-- 一条更新任务跑完之后（刚才的 `checkout` 已经把工作区换成新 tag）→ 同样自愈。
-
-所以正常情况下**什么都不用做**。需要人工介入的只有一种情况：新脚本语法检查没过
-（`bash -n`），这时会打 `WARN 仓库里的更新程序语法不通过，保留当前版本` —— 旧版本
-继续跑，问题留给人处理，不会把服务带进重启循环。
-
-想强制重装一次（比如怀疑运行副本被改过）：
-
-```bash
-sudo bash deploy/ld.sh updater
-```
-
-它会重写运行副本、重写 unit、`daemon-reload`，然后 **restart**（不是 `enable --now`：
-服务已在跑时 `start` 是 no-op，文件换了进程还是旧代码，症状是"重装了没效果"）。
-
-判断有没有生效：
-
-```bash
-sha256sum deploy/optional/agent/ld-updater.sh /opt/lingdong/updater/ld-updater.sh  # 应相同
-systemctl show -p ActiveEnterTimestamp ld-updater --value                          # 应是刚才
-```
-
-**刻意不做的事**：agent 不会在"正在执行一次更新"的过程中替换自己 —— 那段时间脚本
-正在被读，换文件等于把脚下的地板抽掉。自愈只发生在启动瞬间和任务结束之后。
+**本地开发不需要装这个**：`scripts/dev.ps1` 启动后端时会自动以子进程方式拉起 `lingdong-api updater --kind dev`，退出后按退避重启。`LD_UPDATER=external` 可关闭自动拉起。

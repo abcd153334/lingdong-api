@@ -65,7 +65,7 @@ func indexttsPlan() string {
 	      "keys":["sk-autodl"],"groups":["default"]}},
 	    {"op":"create","entity":"model","key":"indextts","data":{
 	      "display_name":"IndexTTS 语音合成","vendor":"autodl","modality":"audio",
-	      "billing_mode":"spec","enabled":true,"endpoints":["audio/speech"],
+	      "billing_mode":"spec","enabled":true,
 	      "spec_prices":{"kind":"per_second", "max_seconds": 60,"per_second_price":1000,"min_price":10000}}},
 	    {"op":"replace","entity":"model_bindings","key":"indextts","data":{
 	      "bindings":[{"channel_key":"autodl-tts","upstream_model":"indextts"}]}}
@@ -146,6 +146,16 @@ func TestIndexTTSEndToEnd(t *testing.T) {
 	}
 	if m.SpecPrices.Kind != billing.SpecKindPerSecond || m.SpecPrices.PerSecondPrice == nil {
 		t.Fatalf("按秒价目未落库: %+v", m.SpecPrices)
+	}
+
+	// 契约必须在 apply 提交后自动生成：规格 request_fields 里的 reference_audio
+	// 要进入模型契约，运行期才能据此判断参考音频能力。
+	var ctr model.ModelContract
+	if err := gdb.First(&ctr, "model_id = ?", "indextts").Error; err != nil {
+		t.Fatalf("模型契约未生成: %v", err)
+	}
+	if !strings.Contains(string(ctr.Payload), `"reference_audio"`) {
+		t.Fatalf("契约缺少 reference_audio: %s", ctr.Payload)
 	}
 
 	// ③ 桥接调用：平台路径 → 上游提交 → 轮询 → 下载。

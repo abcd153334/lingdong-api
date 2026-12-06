@@ -127,6 +127,7 @@ const ANOMALY_LABEL: Record<string, string> = {
   spec_kind_inferred: "计费类型缺失或与价目不符，已按价目形状纠正",
   spec_kind_conflict: "模型价目与当前接口不匹配，已按接口要求的计费方式处理",
   image_ratio_mismatch: "上游交付画幅与请求的比例不一致",
+  image_size_mixed: "同次请求的多张产物跨了不同像素档，按最高档补收",
   image_spec_unrecognized: "请求尺寸无法识别，已按默认档计费",
   upstream_spec_unparsable: "上游回报的尺寸无法解析，已丢弃",
   audio_seconds_unknown: "音频时长未知，按最低消费",

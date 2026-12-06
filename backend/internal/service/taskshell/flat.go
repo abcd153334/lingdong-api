@@ -35,6 +35,8 @@ type TaskFlat struct {
 	Model string `json:"model"`
 	// Status 是 new-api 词表：SUBMITTED / IN_PROGRESS / SUCCESS / FAILURE。
 	Status string `json:"status"`
+	// StatusCode 是平台 canonical 六态，避免提交壳 queued 与详情 SUBMITTED 两套词。
+	StatusCode string `json:"status_code"`
 	// Progress 是 new-api 的字符串进度："0%" / "50%" / "100%"。
 	Progress string `json:"progress"`
 	// FailReason 是分类文案（「任务处理失败，已全额返还」），不是上游原文；
@@ -46,8 +48,17 @@ type TaskFlat struct {
 	// 客户端取到 undefined —— 一份数据两个键，不是第二份真相。
 	FinishedAt int64 `json:"finished_at"`
 	FinishTime int64 `json:"finish_time"`
+	// DeadlineAt 是服务端任务截止时间（Unix 秒；0 表示未设置）。
+	//
+	// 客户端曾用本地常量猜任务寿命（30 分钟），而服务端是 1 小时：
+	// 会导致「客户端已判失败、服务端仍完成并扣费」。这里下发唯一事实。
+	DeadlineAt int64 `json:"deadline_at"`
 	// ResultURL 只在视频查询壳里填（new-api 的 TaskDto 有这个键，GetTask 没有）。
 	ResultURL string `json:"result_url,omitempty"`
+	// UsageID 是本次预扣的 usages.id；客户端只读它来查服务端账单。
+	UsageID uint64 `json:"usage_id,omitempty"`
+	// ResultText 是文本类任务（歌词）的交付正文；空 = 非文本任务。
+	ResultText string `json:"result_text,omitempty"`
 }
 
 // FlatOf 把任务行投影成对外结构。
@@ -60,10 +71,16 @@ func FlatOf(t *model.Task) TaskFlat {
 		TaskID:     t.PublicID,
 		Platform:   PlatformValue,
 		Model:      t.Model,
+		UsageID:    t.UsageID,
+		ResultText: t.ResultText,
 		Status:     taskstate.Word(taskstate.DialectNewAPI, t.Status),
+		StatusCode: string(t.Status),
 		Progress:   taskstate.Percent(t.Status),
 		FailReason: taskstate.PortalError(t.Status),
 		CreatedAt:  t.CreatedAt.Unix(),
+	}
+	if t.DeadlineAt != nil {
+		f.DeadlineAt = t.DeadlineAt.Unix()
 	}
 	if taskstate.IsTerminal(t.Status) {
 		// 与 View.CompletedAt 同一口径：终态才给完成时间，运行中给「现在」

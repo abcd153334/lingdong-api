@@ -218,16 +218,15 @@ func orderIDParam(c *gin.Context) (uint64, bool) {
 	return id, true
 }
 
-// txTypes 是资金流水类型白名单（§4.2.9 六型枚举）。
-// 直接引用 model 的常量：白名单与枚举必须是同一份清单。
-// 曾经这里手抄一份、model 里手写一份，新增类型时必然只改一边
-// （`refund_revert` 就漏在 model 侧，用户按它筛选会 400）。
-var txTypes = map[string]bool{
-	model.TxnFreeze: true, model.TxnSettle: true, model.TxnRelease: true,
-	model.TxnRecharge: true, model.TxnRedeem: true, model.TxnRefund: true,
-	model.TxnAdjust: true, model.TxnInvite: true,
-	model.TxnRefundRevert: true,
-}
+// txTypes 是资金流水类型白名单，**从 model.TransactionTypes 派生**。
+// 白名单与枚举共用同一份清单：新增流水类型只改 model，不再维护第二份 map。
+var txTypes = func() map[string]bool {
+	m := make(map[string]bool, len(model.TransactionTypes))
+	for _, t := range model.TransactionTypes {
+		m[t] = true
+	}
+	return m
+}()
 
 // PortalTransactionList 处理 GET /api/portal/transactions：本人资金流水（T21 分页 + type 筛选）。
 func PortalTransactionList(c *gin.Context) {
@@ -236,14 +235,35 @@ func PortalTransactionList(c *gin.Context) {
 		response.FailDef(c, errs.InvalidParam)
 		return
 	}
+	view := strings.TrimSpace(c.Query("view"))
+	if view == "" {
+		view = "raw"
+	}
+	if view != "raw" && view != "consume" && view != "wallet" {
+		response.FailDef(c, errs.InvalidParam)
+		return
+	}
 	txType := strings.TrimSpace(c.Query("type"))
 	if txType != "" && !txTypes[txType] {
 		response.FailDef(c, errs.InvalidParam)
 		return
 	}
+	if view == "consume" && txType != "" {
+		response.FailDef(c, errs.InvalidParam)
+		return
+	}
+	if view == "wallet" && (txType == model.TxnFreeze || txType == model.TxnSettle || txType == model.TxnRelease) {
+		response.FailDef(c, errs.InvalidParam)
+		return
+	}
+	// 消费视图只有 usages.created_at 一个排序键；其余视图沿用交易表白名单。
+	sortCols := transactionSortColumns
+	if view == "consume" {
+		sortCols = map[string]string{"created_at": "created_at"}
+	}
 	// 变量名不能叫 order：会把下面的 `order.New(...)` 包名遮住（编译器只报
 	// "order.ClauseOr undefined"，看不出是被遮了）。
-	sortOrd, ok := sorting.Query(c, transactionSortColumns)
+	sortOrd, ok := sorting.Query(c, sortCols)
 	if !ok {
 		return
 	}
@@ -253,7 +273,21 @@ func PortalTransactionList(c *gin.Context) {
 		response.FailDef(c, errs.ScopeDenied)
 		return
 	}
-	items, total, err := order.New(db.DB).TransactionsScoped(c.Request.Context(), c.GetUint64("user_id"), appID, txType, p.Offset(), p.Limit(), sortOrd.ClauseOr("id DESC"))
+	var items []order.TransactionView
+	var total int64
+	switch view {
+	case "consume":
+		items, total, err = order.New(db.DB).ConsumeTransactions(
+			c.Request.Context(), c.GetUint64("user_id"), appID, p.Offset(), p.Limit())
+	case "wallet":
+		items, total, err = order.New(db.DB).WalletTransactions(
+			c.Request.Context(), c.GetUint64("user_id"), appID, txType,
+			p.Offset(), p.Limit(), sortOrd.ClauseOr("id DESC"))
+	default:
+		items, total, err = order.New(db.DB).TransactionsScoped(
+			c.Request.Context(), c.GetUint64("user_id"), appID, txType,
+			p.Offset(), p.Limit(), sortOrd.ClauseOr("id DESC"))
+	}
 	if err != nil {
 		response.FailDef(c, errs.Internal)
 		return

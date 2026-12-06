@@ -75,28 +75,28 @@ func runPrepare(t *testing.T, s uploadcfg.Settings, ext string, data []byte) (ou
 	return out, gotExt, gotMime
 }
 
-// webpSettings 是「统一转 WebP」的配置。
-func webpSettings(quality int) uploadcfg.Settings {
+// jpegSettings 是「统一转 JPEG」的配置（WebP 编码依赖原生 FFI，已移除）。
+func jpegSettings(quality int) uploadcfg.Settings {
 	s := uploadcfg.Defaults()
-	s.Compress = uploadcfg.Compress{Enabled: true, Quality: quality, Format: uploadcfg.FormatWebP}
+	s.Compress = uploadcfg.Compress{Enabled: true, Quality: quality, Format: uploadcfg.FormatJPEG}
 	return s
 }
 
-// TestCompressToWebP 是本次功能的主线：PNG 上传后落成 WebP，体积显著更小。
-func TestCompressToWebP(t *testing.T) {
+// TestCompressToJPEG 是压缩功能的主线：PNG 上传后落成 JPEG，体积显著更小。
+func TestCompressToJPEG(t *testing.T) {
 	in := noisePNG(t, 640, 480)
-	out, ext, mime := runPrepare(t, webpSettings(60), "png", in)
+	out, ext, mime := runPrepare(t, jpegSettings(60), "png", in)
 
-	if ext != "webp" || mime != "image/webp" {
-		t.Fatalf("应转成 webp/image/webp，实际 ext=%s mime=%s", ext, mime)
+	if ext != "jpg" || mime != "image/jpeg" {
+		t.Fatalf("应转成 jpg/image/jpeg，实际 ext=%s mime=%s", ext, mime)
 	}
 	if len(out) >= len(in) {
 		t.Fatalf("体积应显著变小：in=%d out=%d", len(in), len(out))
 	}
-	// 产出的确实是可解码的 WebP（不是空壳或错误页）。
-	cfg, err := decodeConfig(out, "webp")
+	// 产出的确实是可解码的 JPEG（不是空壳或错误页）。
+	cfg, err := decodeConfig(out, "jpg")
 	if err != nil {
-		t.Fatalf("输出不是合法 WebP: %v", err)
+		t.Fatalf("输出不是合法 JPEG: %v", err)
 	}
 	if cfg.Width != 640 || cfg.Height != 480 {
 		t.Fatalf("尺寸被改动：%dx%d", cfg.Width, cfg.Height)
@@ -107,8 +107,8 @@ func TestCompressToWebP(t *testing.T) {
 func TestCompressQualityAffectsSize(t *testing.T) {
 	in := noiseJPEG(t, 640, 480, 95)
 
-	low, _, _ := runPrepare(t, webpSettings(20), "jpg", in)
-	high, _, _ := runPrepare(t, webpSettings(95), "jpg", in)
+	low, _, _ := runPrepare(t, jpegSettings(20), "jpg", in)
+	high, _, _ := runPrepare(t, jpegSettings(95), "jpg", in)
 	if len(low) >= len(high) {
 		t.Fatalf("低质量应更小：q20=%d q95=%d", len(low), len(high))
 	}
@@ -175,7 +175,7 @@ func TestCompressOriginalKeepsSmaller(t *testing.T) {
 
 // TestCompressSkips 覆盖所有「不该压」的分支：结果必须与原字节逐字节相等。
 func TestCompressSkips(t *testing.T) {
-	s := webpSettings(60)
+	s := jpegSettings(60)
 	small := noisePNG(t, 40, 40) // < 64KiB
 
 	cases := []struct {
@@ -185,15 +185,16 @@ func TestCompressSkips(t *testing.T) {
 		data []byte
 	}{
 		{"开关关闭", func() uploadcfg.Settings {
-			x := webpSettings(60)
+			x := jpegSettings(60)
 			x.Compress.Enabled = false
 			return x
 		}(), "png", noisePNG(t, 300, 300)},
 		{"小图不压", s, "png", small},
 		{"gif 不压（动画会丢帧）", s, "gif", append([]byte("GIF89a"), make([]byte, 200<<10)...)},
 		{"目标后缀未启用", func() uploadcfg.Settings {
-			x := webpSettings(60)
-			delete(x.Types, "webp")
+			x := jpegSettings(60)
+			delete(x.Types, "jpg")
+			delete(x.Types, "jpeg")
 			return x
 		}(), "png", noisePNG(t, 300, 300)},
 		{"解码失败", s, "png", append([]byte("\x89PNG\r\n\x1a\n"), make([]byte, 200<<10)...)},

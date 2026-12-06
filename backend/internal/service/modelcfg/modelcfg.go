@@ -67,8 +67,7 @@ var (
 //   - Prices 内的每个 lane 是 *int64：nil = 未提交，指向 0 = 显式免费；
 //   - BillingMode + BillingModeSet：空串是合法值吗？不是，但"没提交"不能用零值表达，
 //     否则一条"只改价格"的更新会把按次模型静默改成按 token（金额全错）；
-//   - EndpointsSet / CapabilitiesSet / SpecPricesSet：缺了这个区分，
-//     只改显示名会把端点与能力抹成 NULL，右栏 TAB 与文档端点会在下一次读取时悄悄变少。
+//   - TagsSet：缺了这个区分，只改显示名会把标签抹成 NULL。
 type Input struct {
 	ID string
 	// DisplayName / Description 必须是指针：nil = 本次没提交（沿用库内），
@@ -92,14 +91,8 @@ type Input struct {
 	BillingModeSet bool
 	Enabled        *bool
 
-	Endpoints       []string
-	EndpointsSet    bool
-	Capabilities    []string
-	CapabilitiesSet bool
 	// Tags 是营销标签（数组顺序即展示顺序，没有 order 字段）。
-	//
-	// 与 Endpoints/Capabilities 同一种三态：TagsSet 区分「没提交」与「提交空」。
-	// 少了它，任何"只改价格"的保存都会把标签抹成 NULL。
+	// TagsSet 区分「没提交」与「提交空」。
 	Tags    []model.ModelTag
 	TagsSet bool
 

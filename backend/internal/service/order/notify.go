@@ -20,6 +20,7 @@ import (
 	"lingdong-api/internal/pkg/textx"
 	"lingdong-api/internal/service/affiliate"
 	"lingdong-api/internal/service/billing"
+	"lingdong-api/internal/service/grouptier"
 	"lingdong-api/internal/service/payment"
 )
 
@@ -481,6 +482,8 @@ func (s *Service) onPaid(ctx context.Context, tx *gorm.DB, o *model.Order, n *pa
 		*result = NotifyRetry
 		return err
 	}
+	// 订单已进入 paid：按实付累计套档（失败不回滚资金，管理员可手工重算）。
+	grouptier.ApplyBestEffortTx(tx, o.UserID)
 	if n.TradeNo != "" {
 		err := tx.Create(&model.PaymentDedup{ChannelID: o.PayChannelID, TradeNo: n.TradeNo}).Error
 		if err != nil {
@@ -526,6 +529,8 @@ func (s *Service) onRefunded(tx *gorm.DB, o *model.Order, n *payment.Notificatio
 		if err := tx.Model(&model.Order{}).Where("id = ?", o.ID).Updates(updates).Error; err != nil {
 			return err
 		}
+		// 退款成功：订单离开 paid，累计下降，可能降档。
+		grouptier.ApplyBestEffortTx(tx, o.UserID)
 		// 上游确认退款成功 = 钱真的退回去了：返利必须在这里一并回收。
 		// 只在 markRefundSuccess 里回收是不够的 —— 回调这条路径**不经过**它。
 		reclaimAffiliate(tx, o.ID)
@@ -590,7 +595,12 @@ func (s *Service) onRefundFailed(tx *gorm.DB, o *model.Order, n *payment.Notific
 		"refund_error":   textx.TruncateRunes(msg, 200),
 	}
 	putNotifyRaw(updates, o, n)
-	return tx.Model(&model.Order{}).Where("id = ?", o.ID).Updates(updates).Error
+	if err := tx.Model(&model.Order{}).Where("id = ?", o.ID).Updates(updates).Error; err != nil {
+		return err
+	}
+	// 退款失败 → 订单回到 paid：累计恢复，档位应升回。
+	grouptier.ApplyBestEffortTx(tx, o.UserID)
+	return nil
 }
 
 // onRefundUnknown 处理「退款已受理、但当前状态既非成功也非终态失败」（微信 REFUND.ABNORMAL）。

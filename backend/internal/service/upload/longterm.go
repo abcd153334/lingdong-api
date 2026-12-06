@@ -1,0 +1,463 @@
+package upload
+
+import (
+	"context"
+	"errors"
+	"io"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+
+	"lingdong-api/internal/db"
+	"lingdong-api/internal/model"
+	"lingdong-api/internal/pkg/groupcfg"
+	"lingdong-api/internal/pkg/ulid"
+	"lingdong-api/internal/pkg/uploadcfg"
+	"lingdong-api/internal/service/storage"
+)
+
+// 长期存储域错误（由 controller 映射到 errs 文件域错误码）。
+var (
+	// ErrLongTermStorageDisabled 表示该用户当前分组没有分配长期存储。
+	ErrLongTermStorageDisabled = errors.New("该分组未分配长期存储")
+	// ErrLongTermQuotaExceeded 表示写入后超过分组容量上限。
+	ErrLongTermQuotaExceeded = errors.New("长期存储容量已满")
+)
+
+// longTermConcurrencyPrefix 是长期存储并发闸的 Redis 键前缀。
+//
+// 与临时上传（ld:up:cc:）分开：两套接口的并发额度互不挤占，
+// 但上限仍复用 uploads.concurrency，避免再引入一个需要解释的新配置。
+const longTermConcurrencyPrefix = "ld:lt:cc:"
+
+// LongTermItem 是 longterm_files 的对外视图。
+type LongTermItem struct {
+	ID               string    `json:"id"`
+	Filename         string    `json:"filename"`
+	SafeName         string    `json:"safe_name"`
+	SizeBytes        int64     `json:"size_bytes"`
+	ContentType      string    `json:"content_type"`
+	URL              string    `json:"url"`
+	KeyID            uint64    `json:"key_id"`
+	KeyName          string    `json:"key_name,omitempty"`
+	CreatedAt        time.Time `json:"created_at"`
+	ExpiresAt        time.Time `json:"expires_at"`
+	RemainingSeconds int64     `json:"remaining_seconds"`
+}
+
+// LongTermUsage 是账号维度的长期存储用量（用户端与管理台共用同一口径）。
+type LongTermUsage struct {
+	Enabled        bool   `json:"enabled"`
+	Group          string `json:"group"`
+	QuotaMB        int64  `json:"quota_mb"`
+	RetentionDays  int64  `json:"retention_days"`
+	UsedBytes      int64  `json:"used_bytes"`
+	RemainingBytes int64  `json:"remaining_bytes"`
+	FileCount      int64  `json:"file_count"`
+}
+
+// LongTermDirect 是 `/sf/` 直链取回所需的记录与内容流。
+type LongTermDirect struct {
+	File  *model.LongTermFile
+	Body  io.ReadCloser
+	Size  int64
+	Total int64
+}
+
+// CreateLongTerm 执行长期存储上传。
+//
+// 与临时上传的关系：
+//   - 复用上传的类型/魔数/单文件上限/压缩/并发/请求体门（uploadcfg）；
+//   - 不复用 uploads.retention_hours、uploads.user_total_mb、uploads.daily_limit_per_key；
+//   - 不检查 uploads.enabled：长期存储是分组分配制，关闭方式是把 storage_mb 设为 0。
+func CreateLongTerm(ctx context.Context, in CreateInput) (*model.LongTermFile, error) {
+	s := uploadcfg.Current()
+	ext := uploadcfg.NormalizeExt(filepath.Ext(in.Filename))
+	if _, ok := s.TypeOf(ext); !ok {
+		return nil, ErrTypeUnsupported
+	}
+	if in.Size <= 0 {
+		return nil, ErrEmpty
+	}
+	if in.Size > s.LimitBytes(ext) {
+		return nil, ErrTooLarge
+	}
+
+	release, ok := acquireConcurrencyScoped(longTermConcurrencyPrefix, s.Concurrency, in.UserID)
+	if !ok {
+		return nil, ErrConcurrency
+	}
+	defer release()
+
+	group, err := longTermUserGroup(ctx, in.UserID)
+	if err != nil {
+		return nil, err
+	}
+	policy, ok := groupcfg.StoragePolicy(group)
+	if !ok {
+		return nil, ErrLongTermStorageDisabled
+	}
+
+	// 嗅探文件头：先判类型合法性，再流式写入存储。
+	head := make([]byte, 512)
+	n, err := io.ReadFull(in.Reader, head)
+	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+		return nil, ErrEmpty
+	}
+	if n == 0 {
+		return nil, ErrEmpty
+	}
+	if !typeGate(s, ext, head[:n]) {
+		return nil, ErrTypeUnsupported
+	}
+
+	// 复用临时上传的压缩决策：压缩后才是最终写入字节、后缀与 MIME。
+	body, size, outExt, mime, perr := prepareBody(ctx, s, ext, head[:n], in.Reader, in.Size)
+	if perr != nil {
+		return nil, perr
+	}
+
+	name := in.Filename
+	if outExt != ext {
+		name = withExt(in.Filename, outExt)
+	}
+	safeName := SafeName(name)
+	id := ulid.New()
+	// token 是不对外暴露的随机段：云桶公开读，若对象 key 能由 API 返回的 id/safe_name
+	// 推导出来，任何拿到元信息的人都能绕过 /sf/ 的过期校验直读云对象。
+	token := ulid.New()
+	key := longTermStorageKey(in.UserID, id, token, safeName)
+
+	// 非权威预检：用压缩后的实际大小尽早拒绝，避免白写对象。
+	if err := checkLongTermQuota(db.DB.WithContext(ctx), in.UserID, size, policy.StorageMB<<20); err != nil {
+		return nil, err
+	}
+
+	ref, err := storage.PutActive(ctx, key, body, size, mime)
+	if err != nil {
+		if errors.Is(err, storage.ErrNotConfigured) {
+			return nil, ErrStorageNotConfigured
+		}
+		return nil, ErrStorageUnavailable
+	}
+
+	now := time.Now().UTC()
+	rec := &model.LongTermFile{
+		ID: id, UserID: in.UserID, KeyID: in.KeyID,
+		Filename: truncateRunes(name, 255), SafeName: safeName,
+		SizeBytes: size, ContentType: mime,
+		StorageBackend: ref.Backend, StorageBucket: ref.Bucket, StorageKey: ref.Key,
+		CreatedAt: now, ExpiresAt: now.Add(time.Duration(policy.RetentionDays) * 24 * time.Hour),
+	}
+
+	txErr := db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// 锁用户行：并发上传在这里串行化，后到者能看到先到者已插入的行。
+		var u model.User
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Select("id", `"group"`).First(&u, in.UserID).Error; err != nil {
+			return err
+		}
+		// 分组可能在压缩期间被管理员改掉：以事务内读到的策略为准。
+		p, ok := groupcfg.StoragePolicy(u.Group)
+		if !ok {
+			return ErrLongTermStorageDisabled
+		}
+		if err := checkLongTermQuota(tx, in.UserID, size, p.StorageMB<<20); err != nil {
+			return err
+		}
+		rec.ExpiresAt = now.Add(time.Duration(p.RetentionDays) * 24 * time.Hour)
+		return tx.Create(rec).Error
+	})
+	if txErr != nil {
+		if _, derr := storage.DeleteRefVerified(ctx, ref); derr != nil {
+			logStoreOrphan(ref, derr)
+		}
+		if errors.Is(txErr, ErrLongTermStorageDisabled) || errors.Is(txErr, ErrLongTermQuotaExceeded) {
+			return nil, txErr
+		}
+		if errors.Is(txErr, gorm.ErrRecordNotFound) {
+			return nil, ErrNotFound
+		}
+		return nil, txErr
+	}
+	return rec, nil
+}
+
+// ListLongTerm 返回未过期长期文件与总数；base 为直链站点前缀。
+func ListLongTerm(ctx context.Context, f ListFilter, base string) ([]LongTermItem, int64, error) {
+	q := db.DB.WithContext(ctx).Model(&model.LongTermFile{}).
+		Where("user_id = ? AND expires_at > ?", f.UserID, time.Now())
+	if f.KeyID > 0 {
+		q = q.Where("key_id = ?", f.KeyID)
+	}
+	var total int64
+	if err := q.Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+	orderBy := f.OrderBy
+	if orderBy == "" {
+		orderBy = "created_at DESC, id DESC"
+	}
+	var rows []model.LongTermFile
+	if err := q.Order(orderBy).Offset(f.Offset).Limit(f.Limit).Find(&rows).Error; err != nil {
+		return nil, 0, err
+	}
+	ids := make([]uint64, 0, len(rows))
+	for i := range rows {
+		if rows[i].KeyID > 0 {
+			ids = append(ids, rows[i].KeyID)
+		}
+	}
+	names := keyNamesOfIDs(ctx, ids)
+	items := make([]LongTermItem, 0, len(rows))
+	for i := range rows {
+		items = append(items, LongTermView(&rows[i], names[rows[i].KeyID], base))
+	}
+	return items, total, nil
+}
+
+// GetLongTerm 按归属取单个长期文件元信息；过期即不存在。
+func GetLongTerm(ctx context.Context, id string, scope Scope, base string) (LongTermItem, error) {
+	var rec model.LongTermFile
+	if err := db.DB.WithContext(ctx).Where("id = ?", id).First(&rec).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return LongTermItem{}, ErrNotFound
+		}
+		return LongTermItem{}, err
+	}
+	if rec.UserID != scope.UserID || (scope.KeyID != nil && rec.KeyID != *scope.KeyID) {
+		return LongTermItem{}, ErrNotFound
+	}
+	if !rec.ExpiresAt.After(time.Now()) {
+		return LongTermItem{}, ErrNotFound
+	}
+	keyName := ""
+	if rec.KeyID > 0 {
+		keyName = keyNamesOfIDs(ctx, []uint64{rec.KeyID})[rec.KeyID]
+	}
+	return LongTermView(&rec, keyName, base), nil
+}
+
+// DeleteLongTerm 删除长期文件：先复核存储对象，再删记录。
+func DeleteLongTerm(ctx context.Context, id string, scope Scope) error {
+	var rec model.LongTermFile
+	if err := db.DB.WithContext(ctx).Where("id = ?", id).First(&rec).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return ErrNotFound
+		}
+		return err
+	}
+	if rec.UserID != scope.UserID || (scope.KeyID != nil && rec.KeyID != *scope.KeyID) {
+		return ErrNotFound
+	}
+	if !rec.ExpiresAt.After(time.Now()) {
+		return ErrNotFound
+	}
+	if _, derr := storage.DeleteRefVerified(ctx, storage.Ref{
+		Backend: rec.StorageBackend, Bucket: rec.StorageBucket, Key: rec.StorageKey,
+	}); derr != nil {
+		if storageDead(derr) {
+			return ErrStorageGone
+		}
+		return ErrStorageUnavailable
+	}
+	return db.DB.WithContext(ctx).Delete(&model.LongTermFile{}, "id = ?", id).Error
+}
+
+// LongTermUsageOf 返回账号维度的长期存储用量（用户端与管理台共用）。
+func LongTermUsageOf(ctx context.Context, userID uint64) (LongTermUsage, error) {
+	group, err := longTermUserGroup(ctx, userID)
+	if err != nil {
+		return LongTermUsage{}, err
+	}
+	if strings.TrimSpace(group) == "" {
+		group = "default"
+	}
+	out := LongTermUsage{Group: group}
+	policy, ok := groupcfg.StoragePolicy(group)
+	if ok {
+		out.Enabled = true
+		out.QuotaMB = policy.StorageMB
+		out.RetentionDays = policy.RetentionDays
+	}
+	var row struct {
+		Used int64
+		Cnt  int64
+	}
+	if err := db.DB.WithContext(ctx).Model(&model.LongTermFile{}).
+		Select("COALESCE(SUM(size_bytes),0) AS used, COUNT(*) AS cnt").
+		Where("user_id = ? AND expires_at > ?", userID, time.Now()).
+		Scan(&row).Error; err != nil {
+		return LongTermUsage{}, err
+	}
+	out.UsedBytes = row.Used
+	out.FileCount = row.Cnt
+	if ok {
+		quotaBytes := policy.StorageMB << 20
+		if row.Used < quotaBytes {
+			out.RemainingBytes = quotaBytes - row.Used
+		}
+	}
+	return out, nil
+}
+
+// PurgeExpiredLongTerm 清理到期长期文件（对象 + 记录）。
+func PurgeExpiredLongTerm(ctx context.Context, batch int) (storage.PurgeStats, error) {
+	usable := storage.UsableBackends()
+	return storage.PurgeExpired(ctx, batch, storage.PurgeOps{
+		Kind: "longterm",
+		Pick: func(ctx context.Context, limit int) ([]storage.PurgeRow, error) {
+			var rows []model.LongTermFile
+			err := db.DB.WithContext(ctx).
+				Where("expires_at <= now()").
+				Where("storage_backend IN ?", usable).
+				Where("storage_backend = 'none' OR storage_bucket <> ''").
+				Order("expires_at ASC, id ASC").Limit(limit).Find(&rows).Error
+			if err != nil {
+				return nil, err
+			}
+			out := make([]storage.PurgeRow, 0, len(rows))
+			for i := range rows {
+				out = append(out, storage.PurgeRow{
+					ID:    rows[i].ID,
+					Bytes: rows[i].SizeBytes,
+					Ref: storage.Ref{
+						Backend: rows[i].StorageBackend,
+						Bucket:  rows[i].StorageBucket,
+						Key:     rows[i].StorageKey,
+					},
+				})
+			}
+			return out, nil
+		},
+		DeleteRow: func(ctx context.Context, id string) (int64, error) {
+			res := db.DB.WithContext(ctx).Delete(&model.LongTermFile{}, "id = ?", id)
+			return res.RowsAffected, res.Error
+		},
+		Blocked: func(ctx context.Context) (map[string]int64, error) {
+			return countBlockedLongTerm(ctx, usable)
+		},
+	})
+}
+
+// OpenLongTermDirect 按 `/sf/` 直链打开内容；不存在/过期一律 ErrExpired。
+func OpenLongTermDirect(ctx context.Context, id string, offset, length int64, ranged bool) (*LongTermDirect, error) {
+	if offset < 0 {
+		offset = 0
+	}
+	if id == "" || len(id) > 26 {
+		return nil, ErrExpired
+	}
+	var rec model.LongTermFile
+	if err := db.DB.WithContext(ctx).Where("id = ?", id).First(&rec).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrExpired
+		}
+		return nil, err
+	}
+	if !rec.ExpiresAt.After(time.Now()) {
+		return nil, ErrExpired
+	}
+	ref := storage.Ref{Backend: rec.StorageBackend, Bucket: rec.StorageBucket, Key: rec.StorageKey}
+	body, size, total, err := openRefContent(ctx, ref, rec.SizeBytes, offset, length, ranged)
+	if err != nil {
+		switch {
+		case errors.Is(err, storage.ErrObjectNotFound):
+			return nil, ErrExpired
+		case storageDead(err):
+			return nil, ErrStorageGone
+		}
+		return nil, ErrStorageUnavailable
+	}
+	return &LongTermDirect{File: &rec, Body: body, Size: size, Total: total}, nil
+}
+
+// LongTermView 把记录转为对外视图。
+//
+// URL 一律是平台 `/sf/{id}/{name}`，**不下发云存储公开地址**：
+// 云桶是公开读、地址永久有效，直接下发会让“到期不可访问”只依赖清理任务，
+// 清理延迟或失败时文件仍可被直接读取。统一走 `/sf/` 后，每次访问都先校验
+// expires_at；云后端由平台代理读取，不再泄露永久对象地址。
+func LongTermView(rec *model.LongTermFile, keyName, base string) LongTermItem {
+	remaining := int64(0)
+	if rec.ExpiresAt.After(time.Now()) {
+		remaining = int64(time.Until(rec.ExpiresAt).Seconds())
+	}
+	return LongTermItem{
+		ID: rec.ID, Filename: rec.Filename, SafeName: rec.SafeName,
+		SizeBytes: rec.SizeBytes, ContentType: rec.ContentType,
+		URL:   BuildLongTermURL(base, rec.ID, rec.SafeName),
+		KeyID: rec.KeyID, KeyName: keyName,
+		CreatedAt: rec.CreatedAt, ExpiresAt: rec.ExpiresAt,
+		RemainingSeconds: remaining,
+	}
+}
+
+// BuildLongTermURL 拼接长期存储直链：{base}/sf/{id}/{safe_name}。
+func BuildLongTermURL(base, id, safeName string) string {
+	return strings.TrimRight(base, "/") + "/sf/" + id + "/" + safeName
+}
+
+// longTermStorageKey 生成对象 key：longterm/{token}/{uid}/{id}/{safe_name}。
+//
+// token 是不对外暴露的随机段，用于防止「云桶公开读 + API 暴露 id/safe_name」
+// 时对象 key 被推导出来，绕过 /sf/ 的过期校验直读云对象。
+func longTermStorageKey(userID uint64, id, token, safeName string) string {
+	return objectKey("longterm/"+token, userID, id, safeName)
+}
+
+// longTermUserGroup 读取用户当前分组；用户不存在按 ErrNotFound 处理。
+func longTermUserGroup(ctx context.Context, userID uint64) (string, error) {
+	var u model.User
+	if err := db.DB.WithContext(ctx).Select("id", `"group"`).First(&u, userID).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return "", ErrNotFound
+		}
+		return "", err
+	}
+	return u.Group, nil
+}
+
+// checkLongTermQuota 统计未过期长期文件的在存容量并校验本次写入。
+func checkLongTermQuota(gdb *gorm.DB, userID uint64, incoming, quotaBytes int64) error {
+	if quotaBytes <= 0 {
+		return ErrLongTermStorageDisabled
+	}
+	var used int64
+	if err := gdb.Model(&model.LongTermFile{}).
+		Where("user_id = ? AND expires_at > ?", userID, time.Now()).
+		Select("COALESCE(SUM(size_bytes),0)").Scan(&used).Error; err != nil {
+		return err
+	}
+	if used+incoming > quotaBytes {
+		return ErrLongTermQuotaExceeded
+	}
+	return nil
+}
+
+// countBlockedLongTerm 统计到期但没进候选集的行，按原因分档。
+func countBlockedLongTerm(ctx context.Context, usable []string) (map[string]int64, error) {
+	out := map[string]int64{}
+	var n int64
+	if err := db.DB.WithContext(ctx).Model(&model.LongTermFile{}).
+		Where("expires_at <= now() AND storage_backend NOT IN ?", usable).
+		Count(&n).Error; err != nil {
+		return nil, err
+	}
+	if n > 0 {
+		out["backend"] = n
+	}
+	n = 0
+	if err := db.DB.WithContext(ctx).Model(&model.LongTermFile{}).
+		Where("expires_at <= now() AND storage_backend IN ? AND storage_backend <> 'none' AND storage_bucket = ''", usable).
+		Count(&n).Error; err != nil {
+		return nil, err
+	}
+	if n > 0 {
+		out["bucket"] = n
+	}
+	return out, nil
+}

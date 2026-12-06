@@ -79,7 +79,7 @@ func TestTaskEndpointMatrix(t *testing.T) {
 		{"duomiapi", video, true, ""},
 		{"duomiapi", imgA, true, "nano / gpt-image（同一个路径，async:true 才转任务）"},
 		{"duomiapi", music, true, "SUNO"},
-		{"duomiapi", lyrics, true, "SUNO 歌词"},
+		{"duomiapi", lyrics, true, "SUNO 写词"},
 		{"duomiapi", regen, false, "多米没有再生成"},
 		{"grsai", video, true, "九个模型共用 POST /v1/api/generate"},
 		{"grsai", imgA, true, "gpt-image 六个型号走同一个提交端点"},

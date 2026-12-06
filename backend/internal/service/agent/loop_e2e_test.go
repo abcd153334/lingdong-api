@@ -229,8 +229,10 @@ func TestLoopEndToEnd(t *testing.T) {
 	if err := db.DB.Where("id = ?", "relay-chat").Take(&chat).Error; err != nil {
 		t.Fatalf("读模型失败: %v", err)
 	}
-	if !apidoc.AppliesDoc(apidoc.FactsOf(&chat), apidoc.KindChatCompletions) {
-		t.Fatal("对话模型没有落在「OpenAI 兼容」协议篇的适用模型里（端点声明丢了）")
+	// 没有契约行的模型不应出现在任何协议篇的适用模型里。
+	facts := apidoc.FactsOf(&chat, nil, nil)
+	if apidoc.AppliesDoc(facts, apidoc.KindChatCompletions) {
+		t.Fatal("无契约模型不应出现在「OpenAI 兼容」协议篇的适用模型里")
 	}
 	if got, ok := apidoc.FamilyDocOfModelID(chat.ID); ok {
 		t.Fatalf("对话模型不该属于任何模型族，实际命中 %q", got.Key)

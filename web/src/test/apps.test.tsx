@@ -36,6 +36,8 @@ const base: AdminAppItem = {
   calls_7d: 1880,
   notice_count: 2,
   latest_release: { version: "2.1.0", published_at: "2026-10-21 09:10:00", force_update: false },
+  has_module: false,
+  module_name: "",
 };
 
 describe("AppCard", () => {

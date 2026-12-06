@@ -16,8 +16,10 @@ import (
 	"lingdong-api/internal/pkg/channelkeys"
 	"lingdong-api/internal/pkg/logger"
 	"lingdong-api/internal/pkg/metrics"
+	"lingdong-api/internal/pkg/netguard"
 	"lingdong-api/internal/pkg/taskstate"
 	"lingdong-api/internal/relay"
+	"lingdong-api/internal/service/callio"
 	"lingdong-api/internal/service/channellimit"
 	"lingdong-api/internal/service/task"
 )
@@ -434,6 +436,8 @@ func (j *TaskPollingJob) poll(ctx context.Context, t *model.Task, pf *channelPre
 	// 出站查询单条限时（B7-5）：只罩住这一次 GET，不罩状态推进 ——
 	// 后面的 Succeed 要下载产物，10 秒不够，也不该被它的时长决定。
 	pollCtx, cancelPoll := context.WithTimeout(ctx, taskPollItemTimeout)
+	pollTap := &pollBodyTap{}
+	pollCtx = netguard.WithBodyTap(pollCtx, pollTap)
 	st, err := relay.PollTaskOf(pollCtx, ta, pc.cfg, &relay.TaskPollRequest{
 		UpstreamTaskID: t.UpstreamTaskID, SubKind: t.SubTaskKind,
 	})
@@ -444,6 +448,7 @@ func (j *TaskPollingJob) poll(ctx context.Context, t *model.Task, pf *channelPre
 			err = errors.New("适配器返回空任务状态")
 		}
 		j.onPollFailure(ctx, t, ch, pc.ref, err)
+		persistPollIO(ctx, t, pollTap, nil, err)
 		return
 	}
 	// 从连败中恢复：配对记一条成功样本，让渠道失败率不被单任务的连败拉满。
@@ -489,6 +494,51 @@ func (j *TaskPollingJob) poll(ctx context.Context, t *model.Task, pf *channelPre
 	default:
 		// queued/running/未知：按 §4.7.1 视为运行中，等待下一轮。
 	}
+	persistPollIO(ctx, t, pollTap, st, nil)
+}
+
+// pollBodyTap 收集轮询 GET 的上游响应原文（请求体为空，只需要响应）。
+type pollBodyTap struct {
+	status    int
+	body      []byte
+	truncated bool
+}
+
+func (*pollBodyTap) NoteUpstreamRequest(context.Context, string, string, string, []byte, bool) {}
+
+func (t *pollBodyTap) NoteUpstreamResponse(_ context.Context, status int) { t.status = status }
+
+func (t *pollBodyTap) NoteUpstreamResponseBody(_ context.Context, _ int, body []byte, truncated bool) {
+	t.body = append([]byte(nil), body...)
+	t.truncated = truncated
+}
+
+var _ netguard.BodyTap = (*pollBodyTap)(nil)
+var _ netguard.ResponseBodyTap = (*pollBodyTap)(nil)
+
+// persistPollIO 把轮询返回的**上游原文**补写进调用记录。
+//
+// 只在状态变化 / 终态 / 出错时写：每 5 秒无条件写一次会把 call_io 变成高频写表。
+// Patch=true：不会覆盖提交阶段写好的客户端入站参数。
+func persistPollIO(ctx context.Context, t *model.Task, tap *pollBodyTap, st *relay.TaskStatus, pollErr error) {
+	if t == nil || tap == nil || t.UsageID == 0 || len(tap.body) == 0 {
+		return
+	}
+	if pollErr == nil && st != nil {
+		next := normalizeUpstreamStatus(st.Status)
+		if next == t.Status &&
+			next != task.StatusSucceeded && next != task.StatusFailed && next != task.StatusCanceled {
+			return
+		}
+	}
+	rec := callio.Rec{UsageID: t.UsageID, UserID: t.UserID, Patch: true}
+	if tap.status >= 400 || (pollErr != nil && st == nil) {
+		rec.RespError = tap.body
+	} else {
+		rec.RespRaw = tap.body
+		rec.RespSource = "raw"
+	}
+	callio.Store(context.WithoutCancel(ctx), rec)
 }
 
 // onPollFailure 处理一次轮询失败：先分档，再决定「重试 / 换 key / 立即失败」。

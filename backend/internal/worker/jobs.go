@@ -16,7 +16,7 @@ func Jobs() []Job {
 		// 必须独立于任务链路那三个：它要按 recheck_at 排序（另一条索引），
 		// 且要能被 LD_TASK_RECHECK=0 单独停掉（事故现场只停「对已退款用户补扣」）。
 		NewTaskRecheckJob(),
-		NewTaskReclaimJob(), NewUsageReclaimJob(), NewFilePurgeJob(), NewArtifactPurgeJob(),
+		NewTaskReclaimJob(), NewUsageReclaimJob(), NewFilePurgeJob(), NewLongTermPurgeJob(), NewArtifactPurgeJob(),
 		// 产物补转存：SUCCESS 路径转存失败的条目（f=0）在终态后没有任何路径会重试，
 		// 真机实测 SUNO 两次任务各丢 1 首。只补交付、不补账（结算金额已定）。
 		NewArtifactRepairJob(),
@@ -32,7 +32,7 @@ func Jobs() []Job {
 		NewAgentDryRunCleanupJob(),
 		// 认证数据回收：过期会话 / 超保留期的认证事件 / 用过的备份码。
 		NewAuthCleanupJob(),
-		// 自动检查新版本（6h 一次，只写出站抓清单，不做更新动作）。
+		// 自动检查新版本（30 分钟一次，只做出站抓清单，不做更新动作）。
 		// 没有它，"有没有新版本"就只取决于管理员有没有点过「检查更新」——
 		// 而进程内缓存在重启后是空的，侧栏红点永远不会自己出现。
 		NewReleaseCheckJob(),

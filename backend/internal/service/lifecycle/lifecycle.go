@@ -16,7 +16,7 @@
 package lifecycle
 
 import (
-	"lingdong-api/internal/service/pricing"
+	"lingdong-api/internal/service/contract"
 )
 
 // AfterChange 在配置变更（模型/绑定/渠道/规格）提交之后调用。
@@ -25,7 +25,6 @@ import (
 // 曾经它返回 error 供调用方观测「文档重算失败」—— 文档改为内置契约后，
 // 那个失败态已经不存在了，保留返回值只会留下三个永远不进的错误分支。
 func AfterChange() {
-	// 定价快照失效：下一次 Get() 重建（含 OnSaleModels 的在售集合）。
-	// 文档里的「适用模型」也在下一次投影时读到新集合，不需要额外动作。
-	pricing.InvalidatePricingCache()
+	// 契约 + 目录快照失效；它同时通知本机 SSE 和其它副本。
+	contract.Invalidate()
 }

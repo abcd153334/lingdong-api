@@ -139,6 +139,7 @@ export function modalityLabel(m: string): string {
 
 /** 资金流水类型中文名（§4.2.9 冻结枚举；门户钱包与管理台用户详情共用） */
 export const TRANSACTION_LABELS: Record<string, string> = {
+  consume: "消费",
   recharge: "充值",
   redeem: "兑换",
   freeze: "冻结",
@@ -148,6 +149,7 @@ export const TRANSACTION_LABELS: Record<string, string> = {
   refund_revert: "退款冲正",
   adjust: "调账",
   invite: "邀请",
+  register_bonus: "注册赠送",
 };
 
 /**

@@ -28,12 +28,16 @@ func TestGroupMatches(t *testing.T) {
 	if !groupMatches(raw, "vip") {
 		t.Fatal("应命中 vip")
 	}
-	if groupMatches(raw, "svip") {
-		t.Fatal("不应命中 svip")
+	if !groupMatches(raw, "svip") {
+		t.Fatal("含 default 的渠道应对 svip 也可用（default 是基线）")
 	}
-	// 渠道未配置分组 → 仅命中 default
-	if !groupMatches(nil, "default") || groupMatches(nil, "vip") {
-		t.Fatal("空分组配置应仅命中 default")
+	// 渠道未配置分组 = default：对所有分组都是基线
+	if !groupMatches(nil, "default") || !groupMatches(nil, "vip") {
+		t.Fatal("default 渠道应对所有分组可用")
+	}
+	// 专属渠道不向其它分组继承
+	if groupMatches(model.JSON(`["vip"]`), "default") {
+		t.Fatal("vip 专属渠道不应命中 default")
 	}
 	if !groupMatches(model.JSON(`bad-json`), "default") {
 		t.Fatal("非法 JSON 应回落 default 命中")
@@ -205,6 +209,16 @@ func TestDigest(t *testing.T) {
 	}
 }
 
+// legacyLayerMax 是 5.0 pro/flash 的图层上限（1 底图 + 16 图层）。
+// 5.5 的 max_n 是 100，默认 max_images 是 30；不再有全局常量。
+const legacyLayerMax int64 = 17
+
+func layeredWith(max int64) relayHead {
+	h := relayHead{LayerDecomp: json.RawMessage(`true`)}
+	h.LayerOptions.MaxImages = max
+	return h
+}
+
 // TestImageCountHint 锁定图片计费的**预冻结张数**（唯一口径）。
 //
 // 三条都会造成真实差额，且都不会报错：
@@ -221,8 +235,8 @@ func TestImageCountHint(t *testing.T) {
 	}{
 		{"无参数 → 1 张", relayHead{}, 15, 1},
 		{"显式 n", relayHead{N: 4}, 15, 4},
-		{"图层拆分（布尔）", relayHead{LayerDecomp: json.RawMessage(`true`)}, billing.ImageLayerDecompMax, billing.ImageLayerDecompMax},
-		{"图层拆分（字符串写法）", relayHead{LayerDecomp: json.RawMessage(`"true"`)}, billing.ImageLayerDecompMax, billing.ImageLayerDecompMax},
+		{"图层拆分（布尔）", relayHead{LayerDecomp: json.RawMessage(`true`)}, legacyLayerMax, legacyLayerMax},
+		{"图层拆分（字符串写法）", relayHead{LayerDecomp: json.RawMessage(`"true"`)}, legacyLayerMax, legacyLayerMax},
 		{"图层拆分关闭", relayHead{LayerDecomp: json.RawMessage(`false`), N: 2}, 15, 2},
 		{"组图缺省取 max_n", relayHead{SeqImageGen: "auto"}, 15, 15},
 		{"组图显式 max_images", relayHead{SeqImageGen: "auto", SeqOptions: struct {
@@ -234,7 +248,11 @@ func TestImageCountHint(t *testing.T) {
 			MaxImages int64 `json:"max_images"`
 		}{MaxImages: 40}}, 15, 15},
 		// 图层拆分的优先级高于组图：它是一次调用的产物形态（底图+图层）。
-		{"图层拆分压过组图", relayHead{LayerDecomp: json.RawMessage(`true`), SeqImageGen: "auto", N: 1}, billing.ImageLayerDecompMax, billing.ImageLayerDecompMax},
+		{"图层拆分压过组图", relayHead{LayerDecomp: json.RawMessage(`true`), SeqImageGen: "auto", N: 1}, legacyLayerMax, legacyLayerMax},
+		// 5.5：max_n=100，未传 max_images 按官方默认 30。
+		{"5.5 图层缺省 30", layeredWith(0), 100, 30},
+		{"5.5 图层显式 50", layeredWith(50), 100, 50},
+		{"5.5 图层超上限夹到 100", layeredWith(200), 100, 100},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -265,14 +283,14 @@ func TestDeclaredImageCount(t *testing.T) {
 		{"没写 n（edits/variations）", relayHead{}, 0},
 		{"显式 n", relayHead{N: 2}, 2},
 		{"n=0 视为没写", relayHead{N: 0}, 0},
-		{"组图 auto 缺省取 max_n", seq(0), billing.ImageLayerDecompMax},
+		{"组图 auto 缺省取 max_n", seq(0), legacyLayerMax},
 		{"组图 auto 指定 max_images", seq(5), 5},
 		{"组图 auto 且写了 n：以 max_images 为准", func() relayHead { h := seq(5); h.N = 10; return h }(), 5},
-		{"图层拆分按 max_n", layered, billing.ImageLayerDecompMax},
+		{"图层拆分按 max_n", layered, legacyLayerMax},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			if got := declaredImageCount(c.h, billing.ImageLayerDecompMax, true); got != c.want {
+			if got := declaredImageCount(c.h, legacyLayerMax, true); got != c.want {
 				t.Fatalf("declaredImageCount = %d，期望 %d", got, c.want)
 			}
 		})

@@ -38,6 +38,13 @@ const (
 	// 只有 A 自己的表被 ForgetAdapter 清掉，B/C 会一直用旧规格——
 	// 表现是「同一份渠道配置，不同副本行为不同」，与 P1-8 是同一类故障。
 	specChannel = "ld:cfg:spec"
+	// manifestChannel 是云端模型目录变更广播（保存/上下架/模型渠道变更）。
+	manifestChannel = "ld:cfg:manifest"
+	// appChannel 是应用配置（品牌/运营策略等）快照失效广播。
+	//
+	// 应用公开面快照有 10s TTL；管理台保存后如果只失效保存方实例，
+	// 其他实例的终端最多要等 10s 才看到新策略。这里用 Redis 广播即时失效。
+	appChannel = "ld:cfg:app"
 )
 
 // pollInterval 是轮询兜底周期（变量以便用例注入更短的周期）。
@@ -47,6 +54,8 @@ var (
 	hookMu          sync.RWMutex
 	pricingHook     func()
 	specHook        func(slug string)
+	manifestHook    func()
+	appHook         func()
 	lastSeen        time.Time
 	lastSeenMu      sync.Mutex
 	started         bool
@@ -73,6 +82,30 @@ func NotifySystem(changed []string) {
 // NotifyPricing 广播一次定价缓存失效（模型/供应商/分组/汇率变更后调用）。
 func NotifyPricing() {
 	publish(pricingChannel, map[string]any{"ts": time.Now().UnixMilli()})
+}
+
+// SetManifestInvalidator 注入「仅清本机目录缓存并通知本地 SSE」的函数。
+func SetManifestInvalidator(fn func()) {
+	hookMu.Lock()
+	manifestHook = fn
+	hookMu.Unlock()
+}
+
+// NotifyManifest 广播一次目录变更；订阅方只清本机，避免循环广播。
+func NotifyManifest() {
+	publish(manifestChannel, map[string]any{"ts": time.Now().UnixMilli()})
+}
+
+// SetAppInvalidator 注入「仅清本机应用公开面快照」的函数（由 main 装配）。
+func SetAppInvalidator(fn func()) {
+	hookMu.Lock()
+	appHook = fn
+	hookMu.Unlock()
+}
+
+// NotifyApp 广播一次应用配置变更；订阅方只清本机快照，避免循环广播。
+func NotifyApp() {
+	publish(appChannel, map[string]any{"ts": time.Now().UnixMilli()})
 }
 
 // SetSpecInvalidator 注入「仅清本机规格缓存」的函数（由 service/spec 装配）。
@@ -136,7 +169,7 @@ func subscribe(ctx context.Context) {
 			}
 			continue
 		}
-		sub := db.RDB.Subscribe(ctx, systemChannel, pricingChannel, specChannel)
+		sub := db.RDB.Subscribe(ctx, systemChannel, pricingChannel, specChannel, manifestChannel, appChannel)
 		if _, err := sub.Receive(ctx); err != nil {
 			_ = sub.Close()
 			if !sleep(ctx, 5*time.Second) {
@@ -145,7 +178,7 @@ func subscribe(ctx context.Context) {
 			continue
 		}
 		logger.L().Info("配置订阅已建立",
-			zap.Strings("channels", []string{systemChannel, pricingChannel, specChannel}))
+			zap.Strings("channels", []string{systemChannel, pricingChannel, specChannel, manifestChannel, appChannel}))
 
 		ch := sub.Channel()
 		closed := false
@@ -186,6 +219,20 @@ func handleMessage(ctx context.Context, msg *redis.Message) {
 		}
 		_ = json.Unmarshal([]byte(msg.Payload), &payload)
 		callSpecHook(payload.Slug)
+	case manifestChannel:
+		hookMu.RLock()
+		hook := manifestHook
+		hookMu.RUnlock()
+		if hook != nil {
+			hook()
+		}
+	case appChannel:
+		hookMu.RLock()
+		hook := appHook
+		hookMu.RUnlock()
+		if hook != nil {
+			hook()
+		}
 	}
 }
 

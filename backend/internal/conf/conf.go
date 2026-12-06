@@ -78,9 +78,8 @@ type Env struct {
 	//
 	// CallIOEnabled 控制是否留存原始报文（默认开）。关闭后详情页只剩扣费与耗时，
 	// 已写入的行仍按保留期自然清理（不会立刻消失，否则回滚会看起来像丢数据）。
-	CallIOEnabled bool
-	// CallIOMaxKB 是单条请求报文的留存上限（默认 256 KiB，resp 取其 1/2、error 取其 1/16）。
-	CallIOMaxKB int
+	CallIOEnabled bool // CallIOMaxKB 是单条请求报文的留存上限（默认 256 KiB，resp 取其 1/2、error 取其 1/16）。
+	CallIOMaxKB   int
 	// CallIOBody 控制正文留存量：full（默认）留脱敏后的正文，meta 只留结构摘要。
 	//
 	// 为什么默认 full：2026-11-04 的多米故障里，排障者看到的是入站摘要，
@@ -118,7 +117,7 @@ type Env struct {
 	// BuiltinPresets 控制「出厂预设」这一整套能力（默认 true）。
 	//
 	// 一个开关、三个消费点，语义必须一致：
-	//   - 启动时 `presets.Seed` 按组写入内置渠道/模型/绑定（**全部停用、空密钥**）；
+	//   - 启动时 `presets.Seed` 按组写入内置渠道/模型（停用）与绑定（启用，空密钥渠道上）；
 	//   - 启动时 `presets.Adopt` 把老库里匹配上的运营行认领为内置（只补标记）；
 	// 标记只服务 Seed 自己的三态判断（本组建的 / 别组建的 / 运营自建），不对外暴露。
 	//
@@ -126,6 +125,8 @@ type Env struct {
 	// 由此**不再有第二个"演示数据"开关**：历史上那个会把一条假密钥渠道写进启用态，
 	// 与出厂预设重复表达同一件事，且运营无法区分哪条是假的（已整体删除）。
 	BuiltinPresets bool
+	// CloudManifest 控制 /api/model-contracts 是否对外可见。
+	CloudManifest bool
 
 	// ---- 认证（Cookie 会话）----
 	//
@@ -188,6 +189,20 @@ func cookieSecureMode() string {
 
 var current Env
 
+// LoadPath 先加载**指定路径**的 .env，再照常 Load。
+//
+// godotenv.Load 不覆盖已存在的环境变量，所以"先加载的那个文件优先" ——
+// 这正是需要的行为：更新执行器在 dev 形态下要读仓库里的 `backend/.env`
+// （本地库地址写在那里），而它的当前目录可能是仓库根。
+//
+// 只给执行器用。主程序永远读当前目录，避免生产误读仓库里的样例文件。
+func LoadPath(path string) Env {
+	if path != "" {
+		_ = godotenv.Load(path)
+	}
+	return Load()
+}
+
 // Load 读取 .env（若存在）与环境变量，缺失项取默认值，并缓存到全局供各组件读取。
 func Load() Env {
 	_ = godotenv.Load()
@@ -232,6 +247,8 @@ func Load() Env {
 		DiagHoldToken: strings.TrimSpace(os.Getenv("LD_DIAG_HOLD_TOKEN")),
 
 		BuiltinPresets: getenvBool("LD_BUILTIN_PRESETS", true),
+		// CloudManifest 是云端模型 manifest 的总开关（默认关，灰度后打开）。
+		CloudManifest: getenvBool("LD_CLOUD_MANIFEST", false),
 
 		// CookieSecure 只作为粗粒度判断（prod 视为 true）；真正写 Cookie 用 CookieSecureMode。
 		CookieSecure:     csMode == "true" || (csMode == "auto" && defaultCookieSecure()),
@@ -487,9 +504,15 @@ func getenvBool(key string, def bool) bool {
 // 方向选择与 getenvBool 相反，但理由一致：这里的"保守"指**不丢排障信息**。
 // 拼错（`LD_CALL_IO_BODY=met`）会落到 full —— 脱敏仍然生效，只是多存正文。
 func callIOBodyMode(raw string) string {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "meta", "summary", "off", "0", "false":
-		return "meta"
+	if strings.EqualFold(strings.TrimSpace(raw), "full") {
+		return "full"
 	}
-	return "full"
+	// 默认只留元信息：prompt/response 正文是隐私数据，必须显式开启才留存。
+	return "meta"
+}
+
+// CloudManifestEnabled 是云端模型目录的运行时开关。
+// env 只作默认值；system_config 可热改，避免“改开关必须重启”。
+func CloudManifestEnabled() bool {
+	return System().Bool("cloud_manifest_enabled", EnvConfig().CloudManifest)
 }

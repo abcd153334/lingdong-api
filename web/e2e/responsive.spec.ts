@@ -24,8 +24,8 @@ const PATHS = [
   "/admin/tasks",
   "/admin/config",
   "/admin/audit",
-  // 接入应用（卡片列表 + 管理弹窗）：弹窗内页签化后，插件数据页也在弹窗里，
-  // 它的 375 无溢出由 admin-apps-plugins.spec.ts 覆盖。
+  // 接入应用（卡片列表 + 管理弹窗）：弹窗内左栏分区与各分区面板的窄屏无溢出
+  // 由 admin-apps.spec.ts 覆盖。
   "/admin/apps",
   "/about",
   "/agreement",

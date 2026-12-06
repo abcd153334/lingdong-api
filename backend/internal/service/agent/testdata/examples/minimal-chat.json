@@ -42,7 +42,6 @@
         "modality": "chat",
         "billing_mode": "tokens",
         "enabled": true,
-        "endpoints": ["chat/completions"],
         "input_price": 500000,
         "output_price": 1500000
       }

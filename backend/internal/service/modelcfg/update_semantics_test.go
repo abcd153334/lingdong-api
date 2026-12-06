@@ -24,9 +24,7 @@ func TestUpdateKeepsNameAndDescriptionWhenOmitted(t *testing.T) {
 	in := Input{
 		ID: "keep", DisplayName: &name, Description: &desc,
 		Vendor: "v1", Modality: "chat", BillingMode: model.BillingModeTokens, BillingModeSet: true,
-		Prices:    model.Prices{Input: i64p(1_000_000), Output: i64p(2_000_000)},
-		Endpoints: []string{"chat/completions"}, EndpointsSet: true,
-		Capabilities: []string{"tool_call"}, CapabilitiesSet: true,
+		Prices:        model.Prices{Input: i64p(1_000_000), Output: i64p(2_000_000)},
 		ContextWindow: &cw, MaxOutputTokens: &mo,
 	}
 	created, err := CreateTx(gdb, in, nil)
@@ -45,13 +43,6 @@ func TestUpdateKeepsNameAndDescriptionWhenOmitted(t *testing.T) {
 	}
 	if updated.Description != "原始描述" {
 		t.Fatalf("描述被改价清空了：%q", updated.Description)
-	}
-	// 端点/能力以"建库时的值"为准：某些能力会被按模态归一化，不该由用例假设具体内容。
-	if string(updated.Endpoints) != string(created.Endpoints) {
-		t.Fatalf("端点被改价改动/清空：改前 %s，改后 %s", string(created.Endpoints), string(updated.Endpoints))
-	}
-	if string(updated.Capabilities) != string(created.Capabilities) {
-		t.Fatalf("能力被改价改动/清空：改前 %s，改后 %s", string(created.Capabilities), string(updated.Capabilities))
 	}
 	if updated.ContextWindow != 128000 || updated.MaxOutputTokens != 8192 {
 		t.Fatalf("窗口被改价清空了：%d/%d", updated.ContextWindow, updated.MaxOutputTokens)
@@ -104,8 +95,7 @@ func TestIconSurvivesPriceOnlyUpdate(t *testing.T) {
 	in := Input{
 		ID: "icon-keep", DisplayName: &name, Icon: &icon,
 		Vendor: "v1", Modality: "chat", BillingMode: model.BillingModeTokens, BillingModeSet: true,
-		Prices:    model.Prices{Input: i64p(1_000_000), Output: i64p(2_000_000)},
-		Endpoints: []string{"chat/completions"}, EndpointsSet: true,
+		Prices: model.Prices{Input: i64p(1_000_000), Output: i64p(2_000_000)},
 	}
 	created, err := CreateTx(gdb, in, nil)
 	if err != nil {
@@ -156,8 +146,6 @@ func TestFillMissingCoversEveryPointerField(t *testing.T) {
 		ID: "m", DisplayName: "n", Description: "d", Vendor: "v", Modality: "chat",
 		BillingMode: model.BillingModeTokens, Enabled: true,
 		Prices:        model.Prices{Input: i64p(1), Output: i64p(2), Call: i64p(3)},
-		Endpoints:     model.MustJSON([]string{"chat/completions"}),
-		Capabilities:  model.MustJSON([]string{"tool_call"}),
 		ContextWindow: 1000, MaxOutputTokens: 100,
 	}
 	var in Input

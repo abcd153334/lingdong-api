@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"lingdong-api/internal/apidoc"
 )
 
 // 本文件守「出厂种子本身」的三条底线。它不连库 —— 数据脏了不该等到写库才炸。
@@ -75,6 +77,26 @@ func TestBuiltinSeedHasNoSecrets(t *testing.T) {
 	for _, banned := range []string{`"keys":`, `"key_meta":`, `"balance_cny":`, `"health":`} {
 		if strings.Contains(raw, banned) {
 			t.Errorf("种子正文出现运行期字段 %s：请用 tools/presetdump 重新导出", banned)
+		}
+	}
+}
+
+func TestBuiltinMusicPresetRoles(t *testing.T) {
+	for _, g := range builtinPresetGroups() {
+		for _, m := range g.Models {
+			switch m.ID {
+			case "chirp-hawk":
+				if !apidoc.HasCap(m.Caps, apidoc.CapMusic) || apidoc.HasCap(m.Caps, apidoc.CapLyrics) {
+					t.Fatalf("chirp-hawk 必须只声明作曲: %v", m.Caps)
+				}
+			case "suno-lyrics":
+				if apidoc.HasCap(m.Caps, apidoc.CapMusic) || !apidoc.HasCap(m.Caps, apidoc.CapLyrics) {
+					t.Fatalf("suno-lyrics 必须只声明写词: %v", m.Caps)
+				}
+				if m.DisplayName != "SUNO 写词" {
+					t.Fatalf("suno-lyrics 展示名应为 SUNO 写词，实际 %q", m.DisplayName)
+				}
+			}
 		}
 	}
 }

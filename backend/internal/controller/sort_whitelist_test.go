@@ -23,6 +23,7 @@ var sortWhitelists = []struct {
 	{"billing.orders_list", orderSortColumns},
 	{"tasks.list", taskSortColumns},
 	{"files.list", fileSortColumns},
+	{"storage.list", fileSortColumns},
 }
 
 // sqlColumnPattern 是白名单"值"的唯一合法形态。

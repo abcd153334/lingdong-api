@@ -7,6 +7,10 @@
 # 查五件事：
 #   1. 顶层只允许代码目录（.github/backend/web/deploy/scripts + 四个元信息文件）
 #   2. 明确的禁止路径（交付文档、厂商资料、原型、备份、第三方副本、内部基础设施）
+#      注：本地开发脚本 `dev.ps1` / `dev-db.ps1` / `dev-env.ps1` / `dev-up.ps1` 含本机
+#      库口令取用方式，本应拒绝入库；`dev.ps1` 作为唯一的本地启动入口（后端会由它
+#      拉起更新执行器）是既有例外，DENY 里仍精确列举其余三者，不用宽泛的 dev* 通配。
+#      更新执行器已并入 `lingdong-api updater` 子命令，不再有 `dev-updater.ps1`。
 #   3. .md 只允许两类：
 #      a) 编译/测试必需（go:embed 的 skill、apidoc 夹具、根 README）；
 #      b) **部署文档**（deploy/README.md、deploy/edge/**、deploy/agent/**）——
@@ -30,7 +34,7 @@ section() { printf '\n\033[1m%s\033[0m\n' "$1"; }
 # ---------- 1. 顶层白名单 ----------
 section "1/5 顶层范围"
 ALLOWED_TOP='^(\.github|backend|web|deploy|scripts|testdata)/'
-ALLOWED_ROOT='^(README\.md|\.gitignore|\.gitattributes|\.dockerignore)$'
+ALLOWED_ROOT='^(README\.md|CONTRIBUTING\.md|\.gitignore|\.gitattributes|\.dockerignore)$'
 bad_top=$(git ls-files | grep -vE "$ALLOWED_TOP" | grep -vE "$ALLOWED_ROOT")
 if [ -n "$bad_top" ]; then
   while IFS= read -r f; do report "不允许的顶层路径: $f"; done <<< "$(echo "$bad_top" | head -20)"
@@ -42,7 +46,7 @@ fi
 
 # ---------- 2. 禁止路径 ----------
 section "2/5 禁止路径"
-DENY='^(docs/|API文档/|prototype/|lab/|data/|evidence/|outputs/|xunhupay-master/|new-api/|源代码|\.trae/|\.workbuddy/|deploy/backups/|deploy/\.release|scripts/dev[^/]*\.ps1$|scripts/setup-pg-user\.ps1$|scripts/live-rebuild\.py$|scripts/reset-doc-groups\.ps1$|scripts/duomi-nano-protocol\.sql$|scripts/gen-docs-fixtures\.mjs$|deploy/scripts/check-docs\.sh$|deploy/scripts/gen-env-doc\.sh$)'
+DENY='^(docs/|API文档/|prototype/|lab/|data/|evidence/|outputs/|xunhupay-master/|new-api/|源代码|\.trae/|\.workbuddy/|deploy/backups/|deploy/\.release|scripts/dev(\.ps1|-db\.ps1|-env\.ps1|-up\.ps1)$|scripts/setup-pg-user\.ps1$|scripts/live-rebuild\.py$|scripts/reset-doc-groups\.ps1$|scripts/duomi-nano-protocol\.sql$|scripts/gen-docs-fixtures\.mjs$|deploy/scripts/check-docs\.sh$|deploy/scripts/gen-env-doc\.sh$)'
 bad_path=$(git ls-files | grep -E "$DENY")
 if [ -n "$bad_path" ]; then
   while IFS= read -r f; do report "禁止入库: $f"; done <<< "$(echo "$bad_path" | head -20)"
@@ -54,7 +58,7 @@ fi
 
 # ---------- 3. .md 白名单 ----------
 section "3/5 文档白名单"
-MD_ALLOWED='^(README\.md|deploy/README\.md|deploy/edge/[^/]*\.md|deploy/edge/[^/]+/[^/]*\.md|deploy/optional/[^/]+/[^/]*\.md|backend/internal/service/agent/skill/[^/]+\.md|backend/internal/apidoc/testdata/[^/]+\.md)$'
+MD_ALLOWED='^(README\.md|CONTRIBUTING\.md|deploy/README\.md|deploy/edge/[^/]*\.md|deploy/edge/[^/]+/[^/]*\.md|deploy/optional/[^/]+/[^/]*\.md|backend/internal/service/agent/skill/[^/]+\.md|backend/internal/apidoc/testdata/[^/]+\.md)$'
 bad_md=$(git ls-files '*.md' | grep -vE "$MD_ALLOWED")
 if [ -n "$bad_md" ]; then
   while IFS= read -r f; do report "多余文档: $f"; done <<< "$(echo "$bad_md" | head -20)"

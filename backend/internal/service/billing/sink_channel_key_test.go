@@ -2,6 +2,7 @@ package billing
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"lingdong-api/internal/model"
@@ -83,5 +84,24 @@ func TestReleaseChannelKeyIDEmptyDoesNotOverwrite(t *testing.T) {
 	}
 	if got2.ChannelKeyID != second {
 		t.Fatalf("失败行的密钥归属未落库: %q", got2.ChannelKeyID)
+	}
+}
+
+func TestSettleTruncatesUpstreamRequestID(t *testing.T) {
+	base := context.Background()
+	svc, sess := seedSession(t, base)
+	long := strings.Repeat("x", 300)
+	if _, err := svc.Settle(base, sess, SettleInput{
+		StatusCode: 200, Usage: Usage{PromptTokens: 100},
+		UsageSource: "upstream", UpstreamRequestID: long,
+	}); err != nil {
+		t.Fatalf("超长上游单号不应让结算失败: %v", err)
+	}
+	var u model.Usage
+	if err := svc.db.First(&u, sess.UsageID).Error; err != nil {
+		t.Fatalf("读 usage 失败: %v", err)
+	}
+	if len([]rune(u.UpstreamRequestID)) != 128 {
+		t.Fatalf("upstream_request_id 长度 = %d, want 128", len([]rune(u.UpstreamRequestID)))
 	}
 }

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useReducer, useRef } from "react";
 import { toast } from "sonner";
 
 import { confirmDialog } from "@/components/common/ConfirmDialog";
@@ -6,30 +6,99 @@ import { Dialog } from "@/components/common/Dialog";
 import { EmptyState } from "@/components/common/EmptyState";
 import { EntityCell } from "@/components/common/EntityCell";
 import { Field } from "@/components/common/Field";
-import { SwitchRow } from "@/components/common/SwitchRow";
 import { Tag } from "@/components/common/StatusTag";
 import { useModelBindingsQuery, useApplyModelBindingsMutation } from "@/lib/api";
 import { ApiError } from "@/lib/apiClient";
 import type { ChannelItem, ModelBindingRow } from "@/types";
 
 /**
+ * 用户操作覆盖层（overlay）里的一条编辑意图。
+ *  - FieldOp：该渠道行的期望字段值（勾选新增 / 字段修改）；
+ *  - "removed"：用户解除了 base 里存在的绑定（保存后即删除）。
+ */
+type FieldOp = { upstream_model: string; weight: number; priority: number };
+type EditOp = FieldOp | "removed";
+
+/** 组件里唯一的本地状态：用户意图 + 409 横幅。服务端真相只在 query 缓存里。 */
+interface OverlayState {
+  /** key = channel_id；Map 本身不可变，每次变更产生新 Map。 */
+  edits: Map<number, EditOp>;
+  /** 409 冲突横幅；保存成功或重开时清除。 */
+  conflict: boolean;
+}
+
+type OverlayAction =
+  | { type: "add"; ch: number }
+  /** 勾选被自己移除的 base 绑定 / 撤销纯新增：删掉覆盖，还原为服务端原值。 */
+  | { type: "revert"; ch: number }
+  | { type: "remove"; ch: number }
+  | { type: "field"; ch: number; op: FieldOp }
+  | { type: "saved" }
+  | { type: "conflict" }
+  | { type: "reset" };
+
+function overlayReducer(state: OverlayState, action: OverlayAction): OverlayState {
+  switch (action.type) {
+    case "add":
+      return {
+        ...state,
+        edits: new Map(state.edits).set(action.ch, { upstream_model: "", weight: 1, priority: 1 }),
+      };
+    case "revert": {
+      if (!state.edits.has(action.ch)) return state;
+      const edits = new Map(state.edits);
+      edits.delete(action.ch);
+      return { ...state, edits };
+    }
+    case "remove": {
+      const edits = new Map(state.edits);
+      edits.set(action.ch, "removed");
+      return { ...state, edits };
+    }
+    case "field":
+      return { ...state, edits: new Map(state.edits).set(action.ch, action.op) };
+    case "saved":
+      return { edits: new Map(), conflict: false };
+    case "conflict":
+      return { ...state, conflict: true };
+    case "reset":
+      return { edits: new Map(), conflict: false };
+  }
+}
+
+/**
  * 绑定渠道面板（整组 PUT，取代旧的单条 BindDialog）。
  *
- * 语义核心（见设计方案 §4）：整组保存 = "未提交即删除"。因此安全边界全在
- * **草稿的构造方式**上：
- *   - 草稿**只**由 GET 返回的 `bindings[]` 构造，渠道信息（名称/状态/分组）只用于
- *     展示与候选过滤，绝不参与草稿 —— 渠道列表少一行时草稿也不会跟着少一行，
- *     也就不会"渠道列表还没回来 → 整组保存静默解绑"（§4.3 / M1）。
- *   - 保存时只提交草稿里的 channel_id 集合，绝不按渲染的行重拼。
- *   - 版本 CAS（409 model_conflict）负责并发：别人先改 → 重取快照、保留草稿。
+ * 数据链路（§3 目标架构）：**单一真相 + 覆盖层，一条直线**。
+ *   - 服务端真相（唯一）：query 缓存 `["admin","model-bindings",modelId]`；
+ *   - 本地意图（唯一）：`useReducer({edits, conflict})`，edits 是用户操作覆盖层；
+ *   - 一切展示态纯派生（useMemo），**没有任何写本地状态的"对齐 effect"**：
+ *       baseRows  = q.data.bindings 归一（enabled:true）
+ *       draftRows = baseRows ⊕ edits        ← refetch 竞态自动 rebase
+ *       dirty     = edits.size > 0          ← 不比较两张 Map
+ *       version   = q.data.model.version    ← 无本地版本副本
+ *   - 保存成功：mutation 用 PUT 响应 `setQueryData` 回写缓存（api/index.ts §6），
+ *     组件只清空 edits —— 缓存即最终值，重开立即正确、无 refetch 窗口。
  *
- * 行状态机（§4.4）：未绑定候选 / 已绑定·启用 / 绑定停用 / 渠道停用 四态，
- * 只有"新增"受渠道状态与模态约束；存量绑定（哪怕渠道停用）都可改可解绑。
+ * 历史教训（v3 方案 §2.3）：旧架构的草稿/快照/版本三个本地副本靠
+ * effect 与查询缓存对齐，最终状态取决于时序；上一轮的"对齐规则"更是引入了
+ * deps 含被写状态的渲染死循环（点击被重建周期吞掉）。覆盖层架构下这类循环
+ * 在结构上不可能存在：派生不写状态，事件只经 reducer 一处入口。
+ *
+ * 保存语义（§4）：整组保存 = "未提交即删除"。载荷 = [...draftRows.values()]，
+ * 只由服务端 bindings ⊕ edits 构成，渠道信息只用于展示，绝不参与载荷 ——
+ * 渠道列表没回来时不会静默解绑（§4.3 / M1）。并发由版本 CAS（409）负责：
+ * 冲突时 edits 保留、draftRows 自动 rebase 到服务端最新。
+ *
+ * 行状态机：未绑定候选 / 已勾选（绑定且启用）/ 渠道停用 三态。人工路径没有
+ * "停用绑定"这个第二状态；只有"新增"受渠道状态与模态约束，存量绑定（哪怕
+ * 渠道停用）都可改可解绑。所有行渲染在**单容器**里（勾选置顶是原子 move），
+ * 消除旧双容器勾选搬家的 remount 竞态。
  */
 export function BindingsDialog({
   open,
   modelId,
-  channels,
+  channels = [],
   highlightChannelId,
   onClose,
   onSaved,
@@ -37,7 +106,7 @@ export function BindingsDialog({
   open: boolean;
   /** 要编辑的模型 id；null 时不请求（面板常驻，关闭态不发请求） */
   modelId: string | null;
-  /** 全量渠道（来自页面顶部 page:0 拉取）；只用于展示与候选过滤，不参与草稿 */
+  /** 全量渠道（来自页面顶部 page:0 拉取）；只用于展示与候选过滤，不参与载荷 */
   channels: ChannelItem[];
   /** 从渠道视图打开时，高亮当前渠道这一行 */
   highlightChannelId?: number | null;
@@ -47,51 +116,53 @@ export function BindingsDialog({
 }) {
   const q = useModelBindingsQuery(open ? modelId : null);
   const apply = useApplyModelBindingsMutation();
-
-  /** 草稿：由 GET 的 bindings[] 构造，key = channel_id。 */
-  const [draft, setDraft] = useState<Map<number, ModelBindingRow> | null>(null);
-  /** 快照：打开时 GET 返回的那一份，用于"无改动禁用"与"关闭二次确认"。 */
-  const [snapshot, setSnapshot] = useState<Map<number, ModelBindingRow> | null>(null);
-  /** 保存后回填的新版本号（GET 的 model.version 只是打开那一刻的）。 */
-  const [version, setVersion] = useState<number>(0);
-  /** 409 后的刷新横幅：保留草稿、覆盖快照。 */
-  const [conflict, setConflict] = useState(false);
+  const [overlay, dispatch] = useReducer(overlayReducer, {
+    edits: new Map<number, EditOp>(),
+    conflict: false,
+  });
   /** 关闭时弹过二次确认的话，这次 onClose 直接放行（避免死循环）。 */
   const closingRef = useRef(false);
 
-  /** 是否已经完成过首次草稿构造（区分初始加载 vs 409 冲突后的 refetch）。 */
-  const initializedRef = useRef(false);
-
-  // 打开模型变化时重置面板：草稿/快照都清空，等 GET 回来再构造。
+  // 全组件唯一保留的 effect（§7 D-2）：重开/切模型时重置用户意图。语义是
+  // "重置"，不是"对齐"——它不读查询数据、不写任何派生状态，不存在循环可能。
   useEffect(() => {
     if (open) {
-      initializedRef.current = false;
-      setDraft(null);
-      setSnapshot(null);
-      setVersion(0);
-      setConflict(false);
+      dispatch({ type: "reset" });
       closingRef.current = false;
     }
   }, [open, modelId]);
 
-  // GET 成功 → 构造草稿与快照（两者都是 bindings[] 的副本；只有一次构造，M1）。
-  //
-  // 区分两种情形：
-  //   - 初始加载：草稿与快照都从 GET 构造；
-  //   - 409 冲突后的 refetch：**只**更新快照与新版本，草稿保留
-  //     （否则一次刷新就把用户没保存的改动冲掉，违背 §4.7「保留草稿」）。
-  useEffect(() => {
-    if (!open || !q.data) return;
+  /** 服务端真相行集：GET 的 bindings[]（enabled 归一：老库认领渠道上可能还有 false）。 */
+  const baseRows = useMemo(() => {
     const map = new Map<number, ModelBindingRow>();
-    for (const b of q.data.bindings) map.set(b.channel_id, b);
-    if (!initializedRef.current) {
-      setDraft(new Map(map));
-      setConflict(false);
-      initializedRef.current = true;
+    if (q.data) for (const b of q.data.bindings) map.set(b.channel_id, { ...b, enabled: true });
+    return map;
+  }, [q.data]);
+
+  /** 生效草稿 = baseRows ⊕ edits。唯一的对齐公式（§3）：refetch 落地时自动 rebase。 */
+  const draftRows = useMemo(() => {
+    const map = new Map<number, ModelBindingRow>();
+    for (const [ch, b] of baseRows) map.set(ch, b);
+    for (const [ch, op] of overlay.edits) {
+      if (op === "removed") map.delete(ch);
+      else
+        map.set(ch, {
+          channel_id: ch,
+          upstream_model: op.upstream_model,
+          weight: op.weight,
+          priority: op.priority,
+          enabled: true,
+        });
     }
-    setSnapshot(new Map(map));
-    setVersion(q.data.model.version);
-  }, [open, q.data]);
+    return map;
+  }, [baseRows, overlay.edits]);
+
+  /** 未保存改动 = 覆盖层非空。不再比较草稿与服务端快照两张 Map。 */
+  const dirty = overlay.edits.size > 0;
+  /** CAS 版本号唯一来源：缓存里的 model.version（保存成功由 setQueryData 更新）。 */
+  const version = q.data?.model.version ?? 0;
+  const model = q.data?.model;
+  const fit = q.data?.fit ?? {};
 
   const channelById = useMemo(() => {
     const m = new Map<number, ChannelItem>();
@@ -99,45 +170,20 @@ export function BindingsDialog({
     return m;
   }, [channels]);
 
-  /** 该渠道是否在草稿里被勾选（有绑定行）。 */
-  const isBound = (ch: number) => draft?.has(ch) ?? false;
-
-  /** 是否有未保存改动（逐行比，D6）。 */
-  const dirty = useMemo(() => {
-    if (!draft || !snapshot) return false;
-    if (draft.size !== snapshot.size) return true;
-    for (const [ch, b] of draft) {
-      const s = snapshot.get(ch);
-      if (!s) return true;
-      if (
-        s.upstream_model !== b.upstream_model ||
-        s.weight !== b.weight ||
-        s.priority !== b.priority ||
-        s.enabled !== b.enabled
-      ) {
-        return true;
-      }
-    }
-    return false;
-  }, [draft, snapshot]);
-
-  const model = q.data?.model;
-  const fit = q.data?.fit ?? {};
-
   // 端点覆盖（§4.6）：已声明端点逐个检查是否有「勾选 ∧ 启用 ∧ 渠道启用 ∧ fit 覆盖」的行。
   const coverageGap = useMemo(() => {
-    if (!model || !draft) return [] as string[];
-    if (model.endpoints.length === 0) return [];
-    const endpoints = model.endpoints;
+    if (!model) return [] as string[];
+    // 契约尚未编译（或旧库缺列）时 endpoints 可能是 null：不能直接读 .length。
+    const endpoints = model.endpoints ?? [];
+    if (endpoints.length === 0) return [];
     const missing: string[] = [];
     for (const ep of endpoints) {
       let covered = false;
-      for (const [ch, b] of draft) {
-        if (!b.enabled) continue;
+      for (const [ch] of draftRows) {
         const c = channelById.get(ch);
         if (!c || c.status !== 1) continue;
         const f = fit[c.adapter_id];
-        if (f && f.modality_ok && !f.missing_endpoints.includes(ep)) {
+        if (f && f.modality_ok && !(f.missing_endpoints ?? []).includes(ep)) {
           covered = true;
           break;
         }
@@ -145,26 +191,23 @@ export function BindingsDialog({
       if (!covered) missing.push(ep);
     }
     return missing;
-  }, [model, draft, channelById, fit]);
+  }, [model, draftRows, channelById, fit]);
 
   /** 当前模型是否"零可用"（没有任何启用绑定落在启用渠道上）。 */
   const usableCount = useMemo(() => {
-    if (!draft) return 0;
     let n = 0;
-    for (const [ch, b] of draft) {
-      if (!b.enabled) continue;
+    for (const [ch] of draftRows) {
       const c = channelById.get(ch);
       if (c && c.status === 1) n++;
     }
     return n;
-  }, [draft, channelById]);
+  }, [draftRows, channelById]);
 
   /** 预计占比：同优先级内 (w+10)/Σ(w+10)，按渠道权重现算，不写死。 */
   const weightShare = (ch: number, w: number, priority: number): number | null => {
-    if (!draft) return null;
     let sum = 0;
     let target = 0;
-    for (const [id, b] of draft) {
+    for (const [id, b] of draftRows) {
       if (b.priority !== priority) continue;
       const c = channelById.get(id);
       if (!c || c.status !== 1) continue;
@@ -174,24 +217,20 @@ export function BindingsDialog({
     return sum > 0 ? target / sum : null;
   };
 
-  // 候选渠道（§4.5）：可新增 = status=1 ∧ fit.modality_ok ∧ 未绑定。
-  const candidateChannels = useMemo(() => {
-    return channels.filter((c) => {
-      if (isBound(c.id)) return false;
-      if (c.status !== 1) return false;
-      const f = fit[c.adapter_id];
-      return !!f && f.modality_ok;
-    });
-  }, [channels, draft, fit]);
-
-  // 已绑定渠道（含停用渠道的存量绑定，§4.4 必须列出且可改可解绑）。
-  const boundChannels = useMemo(() => {
+  /**
+   * 单容器稳定行列表（§5）：已勾选置顶（draftRows 顺序），其余候选渠道按
+   * channels 现有顺序跟在后面。勾选/取消只改变行内容与排序位置，React 在
+   * 同容器内按 key 原子 move、节点不卸载——快速连点不会落在被卸载的旧节点上。
+   * 停用且未绑定 / 不承接模态的渠道不渲染（由 hiddenCount 汇总，口径不变）。
+   */
+  const listRows = useMemo(() => {
     const out: ChannelItem[] = [];
-    if (!draft) return out;
-    for (const [ch] of draft) {
+    const listed = new Set<number>();
+    for (const [ch] of draftRows) {
       const c = channelById.get(ch);
       if (c) {
         out.push(c);
+        listed.add(ch);
       } else {
         // 渠道已被删除：仍保留这一行以便解绑（整组保存时它会被差量删除）。
         out.push({
@@ -222,45 +261,61 @@ export function BindingsDialog({
         });
       }
     }
+    for (const c of channels) {
+      if (listed.has(c.id)) continue;
+      if (c.status !== 1) continue;
+      const f = fit[c.adapter_id];
+      if (!f || !f.modality_ok) continue;
+      out.push(c);
+    }
     return out;
-  }, [draft, channelById]);
+  }, [draftRows, channelById, channels, fit]);
 
-  // "没列出来的"（§4.5 底部汇总）：停用/不承接模态的渠道数。
+  // "没列出来的"（§4.5 底部汇总）：停用/不承接模态的渠道数（算法不变）。
   const hiddenCount = useMemo(() => {
     return channels.filter((c) => {
-      if (isBound(c.id)) return false;
+      if (draftRows.has(c.id)) return false;
       if (c.status !== 1) return true;
       const f = fit[c.adapter_id];
       return !f || !f.modality_ok;
     }).length;
-  }, [channels, draft, fit]);
+  }, [channels, draftRows, fit]);
 
+  /** 勾选/取消勾选（§4 事件表：四次分派对应四种 base×effective 组合）。 */
   const toggleBound = (ch: number) => {
-    setDraft((prev) => {
-      if (!prev) return prev;
-      const next = new Map(prev);
-      if (next.has(ch)) {
-        next.delete(ch);
-      } else {
-        next.set(ch, { channel_id: ch, upstream_model: "", weight: 1, priority: 1, enabled: true });
-      }
-      return next;
-    });
+    const effective = draftRows.has(ch);
+    const inBase = baseRows.has(ch);
+    if (effective) {
+      // 取消勾选：base 有的标记移除；纯新增（base 无）撤掉覆盖。
+      dispatch({ type: inBase ? "remove" : "revert", ch });
+    } else if (inBase) {
+      // 勾选此前被自己移除的绑定：还原为服务端原值（优于重置为默认值）。
+      dispatch({ type: "revert", ch });
+    } else {
+      // 勾选纯新增：默认字段。
+      dispatch({ type: "add", ch });
+    }
   };
 
-  const updateField = (ch: number, patch: Partial<ModelBindingRow>) => {
-    setDraft((prev) => {
-      if (!prev) return prev;
-      const next = new Map(prev);
-      const cur = next.get(ch);
-      if (cur) next.set(ch, { ...cur, ...patch });
-      return next;
+  /** 字段编辑：基于当前生效值打补丁（§4：edits.set(ch, {...当前生效值, ...patch})）。 */
+  const updateField = (ch: number, patch: Partial<FieldOp>) => {
+    const cur = draftRows.get(ch);
+    if (!cur) return;
+    dispatch({
+      type: "field",
+      ch,
+      op: {
+        upstream_model: cur.upstream_model,
+        weight: cur.weight,
+        priority: cur.priority,
+        ...patch,
+      },
     });
   };
 
   /** 全取消勾选（§4.8）：在售模型禁用保存 + 指引先停用；停用模型允许清空。 */
   const inSale = model?.enabled ?? true;
-  const allUnchecked = draft != null && draft.size === 0;
+  const allUnchecked = q.data != null && draftRows.size === 0;
   const saveBlocked =
     allUnchecked && inSale
       ? "要全部解绑，请先在列表的状态列停用该模型"
@@ -269,28 +324,24 @@ export function BindingsDialog({
         : "";
 
   const save = () => {
-    if (!model || !draft) return;
+    if (!q.data) return;
     if (!dirty) return;
-    const bindings = [...draft.values()];
+    const bindings = [...draftRows.values()];
     apply.mutate(
-      { modelId: model.id, version, bindings },
+      { modelId: q.data.model.id, version, bindings },
       {
         onSuccess: (res) => {
-          // 就地重置快照：bindings 回服务端最终集合（含归一），version 回新版本（D2）。
-          const map = new Map<number, ModelBindingRow>();
-          for (const b of res.bindings) map.set(b.channel_id, b);
-          setDraft(new Map(map));
-          setSnapshot(new Map(map));
-          setVersion(res.version);
-          setConflict(false);
+          // 缓存已由 mutation 的 setQueryData 回写成响应值；这里只清用户意图。
+          dispatch({ type: "saved" });
           for (const n of res.notes ?? []) toast.warning(n.message);
           toast.success("绑定已保存");
           onSaved?.();
         },
         onError: (e) => {
           if (e instanceof ApiError && e.code === 409) {
-            // 别人先改：保留草稿，覆盖快照 + 新版本，顶部横幅提示核对。
-            setConflict(true);
+            // 别人先改：edits 原样保留，draftRows 会在 refetch 落地后自动 rebase
+            // 到服务端最新（§4 事件表）；横幅提示核对，CAS 版本随缓存更新。
+            dispatch({ type: "conflict" });
             void q.refetch();
             return;
           }
@@ -307,7 +358,7 @@ export function BindingsDialog({
 
   const requestClose = async () => {
     if (closingRef.current) return;
-    if (dirty && !conflict) {
+    if (dirty) {
       const ok = await confirmDialog({
         title: "放弃未保存的改动？",
         body: <p>面板里有未保存的绑定改动，关闭将丢失这些修改。</p>,
@@ -321,7 +372,7 @@ export function BindingsDialog({
   };
 
   const renderRow = (ch: ChannelItem) => {
-    const b = draft?.get(ch.id);
+    const b = draftRows.get(ch.id);
     const bound = !!b;
     const chanDisabled = ch.status !== 1;
     const f = fit[ch.adapter_id];
@@ -329,9 +380,7 @@ export function BindingsDialog({
     const share = b ? weightShare(ch.id, b.weight, b.priority) : null;
 
     // 行状态机（§4.4）。
-    const stateTag = !bound ? null : !b.enabled ? (
-      <Tag tone="warning">已停用</Tag>
-    ) : chanDisabled ? (
+    const stateTag = !bound ? null : chanDisabled ? (
       <Tag tone="gray" title="渠道已停用，不参与选路">
         渠道已停用
       </Tag>
@@ -390,7 +439,11 @@ export function BindingsDialog({
                   onChange={(e) => updateField(ch.id, { weight: Number(e.target.value) })}
                 />
               </Field>
-              <Field label="分层优先级" hint="数字小的先被选中">
+              <Field
+                label="分层优先级"
+                tip="数字小的先被选中；备用线路设为 2，主线路全部失败才会用到"
+                hint="同优先级内按权重分摊流量"
+              >
                 <input
                   type="number"
                   min={1}
@@ -400,17 +453,10 @@ export function BindingsDialog({
                 />
               </Field>
             </div>
-            <SwitchRow
-              id={`bind-enabled-${ch.id}`}
-              label="启用这条绑定"
-              tip="停用后该模型在本渠道上不参与选路，绑定本身保留"
-              checked={b.enabled}
-              onChange={(v) => updateField(ch.id, { enabled: v })}
-            />
             {chanDisabled ? (
               <p className="muted small">渠道已停用，不参与选路（存量绑定仍可改、可解绑）。</p>
-            ) : f && f.missing_endpoints.length > 0 ? (
-              <p className="muted small">该渠道不承接：{f.missing_endpoints.join("、")}</p>
+            ) : f && (f.missing_endpoints ?? []).length > 0 ? (
+              <p className="muted small">该渠道不承接：{(f.missing_endpoints ?? []).join("、")}</p>
             ) : null}
           </div>
         ) : null}
@@ -431,7 +477,7 @@ export function BindingsDialog({
           variant: "primary",
           disabled:
             q.isLoading ||
-            !draft ||
+            !q.data ||
             !dirty ||
             !!saveBlocked ||
             apply.isPending ||
@@ -453,11 +499,11 @@ export function BindingsDialog({
             </button>
           }
         />
-      ) : !draft ? (
+      ) : !q.data ? (
         <EmptyState variant="loading" title="准备中…" />
       ) : (
         <div className="ms-bind">
-          {conflict ? (
+          {overlay.conflict ? (
             <div className="alert-banner warn" role="status">
               <span>
                 <b>模型已被他人修改，已刷新最新绑定</b>
@@ -466,7 +512,12 @@ export function BindingsDialog({
             </div>
           ) : null}
 
-          {boundChannels.length === 0 && candidateChannels.length === 0 ? (
+          <p className="muted small">
+            勾选即绑定并启用，取消勾选即解绑。需要主备时把备用渠道的「分层优先级」设为 2
+            ，主线路全部失败才会用到。
+          </p>
+
+          {listRows.length === 0 ? (
             <EmptyState
               title="没有可绑定的渠道"
               desc={
@@ -476,10 +527,7 @@ export function BindingsDialog({
               }
             />
           ) : (
-            <div className="ms-bind__list">
-              {boundChannels.map(renderRow)}
-              {candidateChannels.map(renderRow)}
-            </div>
+            <div className="ms-bind__list">{listRows.map(renderRow)}</div>
           )}
 
           {hiddenCount > 0 ? (
@@ -488,7 +536,7 @@ export function BindingsDialog({
 
           {coverageGap.length > 0 && usableCount > 0 ? (
             <p className="ms-bind__error" role="alert">
-              端点无承接：{coverageGap.join("、")} —— 至少要有「勾选 ∧ 启用 ∧ 渠道启用」的绑定能承接这些端点，否则文档会承诺一个没人能用的接口。
+              端点无承接：{coverageGap.join("、")} —— 至少要有「已勾选且渠道启用」的绑定能承接这些端点，否则文档会承诺一个没人能用的接口。
             </p>
           ) : usableCount === 0 ? (
             <p className="muted small">当前没有可用渠道，模型不会对外提供。</p>

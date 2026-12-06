@@ -185,12 +185,28 @@ func EffectiveMode(mode string, sp model.SpecPrices) string {
 	return model.BillingModeTokens
 }
 
+// EffectiveModeFor 在 EffectiveMode 上加**模态**约束。
+//
+// tokens 是 models.billing_mode 的列默认值；媒体模型残留 spec_prices 时，
+// 只有媒体模态允许升级为 spec。chat/embedding/rerank 的 spec 残留不能被
+// 解释成按规格计费，否则一笔对话会按图片/视频价目出价。
+func EffectiveModeFor(mode string, sp model.SpecPrices, modality string) string {
+	if len(ModalityKinds(modality)) == 0 {
+		m := strings.TrimSpace(mode)
+		if m == "" {
+			return model.BillingModeTokens
+		}
+		return m
+	}
+	return EffectiveMode(mode, sp)
+}
+
 // Effective 返回纠偏后的快照与本次纠偏产生的 anomaly（逗号分隔，可能为空）。
 //
 // 不改入参：快照是要落库的账单凭证，调用方应当显式替换。
 func Effective(s Snapshot, modality string) (Snapshot, string) {
 	flags := ""
-	if mode := EffectiveMode(s.BillingMode, s.SpecPrice); mode != s.BillingMode {
+	if mode := EffectiveModeFor(s.BillingMode, s.SpecPrice, modality); mode != s.BillingMode {
 		s.BillingMode = mode
 		flags = joinSpecFlags(flags, model.AnomalyBillingModeCoerced)
 	}

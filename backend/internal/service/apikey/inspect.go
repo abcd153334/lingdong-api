@@ -19,12 +19,12 @@ import (
 // 等于挂着诊断的名义、拿不到诊断的信息。
 //
 // 与 Authenticate 的边界（这不是第二套判定）：
-//   - 只做哈希比对（主钥 → 上一代），不判 status、不判有效期、不判 IP；
-//   - 不续期、不刷新 last_used_at —— 被禁的钥不该因为"被看了一眼"而续命；
+//   - 只做哈希比对，不判 status、不判有效期、不判 IP；
+//   - 不刷新 last_used_at —— 被禁的钥不该因为"被看了一眼"而续命；
 //   - **不构成任何授权**：没有任何数据端点用它放行。
 //
 // 安全上不扩大暴露面：调用方已经持有明文，而 401 的 error_code 本来就会
-// 告诉它同样的结论（被禁 / 过期 / 已退役 / IP 不符）。这里只是把它一次说清。
+// 告诉它同样的结论（被禁 / 过期 / IP 不符）。这里只是把它一次说清。
 func Inspect(plain string) (*model.APIKey, error) {
 	h := Hash(plain)
 	var k model.APIKey
@@ -32,15 +32,8 @@ func Inspect(plain string) (*model.APIKey, error) {
 	if err == nil {
 		return &k, nil
 	}
-	if !errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, fmt.Errorf("%w: %v", ErrAuthUnavailable, err)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, ErrKeyGone
 	}
-	// 上一代明文：接入方在重叠窗口里可能正拿着它，自检必须能诊断这一代。
-	if err := db.DB.Where("prev_key_hash = ?", h).First(&k).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, ErrKeyGone
-		}
-		return nil, fmt.Errorf("%w: %v", ErrAuthUnavailable, err)
-	}
-	return &k, nil
+	return nil, fmt.Errorf("%w: %v", ErrAuthUnavailable, err)
 }

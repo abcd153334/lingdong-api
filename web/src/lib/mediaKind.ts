@@ -21,16 +21,21 @@ const EXT_MIME: Record<string, string> = {
   avif: "image/avif",
   bmp: "image/bmp",
   svg: "image/svg+xml",
+  heic: "image/heic",
+  heif: "image/heif",
   mp4: "video/mp4",
   webm: "video/webm",
   mov: "video/quicktime",
   m4v: "video/x-m4v",
   mkv: "video/x-matroska",
+  ogv: "video/ogg",
   mp3: "audio/mpeg",
   wav: "audio/wav",
   m4a: "audio/mp4",
   aac: "audio/aac",
   ogg: "audio/ogg",
+  oga: "audio/ogg",
+  opus: "audio/opus",
   flac: "audio/flac",
   txt: "text/plain",
   json: "application/json",
@@ -62,10 +67,19 @@ export function kindOfMime(mime?: string): MediaKind | "" {
   return "";
 }
 
-/** 综合判定：MIME 优先，其次扩展名，最后用调用方给的提示兜底。 */
+/** 从 data URL 头提取 MIME（`data:image/png;base64,...`）。 */
+export function mimeOfDataUrl(url?: string): string {
+  if (!url || !/^data:/i.test(url)) return "";
+  const m = /^data:([^;,]+)[;,]/.exec(url);
+  return m ? m[1].trim().toLowerCase() : "";
+}
+
+/** 综合判定：MIME 优先，其次 data URL 头，其次扩展名，最后用调用方给的提示兜底。 */
 export function resolveMediaKind(kind?: string, mime?: string, url?: string): MediaKind {
   const byMime = kindOfMime(mime);
   if (byMime) return byMime;
+  const byData = kindOfMime(mimeOfDataUrl(url));
+  if (byData) return byData;
   const byUrl = kindOfMime(mimeOfUrl(url));
   if (byUrl) return byUrl;
   if (kind === "image" || kind === "video" || kind === "audio" || kind === "text") return kind;

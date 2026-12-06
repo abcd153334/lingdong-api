@@ -1,8 +1,8 @@
 package apidoc
 
 import (
-	"regexp"
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 	"testing"
@@ -14,7 +14,7 @@ import (
 // ① key / 板块 / 匹配词必须自洽。
 func TestFamilyDocsShape(t *testing.T) {
 	seen := map[string]bool{}
-	for _, f := range AllFamilyDocs() {
+	for _, f := range FamilyDocs() {
 		if f.Key == "" || f.Title == "" || f.Summary == "" {
 			t.Fatalf("族 %q 缺 key / title / summary", f.Key)
 		}
@@ -45,7 +45,7 @@ func TestFamilyDocsFollowSectionOrder(t *testing.T) {
 // ③ Match 词互不为前缀/子串，且合成 ID 只命中一族。
 func TestFamilyMatchDisjoint(t *testing.T) {
 	tokens := map[string]string{}
-	for _, f := range AllFamilyDocs() {
+	for _, f := range FamilyDocs() {
 		for _, m := range f.Match {
 			if other, ok := tokens[m]; ok {
 				t.Fatalf("Match 词 %q 同时属于 %q 与 %q", m, other, f.Key)
@@ -70,7 +70,7 @@ func TestFamilyMatchDisjoint(t *testing.T) {
 	}
 }
 
-// ④ 每个**已上架**的族都必须有内容完整的文档，且文档里的端点属于本族板块。
+// ④ 每个族都必须有内容完整的文档，且文档里的端点属于本族板块。
 //
 // 这是「声明了却没写文档」的唯一守卫：FamilyDoc 不再携带接口清单，
 // 页面清单完全来自 familyEndpointTable —— 漏写一族的表现是"这个族的页面空着"，
@@ -79,7 +79,7 @@ func TestEveryActiveFamilyHasDocs(t *testing.T) {
 	for _, f := range FamilyDocs() {
 		eps := FamilyEndpointsOf(f)
 		if len(eps) == 0 {
-			t.Fatalf("族 %q 已上架但没有接口文档（在 familyEndpointTable 里补，或把它标记为 Deferred）", f.Key)
+			t.Fatalf("族 %q 没有接口文档（在 familyEndpointTable 里补）", f.Key)
 		}
 		inFamily := map[DocumentKey]bool{}
 		for _, e := range eps {
@@ -170,7 +170,7 @@ func TestFamilyExampleModelBelongsToFamily(t *testing.T) {
 
 // ⑦ 一族的文案里不得出现别家的名字（T4：跨族串味）。
 func TestFamilyCopyDoesNotMentionOtherFamilies(t *testing.T) {
-	all := AllFamilyDocs()
+	all := FamilyDocs()
 	for _, f := range FamilyDocs() {
 		var sb strings.Builder
 		for _, e := range FamilyEndpointsOf(f) {
@@ -184,7 +184,7 @@ func TestFamilyCopyDoesNotMentionOtherFamilies(t *testing.T) {
 		}
 		text := strings.ToLower(sb.String())
 		for _, other := range all {
-			if other.Key == f.Key || other.Deferred {
+			if other.Key == f.Key {
 				continue
 			}
 			if strings.Contains(text, strings.ToLower(other.Title)) {
@@ -258,22 +258,16 @@ func TestEveryContractDocIsSeeded(t *testing.T) {
 		}
 	}
 
-	// 方向二：登记过的每条路由都得有页（暂不上架的族除外）。
+	// 方向二：登记过的每条路由都得有页。
 	//
 	// 这一条才是「少了一族」的真正守卫：只看节点内部一致性的话，
 	// 整个族没被收录也能全绿。
-	pending := map[Kind]bool{}
-	for _, f := range AllFamilyDocs() {
-		for _, k := range f.PendingKinds {
-			pending[k] = true
-		}
-	}
 	covered := map[DocumentKey]bool{}
 	for pk := range seeded {
 		covered[pk.Transport()] = true
 	}
 	for d := range registered {
-		if covered[d] || pending[d.Kind] {
+		if covered[d] {
 			continue
 		}
 		t.Fatalf("端点 %s 登记了，但没有任何节点收录它：这一页永远不会出现在站点上", d)

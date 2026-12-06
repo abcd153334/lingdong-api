@@ -20,6 +20,7 @@ import (
 	"lingdong-api/internal/service/audit"
 	"lingdong-api/internal/service/channel"
 	"lingdong-api/internal/service/channelhealth"
+	"lingdong-api/internal/service/contractderive"
 	"lingdong-api/internal/service/iconref"
 	"lingdong-api/internal/service/lifecycle"
 	specsvc "lingdong-api/internal/service/spec"
@@ -87,7 +88,7 @@ type adapterItem struct {
 	//
 	// 为什么不叫 icon：`icon` 在渠道上是"编辑回填用的令牌"，两者语义不同；
 	// 且令牌不该出库（地址形态由 service/iconref 唯一决定）。
-	// 只有内置适配器有值：自建规格画供应商的标会让人以为它是官方直连。
+	// 内置项来自静态元数据；自建规格来自 adapter_specs.icon（未配置则为空）。
 	IconURL string `json:"icon_url"`
 }
 
@@ -138,6 +139,7 @@ func adaptersView(base string) []adapterItem {
 			SpecID: sp.ID, Version: sp.Version, ChannelCount: sp.ChannelCount,
 			SupportsDeclarative: true, SupportsOptions: false,
 			Endpoints: sp.Endpoints,
+			IconURL:   iconref.URL(base, sp.Icon),
 		})
 	}
 	return items
@@ -237,7 +239,8 @@ func UpdateAdminChannel(c *gin.Context) {
 	}
 	audit.RecordOrWarn(db.DB, c.GetUint64("user_id"), audit.ActionChannelUpdate, "channel", strconv.FormatUint(id, 10),
 		gin.H{"name": item.Name})
-	// base_url / adapter_id / 分组都可能改变可路由性：目录与文档要跟着重算。
+	// base_url / adapter_id / 分组都可能改变可路由性：目录、文档与模型契约要跟着重算。
+	rebuildModelsByChannel(id)
 	afterChange(c.Request.Context(), "channel.update")
 	response.OK(c, gin.H{"item": item})
 }
@@ -248,10 +251,14 @@ func DeleteAdminChannel(c *gin.Context) {
 	if !ok {
 		return
 	}
+	// 先取受影响的模型，再删除渠道：删除后 GORM 默认作用域查不到这条渠道，
+	// 无法再按 channel_id 反查绑定。
+	affected, _ := contractderive.ModelsByChannel(db.DB, id)
 	if err := channel.Delete(id); err != nil {
 		respondChannelErr(c, err)
 		return
 	}
+	contractderive.RebuildModels(db.DB, affected, "channel.delete")
 	audit.RecordOrWarn(db.DB, c.GetUint64("user_id"), audit.ActionChannelDelete, "channel", strconv.FormatUint(id, 10), nil)
 	afterChange(c.Request.Context(), "channel.delete")
 	response.OK(c, nil)
@@ -275,9 +282,22 @@ func SetChannelStatus(c *gin.Context) {
 	}
 	audit.RecordOrWarn(db.DB, c.GetUint64("user_id"), audit.ActionChannelBatchStatus, "channel", strconv.FormatUint(req.ID, 10),
 		gin.H{"status": *req.Status, "reason": strings.TrimSpace(req.Reason)})
-	// 启停直接决定「这个渠道上的模型还能不能被路由」：必须重算在售与文档。
+	// 启停直接决定「这个渠道上的模型还能不能被路由」：必须重算在售、文档与模型契约。
+	rebuildModelsByChannel(req.ID)
 	afterChange(c.Request.Context(), "channel.status")
 	response.OK(c, gin.H{"item": item})
+}
+
+// rebuildModelsByChannel 重算绑定到该渠道的模型契约。
+//
+// 渠道的 adapter_id / 状态会改变契约事实（规格扩展字段、可路由端点），
+// 渠道变了而契约不重建，运行期会按旧能力接受/拒绝参数。
+func rebuildModelsByChannel(channelID uint64) {
+	ids, err := contractderive.ModelsByChannel(db.DB, channelID)
+	if err != nil {
+		return
+	}
+	contractderive.RebuildModels(db.DB, ids, "channel")
 }
 
 // TestChannel 处理 POST /api/admin/channel/test：返回测试结果对象（连通失败不视为请求错误）。

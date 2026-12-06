@@ -68,6 +68,12 @@ export function ConfirmDialogHost() {
       onClose={() => settle(false)}
       title={opts.title ?? "确认操作"}
       size={opts.wide ? "lg" : "md"}
+      // 确认框必须永远盖在触发它的弹窗之上：
+      //  - portal：挂到 body，避免落在外层 .dialog 的 transform/overflow 里；
+      //  - layer=2：z-index 70 / mask 65，高于助手弹窗的 60 / 50。
+      // 不加这两项时，从「新建适配器」弹窗里点“确认应用”，确认框会被助手弹窗遮住。
+      portal
+      layer={2}
       actions={[
         { label: opts.cancelText ?? "取消", onClick: () => settle(false) },
         {

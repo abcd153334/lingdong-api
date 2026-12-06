@@ -1,8 +1,8 @@
 package controller
 
 import (
-	"encoding/json"
 	"math"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -13,6 +13,7 @@ import (
 	"lingdong-api/internal/db"
 	"lingdong-api/internal/gateway"
 	"lingdong-api/internal/model"
+	"lingdong-api/internal/modelcontract"
 	"lingdong-api/internal/pkg/errs"
 	"lingdong-api/internal/pkg/modality"
 	"lingdong-api/internal/pkg/money"
@@ -21,6 +22,7 @@ import (
 	"lingdong-api/internal/pkg/siteurl"
 	"lingdong-api/internal/relay"
 	"lingdong-api/internal/service/apikey"
+	"lingdong-api/internal/service/contract"
 	"lingdong-api/internal/service/iconref"
 	"lingdong-api/internal/service/pricing"
 )
@@ -44,8 +46,16 @@ type gatewayModel struct {
 	IconURL string `json:"icon_url,omitempty"`
 	// Tags 是营销标签（文案 + 渲染色）。**不带 omitempty**：无标签时必须是 `[]`，
 	// 客户端 `x.tags.length` 遇到 null 会直接抛错。
-	Tags    []model.ModelTagView `json:"tags"`
-	Pricing modelPricing         `json:"pricing"`
+	Tags []model.ModelTagView `json:"tags"`
+	// XLingdong 是平台扩展：指向当前契约快照与单模型描述符。
+	XLingdong modelDescriptor `json:"x_lingdong"`
+	Pricing   modelPricing    `json:"pricing"`
+}
+
+// modelDescriptor 是 /v1/models 上的平台契约定位信息。
+type modelDescriptor struct {
+	ContractHash  string `json:"contract_hash"`
+	DescriptorURL string `json:"descriptor_url"`
 }
 
 // catalogModalities 之外的新增：music 已由 systemconfig 的 modalities 列表统一维护，
@@ -114,10 +124,19 @@ func GatewayModelsOpenAI(c *gin.Context) {
 		gateway.FailDef(c, errs.Internal)
 		return
 	}
+	snap, byID, err := contractCatalog()
+	if err != nil {
+		gateway.FailDef(c, errs.Internal)
+		return
+	}
 	base := siteurl.Base(c)
 	data := make([]gatewayModel, 0, len(items))
 	for i := range items {
-		data = append(data, gatewayModelOf(&items[i], base))
+		element, ok := byID[items[i].ID]
+		if !ok {
+			continue
+		}
+		data = append(data, gatewayModelOf(&items[i], &element, snap.Contract.ContractHash, base))
 	}
 	gateway.OK(c, gin.H{"success": true, "object": "list", "data": data})
 }
@@ -175,16 +194,37 @@ func allowedCatalog(c *gin.Context) ([]pricing.ModelItem, error) {
 	if err != nil {
 		return nil, err
 	}
+	_, byID, err := contractCatalog()
+	if err != nil {
+		return nil, err
+	}
 	k := relay.APIKeyOf(c)
 	out := make([]pricing.ModelItem, 0, len(cat.Models))
 	for i := range cat.Models {
 		it := cat.Models[i]
+		// 模型集合以契约快照为准：没有契约行 / 不可路由的模型不出现在列表里。
+		if _, ok := byID[it.ID]; !ok {
+			continue
+		}
 		if k != nil && it.Enabled && !apikey.AllowsModel(k, it.ID, it.Modality) {
 			continue
 		}
 		out = append(out, it)
 	}
 	return out, nil
+}
+
+// contractCatalog 返回公开契约快照与按模型 id 的索引。
+func contractCatalog() (*contract.Snapshot, map[string]modelcontract.ModelElement, error) {
+	snap, err := contract.Public(db.DB)
+	if err != nil {
+		return nil, nil, err
+	}
+	byID := make(map[string]modelcontract.ModelElement, len(snap.Contract.Models))
+	for _, element := range snap.Contract.Models {
+		byID[element.Model] = element
+	}
+	return snap, byID, nil
 }
 
 // geminiModel 是 Gemini 的模型对象。
@@ -292,7 +332,7 @@ func geminiModelPage(c *gin.Context) (gin.H, errs.Def, bool) {
 //
 // created 必须取 models.created_at 的真实 Unix 秒：改造前硬编码 time.Now()，
 // 同一模型每次请求 created 都不同，客户端的模型缓存永远失效（且看起来像上游在频繁更新）。
-func gatewayModelOf(it *pricing.ModelItem, base string) gatewayModel {
+func gatewayModelOf(it *pricing.ModelItem, element *modelcontract.ModelElement, contractHash, base string) gatewayModel {
 	if it == nil {
 		return gatewayModel{Object: "model"}
 	}
@@ -304,58 +344,25 @@ func gatewayModelOf(it *pricing.ModelItem, base string) gatewayModel {
 	if tags == nil {
 		tags = make([]model.ModelTagView, 0)
 	}
+	endpoints := make([]string, 0)
+	descriptor := modelDescriptor{ContractHash: contractHash}
+	if element != nil {
+		endpoints = contract.OperationEndpoints(element.Operations)
+		descriptor.DescriptorURL = strings.TrimRight(base, "/") + "/api/model-contracts/models/" + url.PathEscape(element.Model)
+	}
 	return gatewayModel{
 		ID:        it.ID,
 		Object:    "model",
 		Created:   it.CreatedAt,
 		OwnedBy:   it.Vendor,
 		Modality:  modality,
-		Endpoints: modelEndpointList(it),
+		Endpoints: endpoints,
 		Available: it.Available,
 		IconURL:   iconref.URL(base, it.Icon),
 		Tags:      tags,
+		XLingdong: descriptor,
 		Pricing:   buildPricing(it, it.IsDefault),
 	}
-}
-
-// modelEndpointList 返回模型可用的端点路径列表。
-//
-// 优先用 models.endpoints 的显式声明（跨模态复用的唯一真相）；未声明时按 modality
-// 派生一份**默认**清单——客户端（NextChat / LobeChat 之类）没法靠 modality 猜端点，
-// 不给默认值它们只能硬编码一张跟我们永远不同步的表。
-func modelEndpointList(it *pricing.ModelItem) []string {
-	var declared []string
-	if len(it.Endpoints) > 0 {
-		_ = json.Unmarshal(it.Endpoints, &declared)
-	}
-	out := make([]string, 0, len(declared))
-	seen := make(map[string]struct{}, len(declared))
-	for _, e := range declared {
-		p := strings.TrimPrefix(strings.TrimSpace(e), "/")
-		p = strings.TrimPrefix(p, "v1/")
-		if p == "" {
-			continue
-		}
-		if _, dup := seen[p]; dup {
-			continue
-		}
-		seen[p] = struct{}{}
-		out = append(out, p)
-	}
-	if len(out) > 0 {
-		return out
-	}
-	for _, pr := range relay.ModalityProbes(it.Modality) {
-		if pr.Path == "" {
-			continue
-		}
-		if _, dup := seen[pr.Path]; dup {
-			continue
-		}
-		seen[pr.Path] = struct{}{}
-		out = append(out, pr.Path)
-	}
-	return out
 }
 
 // GatewayModelDefaults 处理 GET /v1/models/defaults（API KEY 鉴权，设计 §4.3.11 L403）：
@@ -387,6 +394,16 @@ func GatewayModelDefaults(c *gin.Context) {
 // GatewayModelGet 处理 GET /v1/models/{model}（D4 对齐 new-api / OpenAI 标准 models.retrieve）。
 func GatewayModelGet(c *gin.Context) {
 	id := c.Param("model")
+	snap, byID, err := contractCatalog()
+	if err != nil {
+		gateway.FailDef(c, errs.Internal)
+		return
+	}
+	element, ok := byID[id]
+	if !ok {
+		gatewayModelNotFound(c, id)
+		return
+	}
 	cat, err := pricing.Get()
 	if err != nil {
 		gateway.FailDef(c, errs.Internal)
@@ -395,16 +412,20 @@ func GatewayModelGet(c *gin.Context) {
 	k := relay.APIKeyOf(c)
 	for i := range cat.Models {
 		it := &cat.Models[i]
-		if it.ID == id && it.Enabled && (k == nil || apikey.AllowsModel(k, it.ID, it.Modality)) {
-			gateway.OK(c, gatewayModelOf(it, siteurl.Base(c)))
-			return
+		if it.ID != id || !it.Enabled {
+			continue
 		}
+		if k != nil && !apikey.AllowsModel(k, it.ID, it.Modality) {
+			continue
+		}
+		gateway.OK(c, gatewayModelOf(it, &element, snap.Contract.ContractHash, siteurl.Base(c)))
+		return
 	}
-	// 未命中按兼容协议的方式答：**HTTP 200 + error 体**，而不是 404。
-	//
-	// 这是对方的一个已知缺陷（OpenAI SDK 拿到 200 会按模型对象反序列化，
-	// 得到一堆零值而不是抛错），但既有客户端的重试/降级分支是按它写的：
-	// 给 404 会让它们认定"接口版本不对"进而改写 base_url。文档里已注明。
+	gatewayModelNotFound(c, id)
+}
+
+// gatewayModelNotFound 按兼容协议返回 HTTP 200 + error 体。
+func gatewayModelNotFound(c *gin.Context, id string) {
 	gateway.OK(c, gin.H{"error": gateway.ErrorObject{
 		Message: "model not found: " + id,
 		Type:    "invalid_request_error",

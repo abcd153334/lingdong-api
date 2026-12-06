@@ -1,11 +1,11 @@
 package relay
 
 import (
-	"encoding/json"
 	"strings"
 
 	"lingdong-api/internal/apidoc"
-	"lingdong-api/internal/model"
+	"lingdong-api/internal/db"
+	"lingdong-api/internal/service/contract"
 	"lingdong-api/internal/service/pricing"
 )
 
@@ -75,7 +75,7 @@ func modalityAllows(item *pricing.ModelItem, kind endpointKind) bool {
 	if want == "" {
 		return true
 	}
-	if declaredEndpoint(item.Endpoints, endpointPathOf(kind)) {
+	if endpointDeclared(item.ID, endpointPathOf(kind)) {
 		return true
 	}
 	m := strings.TrimSpace(item.Modality)
@@ -85,17 +85,19 @@ func modalityAllows(item *pricing.ModelItem, kind endpointKind) bool {
 	return m == want
 }
 
-// declaredEndpoint 判断 endpoints JSON 数组里是否声明了给定端点。
-func declaredEndpoint(raw model.JSON, path string) bool {
-	if len(raw) == 0 || path == "" {
+// endpointDeclared 判断模型契约是否声明了给定端点。
+//
+// 端点唯一来源是 model_contracts；没有契约行 = 不声明任何额外端点。
+func endpointDeclared(modelID, path string) bool {
+	if path == "" {
 		return false
 	}
-	var list []string
-	if json.Unmarshal(raw, &list) != nil {
+	facts, err := contract.FactsOf(db.DB, modelID)
+	if err != nil {
 		return false
 	}
-	for _, e := range list {
-		if normalizeEndpointPath(e) == path {
+	for _, endpoint := range contract.OperationEndpointsFromStrings(facts.Operations) {
+		if normalizeEndpointPath(endpoint) == path {
 			return true
 		}
 	}

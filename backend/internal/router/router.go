@@ -13,6 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"lingdong-api/internal/apidoc"
+	"lingdong-api/internal/appregistry"
 	"lingdong-api/internal/conf"
 	"lingdong-api/internal/controller"
 	"lingdong-api/internal/gateway"
@@ -145,6 +146,8 @@ func New() *gin.Engine {
 				relay.Handle(c)
 			case strings.HasPrefix(c.Request.URL.Path, "/f/"):
 				controller.FileDirect(c)
+			case strings.HasPrefix(c.Request.URL.Path, "/sf/"):
+				controller.LongTermFileDirect(c)
 			default:
 				// 最后才是前端页面：SPA 的深链（/admin/docs、/portal/keys…）都不在路由表里，
 				// 由内嵌产物兜底。必须放在 /v1、/f 之后 —— 否则 API 拼错路径会被答成 200 + HTML。
@@ -220,12 +223,14 @@ func New() *gin.Engine {
 		{"/:slug/profile", "apps.profile", controller.AppProfilePublic},
 		{"/:slug/notices", "apps.notices", controller.AppNoticesPublic},
 		{"/:slug/release", "apps.release", controller.AppReleasePublic},
-		// 插件数据的对外只读面：默认关闭（安装级 public_enabled + manifest 白名单
-		// 两道闸都在 handler 后面），所以它排在这里不改变"三条公开面"的既有结论。
-		{"/:slug/p/:plugin/:entity", "apps.plugin_records", controller.AppPluginPublic},
 	} {
 		pubApp.GET(p.path, middleware.RateLimitPublic(p.key), p.h)
 		pubApp.HEAD(p.path, middleware.RateLimitPublic(p.key), p.h)
+	}
+	// 应用包的公开面：模块自己声明路由与限流桶。
+	// 放在核心三条公开面之后，静态段优先，不会互相抢占。
+	for _, m := range appregistry.Modules() {
+		m.RegisterPublic(pubApp)
 	}
 
 	// Prometheus 指标（B7）：`LD_METRICS_HTTP=1` **且** 配置了 `LD_METRICS_TOKEN` 才挂载。
@@ -276,6 +281,10 @@ func New() *gin.Engine {
 
 	// 公开定价目录（模型广场 / 价目表单一真相源，v2.0 §4.3.8）
 	api.GET("/pricing", controller.Pricing)
+	// 模型对外契约（唯一真相源）：公开目录 + 单模型 + 变更信号。
+	api.GET("/model-contracts", controller.ModelContracts)
+	api.GET("/model-contracts/models/:model", controller.ModelContractByModel)
+	api.GET("/model-contracts/stream", controller.ModelContractStream)
 
 	// 对外 API 文档站（公开，无需登录）。
 	//
@@ -327,8 +336,12 @@ func New() *gin.Engine {
 	// 的资金操作。CSRF() 内部对 GET/HEAD/OPTIONS 直接放行，所以整组挂不影响读端点。
 	portal := api.Group("/portal", middleware.UserAuth(), middleware.CSRF())
 	portal.GET("/me", controller.Me)
-	// 头像：唯一写入口。不落对象存储，编码成 data URL 直接写 users.avatar。
-	// 走门户会话（而非 /api/user/*）：换头像是「人」的操作，API 客户用不到。
+	// 累充进度：只有存在参与自动升级的分组时返回有效数据；
+	// 关闭时前端按 /portal/config 的 group_upgrade_enabled 根本不渲染、也不请求。
+	portal.GET("/group-progress", controller.PortalGroupProgress)
+	// 头像（浏览器面）：不落对象存储，编码成 data URL 直接写 users.avatar。
+	// 实现在 controller.avatarApply/avatarClear —— 与开放面 /api/user/me/avatar
+	// 共用同一份（同一动作的两个凭证面，校验与响应形状必须一致）。
 	portal.POST("/me/avatar", controller.AvatarUpload)
 	portal.DELETE("/me/avatar", controller.AvatarDelete)
 
@@ -419,6 +432,9 @@ func New() *gin.Engine {
 		middleware.ScopeGuard(),
 	)
 	userRead.GET("/self", controller.UserSelf)
+	// 累充进度：门户 /api/portal/group-progress 的 Bearer 镜像。
+	// 同一 handler / 同一 grouptier.BuildProgress，只换凭证面；桌面端不能读 Cookie。
+	userRead.GET("/group-progress", controller.PortalGroupProgress)
 
 	// 只读面：完整链路的"读"一半（用量 / 流水 / 套餐 / 订单 / 任务 / 文件）。
 	//
@@ -444,9 +460,18 @@ func New() *gin.Engine {
 	// 产物取回用 ForAPI 版本：同一实现，失败体是平台信封（见 serveArtifact 注释）。
 	userRead.GET("/tasks/:id/contents/:index", controller.PortalTaskContentAtForAPI)
 	userRead.GET("/files", controller.PortalFileList)
+	// 长期存储：按用户组分配容量与有效期，与临时 /files 完全分离。
+	userRead.GET("/storage/files", controller.LongTermFileList)
+	userRead.GET("/storage/files/:id", controller.LongTermFileGet)
+	userRead.GET("/storage/usage", controller.LongTermFileUsage)
 	// 我已接入的应用（含托管密钥元数据）。只返回**已持有托管密钥**的应用：
 	// 应用清单是平台拓扑，接入方只需要知道自己那一个。
 	userRead.GET("/apps", controller.UserAppList)
+	// 当前用户的本地模型使用策略。桌面端登录/刷新时读取；
+	// 策略的唯一来源是应用运营配置（原构建期环境变量已彻底移除）。
+	userRead.GET("/apps/:slug/local-models", controller.UserAppLocalModels)
+	// 实时策略流：配置或用户分组变化时推送，无需重启桌面端。
+	userRead.GET("/apps/:slug/local-models/stream", controller.UserAppLocalModelsStream)
 
 	// ③ 受限写面：会话票，或 kind='hosted' 且携带对应 scope 的托管密钥。
 	//
@@ -471,6 +496,8 @@ func New() *gin.Engine {
 	userWrite.POST("/redeem", controller.PortalRedeem)
 	userWrite.POST("/tasks/:id/cancel", controller.PortalTaskCancel)
 	userWrite.DELETE("/files/:id", controller.PortalFileDelete)
+	userWrite.POST("/storage/files", controller.LongTermFileUpload)
+	userWrite.DELETE("/storage/files/:id", controller.LongTermFileDelete)
 
 	// ④ 敏感面：只认会话票。
 	userSess := userAPI.Group("",
@@ -496,6 +523,14 @@ func New() *gin.Engine {
 	// 我的兑换记录（账户级账单视图，仅会话票）。
 	userSess.GET("/redeems", controller.UserRedeemList)
 	userSess.GET("/sessions", controller.ListSessions)
+	// 头像（开放面）：与门户 /api/portal/me/avatar 同一实现（avatarApply/avatarClear），
+	// 仅会话票 —— API KEY 被 SessionTokenAuth 自动拒，与 self 的 avatar_url 置空
+	// 同一条 PII 边界。独立 10/分/用户桶：解码+重采样是 CPU 重操作，与"读列表"
+	// 共用 300/分 太宽。
+	userSess.POST("/me/avatar",
+		middleware.RateLimitN(10, "user_avatar"), controller.UserAvatarUpload)
+	userSess.DELETE("/me/avatar",
+		middleware.RateLimitN(10, "user_avatar"), controller.UserAvatarDelete)
 	// 静态段先于 :id 注册（与门户组同一顺序，避免 gin 的兄弟节点冲突）。
 	userSess.POST("/sessions/revoke-all", controller.UserRevokeAllSessions)
 	userSess.POST("/sessions/:id/revoke", controller.UserRevokeSession)
@@ -661,21 +696,24 @@ func New() *gin.Engine {
 	admin.POST("/system/release/check", controller.AdminReleaseCheck)
 	// 两段式：先 prepare（下载+校验，结束在 staged），再 apply（备份+切换+体检）。
 	// /update 是 oneshot 兼容入口，v2.4.0 删除。
-	admin.POST("/system/release/prepare", controller.AdminReleasePrepare)
-	admin.POST("/system/release/apply", controller.AdminReleaseApply)
-	admin.POST("/system/release/discard", controller.AdminReleaseDiscard)
-	admin.POST("/system/release/update", controller.AdminReleaseUpdate)
+	admin.POST("/system/release/prepare", middleware.OwnerOnly(), controller.AdminReleasePrepare)
+	admin.POST("/system/release/apply", middleware.OwnerOnly(), controller.AdminReleaseApply)
+	admin.POST("/system/release/discard", middleware.OwnerOnly(), controller.AdminReleaseDiscard)
+	admin.POST("/system/release/update", middleware.OwnerOnly(), controller.AdminReleaseUpdate)
 	admin.GET("/system/release/update/current", controller.AdminReleaseCurrent)
-	admin.POST("/system/release/update/cancel", controller.AdminReleaseCancel)
+	admin.POST("/system/release/update/cancel", middleware.OwnerOnly(), controller.AdminReleaseCancel)
 	admin.GET("/users", controller.AdminListUsers)
 	admin.POST("/users/:id/quota", controller.AdminAdjustQuota)
 	admin.PATCH("/users/:id", controller.AdminUpdateUser)
+	// 转让站点所有者（唯一闸门：一键更新等"能改动宿主机"的能力）。
+	admin.POST("/users/:id/owner", middleware.OwnerOnly(), controller.AdminTransferOwner)
 	// 管理员重置用户密码（救人通道：用户邮箱不可用时的唯一出路）。
 	// 会踢掉该用户全部会话，所以挂在 CSRF 保护下并要求审计。
 	admin.POST("/users/:id/password-reset", controller.AdminResetUserPassword)
 	// 用户详情抽屉（S17）：余额流水与密钥列表（只读；密钥不回显明文）
 	admin.GET("/users/:id/transactions", controller.AdminUserTransactions)
 	admin.GET("/users/:id/keys", controller.AdminUserKeys)
+	admin.GET("/users/:id/storage", controller.AdminUserStorage)
 	// KEY 兜底启停（含托管密钥解锁）：status=2 的托管密钥唯一来源是管理员动作，
 	// 这里是它的唯一恢复通道；写管理审计 + 用户侧 by_admin 安全事件。
 	admin.PATCH("/keys/:id/status", controller.AdminKeyStatus)
@@ -691,6 +729,10 @@ func New() *gin.Engine {
 	admin.PUT("/apps/:id", controller.AdminAppUpdate)
 	admin.PATCH("/apps/:id/status", controller.AdminAppStatus)
 	admin.GET("/apps/:id/keys", controller.AdminAppKeys)
+	// 运营配置（当前为自定义本地模型策略）。与品牌/公告一样属于应用级后台，
+	// 但写操作会改变终端用户的可用权限，因此单独端点与独立审计动作。
+	admin.GET("/apps/:id/operations", controller.AdminAppOperationsGet)
+	admin.PUT("/apps/:id/operations", controller.AdminAppOperationsUpdate)
 
 	// 应用级后台：品牌 / 统计 / 公告 / 版本 / 维护。
 	//
@@ -716,37 +758,11 @@ func New() *gin.Engine {
 	admin.PATCH("/apps/:id/releases/:rid/status", controller.AdminAppReleaseStatus)
 	admin.DELETE("/apps/:id/releases/:rid", controller.AdminAppReleaseDelete)
 
-	// 应用插件（声明式）：目录 → 安装 → 记录。
-	//
-	// 路径刻意**不是** /api/admin/plugins：那是 2026-10-25 下线的"执行第三方代码"
-	// 插件系统用过的命名空间，复用会让人以为执行型插件复活了。
-	// 静态段 /sample 必须写在 /:key 之前（gin 同层静态优先，这里仍按可读顺序摆）。
-	admin.GET("/app-plugins", controller.AdminAppPluginList)
-	admin.GET("/app-plugins/sample", controller.AdminAppPluginSample)
-	// 开发手册：由后端从类型矩阵/上限/错误码**生成**（见 devdoc 包）。
-	// 静态段写在 /:key 之前，与 /sample 同一条理由（同层静态优先，读起来也顺）。
-	admin.GET("/app-plugins/dev-doc.md", controller.AdminAppPluginDevDoc)
-	admin.GET("/app-plugins/:key", controller.AdminAppPluginGet)
-	admin.PUT("/app-plugins/:key", controller.AdminAppPluginImport)
-	admin.PATCH("/app-plugins/:key/status", controller.AdminAppPluginStatus)
-	admin.DELETE("/app-plugins/:key", controller.AdminAppPluginDelete)
-
-	admin.GET("/apps/:id/plugins", controller.AdminAppPluginInstalls)
-	admin.POST("/apps/:id/plugins", controller.AdminAppPluginInstall)
-	admin.GET("/apps/:id/plugins/:key", controller.AdminAppPluginDetail)
-	admin.PATCH("/apps/:id/plugins/:key", controller.AdminAppPluginPatch)
-	admin.DELETE("/apps/:id/plugins/:key", controller.AdminAppPluginUninstall)
-	admin.DELETE("/apps/:id/plugins/:key/data", controller.AdminAppPluginPurge)
-
-	// 记录：entity 是必填查询参数（一个插件可以有多个数据对象）。
-	// 导出必须写在 :rk 之前（静态段优先），否则 /export 会被当成 record_key。
-	admin.GET("/apps/:id/plugins/:key/records", controller.AdminAppPluginRecordList)
-	admin.POST("/apps/:id/plugins/:key/records", controller.AdminAppPluginRecordCreate)
-	admin.GET("/apps/:id/plugins/:key/records/export", controller.AdminAppPluginRecordExport)
-	admin.PUT("/apps/:id/plugins/:key/records/:rk", controller.AdminAppPluginRecordUpdate)
-	admin.DELETE("/apps/:id/plugins/:key/records/:rk", controller.AdminAppPluginRecordDelete)
-	// 批量删除：POST 而不是 DELETE + body（后者在部分代理/客户端上会被丢掉 body）。
-	admin.POST("/apps/:id/plugins/:key/records/batch-delete", controller.AdminAppPluginRecordBatchDelete)
+	// 应用包的管理面：模块在已挂管理员鉴权的组上注册自己的页签后端。
+	// 放在核心应用路由之后、其它管理路由之前，保持 `/apps/:id/*` 的语义连续。
+	for _, m := range appregistry.Modules() {
+		m.RegisterAdmin(admin)
+	}
 
 	// 开放接口手册（只读）。**不放公开文档站**：它有应用清单与权限模型的完整语义，
 	// 而接入方是平台逐个拉进来的应用，不是任意访客。
@@ -761,6 +777,10 @@ func New() *gin.Engine {
 
 	// 模型目录与供应商分组（价目变更后失效定价缓存）
 	admin.GET("/models", controller.ListAdminModels)
+	// 能力规则入口：管理员配置完整规则，服务端机械编译契约。
+	admin.GET("/model-capabilities/:model", controller.AdminGetModelCapabilities)
+	admin.PUT("/model-capabilities/:model", controller.AdminSaveModelCapabilities)
+	admin.GET("/model-fields", controller.AdminModelFields)
 	admin.POST("/models", controller.CreateAdminModel)
 	admin.PUT("/models/:id", controller.UpdateAdminModel)
 	admin.PATCH("/models/:id", controller.ToggleAdminModel)
@@ -897,6 +917,8 @@ func New() *gin.Engine {
 	// 系统配置中心（S10）：全量读写（保存即热生效）+ 云存储/通知通道测试
 	admin.GET("/config", controller.AdminConfigGet)
 	admin.PUT("/config", controller.AdminConfigUpdate)
+	// 分组累充手工重算：修复 best-effort 自动套档失败后的存量偏差。
+	admin.POST("/group-tiers/recompute", controller.AdminGroupRecompute)
 	admin.POST("/storage/test", controller.AdminStorageTest)
 	admin.POST("/notify/test", controller.AdminNotifyTest)
 
@@ -914,6 +936,8 @@ func New() *gin.Engine {
 	// 详情必须注册在静态子路径之后：Gin 同层允许「多静态 + 一个 :param」，静态优先，
 	// 但把 :id 放前面会让 /logs/export 的语义依赖注册顺序，读代码时更易误判。
 	admin.GET("/logs/:id", controller.AdminLogDetail)
+	// 管理台同步产物代理：与门户同一实现，但按管理台鉴权；页面不再直连上游 CDN。
+	admin.GET("/logs/:id/media/:index", controller.AdminUsageMedia)
 	admin.GET("/audits", controller.AdminAuditList)
 	admin.GET("/audits/meta", controller.AdminAuditMeta)
 	admin.GET("/audits/export", controller.AdminAuditExport)

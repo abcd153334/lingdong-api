@@ -34,7 +34,7 @@ func CORS() gin.HandlerFunc {
 			// Anthropic SDK（浏览器版）会带 x-api-key 与 anthropic-version，
 			// 部分客户端还会带 anthropic-beta。少一个就会在预检阶段被浏览器拦下，
 			// 而预检失败在页面上只表现为"请求没发出去"，看不出是 CORS。
-			c.Header("Access-Control-Allow-Headers", "Authorization,Content-Type,X-API-Key,X-CSRF-Token,Anthropic-Version,Anthropic-Beta")
+			c.Header("Access-Control-Allow-Headers", "Authorization,Content-Type,X-API-Key,X-CSRF-Token,Anthropic-Version,Anthropic-Beta,Range")
 			c.Header("Access-Control-Max-Age", "86400")
 		}
 

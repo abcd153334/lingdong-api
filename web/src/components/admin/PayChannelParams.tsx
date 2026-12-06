@@ -1,5 +1,6 @@
 import { Field } from "@/components/common/Field";
 import { Input } from "@/components/common/Input";
+import { SecretInput } from "@/components/common/SecretInput";
 import { SegmentedChips } from "@/components/common/SegmentedChips";
 import { Tag } from "@/components/common/StatusTag";
 import { Textarea } from "@/components/common/Textarea";
@@ -52,7 +53,15 @@ export function PayChannelParams({ schema, params, mask, mode, onModeChange, onC
           ) : undefined
         }
       >
-        {p.multiline ? (
+        {p.secret ? (
+          <SecretInput
+            value={value}
+            multiline={p.multiline}
+            className={p.multiline ? "mono pc-pem" : "mono"}
+            placeholder={p.placeholder}
+            onChange={(v) => onChange(p.key, v)}
+          />
+        ) : p.multiline ? (
           <Textarea
             className="mono pc-pem"
             value={value}
@@ -63,7 +72,7 @@ export function PayChannelParams({ schema, params, mask, mode, onModeChange, onC
           />
         ) : (
           <Input
-            type={p.secret ? "password" : "text"}
+            type="text"
             className="mono"
             value={value}
             placeholder={p.placeholder}

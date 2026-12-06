@@ -8,11 +8,12 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"lingdong-api/internal/apidoc"
+	"lingdong-api/internal/db"
 	"lingdong-api/internal/gateway"
 	"lingdong-api/internal/model"
 	"lingdong-api/internal/pkg/errs"
 	"lingdong-api/internal/relay"
+	"lingdong-api/internal/service/contract"
 	"lingdong-api/internal/service/pricing"
 	"lingdong-api/internal/service/task"
 	"lingdong-api/internal/service/taskshell"
@@ -360,17 +361,16 @@ func isSunoPlaceholderModel(raw string) bool {
 	return false
 }
 
-// modelDeclaresEndpoint 判断模型是否声明了该端点（没声明时按模态默认端点算）。
+// modelDeclaresEndpoint 判断模型契约是否声明了该端点。
 //
-// 用 apidoc 的访问器而不是自己解 json：`models.endpoints` 为空时的默认值
-// （music → audio/music/generations）是契约层的事实，两处各写一份必然分叉。
+// 端点唯一来源是 model_contracts；没有契约行 = 没有端点（不再按模态猜默认值）。
 func modelDeclaresEndpoint(m pricing.ModelItem, want string) bool {
-	eps := apidoc.DeclaredEndpoints(json.RawMessage(m.Endpoints))
-	if len(eps) == 0 {
-		eps = apidoc.DefaultEndpoints(m.Modality)
+	facts, err := contract.FactsOf(db.DB, m.ID)
+	if err != nil {
+		return false
 	}
-	for _, e := range eps {
-		if e == want {
+	for _, ep := range contract.OperationEndpointsFromStrings(facts.Operations) {
+		if ep == want {
 			return true
 		}
 	}

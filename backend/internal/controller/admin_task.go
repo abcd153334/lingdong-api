@@ -14,6 +14,7 @@ import (
 	"lingdong-api/internal/pkg/response"
 	"lingdong-api/internal/service/audit"
 	"lingdong-api/internal/service/iconref"
+	"lingdong-api/internal/service/logs"
 	"lingdong-api/internal/service/task"
 	"lingdong-api/internal/service/taskview"
 )
@@ -87,12 +88,32 @@ func AdminTaskGet(c *gin.Context) {
 	if !ok {
 		return
 	}
-	v, verr := adminTaskView(c, t)
+	v, verr := adminTaskDetailOf(c, t)
 	if verr != nil {
 		response.FailDef(c, errs.Internal)
 		return
 	}
 	response.OK(c, v)
+}
+
+// adminTaskDetail 是管理台任务详情：任务对象 + 该任务 usage 上的原始报文。
+//
+// 用包装而不是把 call_io 塞进 task.AdminView：AdminView 是门户/协议面共用的
+// 全站任务对象，上游原文只能出现在管理台详情（门户拿到就是供应链泄漏）。
+type adminTaskDetail struct {
+	task.AdminView
+	CallIO *logs.IOView `json:"call_io,omitempty"`
+}
+
+func adminTaskDetailOf(c *gin.Context, t *model.Task) (adminTaskDetail, error) {
+	v, err := adminTaskView(c, t)
+	if err != nil {
+		return adminTaskDetail{}, err
+	}
+	return adminTaskDetail{
+		AdminView: v,
+		CallIO:    logs.IOForUsage(c.Request.Context(), t.UsageID),
+	}, nil
 }
 
 // adminTaskView 把任务行投影成管理台对象（详情与取消共用）。
@@ -146,7 +167,7 @@ func AdminTaskCancel(c *gin.Context) {
 		response.FailDef(c, failDefOf(err))
 		return
 	}
-	v, verr := adminTaskView(c, t)
+	v, verr := adminTaskDetailOf(c, t)
 	if verr != nil {
 		response.FailDef(c, errs.Internal)
 		return
@@ -195,7 +216,7 @@ func AdminTaskRetry(c *gin.Context) {
 		response.FailDef(c, failDefOf(gerr))
 		return
 	}
-	v, verr := adminTaskView(c, t)
+	v, verr := adminTaskDetailOf(c, t)
 	if verr != nil {
 		response.FailDef(c, errs.Internal)
 		return

@@ -25,6 +25,8 @@ export interface PageTabsProps<K extends string> {
    * 所以不会把五份数据一次全拉下来。
    */
   keepMounted?: boolean;
+  /** 页签条上方的附加内容（如官网配置的状态/保存条）。与页签条一起吸附。 */
+  header?: ReactNode;
   /** render-prop：默认只渲染当前面板（不构造全部），开启 keepMounted 后渲染已访问过的那些 */
   children: (tab: K) => ReactNode;
 }
@@ -39,8 +41,6 @@ export interface PageTabsProps<K extends string> {
  *
  * 页签条要放进页面自己的顶栏（如 `/admin/docs`）时用 `PageTabPanels`：
  * 面板逻辑与 `PageTabs` 共用同一个 hook，**不要**手写第二套 tabpanel。
- * 第二个用例是「应用管理弹窗」：页签住在 `.dl-head`（`Dialog` 的 `headExtra`），
- * 只有面板留在 body 里 —— 那时页签条不在滚动容器内，"不随内容滚"由结构保证。
  */
 export function PageTabs<K extends string>({
   tabs,
@@ -51,6 +51,7 @@ export function PageTabs<K extends string>({
   variant = "line",
   markedKeys,
   keepMounted = false,
+  header,
   children,
 }: PageTabsProps<K>) {
   const panelId = `${idPrefix}-panel-${value}`;
@@ -62,7 +63,7 @@ export function PageTabs<K extends string>({
         : tabs,
     [tabs, markedKeys],
   );
-  // 面板集合 = 当前页签集合：页签在运行期消失（如卸载插件）时用来回收面板，
+  // 面板集合 = 当前页签集合：页签在运行期消失（如模块下线）时用来回收面板，
   // 否则 `seen` 只增不减，被移除页签的面板会常驻并继续持有请求。
   const keys = useMemo(() => tabs.map((t) => t.key), [tabs]);
 
@@ -71,6 +72,7 @@ export function PageTabs<K extends string>({
       {/* 吸附层：滚动时页签条钉在顶栏下沿（样式见 components.css 的 .page-tabs-bar）。
           必须由外层承担 —— 胶囊型页签是 inline-flex，自身背景盖不满整行。 */}
       <div className="page-tabs-bar">
+        {header ? <div className="page-tabs-bar__head">{header}</div> : null}
         <Tabs
           items={items}
           value={value}
@@ -99,17 +101,20 @@ export function PageTabPanels<K extends string>({
   idPrefix,
   keepMounted = false,
   keys,
+  panelClassName,
   children,
-}: Omit<PageTabsProps<K>, "tabs" | "onChange" | "label" | "variant" | "markedKeys"> & {
+}: Omit<PageTabsProps<K>, "tabs" | "onChange" | "label" | "variant" | "markedKeys" | "header"> & {
   /**
    * 当前存在的页签集合（可选）。页签条在页面顶栏里时，本组件看不到 `tabs`，
    * 需要调用方把自己那份页签集合传进来才能回收已消失的面板；不传 = 不回收（旧行为）。
    */
   keys?: readonly K[];
+  /** 单个面板的附加类名（如官网配置需要取消宿主的默认内边距）。 */
+  panelClassName?: (k: K) => string | undefined;
 }) {
   return (
     <div className="page-tabs">
-      <PanelStack value={value} idPrefix={idPrefix} keepMounted={keepMounted} keys={keys}>
+      <PanelStack value={value} idPrefix={idPrefix} keepMounted={keepMounted} keys={keys} panelClassName={panelClassName}>
         {children}
       </PanelStack>
     </div>
@@ -122,12 +127,14 @@ function PanelStack<K extends string>({
   idPrefix,
   keepMounted,
   keys,
+  panelClassName,
   children,
 }: {
   value: K;
   idPrefix: string;
   keepMounted: boolean;
   keys?: readonly K[];
+  panelClassName?: (k: K) => string | undefined;
   children: (tab: K) => ReactNode;
 }) {
   // 已访问过的页签（保活用）。初值放 value，避免首帧出现"一个面板都没有"的空壳。
@@ -138,7 +145,7 @@ function PanelStack<K extends string>({
   }, [keepMounted, value]);
 
   // 本轮要渲染的面板：关掉保活时只有当前一个，与旧行为逐字一致。
-  // 传了 keys 就按它过滤：页签在运行期被移除（卸载插件、删最后一篇文档）时，
+  // 传了 keys 就按它过滤：页签在运行期被移除（模块下线、删最后一篇文档）时，
   // 它的面板必须一起卸载 —— `seen` 只会增，不过滤就是"幽灵面板"。
   const panelKeys = useMemo(() => {
     const base = keepMounted ? (seen.includes(value) ? seen : [...seen, value]) : [value];
@@ -154,7 +161,7 @@ function PanelStack<K extends string>({
         return (
           <div
             key={k}
-            className="tab-panel"
+            className={`tab-panel${panelClassName?.(k) ? ` ${panelClassName(k)}` : ""}`}
             role="tabpanel"
             id={`${idPrefix}-panel-${k}`}
             aria-labelledby={`${idPrefix}-tab-${k}`}

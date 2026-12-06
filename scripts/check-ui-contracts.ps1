@@ -314,11 +314,19 @@ $TipBaseline = @{
   # 直观可推断的（适配器决定协议、官网留空用默认、密钥每行一个）已直接删除，不再占位。
   'pages/admin/model-service/ChannelForm.tsx'     = 18
   # 2026-11-29 端点编辑器落地：ModelDialog 加一条「端点」tip（留空按模态兜底、不进文档），
-  #   20 → 21。这是**新写**不是搬家：端点闭集与语义只有这一处解释，不写必误解。
-  'pages/admin/model-service/ModelDialog.tsx'     = 21
+  #   20 → 21。2026-12-01 端点编辑器 v4 重构：该 tip 长句删除（兜底说明走明面 muted 小字、
+  #   端点说明走行内问号气泡），21 → 20。
+  'pages/admin/model-service/ModelDialog.tsx'     = 20
+  # 新增适配器管理弹窗：3 个有效提示（标识不可改、展示名覆盖、slug/label 一致性）。
+  'pages/admin/model-service/AdapterManageDialog.tsx' = 3
+  # 2026-12-03 云端配置表单重做：按节保留必要解释，实测冻结；后续只允许降。
+  'pages/admin/model-service/ManifestV2Dialog.tsx'       = 5
+  'pages/admin/model-service/ManifestV2ImageDialog.tsx'  = 7
+  'pages/admin/model-service/ManifestV2VideoDialog.tsx'  = 3
+  'pages/admin/model-service/ManifestV2AudioDialog.tsx'  = 3
   # 2026-11-29 绑定面板取代 BindDialog：单条「上游名留空=同名」那条 tip 随组件一起
-  # 搬走，总数不变（1 → 1）。新面板里这条 tip 落在「启用这条绑定」开关上
-  # （停用后该渠道不参与选路、绑定本身保留），同样是「不解释必误解」。
+  # 搬走，总数不变（1 → 1）。2026-11-30 删除「启用这条绑定」开关后，这条 tip 移到
+  # 「分层优先级」字段——priority 主备语义同样是「不解释必误解」（主线路全失败才用备用）。
   'pages/admin/model-service/BindingsDialog.tsx'  = 1
   # 2026-11-14 文档编辑页整体重写（两栏 + 编辑/预览）：旧的 DocWorkbench 与
   # docsv7/* 全部删除，基线随之换成新文件。全页只保留 6 条问号提示，都是
@@ -349,6 +357,11 @@ $HintBaseline = @{
   # 2026-11-28 渠道启停改成实体开关后，页内那个"停用原因"弹窗连同它的常驻小字一起删除，
   # 基线跟着降到 0（只允许降的规则要求：改善过的数字必须锁住）。
   'pages/admin/model-service/ModelPanel.tsx'  = 0
+  # 2026-12-03 云端配置表单重做：错误/预览/加载态小字，实测冻结。
+  'pages/admin/model-service/ManifestV2Dialog.tsx'       = 6
+  'pages/admin/model-service/ManifestV2ImageDialog.tsx'  = 1
+  'pages/admin/model-service/ManifestV2VideoDialog.tsx'  = 1
+  'pages/admin/model-service/ManifestV2AudioDialog.tsx'  = 1
 }
 
 $m19 = New-Object System.Collections.ArrayList
@@ -515,6 +528,8 @@ if (Test-Path -LiteralPath $AgentCssPath) {
     '.agent-tools__list',
     '.agent-composer__input',
     '.agent-picklist',
+    # 输入框上方待处理卡片列表：max-height 限制，必须自身滚动。
+    '.agent-dock',
     '.agent-docs__list'
   )
   $agentCss = Get-Content -Raw -LiteralPath $AgentCssPath -Encoding UTF8
@@ -722,6 +737,64 @@ if (Test-Path $admCss) {
 }
 Add-Check -Id 'X14' -Name 'admin-docs.css 给控件类写了 width（列宽必须来自父级 grid 轨道）' -Actual $x14.Count -Expect 0 -Samples $x14 `
   -Note '全局 input[type]{width:100%} 是 (0,1,1)，单类名 (0,1,0) 写 width 一定输；用 grid-template-columns 定列宽'
+
+# ---------- X15-X18 文案表必须覆盖后端枚举（防漂移） ----------
+# 背景：codes.go 的文件头一直声称"check-ui-contracts 会逐个校验 FAIL_HINT 覆盖了它"，
+# 但本脚本从来没有那段逻辑 —— 于是 deps_failed 缺文案、BLOCKED_HINT 缺
+# manifest_regression 都能一路合入，界面退化成"请查看服务器日志"。
+# 这四条把那句话变成真的断言：后端加一个枚举，这里不补文案就红。
+$ReleaseDir = Join-Path $SrcDir 'components/admin/release'
+$PhaseCopyTs = Get-Content -Raw -LiteralPath (Join-Path $ReleaseDir 'phaseCopy.ts') -Encoding UTF8
+$TypesTs = Get-Content -Raw -LiteralPath (Join-Path $SrcDir 'types/index.ts') -Encoding UTF8
+
+function Get-TsTableKeys([string]$Text, [string]$TableName) {
+  $m = [regex]::Match($Text, "$TableName\s*:\s*Record<[^>]*>\s*=\s*\{(?<body>[\s\S]*?)\n\};")
+  if (-not $m.Success) { return @() }
+  @([regex]::Matches($m.Groups['body'].Value, '(?m)^\s*([a-z][A-Za-z0-9_]*)\s*:') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
+}
+
+$CodesGo = Get-Content -Raw -LiteralPath (Join-Path $Root 'backend/internal/service/releaseupdate/codes.go') -Encoding UTF8
+$CodeValues = @([regex]::Matches($CodesGo, '(?m)^\s*Code[A-Za-z0-9]+\s*=\s*"([^"]+)"') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
+$FailKeys = @(Get-TsTableKeys $PhaseCopyTs 'FAIL_HINT')
+$x15 = @($CodeValues | Where-Object { $FailKeys -notcontains $_ })
+Add-Check -Id 'X15' -Name '失败码全部有前端文案（FAIL_HINT ⊇ codes.go 的 Code*）' -Actual $x15.Count -Expect 0 -Samples $x15 `
+  -Note '新增失败码必须同时补 phaseCopy.ts 的 FAIL_HINT'
+
+$PhaseGo = Get-Content -Raw -LiteralPath (Join-Path $Root 'backend/internal/service/releaseupdate/phase.go') -Encoding UTF8
+$ReasonValues = @([regex]::Matches($PhaseGo, '(?m)^\s*Reason[A-Za-z0-9]+\s*=\s*"([^"]*)"') | ForEach-Object { $_.Groups[1].Value } | Where-Object { $_ -ne '' } | Sort-Object -Unique)
+$BlockedKeys = @(Get-TsTableKeys $PhaseCopyTs 'BLOCKED_HINT')
+# unchecked / publishing 是独立 phase 的原因，不走 BLOCKED_HINT —— 其余必须有文案。
+$PhaseOnlyReasons = @('unchecked', 'publishing')
+$x16 = @($ReasonValues | Where-Object { $PhaseOnlyReasons -notcontains $_ -and $BlockedKeys -notcontains $_ })
+Add-Check -Id 'X16' -Name '不能更新的原因全部有文案（BLOCKED_HINT ⊇ Reason*）' -Actual $x16.Count -Expect 0 -Samples $x16 `
+  -Note '漏一个就退化成"暂时不能更新"，最危险的是 manifest_regression（清单回旧）'
+
+$PhaseUnion = [regex]::Match($TypesTs, 'export type ReleasePhase\s*=\s*(?<body>[\s\S]*?);').Groups['body'].Value
+$PhaseMembers = @([regex]::Matches($PhaseUnion, '"([a-z_]+)"') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
+$PhaseCopyKeys = @(Get-TsTableKeys $PhaseCopyTs 'PHASE_COPY')
+$x17 = @($PhaseMembers | Where-Object { $PhaseCopyKeys -notcontains $_ })
+Add-Check -Id 'X17' -Name '每个 phase 都有文案（PHASE_COPY ⊇ ReleasePhase）' -Actual $x17.Count -Expect 0 -Samples $x17
+
+$BlockedUnion = [regex]::Match($TypesTs, 'export type ReleaseBlockedReason\s*=\s*(?<body>[\s\S]*?);').Groups['body'].Value
+$BlockedMembers = @([regex]::Matches($BlockedUnion, '"([a-z_]+)"') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
+$x18 = @($ReasonValues | Where-Object { $BlockedMembers -notcontains $_ })
+Add-Check -Id 'X18' -Name '原因联合类型覆盖后端（ReleaseBlockedReason ⊇ Reason*）' -Actual $x18.Count -Expect 0 -Samples $x18 `
+  -Note '联合类型少了某个 reason，前端就拿不到该分支的按钮状态'
+
+# ---------- X19 「有更新」红点必须有可渲染样式 ----------
+# 7481c09 删过整段 chip/dot CSS，7b81667 只 revert 了 TSX —— 于是
+# <i className="a-side-dot" /> 变成 0×0 的空元素：DOM 在、断言绿，用户永远看不见。
+# 「元素存在」不等于「看得见」，这条断言的是后者。
+$ComponentsCssText = Get-Content -Raw -LiteralPath (Join-Path $StyleDir 'components.css') -Encoding UTF8
+$DotRules = [regex]::Matches($ComponentsCssText, '(?m)^\.a-side-dot\s*\{([\s\S]*?)\}')
+$DotHasSize = $false
+foreach ($m in $DotRules) {
+  $body = $m.Groups[1].Value
+  if ($body -match 'width:[ ]*[1-9][0-9]*px' -and $body -match 'height:[ ]*[1-9][0-9]*px') { $DotHasSize = $true }
+}
+$x19 = if ($DotHasSize) { 0 } else { 1 }
+Add-Check -Id 'X19' -Name '「有更新」红点有可渲染样式（.a-side-dot 宽高 > 0）' -Actual $x19 -Expect 0 `
+  -Note '红点靠 CSS 画出来；样式丢了元素还在，但用户看不见'
 
 # ---------- 汇总输出 ----------
 $failed = @($Results | Where-Object { $_.Status -eq 'FAIL' })

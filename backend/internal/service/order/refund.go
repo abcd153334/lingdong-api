@@ -18,6 +18,7 @@ import (
 	"lingdong-api/internal/pkg/textx"
 	"lingdong-api/internal/service/affiliate"
 	"lingdong-api/internal/service/billing"
+	"lingdong-api/internal/service/grouptier"
 	"lingdong-api/internal/service/payment"
 )
 
@@ -227,6 +228,9 @@ func (s *Service) Refund(ctx context.Context, in RefundInput) (*RefundOutcome, e
 		if err := tx.Model(&model.Order{}).Where("id = ?", o.ID).Updates(updates).Error; err != nil {
 			return err
 		}
+		// 退款发起后订单离开 paid（balance 模式直接 refunded，网关模式 refunding）：
+		// 累计立即下降，可能降档。失败时由 onRefundFailed / ConfirmRefund(failed) 升回。
+		grouptier.ApplyBestEffortTx(tx, o.UserID)
 		// 只有「钱真的退回去了」才回收返利：
 		// 原路退款此刻还在途（可能要确认失败并回滚），所以那种情况放到
 		// markRefundSuccess / ConfirmRefund(success) 里做。
@@ -399,6 +403,7 @@ func (s *Service) ConfirmRefund(ctx context.Context, in RefundConfirmInput) erro
 			}).Error; err != nil {
 				return err
 			}
+			grouptier.ApplyBestEffortTx(tx, o.UserID)
 			reclaimAffiliate(tx, o.ID)
 			return nil
 		}
@@ -410,11 +415,16 @@ func (s *Service) ConfirmRefund(ctx context.Context, in RefundConfirmInput) erro
 		if err := refundRevertBalanceTx(tx, &o, note); err != nil {
 			return err
 		}
-		return tx.Model(&model.Order{}).Where("id = ?", o.ID).Updates(map[string]any{
+		if err := tx.Model(&model.Order{}).Where("id = ?", o.ID).Updates(map[string]any{
 			"status": "paid", "refund_status": RefundStateFailed,
 			"refund_done_at": now,
 			"refund_error":   textx.TruncateRunes(note, 200),
-		}).Error
+		}).Error; err != nil {
+			return err
+		}
+		// 退款失败 → 回到 paid：累计恢复，档位升回。
+		grouptier.ApplyBestEffortTx(tx, o.UserID)
+		return nil
 	})
 }
 
@@ -485,6 +495,7 @@ func (s *Service) markRefundSuccess(ctx context.Context, orderID uint64, res *pa
 		if err := tx.Model(&model.Order{}).Where("id = ?", o.ID).Updates(updates).Error; err != nil {
 			return err
 		}
+		grouptier.ApplyBestEffortTx(tx, o.UserID)
 		reclaimAffiliate(tx, o.ID)
 		return nil
 	})

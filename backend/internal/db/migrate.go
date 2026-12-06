@@ -30,6 +30,12 @@ func AutoMigrate(gdb *gorm.DB) error {
 	if err := gdb.AutoMigrate(models()...); err != nil {
 		return fmt.Errorf("db: AutoMigrate 失败: %w", err)
 	}
+	if err := MigrateDropModelCapabilityColumns(gdb); err != nil {
+		return err
+	}
+	if err := MigrateModelManifestDrop(gdb); err != nil {
+		return err
+	}
 	// M35 必须夹在 AutoMigrate 与 EnsureIndexes 之间：
 	// uq_users_phone_norm 是表达式唯一索引（ltrim(phone,'+')），存量里同时存在
 	// `+86…` 与 `86…` 时它会撞 23505，而它是 required —— 归一必须先生效。
@@ -37,6 +43,11 @@ func AutoMigrate(gdb *gorm.DB) error {
 		return err
 	} else {
 		LogAuthMigration2(rep)
+	}
+	// 心跳表按 (executor, host) 去重：紧随其后的 EnsureIndexes 要建**唯一**索引，
+	// 而它是 required —— 存量重复行会让索引建不出来，直接拒绝启动。
+	if err := MigrateReleaseAgentDedup(gdb); err != nil {
+		return err
 	}
 	if err := EnsureIndexes(gdb); err != nil {
 		return err
@@ -66,6 +77,12 @@ func AutoMigrate(gdb *gorm.DB) error {
 // 调用时机：Seed 之后、LoadSystemConfig 之前。
 func RunMigrations(gdb *gorm.DB) error {
 	ensureUsageLookupIndexes(gdb)
+	// 站点所有者：一键更新的权限闸门。幂等（一个 owner 都没有时才写）。
+	// 放在函数最前面：它只读 users 表，不依赖后面任何数据搬迁；而 RunMigrations
+	// 本身在 Seed 之后执行，此时初始管理员已经存在。
+	if err := MigrateSingleOwner(gdb); err != nil {
+		return err
+	}
 	// 资金列的非负约束：幂等、可回滚、绝不阻断启动（详见函数注释）。
 	// 排在最前面：它只改表约束，不依赖任何数据搬迁。
 	EnsureLedgerCheckConstraints(gdb)
@@ -309,6 +326,14 @@ func RunMigrations(gdb *gorm.DB) error {
 	}
 	LogDocsVideosReplay(vidApplied)
 
+	// M65：Seedream 接口页按 5.5 新契约定向重播（只碰 origin=seed 的 images-seedream 节点）。
+	// 位置约束同 M60：必须在 SeedDocs 之前，否则「已存在就跳过」让 5.5 字段永远不出现。
+	sdApplied, sdErr := MigrateDocsSeedream55(gdb)
+	if sdErr != nil {
+		return fmt.Errorf("M65 重播 Seedream 文档: %w", sdErr)
+	}
+	LogDocsSeedream55(sdApplied)
+
 	// M61：usages.upstream_spec 从 varchar(16) 加宽到 32（与 billing 常量一致）。
 	// 顺序无关但必须在修复上游档位原文落库之前完成 —— 否则结算会因列宽报错回滚。
 	usApplied, userr := MigrateUsagesUpstreamSpec(gdb)
@@ -321,11 +346,46 @@ func RunMigrations(gdb *gorm.DB) error {
 	if err := MigrateUsagesIdemKey(gdb); err != nil {
 		return err
 	}
+
+	// M65：扶正出厂模型在停用空密钥渠道上的绑定（一次性，带 DataMigration 标记）。
+	// 必须在 presets.Seed/Adopt 之后（main.go 的调用顺序），这样新建渠道的绑定
+	// 已由 shouldEnableFactoryBinding 直接写对，本迁移只处理老库存量行。
+	if _, err := MigrateFactoryBindingEnable(gdb); err != nil {
+		return err
+	}
+
+	// M66：托管密钥时限机制整体移除（恢复 expired 禁用行 / expired_at 清空 /
+	// DROP prev 列 / 策略 JSON 剔除废弃键）。必须在 AutoMigrate 之后：
+	// DROP COLUMN 需要列确实存在（IF EXISTS 幂等，新库直接跳过）。
+	if _, err := MigrateHostedKeySemantics(gdb); err != nil {
+		return err
+	}
+
+	// M67：补齐 group_tiers 配置键 + 把存量非 default 分组标记为手动锁定。
+	// 必须在 LoadSystemConfig 之前（管理台与门户都要读到这个键）。
+	if _, err := MigrateUserGroupManual(gdb); err != nil {
+		return err
+	}
+	// M68：group_tiers 旧结构（全局开关 + 阈值表）升级为每组 threshold/auto。
+	// 必须紧跟 M67：M67 只补缺键，不覆盖已有旧值。
+	if _, err := MigrateGroupTiersV2(gdb); err != nil {
+		return err
+	}
+	// M69：给内置分组回填长期存储默认值（容量/有效期）。
+	// 只补「没有 storage 字段」的旧配置，不覆盖运营已显式配置的值。
+	if _, err := MigrateGroupStorageDefaults(gdb); err != nil {
+		return err
+	}
+	// 应用声明式插件系统整体下线（2026-12）：目录/安装/记录三张表一起删除。
+	// 必须在 AutoMigrate 之后：模型已从 models() 移除，残留表不会被重建。
+	if err := MigrateAppPluginDrop(gdb); err != nil {
+		return err
+	}
 	return nil
 }
 
 func models() []any {
-	return []any{
+	out := []any{
 		&model.User{},
 		// 认证域：会话是登录态的唯一真相源；auth_events 是认证事件流（与 admin_audit 分开）；
 		// 两张 MFA 表在批次 A 就建好（索引依赖表存在），业务逻辑随后接。
@@ -341,13 +401,10 @@ func models() []any {
 		// 只有归属列 app_id，不需要额外的关联表。
 		&model.AppNotice{},
 		&model.AppRelease{},
-		// 应用插件（声明式）：目录 → 安装 → 记录，父表在前。
-		// 三张表都**没有 DeletedAt**：目录与安装在卸载后要留着（否则清除数据的入口消失），
-		// 记录是硬删。所以它们的唯一索引都是普通唯一索引（不带 deleted_at 条件）。
-		&model.AppPlugin{},
-		&model.AppPluginInstall{},
-		&model.AppPluginRecord{},
 		&model.Model{},
+		// ModelCapabilityConfig 是管理员唯一的能力规则输入；ModelContract 是编译产物。
+		&model.ModelCapabilityConfig{},
+		&model.ModelContract{},
 		&model.ModelBinding{},
 		&model.Channel{},
 		&model.Vendor{},
@@ -370,6 +427,9 @@ func models() []any {
 		&model.File{},
 		&model.AdminAudit{},
 		&model.Upload{},
+		// LongTermFile 是按用户组分配容量/有效期的长期存储，与 uploads 分表：
+		// uploads 是全局 72h 临时素材，两者配额与清理口径不同。
+		&model.LongTermFile{},
 		// Icon 是运营上传的图标（models/vendors/channels 的 icon 列按 `upload:<id>` 引用）。
 		// 与 uploads 分开：uploads 有 24h 过期，图标是长期配置数据（见 model/icon.go）。
 		&model.Icon{},
@@ -414,5 +474,9 @@ func models() []any {
 		// 要用同一行回答"上次更新到哪一步了"。
 		&model.ReleaseUpdateJob{},
 		&model.ReleaseAgentState{},
+		// 发布水位：拒绝"清单回退"（CDN 缓存/被篡改）时的比对基准。
+		&model.ReleaseSeen{},
 	}
+	out = append(out, appModels()...)
+	return out
 }

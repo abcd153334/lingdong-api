@@ -23,6 +23,11 @@ type ImageCountInput struct {
 	SeqAuto bool
 	// MaxImages 是组图的 max_images（0 = 未指定，按上限冻结）。
 	MaxImages int64
+	// LayerMaxImages 是 layer_decomposition_options.max_images（0 = 未指定）。
+	//
+	// 与 MaxImages 分开：组图与图层拆分是两个互斥场景，共用同一个数字会让
+	// 「组图 max_images」和「图层 max_images」互相污染。
+	LayerMaxImages int64
 	// LayerDecomp 表示 layer_decomposition（图层拆分：底图 + 若干图层）。
 	LayerDecomp bool
 	// RefImages 是参考图张数（与组图额度共享上限）。
@@ -55,11 +60,20 @@ func ImageCountHint(in ImageCountInput) int64 {
 		n = 1
 	}
 	if in.LayerDecomp {
-		// 图层拆分的产物数由模型决定（底图 + 各图层），按上限冻结。
+		// 图层拆分的产物数由模型决定（底图 + 各图层）。
+		// 默认按官方 layer_decomposition_options.max_images=30 冻结；用户显式传值
+		// 时按用户值，最后夹到该模型的 max_n。
+		//
 		// 必须与组图分支互斥：曾经写成两个独立 if，SeqAuto 后写会把它覆盖掉
 		// （`{图层,组图,MaxImages:4,MaxN:15}` 实际返回 4），而注释与测试名都声称
 		// "图层压过组图"。冻结偏少会让余额闸门放宽，结算时差额由平台承担。
-		n = cap
+		n = LayerDecompDefaultMax
+		if in.LayerMaxImages > 0 {
+			n = in.LayerMaxImages
+		}
+		if n > cap {
+			n = cap
+		}
 	} else if in.SeqAuto {
 		if in.MaxImages > 0 {
 			n = in.MaxImages

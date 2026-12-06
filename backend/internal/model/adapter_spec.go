@@ -28,8 +28,9 @@ const (
 //     （列表展示、唯一索引、按供应商归组需要它们可索引），写入只经 service/spec
 //     一个入口，投影与原文永远同批写，因此不存在两份真相。
 //     停用/删除规格前请用 service/spec 的引用检查，别绕过去直接改库。
-//  2. **不做软删以外的历史**。软删行仍占 (slug) 的部分唯一索引之外的空间，
-//     但唯一索引条件带 `deleted_at IS NULL`，所以「删掉再建同名」是允许的。
+//  2. **删除是物理删除**。历史上曾使用软删，保留 DeletedAt 仅用于兼容旧数据；
+//     新的删除路径见 service/spec.Delete（Unscoped）。唯一索引条件仍带
+//     `deleted_at IS NULL`，历史软删行不会阻塞同名重建。
 //  3. **Version 是乐观锁**。AI 提案 apply 时按 version 做 CAS（S6）：
 //     提案生成到人工确认之间，运营可能已经手工改过规格，直接覆盖会静默丢改动。
 type AdapterSpec struct {
@@ -42,6 +43,9 @@ type AdapterSpec struct {
 	// Vendor 是 vendors.id（裸字符串，与 models.vendor 同规矩：无外键、必须先建后用）。
 	// 只用于展示与归组，不参与选路。
 	Vendor string `gorm:"size:32"`
+	// Icon 是适配器图标 token（"" | builtin:<key> | upload:<ulid>）。
+	// 与 channels/models/vendors 的 icon 列同形；可渲染地址由 iconref 派生，不落库。
+	Icon string `gorm:"size:255;not null;default:''"`
 	// Status 见 SpecStatus* 常量。停用后 relay 不再解析该规格，
 	// 引用它的渠道会报「适配器未注册」——停用前必须先确认没有启用中的渠道在用。
 	Status int16 `gorm:"not null;default:1"`

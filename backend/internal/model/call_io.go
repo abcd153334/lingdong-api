@@ -28,7 +28,10 @@ type CallIO struct {
 	ReqSHA256    string `gorm:"size:64;not null;default:''"`
 	ReqTruncated bool   `gorm:"not null;default:false"`
 
-	// RespRaw 是成功响应体原文（≤128 KiB）。二进制（TTS 音频）不存内容，只记元数据。
+	// RespRaw 是上游响应体原文（≤128 KiB）。
+	// 同步调用来自适配器读到的成功响应；异步任务来自提交/轮询响应（最后一次）；
+	// 拿不到原始响应时才由 tasks.upstream_usage 兜底（resp_source=usage）。
+	// 二进制（TTS 音频）不存内容，只记元数据。
 	RespRaw string `gorm:"type:text"`
 	// DeliveredRaw 是**平台实际返回给客户端**的响应体（脱敏后，≤128 KiB）。
 	//
@@ -105,6 +108,12 @@ type MediaItem struct {
 	ExpiresHint int64 `json:"expires_hint,omitempty"`
 	// ArtifactIndex 是异步任务的产物序号（-1 = 非任务产物），前端据此走既有产物端点预览。
 	ArtifactIndex int `json:"artifact_index"`
+	// Inline 表示该项是上游内联数据（data: URL / b64_json），没有可代理的 URL。
+	//
+	// 这里不存字节：内容仍在上游原始响应里（call_io.resp_raw，响应侧脱敏会保留），
+	// 前端从原文提取后直接作为 data: URL 预览。把它标出来是为了让前端知道
+	// “这一项不是丢了，而是要去原文里找”，而不是显示“内容未留存”。
+	Inline bool `json:"inline,omitempty"`
 	// Note 是给人看的补充说明（如"上游返回内联数据，未留存"）。
 	Note string `json:"note,omitempty"`
 }

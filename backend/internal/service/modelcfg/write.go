@@ -3,12 +3,10 @@ package modelcfg
 import (
 	"context"
 	"errors"
-	"slices"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
-	"lingdong-api/internal/apidoc"
 	"lingdong-api/internal/assets/brandicon"
 	"lingdong-api/internal/model"
 	iconsvc "lingdong-api/internal/service/icon"
@@ -31,36 +29,6 @@ func checkIcon(tx *gorm.DB, raw *string) error {
 			return fe("icon", "图标不合法：只支持内置图标或站内上传的图片")
 		}
 		return err
-	}
-	return nil
-}
-
-// validateEndpointKeys 校验**新增**的端点键是否在平台闭集里。
-//
-// 只校验 `provided − previous`：历史脏值（老库里不在闭集的写法）放行，
-// 否则"全量校验"会让老库永远存不了（M6）。闭集唯一真相源是 apidoc 的
-// KindOfEndpointKey（schema/catalog 是它的投影）。
-//
-// 必须放在 Build 归一之后调用：provided 是归一后的写法，previous 是库内原值。
-// 之前 Build 对未知键静默存进去（G6），是"保存成功、文档却说谎"的根因之一。
-func validateEndpointKeys(provided, previous []string) error {
-	prev := make(map[string]struct{}, len(previous))
-	for _, k := range previous {
-		if n := apidoc.NormalizeEndpointKey(k); n != "" {
-			prev[n] = struct{}{}
-		}
-	}
-	for _, k := range provided {
-		n := apidoc.NormalizeEndpointKey(k)
-		if n == "" {
-			continue
-		}
-		if _, ok := prev[n]; ok {
-			continue
-		}
-		if _, ok := apidoc.KindOfEndpointKey(n); !ok {
-			return fe("endpoints", "未知端点 %q（可用端点见 schema_get）", n)
-		}
 	}
 	return nil
 }
@@ -151,16 +119,6 @@ func CreateTx(tx *gorm.DB, in Input, bindings []Binding) (*model.Model, error) {
 	if err != nil {
 		return nil, err
 	}
-	// 新建模型：全部端点都是"新增"，闭集校验（G6）。放在 CheckCoverage 之前，
-	// 让未知键先被点名，而不是被覆盖判据当成"查不到 Kind"跳过。
-	if err := validateEndpointKeys(decodeStrings(m.Endpoints), nil); err != nil {
-		return nil, err
-	}
-	if len(nb) > 0 {
-		if err := CheckCoverage(tx, nb, decodeStrings(m.Endpoints)); err != nil {
-			return nil, err
-		}
-	}
 
 	row := Updates(m)
 	row["id"] = m.ID
@@ -184,9 +142,7 @@ func UpdateTx(tx *gorm.DB, in Input, expectVersion int) (*model.Model, error) {
 	if err != nil {
 		return nil, err
 	}
-	// 必须在 FillMissing 之前捕获：FillMissing 会把 in.Endpoints 补成库内值，
-	// 之后就拿不到"改动前的端点"，只能对全量端点做校验 —— 那会把历史脏值一起拦下。
-	prevEndpoints := decodeStrings(cur.Endpoints)
+	// 必须在 FillMissing 之前捕获供应商：FillMissing 会把 in.Vendor 补成库内值。
 	if in.Vendor != "" && in.Vendor != cur.Vendor {
 		if err := requireVendor(tx, in.Vendor); err != nil {
 			return nil, err
@@ -203,21 +159,6 @@ func UpdateTx(tx *gorm.DB, in Input, expectVersion int) (*model.Model, error) {
 	m, err := Build(in)
 	if err != nil {
 		return nil, err
-	}
-	// 只校验「本次新增」的端点键（G6）：历史脏值放行，见 validateEndpointKeys。
-	if err := validateEndpointKeys(decodeStrings(m.Endpoints), prevEndpoints); err != nil {
-		return nil, err
-	}
-	// 在售模型的端点集合变化后，每个端点仍须有启用绑定能承接（规则⑦ 的保存期镜像）。
-	// 停用模型放行：那时"零可用"是合法状态，覆盖由目录闸门接管。
-	if cur.Enabled && !slices.Equal(decodeStrings(m.Endpoints), prevEndpoints) {
-		bindings, err := Bindings(tx, in.ID)
-		if err != nil {
-			return nil, err
-		}
-		if err := CheckCoverage(tx, bindings, decodeStrings(m.Endpoints)); err != nil {
-			return nil, err
-		}
 	}
 	updates := Updates(m)
 	updates["version"] = gorm.Expr("version + 1")
@@ -258,7 +199,22 @@ func SetEnabledTx(tx *gorm.DB, id string, enabled bool) error {
 			return err
 		}
 		if n == 0 {
-			return ErrNoUsableBinding
+			// 内置模型：运营明确点「启用」就是放流意图。种子期为了 C1 安全，
+			// 不会自动打开认领渠道上的绑定；这里补上最后一环——只启用该模型
+			// 在**同一 preset_group 的启用渠道**上的禁用绑定，不碰其他渠道。
+			ok, aerr := enablePresetBindingTx(tx, id)
+			if aerr != nil {
+				return aerr
+			}
+			if ok {
+				n, err = CountUsableBindings(tx, id)
+				if err != nil {
+					return err
+				}
+			}
+			if n == 0 {
+				return ErrNoUsableBinding
+			}
 		}
 	}
 	res := tx.Model(&model.Model{}).Where("id = ?", id).
@@ -272,6 +228,83 @@ func SetEnabledTx(tx *gorm.DB, id string, enabled bool) error {
 		return ErrNotFound
 	}
 	return nil
+}
+
+// enablePresetBindingTx 在「显式启用内置模型」时，自动启用其出厂渠道上的禁用绑定。
+//
+// 为什么需要：种子期为避免「认领即放流」（C1），不会自动打开运营渠道（已启用/有密钥）
+// 上的绑定。但运营随后点「启用模型」就是明确的放流意图；若仍要求先去绑定抽屉勾选，
+// 就会得到「已启用模型至少需要一条可用绑定」这种拦路错误。
+//
+// 安全边界：
+//   - 只处理 preset_group 非空的**内置模型**，运营自建模型一律不动；
+//   - 优先启用**同一 preset_group 且渠道已启用**的绑定；没有时再退到任意已启用渠道上
+//     现成的禁用绑定（运营手工绑定的场景）；
+//   - 只启用一条（按 priority/weight 选最优），不批量放流；
+//   - 找不到可启用绑定返回 false，由调用方回落到原有错误。
+func enablePresetBindingTx(tx *gorm.DB, modelID string) (bool, error) {
+	var m model.Model
+	if err := tx.Select("id", "preset_group").Where("id = ?", modelID).First(&m).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return false, nil
+		}
+		return false, err
+	}
+	if m.PresetGroup == "" {
+		return false, nil
+	}
+	findDisabled := func(sameGroup bool) (*model.ModelBinding, error) {
+		var b model.ModelBinding
+		q := tx.Model(&model.ModelBinding{}).
+			Joins("JOIN channels AS c ON c.id = model_bindings.channel_id AND c.deleted_at IS NULL").
+			Where("model_bindings.model_id = ? AND model_bindings.enabled = false", modelID).
+			Where("c.status = ?", model.ChannelStatusEnabled)
+		if sameGroup {
+			q = q.Where("c.preset_group = ?", m.PresetGroup)
+		}
+		err := q.Order("model_bindings.priority, model_bindings.weight DESC, model_bindings.id").
+			First(&b).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, nil
+		}
+		return &b, err
+	}
+	// 优先本组出厂渠道；其次任意已启用渠道上现成的禁用绑定（运营手工绑定的场景）。
+	b, ferr := findDisabled(true)
+	if ferr != nil {
+		return false, ferr
+	}
+	if b == nil {
+		b, ferr = findDisabled(false)
+		if ferr != nil {
+			return false, ferr
+		}
+	}
+	if b != nil {
+		if uerr := tx.Model(&model.ModelBinding{}).
+			Where("id = ? AND model_id = ?", b.ID, modelID).
+			Update("enabled", true).Error; uerr != nil {
+			return false, uerr
+		}
+		return true, nil
+	}
+	// 绑定行缺失（老库/种子中断）：补一条到本组启用渠道上的绑定。
+	// 模型仍是停用态，补绑定不会产生流量；随后由用户这次「启用」动作决定放流。
+	var ch model.Channel
+	if cerr := tx.Where("preset_group = ? AND status = ?", m.PresetGroup, model.ChannelStatusEnabled).
+		Order("id").First(&ch).Error; cerr != nil {
+		if errors.Is(cerr, gorm.ErrRecordNotFound) {
+			return false, nil
+		}
+		return false, cerr
+	}
+	created := model.ModelBinding{
+		ModelID: modelID, ChannelID: ch.ID, Weight: 1, Priority: 1, Enabled: true,
+	}
+	if cerr := tx.Select("*").Create(&created).Error; cerr != nil {
+		return false, cerr
+	}
+	return true, nil
 }
 
 // TouchTx 只推进版本代际（关联数据变更后调用）。

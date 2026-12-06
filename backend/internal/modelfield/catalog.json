@@ -1,0 +1,1232 @@
+{
+  "version": 1,
+  "capabilities": {
+    "groups": [
+      {
+        "id": "refs",
+        "label": "参考素材",
+        "icon": "folder",
+        "order": 10
+      },
+      {
+        "id": "image.spec",
+        "label": "出图规格",
+        "icon": "photo",
+        "order": 20
+      },
+      {
+        "id": "video.spec",
+        "label": "出片规格",
+        "icon": "video-camera",
+        "order": 30
+      },
+      {
+        "id": "video.behavior",
+        "label": "生成行为",
+        "icon": "adjustments-horizontal",
+        "order": 40
+      },
+      {
+        "id": "llm.reasoning",
+        "label": "思考",
+        "icon": "clock",
+        "order": 50
+      },
+      {
+        "id": "llm.io",
+        "label": "输入输出",
+        "icon": "square-2-stack",
+        "order": 60
+      },
+      {
+        "id": "tts",
+        "label": "朗读能力",
+        "icon": "speaker-wave",
+        "order": 70
+      },
+      {
+        "id": "music",
+        "label": "音乐能力",
+        "icon": "musical-note",
+        "order": 80
+      }
+    ],
+    "modalities": {
+      "image": [
+        "image.edit",
+        "image.tiers",
+        "image.aspects",
+        "image.pixels",
+        "image.qualities",
+        "image.counts",
+        "referenceImages.max",
+        "referenceImages.min",
+        "referenceImages.required"
+      ],
+      "video": [
+        "video.aspects",
+        "video.resolutions",
+        "video.durationGroups",
+        "video.firstLastFrame",
+        "video.audio",
+        "referenceImages.max",
+        "referenceImages.min",
+        "referenceAudios.max"
+      ],
+      "llm": [
+        "llm.reasoning.levels",
+        "llm.reasoning.fields",
+        "llm.reasoning.target",
+        "llm.reasoning.messagePrefix",
+        "llm.inputs",
+        "llm.maxOutput"
+      ],
+      "tts": [
+        "tts.voices",
+        "tts.formats",
+        "tts.speedRange",
+        "tts.emotionModes"
+      ],
+      "music": [
+        "music.generate",
+        "music.lyrics",
+        "music.modelVersion",
+        "music.customMode",
+        "music.instrumental"
+      ]
+    },
+    "fields": {
+      "referenceImages.max": {
+        "label": "参考图上限",
+        "control": "number",
+        "group": "refs",
+        "min": 0,
+        "max": 99,
+        "help": "0 = 不支持参考图。1 张以上即可图生视频；2 张以上自动解锁多图参考。"
+      },
+      "referenceImages.min": {
+        "label": "最少参考图",
+        "control": "number",
+        "group": "refs",
+        "min": 0,
+        "max": 99,
+        "dependsOn": "referenceImages.max",
+        "help": "0 = 不限制张数。只有上游\"必须带图\"时才填。"
+      },
+      "referenceImages.required": {
+        "label": "参考图必填",
+        "control": "switch",
+        "group": "refs",
+        "dependsOn": "referenceImages.max",
+        "advanced": true,
+        "help": "开 = 不带参考图就不能提交（图片编辑类上游常见）。"
+      },
+      "referenceAudios.max": {
+        "label": "参考音色",
+        "control": "number",
+        "group": "refs",
+        "min": 0,
+        "max": 99,
+        "help": "能带几条参考音频。0 = 不支持音色参考，分镜里不会出现音色上传。"
+      },
+      "image.edit": {
+        "label": "图片编辑",
+        "control": "switch",
+        "group": "image.spec",
+        "help": "开 = 参考图走编辑端点。"
+      },
+      "image.tiers": {
+        "label": "分辨率档",
+        "control": "chips",
+        "group": "image.spec"
+      },
+      "image.aspects": {
+        "label": "画幅",
+        "control": "chips",
+        "group": "image.spec",
+        "options": [
+          {
+            "value": "16:9",
+            "label": "16:9"
+          },
+          {
+            "value": "9:16",
+            "label": "9:16"
+          },
+          {
+            "value": "1:1",
+            "label": "1:1"
+          },
+          {
+            "value": "4:3",
+            "label": "4:3"
+          },
+          {
+            "value": "3:4",
+            "label": "3:4"
+          },
+          {
+            "value": "21:9",
+            "label": "21:9"
+          }
+        ]
+      },
+      "image.pixels": {
+        "label": "像素矩阵",
+        "control": "json",
+        "group": "image.spec"
+      },
+      "image.qualities": {
+        "label": "质量档",
+        "control": "chips",
+        "group": "image.spec"
+      },
+      "image.counts": {
+        "label": "可选张数",
+        "control": "chips",
+        "group": "image.spec",
+        "numeric": true
+      },
+      "video.aspects": {
+        "label": "画幅",
+        "control": "chips",
+        "group": "video.spec",
+        "options": [
+          {
+            "value": "16:9",
+            "label": "16:9"
+          },
+          {
+            "value": "9:16",
+            "label": "9:16"
+          },
+          {
+            "value": "1:1",
+            "label": "1:1"
+          },
+          {
+            "value": "4:3",
+            "label": "4:3"
+          },
+          {
+            "value": "3:4",
+            "label": "3:4"
+          },
+          {
+            "value": "21:9",
+            "label": "21:9"
+          }
+        ],
+        "help": "留空 = 请求里不带画幅，由上游按参考图或默认值决定。"
+      },
+      "video.resolutions": {
+        "label": "分辨率",
+        "control": "chips",
+        "group": "video.spec",
+        "options": [
+          {
+            "value": "480p",
+            "label": "480p"
+          },
+          {
+            "value": "540p",
+            "label": "540p"
+          },
+          {
+            "value": "720p",
+            "label": "720p"
+          },
+          {
+            "value": "1080p",
+            "label": "1080p"
+          },
+          {
+            "value": "4k",
+            "label": "4k"
+          }
+        ],
+        "help": "留空 = 请求里不带分辨率。只有上游文档明确支持的值才勾。"
+      },
+      "video.durationGroups": {
+        "label": "时长组合",
+        "control": "durationGroups",
+        "group": "video.spec",
+        "stack": true,
+        "help": "一组 = 一批时长 + 它们支持的分辨率。输入起止秒数批量添加；结束留空只添加单个时长。上游\"4 秒只出 480p\"这类交叉限制靠分组表达。"
+      },
+      "video.firstLastFrame": {
+        "label": "首尾帧",
+        "control": "switch",
+        "group": "video.behavior",
+        "help": "开 = 可用首帧 + 尾帧两张图；关 = 只能单图参考。"
+      },
+      "video.audio": {
+        "label": "音画同步",
+        "control": "switch",
+        "group": "video.behavior",
+        "help": "开 = 这个模型能产出带声音的视频，请求体才会带音频开关。"
+      },
+      "llm.reasoning.levels": {
+        "label": "思考档位",
+        "control": "chips",
+        "group": "llm.reasoning",
+        "options": [
+          {
+            "value": "none",
+            "label": "无推理"
+          },
+          {
+            "value": "minimal",
+            "label": "极简"
+          },
+          {
+            "value": "low",
+            "label": "低"
+          },
+          {
+            "value": "medium",
+            "label": "中"
+          },
+          {
+            "value": "high",
+            "label": "高"
+          },
+          {
+            "value": "xhigh",
+            "label": "极高"
+          },
+          {
+            "value": "max",
+            "label": "极限"
+          }
+        ],
+        "help": "勾上游真正支持的强度。一个都不勾 = 这个模型没有思考旋钮。"
+      },
+      "llm.reasoning.fields": {
+        "label": "注入字段",
+        "control": "injectMap",
+        "group": "llm.reasoning",
+        "stack": true,
+        "dependsOn": "llm.reasoning.levels",
+        "help": "每个档位往请求体里写什么；只写该档位需要固定的字段。",
+        "advanced": true
+      },
+      "llm.reasoning.target": {
+        "label": "注入位置",
+        "control": "enum",
+        "group": "llm.reasoning",
+        "options": [
+          {
+            "value": "top",
+            "label": "请求体顶层"
+          },
+          {
+            "value": "extraBody",
+            "label": "附加体"
+          }
+        ],
+        "dependsOn": "llm.reasoning.levels",
+        "advanced": true,
+        "help": "部分网关只认附加体（extra_body）。"
+      },
+      "llm.reasoning.messagePrefix": {
+        "label": "消息前缀",
+        "control": "pair",
+        "group": "llm.reasoning",
+        "placeholder": "/think",
+        "dependsOn": "llm.reasoning.levels",
+        "advanced": true,
+        "help": "写在最后一条用户消息最前面：左边「开思考」时用，右边「关思考」时用。留空 = 不用前缀。"
+      },
+      "llm.inputs": {
+        "label": "可接收",
+        "control": "chips",
+        "group": "llm.io",
+        "options": [
+          {
+            "value": "image",
+            "label": "图片"
+          },
+          {
+            "value": "audio",
+            "label": "音频"
+          },
+          {
+            "value": "video",
+            "label": "视频"
+          }
+        ],
+        "help": "勾模型能吃进去的附件类型。不勾 = 只能处理纯文本。"
+      },
+      "llm.maxOutput": {
+        "label": "单次上限",
+        "control": "number",
+        "group": "llm.io",
+        "min": 0,
+        "zeroAsEmpty": true,
+        "help": "这个模型一次最多输出多少 token，超过上游会拒。留空 = 不校验。",
+        "readOnly": true
+      },
+      "tts.voices": {
+        "label": "音色",
+        "control": "chips",
+        "group": "tts",
+        "help": "不声明 = 该方言不用音色名（如克隆音色）。"
+      },
+      "tts.formats": {
+        "label": "输出格式",
+        "control": "chips",
+        "group": "tts",
+        "options": [
+          {
+            "value": "mp3",
+            "label": "mp3"
+          },
+          {
+            "value": "wav",
+            "label": "wav"
+          },
+          {
+            "value": "opus",
+            "label": "opus"
+          },
+          {
+            "value": "aac",
+            "label": "aac"
+          },
+          {
+            "value": "flac",
+            "label": "flac"
+          }
+        ]
+      },
+      "tts.emotionModes": {
+        "label": "情绪方式",
+        "control": "chips",
+        "group": "tts",
+        "options": [
+          {
+            "value": "text",
+            "label": "文本描述"
+          },
+          {
+            "value": "vector",
+            "label": "情感向量"
+          }
+        ],
+        "help": "不勾 = 该方言没有情绪旋钮。"
+      },
+      "tts.speedRange": {
+        "label": "语速区间",
+        "control": "range",
+        "group": "tts",
+        "min": 0.1,
+        "max": 10,
+        "help": "允许的倍速范围。两端都填才生效；留空 = 不限制。"
+      },
+      "music.generate": {
+        "label": "可作曲",
+        "control": "switch",
+        "group": "music",
+        "help": "开 = 支持 music.generate 生成歌曲。"
+      },
+      "music.lyrics": {
+        "label": "可写词",
+        "control": "switch",
+        "group": "music",
+        "help": "开 = 支持 lyrics.generate 生成歌词；写词动作只从这些候选中解析。"
+      },
+      "music.modelVersion": {
+        "label": "上游版本",
+        "control": "text",
+        "group": "music",
+        "placeholder": "chirp-v4",
+        "help": "上游的版本字段（SUNO 的 mv）。留空 = 这个方言不接受版本字段。"
+      },
+      "music.customMode": {
+        "label": "自定义歌词模式",
+        "control": "switch",
+        "group": "music",
+        "dependsOn": "music.generate",
+        "help": "开 = 作曲时支持自己写歌词。"
+      },
+      "music.instrumental": {
+        "label": "纯音乐",
+        "control": "switch",
+        "group": "music",
+        "help": "开 = 支持只出伴奏。"
+      }
+    }
+  },
+  "reasoningPresets": [
+    {
+      "id": "effort",
+      "label": "推理强度（OpenAI 兼容）",
+      "group": "通用",
+      "description": "按强度告诉上游想多久",
+      "vendorHints": [
+        "openai",
+        "gpt",
+        "grok",
+        "gemini",
+        "mistral"
+      ],
+      "levels": [
+        "minimal",
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      "fields": {
+        "minimal": {
+          "reasoning_effort": "minimal"
+        },
+        "low": {
+          "reasoning_effort": "low"
+        },
+        "medium": {
+          "reasoning_effort": "medium"
+        },
+        "high": {
+          "reasoning_effort": "high"
+        },
+        "xhigh": {
+          "reasoning_effort": "xhigh"
+        }
+      },
+      "off": {
+        "reasoning_effort": "none"
+      },
+      "target": "top",
+      "defaultLevel": "medium",
+      "defaultEnabled": true,
+      "toggleOnly": false
+    },
+    {
+      "id": "nested-reasoning",
+      "label": "嵌套推理强度（OpenRouter/Responses）",
+      "group": "通用",
+      "description": "把强度放进 reasoning.effort 嵌套对象",
+      "vendorHints": [
+        "openrouter"
+      ],
+      "levels": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "fields": {
+        "low": {
+          "reasoning": {
+            "effort": "low"
+          }
+        },
+        "medium": {
+          "reasoning": {
+            "effort": "medium"
+          }
+        },
+        "high": {
+          "reasoning": {
+            "effort": "high"
+          }
+        }
+      },
+      "off": {
+        "reasoning": {
+          "enabled": false
+        }
+      },
+      "target": "top",
+      "defaultLevel": "medium",
+      "defaultEnabled": true,
+      "toggleOnly": false
+    },
+    {
+      "id": "thinking-effort",
+      "label": "思考开关 + 强度",
+      "group": "思考开关",
+      "description": "先开思考，再选强度；关闭时发 disabled",
+      "vendorHints": [
+        "deepseek",
+        "glm",
+        "doubao",
+        "mimo"
+      ],
+      "levels": [
+        "low",
+        "medium",
+        "high",
+        "max"
+      ],
+      "fields": {
+        "low": {
+          "thinking": {
+            "type": "enabled"
+          },
+          "reasoning_effort": "low"
+        },
+        "medium": {
+          "thinking": {
+            "type": "enabled"
+          },
+          "reasoning_effort": "medium"
+        },
+        "high": {
+          "thinking": {
+            "type": "enabled"
+          },
+          "reasoning_effort": "high"
+        },
+        "max": {
+          "thinking": {
+            "type": "enabled"
+          },
+          "reasoning_effort": "max"
+        }
+      },
+      "off": {
+        "thinking": {
+          "type": "disabled"
+        }
+      },
+      "target": "top",
+      "defaultLevel": "high",
+      "defaultEnabled": true,
+      "toggleOnly": false
+    },
+    {
+      "id": "thinking-switch",
+      "label": "思考开关（固定档）",
+      "group": "思考开关",
+      "description": "只有开/关，没有中间档",
+      "vendorHints": [
+        "kimi",
+        "glm"
+      ],
+      "levels": [
+        "medium"
+      ],
+      "fields": {
+        "medium": {
+          "thinking": {
+            "type": "enabled"
+          }
+        }
+      },
+      "off": {
+        "thinking": {
+          "type": "disabled"
+        }
+      },
+      "target": "top",
+      "defaultLevel": "medium",
+      "defaultEnabled": true,
+      "toggleOnly": true
+    },
+    {
+      "id": "thinking-adaptive",
+      "label": "自适应思考开关",
+      "group": "思考开关",
+      "description": "由上游自己决定思考深度",
+      "vendorHints": [
+        "minimax"
+      ],
+      "levels": [
+        "medium"
+      ],
+      "fields": {
+        "medium": {
+          "thinking": {
+            "type": "adaptive"
+          }
+        }
+      },
+      "off": {
+        "thinking": {
+          "type": "disabled"
+        }
+      },
+      "target": "top",
+      "defaultLevel": "medium",
+      "defaultEnabled": true,
+      "toggleOnly": true
+    },
+    {
+      "id": "qwen-switch",
+      "label": "Qwen 思考开关",
+      "group": "思考开关",
+      "description": "只开关思考，没有强度档",
+      "vendorHints": [
+        "qwen"
+      ],
+      "levels": [
+        "medium"
+      ],
+      "fields": {
+        "medium": {
+          "enable_thinking": true
+        }
+      },
+      "off": {
+        "enable_thinking": false
+      },
+      "target": "top",
+      "defaultLevel": "medium",
+      "defaultEnabled": true,
+      "toggleOnly": true
+    },
+    {
+      "id": "anthropic-adaptive",
+      "label": "Claude 自适应思考（4.6+）",
+      "group": "Anthropic",
+      "description": "Claude 4.6+：自适应思考 + 强度",
+      "vendorHints": [
+        "claude",
+        "anthropic"
+      ],
+      "levels": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "fields": {
+        "low": {
+          "thinking": {
+            "type": "adaptive"
+          },
+          "output_config": {
+            "effort": "low"
+          }
+        },
+        "medium": {
+          "thinking": {
+            "type": "adaptive"
+          },
+          "output_config": {
+            "effort": "medium"
+          }
+        },
+        "high": {
+          "thinking": {
+            "type": "adaptive"
+          },
+          "output_config": {
+            "effort": "high"
+          }
+        },
+        "xhigh": {
+          "thinking": {
+            "type": "adaptive"
+          },
+          "output_config": {
+            "effort": "xhigh"
+          }
+        },
+        "max": {
+          "thinking": {
+            "type": "adaptive"
+          },
+          "output_config": {
+            "effort": "max"
+          }
+        }
+      },
+      "off": {
+        "thinking": {
+          "type": "disabled"
+        }
+      },
+      "target": "top",
+      "defaultLevel": "high",
+      "defaultEnabled": true,
+      "toggleOnly": false
+    },
+    {
+      "id": "none",
+      "label": "无思考（不声明旋钮）",
+      "group": "其他",
+      "description": "没有思考旋钮，填了也不生效",
+      "vendorHints": [],
+      "levels": [],
+      "fields": {},
+      "off": null,
+      "target": "top",
+      "defaultLevel": "medium",
+      "defaultEnabled": false,
+      "toggleOnly": false
+    }
+  ],
+  "templates": {
+    "llm": {
+      "features": [],
+      "operations": [
+        "chat.completions"
+      ],
+      "mode": "sync",
+      "reasoning": true,
+      "optionDefaults": {},
+      "params": [
+        {
+          "key": "reasoning_enabled",
+          "label": "思考",
+          "control": "switch",
+          "type": "boolean",
+          "target": {
+            "in": "body",
+            "name": "reasoning_enabled"
+          },
+          "default": false,
+          "defaultFrom": "reasoning.defaultEnabled",
+          "order": 10
+        },
+        {
+          "key": "reasoning_effort",
+          "label": "思考强度",
+          "control": "select",
+          "type": "string",
+          "target": {
+            "in": "body",
+            "name": "reasoning_effort"
+          },
+          "default": "medium",
+          "optionsFrom": "reasoning.levels",
+          "order": 20
+        },
+        {
+          "key": "temperature",
+          "label": "温度",
+          "control": "slider",
+          "type": "number",
+          "target": {
+            "in": "body",
+            "name": "temperature"
+          },
+          "default": 0.7,
+          "min": 0,
+          "max": 2,
+          "step": 0.1,
+          "help": "越高越发散；0 表示尽量稳定",
+          "order": 30
+        },
+        {
+          "key": "top_p",
+          "label": "核采样",
+          "control": "slider",
+          "type": "number",
+          "target": {
+            "in": "body",
+            "name": "top_p"
+          },
+          "default": 1,
+          "min": 0,
+          "max": 1,
+          "step": 0.05,
+          "advanced": true,
+          "help": "越小越保守；通常保持默认",
+          "order": 40
+        },
+        {
+          "key": "max_tokens",
+          "label": "最大输出",
+          "control": "number",
+          "type": "integer",
+          "target": {
+            "in": "body",
+            "name": "max_tokens"
+          },
+          "defaultFrom": "model.maxOutputTokens",
+          "min": 1,
+          "maxFrom": "llm.maxOutput",
+          "help": "单次回复的 token 上限",
+          "order": 50
+        }
+      ]
+    },
+    "image": {
+      "features": [
+        "t2i"
+      ],
+      "operations": [
+        "image.generate"
+      ],
+      "mode": "sync",
+      "optionDefaults": {
+        "aspects": [
+          "1:1",
+          "16:9",
+          "9:16",
+          "4:3",
+          "3:4"
+        ],
+        "counts": [
+          1,
+          2,
+          4
+        ]
+      },
+      "params": [
+        {
+          "key": "prompt",
+          "label": "提示词",
+          "control": "textarea",
+          "type": "string",
+          "target": {
+            "in": "body",
+            "name": "prompt"
+          },
+          "default": "",
+          "required": true,
+          "order": 10
+        },
+        {
+          "key": "size",
+          "label": "尺寸",
+          "control": "chips",
+          "type": "string",
+          "target": {
+            "in": "body",
+            "name": "size"
+          },
+          "optionsFrom": "image.sizes",
+          "order": 20
+        },
+        {
+          "key": "quality",
+          "label": "质量",
+          "control": "chips",
+          "type": "string",
+          "target": {
+            "in": "body",
+            "name": "quality"
+          },
+          "optionsFrom": "adapter.options.quality",
+          "order": 40
+        },
+        {
+          "key": "n",
+          "label": "生成张数",
+          "control": "chips",
+          "type": "integer",
+          "target": {
+            "in": "body",
+            "name": "n"
+          },
+          "default": 1,
+          "optionsFrom": "image.counts",
+          "order": 50
+        },
+        {
+          "key": "image",
+          "label": "参考图",
+          "control": "file",
+          "type": "array",
+          "format": "image_url",
+          "items": {
+            "type": "string"
+          },
+          "target": {
+            "in": "body",
+            "name": "image"
+          },
+          "default": [],
+          "order": 60
+        }
+      ]
+    },
+    "video": {
+      "features": [
+        "t2v"
+      ],
+      "operations": [
+        "video.submit"
+      ],
+      "mode": "submit_poll",
+      "optionDefaults": {
+        "aspects": [
+          "16:9",
+          "9:16",
+          "1:1"
+        ],
+        "durations": [
+          5,
+          10
+        ]
+      },
+      "params": [
+        {
+          "key": "prompt",
+          "label": "提示词",
+          "control": "textarea",
+          "type": "string",
+          "target": {
+            "in": "body",
+            "name": "prompt"
+          },
+          "default": "",
+          "required": true,
+          "order": 10
+        },
+        {
+          "key": "seconds",
+          "label": "时长",
+          "control": "chips",
+          "type": "integer",
+          "target": {
+            "in": "body",
+            "name": "seconds"
+          },
+          "default": 10,
+          "optionsFrom": "video.durations",
+          "order": 20
+        },
+        {
+          "key": "resolution",
+          "label": "分辨率",
+          "control": "chips",
+          "type": "string",
+          "target": {
+            "in": "body",
+            "name": "resolution"
+          },
+          "default": "",
+          "optionsFrom": "video.resolutions",
+          "order": 30
+        },
+        {
+          "key": "aspect_ratio",
+          "label": "画幅",
+          "control": "chips",
+          "type": "string",
+          "target": {
+            "in": "body",
+            "name": "aspect_ratio"
+          },
+          "default": "",
+          "optionsFrom": "video.aspects",
+          "order": 40
+        },
+        {
+          "key": "first_frame",
+          "label": "首帧",
+          "control": "file",
+          "type": "string",
+          "format": "image_url",
+          "target": {
+            "in": "body",
+            "name": "first_frame"
+          },
+          "order": 50
+        },
+        {
+          "key": "last_frame",
+          "label": "尾帧",
+          "control": "file",
+          "type": "string",
+          "format": "image_url",
+          "target": {
+            "in": "body",
+            "name": "last_frame"
+          },
+          "order": 60
+        },
+        {
+          "key": "reference_images",
+          "label": "参考图",
+          "control": "file",
+          "type": "array",
+          "format": "image_url",
+          "items": {
+            "type": "string"
+          },
+          "target": {
+            "in": "body",
+            "name": "reference_images"
+          },
+          "default": [],
+          "order": 70
+        },
+        {
+          "key": "reference_audios",
+          "label": "参考音频",
+          "control": "file",
+          "type": "array",
+          "format": "audio_url",
+          "items": {
+            "type": "string"
+          },
+          "target": {
+            "in": "body",
+            "name": "reference_audios"
+          },
+          "default": [],
+          "order": 80
+        },
+        {
+          "key": "reference_videos",
+          "label": "参考视频",
+          "control": "file",
+          "type": "array",
+          "format": "video_url",
+          "items": {
+            "type": "string"
+          },
+          "target": {
+            "in": "body",
+            "name": "reference_videos"
+          },
+          "default": [],
+          "order": 90
+        }
+      ]
+    },
+    "tts": {
+      "features": [],
+      "operations": [
+        "audio.speech"
+      ],
+      "mode": "sync",
+      "optionDefaults": {
+        "formats": [
+          "mp3",
+          "wav"
+        ],
+        "speedRange": {
+          "min": 0.5,
+          "max": 2
+        }
+      },
+      "params": [
+        {
+          "key": "input",
+          "label": "文本",
+          "control": "textarea",
+          "type": "string",
+          "target": {
+            "in": "body",
+            "name": "input"
+          },
+          "default": "",
+          "required": true,
+          "order": 10
+        },
+        {
+          "key": "voice",
+          "label": "音色",
+          "control": "chips",
+          "type": "string",
+          "target": {
+            "in": "body",
+            "name": "voice"
+          },
+          "default": "",
+          "optionsFrom": "adapter.options.voices",
+          "order": 20
+        },
+        {
+          "key": "format",
+          "label": "输出格式",
+          "control": "select",
+          "type": "string",
+          "target": {
+            "in": "body",
+            "name": "response_format"
+          },
+          "default": "mp3",
+          "optionsFrom": "tts.formats",
+          "order": 30
+        },
+        {
+          "key": "speed",
+          "label": "语速",
+          "control": "slider",
+          "type": "number",
+          "target": {
+            "in": "body",
+            "name": "speed"
+          },
+          "default": 1,
+          "min": 0.5,
+          "max": 2,
+          "step": 0.1,
+          "order": 40
+        }
+      ]
+    },
+    "music": {
+      "features": [
+        "music"
+      ],
+      "operations": [
+        "music.generate"
+      ],
+      "mode": "submit_poll",
+      "optionDefaults": {},
+      "params": [
+        {
+          "key": "prompt",
+          "label": "风格/描述",
+          "control": "textarea",
+          "type": "string",
+          "target": {
+            "in": "body",
+            "name": "prompt"
+          },
+          "default": "",
+          "order": 10
+        },
+        {
+          "key": "lyrics",
+          "label": "歌词",
+          "control": "textarea",
+          "type": "string",
+          "target": {
+            "in": "body",
+            "name": "lyrics"
+          },
+          "default": "",
+          "order": 20
+        },
+        {
+          "key": "title",
+          "label": "标题",
+          "control": "text",
+          "type": "string",
+          "target": {
+            "in": "body",
+            "name": "title"
+          },
+          "default": "",
+          "order": 30
+        },
+        {
+          "key": "instrumental",
+          "label": "纯音乐",
+          "control": "switch",
+          "type": "boolean",
+          "target": {
+            "in": "body",
+            "name": "instrumental"
+          },
+          "default": false,
+          "order": 40
+        },
+        {
+          "key": "custom_mode",
+          "label": "自定义歌词模式",
+          "control": "switch",
+          "type": "boolean",
+          "target": {
+            "in": "body",
+            "name": "custom_mode"
+          },
+          "default": false,
+          "order": 50
+        }
+      ]
+    }
+  }
+}

@@ -1,7 +1,6 @@
 package apidoc
 
 import (
-	"encoding/json"
 	"time"
 
 	"lingdong-api/internal/model"
@@ -73,26 +72,25 @@ type SpecRequestField struct {
 
 // FactsOf 从模型行派生文档事实。
 //
+// 能力与端点不再来自 models 表：由调用方从 model_contracts 传入。
 // 纯函数，无 IO；nil 输入返回零值（调用方自己判 ID 是否为空）。
-func FactsOf(m *model.Model) ModelFacts {
+func FactsOf(m *model.Model, capabilities []Cap, endpoints []string) ModelFacts {
 	if m == nil {
 		return ModelFacts{}
 	}
 	return ModelFacts{
-		ID:          m.ID,
-		DisplayName: m.DisplayName,
-		Vendor:      m.Vendor,
-		Icon:        m.Icon,
-		Description: m.Description,
-		Modality:    NormalizeModality(m.Modality),
-		// 只认**显式声明**：模态兜底会让没填端点的模型凭空"支持"两个接口，
-		// 文档列得出来、渠道却跑不通（whisper 出现在语音合成页就是这么来的）。
-		Endpoints:    DeclaredEndpoints(json.RawMessage(m.Endpoints)),
-		Capabilities: NormalizeCapabilities(m.Modality, json.RawMessage(m.Capabilities)),
-		BillingMode:  m.BillingMode,
-		// 取生效价目：非 spec 模式的历史残留 spec_prices 不能参与分组判据，
-		// 否则一个「按次」模型会因为残留档位价被分到「按张」文档组里。
-		Spec: billing.ParseSpecFacts(m.EffectiveSpecPrices()),
+		ID:           m.ID,
+		DisplayName:  m.DisplayName,
+		Vendor:       m.Vendor,
+		Icon:         m.Icon,
+		Description:  m.Description,
+		Modality:     NormalizeModality(m.Modality),
+		Endpoints:    endpoints,
+		Capabilities: capabilities,
+		BillingMode:  billing.EffectiveModeFor(m.BillingMode, m.SpecPrices, m.Modality),
+		// 能力事实读**原始** spec_prices：tokens/call 的残留价目是配置事实，
+		// 仍可能决定文档分组；是否计费由 BillingMode 的生效值决定。
+		Spec: billing.ParseSpecFacts(m.SpecPrices),
 		// 文档站与门户必须同一套过期口径：这里用 ActiveTags，不自己比时钟。
 		Tags: model.ActiveTags(model.DecodeTags(m.Tags), time.Now()),
 	}

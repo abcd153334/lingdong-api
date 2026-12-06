@@ -93,12 +93,18 @@ export function AgentProposalCard({
   proposal,
   defaultOpen = false,
   preview = false,
+  collapsible = false,
+  defaultCollapsed = false,
 }: {
   proposal: AgentProposal;
   /** 刚生成的提案默认展开改动明细；历史提案保持收起。 */
   defaultOpen?: boolean;
   /** 骨架模式：摘要已到、明细还没到，动作按钮先禁用。 */
   preview?: boolean;
+  /** 对话时间线里的原始卡默认折叠；悬浮在输入框上方的处理卡不折叠。 */
+  collapsible?: boolean;
+  /** 初始是否折叠（仅 collapsible=true 时生效）。 */
+  defaultCollapsed?: boolean;
 }) {
   const apply = useApplyProposalMutation();
   // 必须在组件顶层取：hook 不能在事件回调里调用（React 会抛 Invalid hook call，
@@ -111,6 +117,7 @@ export function AgentProposalCard({
   // 与 notice 分开：它是"成功了但有副作用没做完"，用成功色会让运营以为文档也更新了。
   const [warn, setWarn] = useState("");
   const [openDiff, setOpenDiff] = useState(defaultOpen);
+  const [openCard, setOpenCard] = useState(!defaultCollapsed);
   const detail = useAgentProposalQuery(proposal.id, openDiff);
 
   const st = readStats(proposal);
@@ -190,6 +197,41 @@ export function AgentProposalCard({
     });
   };
 
+  // 时间线里的原始卡默认收起：状态/摘要仍可见，完整改动与动作在展开后出现；
+  // 真正的处理入口固定在输入框上方，不会被后续对话滚走。
+  if (collapsible && !openCard) {
+    return (
+      <div
+        className="agent-prop agent-prop--collapsed"
+        id={`proposal-${proposal.id}`}
+        data-testid={`agent-proposal-${proposal.id}`}
+        data-status={proposal.status}
+      >
+        <div className="agent-prop__head">
+          <span className={cn("agent-tag", `agent-tag--${STATUS_TONE[proposal.status] ?? "muted"}`)}>
+            {STATUS_LABEL[proposal.status] ?? proposal.status}
+          </span>
+          <span className="agent-prop__title">{summaryOf(proposal) || `提案 #${proposal.id}`}</span>
+          <span className="agent-prop__id">#{proposal.id}</span>
+          {proposal.kind === "unsupported" ? <span className="agent-tag">需写代码适配</span> : null}
+        </div>
+        <div className="agent-prop__stats">
+          {proposal.kind === "change" ? (
+            <>
+              <span>{ops} 项操作</span>
+              <span className="agent-dot">新建 {st.added}</span>
+              <span className="agent-dot">修改 {st.changed}</span>
+              <span className="agent-dot">停用 {st.removed}</span>
+            </>
+          ) : null}
+          <button type="button" className="agent-linkbtn" onClick={() => setOpenCard(true)}>
+            展开提案卡
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div
       className="agent-prop"
@@ -204,6 +246,11 @@ export function AgentProposalCard({
         <span className="agent-prop__title">{summaryOf(proposal) || `提案 #${proposal.id}`}</span>
         <span className="agent-prop__id">#{proposal.id}</span>
         {proposal.kind === "unsupported" ? <span className="agent-tag">需写代码适配</span> : null}
+        {collapsible ? (
+          <button type="button" className="agent-linkbtn" onClick={() => setOpenCard(false)}>
+            收起
+          </button>
+        ) : null}
       </div>
 
       {proposal.kind === "unsupported" ? (

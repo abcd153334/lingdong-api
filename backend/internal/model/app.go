@@ -70,9 +70,18 @@ type App struct {
 	// MaintenanceMessage 是对外提示文案（终端展示），空串时用默认文案。
 	// 必须与 MaintenanceMode 同表：它是 TokenAuth 热路径的判定输入，
 	// 分两张表意味着热路径多一次查询或两处缓存。
-	MaintenanceMessage string    `gorm:"size:200;not null;default:''"`
-	CreatedAt          time.Time `gorm:"type:timestamptz"`
-	UpdatedAt          time.Time `gorm:"type:timestamptz"`
+	MaintenanceMessage string `gorm:"size:200;not null;default:''"`
+	// ---- 运营：自定义本地模型使用策略（服务端唯一来源）----
+	//
+	// 桌面端不再读构建期环境变量，改为登录后向服务端查询本策略。
+	// 三态：off 完全不启用 / all 全部开放 / group 按用户组开放。
+	// 默认 off：存量应用升级后本地模型不可用，需运营在「运营」页手动开启。
+	LocalModelsMode string `gorm:"size:16;not null;default:'off'"`
+	// LocalModelsMinGroup 仅在 mode=group 时有意义：用户当前分组达到该档位后开放。
+	// 其它模式必须为空串，避免留下"看起来生效但不参与判定"的脏配置。
+	LocalModelsMinGroup string    `gorm:"size:32;not null;default:''"`
+	CreatedAt           time.Time `gorm:"type:timestamptz"`
+	UpdatedAt           time.Time `gorm:"type:timestamptz"`
 }
 
 // TableName 固定表名（不依赖 GORM 的复数推断）。

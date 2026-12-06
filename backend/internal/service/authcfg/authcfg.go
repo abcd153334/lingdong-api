@@ -247,6 +247,10 @@ type RegisterPolicy struct {
 	Mode          string
 	ContactVerify string
 	Channels      []string
+	// RegisterBonus 是新用户注册赠送金额（微，0 = 不赠送）。
+	// 读取顶层键 register_bonus：它是金额配置，不塞进 auth_register 对象，
+	// 避免配置页分片保存时整对象覆盖把赠金静默清零。
+	RegisterBonus int64
 }
 
 // Register 读取注册准入策略。
@@ -274,7 +278,14 @@ func Register() RegisterPolicy {
 			channels = append(channels, ch)
 		}
 	}
-	return RegisterPolicy{Mode: mode, ContactVerify: verify, Channels: channels}
+	return RegisterPolicy{
+		Mode:          mode,
+		ContactVerify: verify,
+		Channels:      channels,
+		// Int 对缺键/非整数/非正数统一回落默认值 0：赠金配置损坏时按「不赠送」处理，
+		// 不让注册链路因为一个脏配置整体不可用。
+		RegisterBonus: conf.System().Int("register_bonus", 0),
+	}
 }
 
 // MethodEnabled 判断某个联系方式渠道是否在该策略内被允许。

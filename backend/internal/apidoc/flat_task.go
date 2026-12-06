@@ -32,6 +32,10 @@ func TaskFlatFields() []Field {
 			withExample("SUBMITTED").
 			withNote("`FAILURE` 同时覆盖「生成失败」「超时全额返还」「已取消」三种情况，" +
 				"具体原因看 `fail_reason`。"),
+		ret("status_code", TypeString, "平台 canonical 状态。").
+			withEnum("queued", "running", "succeeded", "failed", "expired", "canceled").
+			withExample("queued").
+			withNote("与 `status` 同源；新客户端以本字段为准，避免 queued/SUBMITTED 两套词。"),
 		ret("progress", TypeString, "进度：`0%` / `50%` / `100%`。").
 			withExample("0%"),
 		ret("fail_reason", TypeString, "失败原因（分类文案，成功时为空串）。").
@@ -42,10 +46,18 @@ func TaskFlatFields() []Field {
 			withNote("与 `finish_time` 同值：兼容协议的两套响应用了两个键名，这里同时下发。").
 			withExample(int64(0)),
 		ret("finish_time", TypeInteger, "同上（与 `finished_at` 同值）。").withExample(int64(0)),
+		ret("deadline_at", TypeInteger, "服务端任务截止时间（Unix 秒；0 表示未设置）。").
+			withNote("客户端应按此时间判超时，不要用本地常量猜任务寿命。").
+			withExample(int64(0)),
 		ret("result_url", TypeString, "主产物地址。").
 			withNote("只有 `GET /v1/video/generations/{id}` 会带；完整产物清单走 " +
 				"`GET /v1/tasks/{id}/artifacts`。").
 			withExample("https://api.example.com/v1/media/eyJ2Ijoy..."),
+		ret("usage_id", TypeInteger, "本次预扣的计费记录 ID（`usages.id`）。").
+			withNote("客户端只读它查询服务端账单；不参与任务状态/产物解析。").
+			withExample(uint64(0)),
+		ret("result_text", TypeString, "文本类任务正文（歌词）；非文本任务缺省。").
+			withExample(""),
 	}
 }
 

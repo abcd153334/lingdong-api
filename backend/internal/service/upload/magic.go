@@ -16,6 +16,12 @@ import (
 // 「提示说只收 png/jpg，实际 gif 也能过」这种与自己行为矛盾的话。
 const ImageFileHint = "png / jpg / jpeg / webp / gif / bmp"
 
+// AudioFileHint 是「audio 族实际包含哪些格式」的唯一文案来源。
+//
+// 与 sniff 的 audio / ftyp 分支对应：mp3 / wav / ogg 走 audio 族，
+// m4a 的容器头是 ftyp，由 uploadcfg.FamiliesForKind(KindAudio) 一并放行。
+const AudioFileHint = "mp3 / wav / ogg / m4a"
+
 // DetectFamily 暴露魔数嗅探结果，供「只收某一族」的入口复用同一张表。
 //
 // 存在的理由：图生图的参考图只收图片，但上传域是**通用文件**白名单

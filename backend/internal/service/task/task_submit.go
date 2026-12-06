@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"gorm.io/gorm"
 	"go.uber.org/zap"
+	"gorm.io/gorm"
 
 	"lingdong-api/internal/apidoc"
 	"lingdong-api/internal/db"
@@ -28,6 +28,7 @@ import (
 	"lingdong-api/internal/service/billing"
 	"lingdong-api/internal/service/callio"
 	"lingdong-api/internal/service/channellimit"
+	"lingdong-api/internal/service/contract"
 	"lingdong-api/internal/service/pricing"
 )
 
@@ -79,6 +80,11 @@ func Submit(ctx context.Context, in SubmitInput) (*model.Task, error) {
 			return nil, ErrReferenceInvalid
 		}
 	}
+	// 蒙版与参考图同一套公网口径：它是上游要抓取的直链，同样不能指向内网。
+	// 只做校验，不改出站字段、不计入素材费。
+	if err := validateMaskURL(ctx, in.Req.MaskURL); err != nil {
+		return nil, err
+	}
 	cat, err := pricing.Get()
 	if err != nil {
 		return nil, err
@@ -112,15 +118,29 @@ func Submit(ctx context.Context, in SubmitInput) (*model.Task, error) {
 	// 而它决定冻结档位。放在 Estimate 之前，任何"按错档冻结"都不可能发生。
 	// 模型能力只影响**冻结张数**（组图/图层），不用于拒绝参数：
 	// 上游认不认由上游回答，但"要不要按 15 张冻结"是平台自己的钱，必须按能力算。
-	if err := validateModality(in.Req, snap, modality,
-		apidoc.NormalizeCapabilities(modality, json.RawMessage(item.Capabilities))); err != nil {
+	// 能力唯一来源是 model_contracts；没有契约行时按无能力处理。
+	caps, _ := contract.CapsForModel(db.DB, in.Req.Model)
+	if err := validateModality(in.Req, snap, modality, caps); err != nil {
 		return nil, err
+	}
+	// 模型级端点校验：端点唯一来源是 model_contracts.operations。
+	// 契约缺失时保持旧行为放行（兼容历史模型）；契约存在但没声明该端点则拒绝，
+	// 避免「拿作曲模型写词」被按作曲计费受理。
+	if key := strings.TrimSpace(in.EndpointKey); key != "" {
+		if facts, ferr := contract.FactsOf(db.DB, in.Req.Model); ferr == nil {
+			if !contract.ModelSupportsEndpoint(facts.Operations, key) {
+				return nil, fmt.Errorf("%w：模型 %s 不支持端点 %s", ErrInvalidParam, in.Req.Model, key)
+			}
+		}
 	}
 	// 音乐按条计费：冻结期还不知道会交付几首，按上限占额度（2 首 / 歌词 1 篇）。
 	// 不写这一条，usageOfRequest 的 ImageN 是 0 —— perClipCharge 会按 0 条算成免费，
 	// 冻结额 0，余额闸门形同不存在。
 	if modality == "music" && billing.IsPerClip(snap.SpecPrice) {
 		in.Req.Params.MusicClips = billing.MusicClipFreezeCount(snap.SpecPrice)
+		if in.EndpointKey == "audio/lyrics" {
+			in.Req.Params.MusicClips = 1
+		}
 	}
 	// 参考视频按秒计费时，秒数必须在**冻结之前**拿到（否则冻结额与真实费用不符）。
 	// 放在这里而不是 ParseSubmit：ParseSubmit 是纯函数、无 ctx、不出网。
@@ -588,6 +608,24 @@ func appendUsageAnomaly(ctx context.Context, usageID uint64, flag string) {
 	}
 }
 
+// validateMaskURL 校验图像蒙版地址（mask_url，兼容别名 mask）。
+//
+// 蒙版由上游抓取，与参考图是同一类 SSRF 面：只接受公网 http(s) 直链，
+// 并在 DNS 解析后再判一次，防止 rebinding。空值表示未使用蒙版。
+func validateMaskURL(ctx context.Context, raw string) error {
+	mask := strings.TrimSpace(raw)
+	if mask == "" {
+		return nil
+	}
+	if refLinkScheme(mask) != "remote" {
+		return fmt.Errorf("%w：蒙版地址必须是公网 http(s) 直链（不支持 data:/相对路径/上游素材 ID）", ErrInvalidParam)
+	}
+	if err := ssrf.ValidatePublicURLResolved(ctx, mask); err != nil {
+		return fmt.Errorf("%w：蒙版地址解析到非公网地址", ErrInvalidParam)
+	}
+	return nil
+}
+
 // validateModality 按模态做提交前的最终校验，并把归一后的计费参数**回写**到请求与落库快照。
 //
 // 位置固定：必须在 BuildSnapshot 之后（要读 spec_prices 的 resolution_fixed），
@@ -715,17 +753,18 @@ func validateImageModality(req *SubmitRequest, snap billing.Snapshot, caps []api
 		req.Params.Anomaly = joinTaskFlags(req.Params.Anomaly, model.AnomalyImageMaxNUnset)
 	}
 	// 组图 / 图层只在模型具备该能力时参与冻结（与同步链路同一口径）：
-	// 这两个参数的缺省语义来自方舟（组图 15 张、图层 17 张），nano / gpt-image
+	// 这两个参数的缺省语义来自官方（组图 15 张；图层 5.0=17、5.5=30），nano / gpt-image
 	// 收到它们只会 400，按 15 张冻结等于用一次必然失败的请求占住用户额度。
 	seqAuto := strings.EqualFold(req.Params.SeqImageGen, "auto") && apidoc.HasCap(caps, apidoc.CapImageGroup)
 	layer := req.Params.LayerDecomp && apidoc.HasCap(caps, apidoc.CapImageLayer)
 	req.Params.ImageN = billing.ImageCountHint(billing.ImageCountInput{
-		N:           req.Params.ImageN,
-		SeqAuto:     seqAuto,
-		MaxImages:   req.Params.MaxImages,
-		LayerDecomp: layer,
-		RefImages:   countImageRefs(req.Refs),
-		MaxN:        limit,
+		N:              req.Params.ImageN,
+		SeqAuto:        seqAuto,
+		MaxImages:      req.Params.MaxImages,
+		LayerMaxImages: req.Params.LayerMaxImages,
+		LayerDecomp:    layer,
+		RefImages:      countImageRefs(req.Refs),
+		MaxN:           limit,
 	})
 
 	// 尺寸解析 + 档位归一：与同步链路**同一个函数**，且同样不拒绝任何写法。

@@ -11,6 +11,7 @@ import (
 	"lingdong-api/internal/model"
 	"lingdong-api/internal/relay"
 	specdsl "lingdong-api/internal/relay/spec"
+	"lingdong-api/internal/service/contract"
 	specsvc "lingdong-api/internal/service/spec"
 )
 
@@ -214,16 +215,31 @@ func normalizeBindings(tx *gorm.DB, modality string, m *model.Model, items []Bin
 		}
 	}
 
-	// ⑦ 端点覆盖：声明的每个端点都要有启用绑定能承接。
+	// ⑦ 端点覆盖：契约声明的每个端点都要有启用绑定能承接。
 	if m != nil {
-		if err := checkCoverageOf(tx, byID, out, decodeStrings(m.Endpoints)); err != nil {
+		if err := checkCoverageOf(tx, byID, out, contractEndpoints(tx, m.ID)); err != nil {
+			return nil, nil, err
+		}
+	}
+	// ⑧ 图片 async：manifest 声明了 async，就必须有真正支持异步出图的启用绑定。
+	if m != nil {
+		if err := checkImageAsyncBinding(tx, m, byID, out); err != nil {
 			return nil, nil, err
 		}
 	}
 	return out, notes, nil
 }
 
-// CheckCoverage 校验"模型声明的端点"能否被至少一个启用绑定承接。
+// contractEndpoints 从 model_contracts 取模型的端点键（无契约行 = 无端点）。
+func contractEndpoints(tx *gorm.DB, modelID string) []string {
+	facts, err := contract.FactsOf(tx, modelID)
+	if err != nil {
+		return nil
+	}
+	return contract.OperationEndpointsFromStrings(facts.Operations)
+}
+
+// CheckCoverage 校验"契约声明的端点"能否被至少一个启用绑定承接。
 //
 // 这是唯一实现：提案期的覆盖校验也走这里（试跑），不再另写一份规则。
 func CheckCoverage(tx *gorm.DB, items []Binding, endpoints []string) error {
@@ -547,11 +563,11 @@ type BindingStat struct {
 	// Usable 是**可路由**的条数（启用绑定 ∩ 启用渠道 ∩ 两个 deleted_at）。
 	// 目录、启用闸门、绑定保存后的回显都用它。
 	Usable int64
-	// Total 是绑定行数（含停用渠道、含停用绑定）。
+	// Total 是绑定行数（含停用渠道；认领渠道上也可能有停用绑定）。
 	//
-	// 为什么必须单独给：出厂预设的绑定是停用的，Usable 恒 0；只看 Usable
-	// 时"从来没绑过"与"绑了但没启用"都是 0，列表只能显示同一个词，运营无法判断
-	// 该去建绑定还是去启用绑定。
+	// 为什么必须单独给：出厂渠道本身是停用的，Usable 恒 0；只看 Usable 时
+	// "从来没绑过"与"绑了但线路不可用"都是 0，列表只能显示同一个词，运营无法判断
+	// 该去建绑定还是去启用渠道。
 	Total int64
 }
 
@@ -571,8 +587,8 @@ func bindingStatsTx(tx *gorm.DB, modelIDs []string) (map[string]BindingStat, err
 	}
 	err := tx.Table("model_bindings AS b").
 		Select("b.model_id AS model_id, "+
-			"COUNT(*) FILTER (WHERE b.enabled AND c.status = ?) AS usable, COUNT(*) AS total",
-			model.ChannelStatusEnabled).
+			"COUNT(*) FILTER (WHERE "+model.UsableBindingClause+") AS usable, COUNT(*) AS total",
+			model.UsableBindingStatus()).
 		Joins("JOIN channels AS c ON c.id = b.channel_id AND c.deleted_at IS NULL").
 		Where("b.deleted_at IS NULL AND b.model_id IN ?", modelIDs).
 		Group("b.model_id").
@@ -662,4 +678,33 @@ func Bindings(tx *gorm.DB, modelID string) ([]Binding, error) {
 		})
 	}
 	return out, nil
+}
+
+// checkImageAsyncBinding 是图片 async 的第二道保存闸门。
+// 只看 models.endpoints 不够：空端点按模态派生，不能证明异步能力。
+func checkImageAsyncBinding(tx *gorm.DB, m *model.Model, byID map[uint64]channelRow, items []Binding) error {
+	if m.Modality != "image" {
+		return nil
+	}
+	var row model.ModelContract
+	if err := tx.First(&row, "model_id = ?", m.ID).Error; err != nil {
+		return nil
+	}
+	payload, err := contract.DecodePayload(row.Payload)
+	if err != nil || payload.Capabilities.Async == nil || !*payload.Capabilities.Async {
+		return nil
+	}
+	for _, b := range items {
+		if !b.Enabled {
+			continue
+		}
+		ch, ok := byID[b.ChannelID]
+		if !ok || ch.Status != model.ChannelStatusEnabled {
+			continue
+		}
+		if relay.TaskEndpointSupported(ch.AdapterID, "images/generations") {
+			return nil
+		}
+	}
+	return fe("bindings", "该模型声明了图片 async，但没有启用的绑定渠道支持 images/generations；请先绑定支持异步的渠道")
 }

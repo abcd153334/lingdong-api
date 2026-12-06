@@ -47,39 +47,6 @@ func TestPricingIsFree(t *testing.T) {
 	}
 }
 
-// TestEffectiveSpecPricesHidesResidue 守住「按次模型带着旧秒价」这类历史残留。
-//
-// 场景真实存在：模型曾经是 spec，运营改成 call 之后（或手工改库、老版本行）
-// spec_prices 里还留着 per_second 价目。若投影层直接透传，门户会把
-// ¥0.002/秒 与「按次 ¥0.01」同时显示出来，用户按前者算账、平台按后者收。
-func TestEffectiveSpecPricesHidesResidue(t *testing.T) {
-	i := func(v int64) *int64 { return &v }
-	residue := SpecPrices{Kind: "per_second", PerSecondPrice: i(2000)}
-
-	call := Model{BillingMode: BillingModeCall, Prices: Prices{Call: i(10000)}, SpecPrices: residue}
-	if got := call.EffectiveSpecPrices(); !got.IsZero() {
-		t.Fatalf("按次模型的残留价目必须被视为空，实际 %+v", got)
-	}
-	spec := Model{BillingMode: BillingModeSpec, SpecPrices: residue}
-	if got := spec.EffectiveSpecPrices(); got.IsZero() || *got.PerSecondPrice != 2000 {
-		t.Fatalf("按规格模型必须原样返回价目，实际 %+v", got)
-	}
-	// nil 模型不能 panic（审计/回滚路径会传 nil）。
-	var nilModel *Model
-	if !nilModel.EffectiveSpecPrices().IsZero() {
-		t.Fatal("nil 模型的价目应为空")
-	}
-	// 按值版本与指针版本必须同口径（快照投影用的是前者）。
-	if !EffectiveSpecPricesFor(BillingModeTokens, residue).IsZero() {
-		t.Fatal("EffectiveSpecPricesFor 在非 spec 模式下也必须返回空")
-	}
-	// 空串 = 这条查询没取 billing_mode（如能力补齐的 Select），不是"非 spec"：
-	// 此时判空会让「按价目推导能力」凭空丢字段。必须原样透传。
-	if EffectiveSpecPricesFor("", residue).IsZero() {
-		t.Fatal("billing_mode 缺失时必须透传价目，而不是当成非 spec")
-	}
-}
-
 // TestDecodeSpecPricesStrict 严格解码：旧键名必须报错，而不是被静默丢成空价目。
 //
 // 静默丢键的后果是「保存成功但计费读到 nil」→ ErrPriceMissing → 该模型整批 400，

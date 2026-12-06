@@ -123,8 +123,13 @@ func submitRelease(c *gin.Context, mode string) {
 		return
 	}
 	if agent == nil || time.Since(agent.SeenAt) >= agentOnlineWindow {
-		response.FailDefMsg(c, errs.ReleaseUpdateBlocked,
-			"更新程序不在线（未安装或未启动）：在部署机执行 sudo bash deploy/ld.sh updater 后重试")
+		if isDevLike() {
+			response.FailDefMsg(c, errs.ReleaseUpdateBlocked,
+				"本地更新器不在运行：在仓库根执行 scripts/dev.ps1 即可（后端会自动拉起执行器），稍等几秒后重试")
+		} else {
+			response.FailDefMsg(c, errs.ReleaseUpdateBlocked,
+				"更新程序不在线（未安装或未启动）：在部署机执行 sudo bash deploy/ld.sh updater 后重试")
+		}
 		return
 	}
 
@@ -133,29 +138,47 @@ func submitRelease(c *gin.Context, mode string) {
 	// 旧实现只拦 cmp < 0：同版本可以反复提交（每次都会重拉镜像、备份、重启一遍），
 	// 而当前版本不是版本号（本地构建）时任何 tag 都放行 —— 那是最不该允许的场景。
 	// 降级/重装仍留一条显式通道（force），但必须由人明确按一次。
-	cmp, comparable := releasecheck.Compare(tag, Version)
+	//
+	// 本地构建（dev+短提交号）**没有可比较的版本号**：先后关系只能由执行器用 git 判定
+	// （它能看祖先关系，后端看不到）。所以这里只做两件它做得了的事：
+	//   1) commit 与清单一致 ⇒ 明确拒绝"重装同一份代码"；
+	//   2) 身份不可信（既没注入、也没 buildinfo）⇒ 拒绝，因为这时连"跑的是什么"都不知道。
+	id := CurrentIdentity()
+	// 只读缓存，不出站：Status() 不抓清单，"点一下更新"不该顺带打一次第三方站点。
+	st := releaseChecker.Status()
+	sameCode := id.Commit != "" && st.Latest != nil && st.Latest.Tag == tag &&
+		st.Latest.Commit != "" && strings.EqualFold(id.Commit, st.Latest.Commit)
+	cmp, comparable := releasecheck.Compare(tag, id.Version)
 	switch {
-	case !comparable:
+	case sameCode && !req.Force:
 		response.FailDefMsg(c, errs.ReleaseUpdateBlocked,
-			"当前版本（"+Version+"）不是版本号，无法判断先后；请使用正式发布的镜像")
+			"当前运行的已经是这个版本（"+id.Version+"）；确定要重装请强制提交")
 		return
-	case cmp == 0 && !req.Force:
+	case id.Source == IdentitySourceNil:
 		response.FailDefMsg(c, errs.ReleaseUpdateBlocked,
-			"目标版本与当前版本相同（"+Version+"）；确定要重装请强制提交")
+			"当前版本（"+id.Version+"）无法识别：这个二进制既没有注入版本号，也没有构建信息；请用正式发布的镜像")
 		return
-	case cmp < 0 && !req.Force:
+	case comparable && cmp == 0 && !req.Force:
 		response.FailDefMsg(c, errs.ReleaseUpdateBlocked,
-			"目标版本低于当前版本（"+Version+"）；确定要降级请强制提交")
+			"目标版本与当前版本相同（"+id.Version+"）；确定要重装请强制提交")
+		return
+	case comparable && cmp < 0 && !req.Force:
+		response.FailDefMsg(c, errs.ReleaseUpdateBlocked,
+			"目标版本低于当前版本（"+id.Version+"）；确定要降级请强制提交")
 		return
 	}
 
 	job, err := svc.Submit(c.Request.Context(), releaseupdate.SubmitInput{
 		RequestID:   req.RequestID,
 		TargetTag:   tag,
-		FromVersion: Version,
+		FromVersion: id.Version,
 		AdminID:     c.GetUint64("user_id"),
 		Force:       req.Force,
 		Mode:        mode,
+		// 投给**当前在线的那一类执行器**，并锁定它的主机：
+		// 多副本/多开发机共库时，只有目标机领得到，不会互相抢。
+		Executor:   releaseupdate.NormalizeExecutor(agent.Executor),
+		TargetHost: agent.Host,
 	})
 	switch {
 	case err == nil:
@@ -187,12 +210,26 @@ func submitRelease(c *gin.Context, mode string) {
 func AdminReleaseApply(c *gin.Context) {
 	var req struct {
 		JobID uint64 `json:"job_id"`
+		// ConfirmTag 是**二次确认**：必须逐字等于要安装的版本号。
+		//
+		// 为什么不是前端弹个"确定吗"：那种确认只需要再点一次，误点成本为零。
+		// 要求手抄版本号，才能让"我要更新到 v2.4.1"这个意图被显式表达一次 ——
+		// 更新会重启服务、跑迁移，值得多花五秒。
+		ConfirmTag string `json:"confirm_tag"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil || req.JobID == 0 {
 		response.FailDef(c, errs.InvalidParam)
 		return
 	}
 	svc := releaseupdate.New(db.DB)
+	// 先读一眼暂存行做确认比对；BeginApply 仍会再做一次原子校验（防并发）。
+	if staged, err := svc.Staged(c.Request.Context(), req.JobID); err == nil && staged != nil {
+		if strings.TrimSpace(req.ConfirmTag) != staged.TargetTag {
+			response.FailDefMsg(c, errs.ReleaseUpdateBlocked,
+				"请逐字输入目标版本号（"+staged.TargetTag+"）以确认重启更新")
+			return
+		}
+	}
 	job, err := svc.BeginApply(c.Request.Context(), req.JobID)
 	switch {
 	case err == nil:
@@ -326,6 +363,9 @@ func buildReleasePayload(ctx context.Context, check bool) (gin.H, error) {
 		"configured": st.Configured,
 		"url":        maskURL(releasecheck.ManifestURL()),
 		"error_kind": st.ErrorKind,
+		// custom 只说"用户有没有设过自己的源"，**不下发地址本身**：
+		// 界面上的输入框是"覆盖官方源"用的，不该把官方地址回显成可编辑的值。
+		"custom": releasecheck.CustomManifestURL() != "",
 	}
 	// 多源兜底必须可解释：管理员要能看出"这次到底是哪个源答的"。
 	// 成功时它是命中的源；全失败时它是最后一个尝试的源（配合下面的 attempts 才完整）。
@@ -353,9 +393,40 @@ func buildReleasePayload(ctx context.Context, check bool) (gin.H, error) {
 		manifest["http_status"] = st.HTTPStatus
 	}
 
-	newer, comparable := false, false
+	// 水位：记录见过的最高版本，并识别"清单退版本"。
+	// 写库失败只降级为"不检测回退"，不能让整页读取失败 —— 水位是加固项，不是主链路。
+	regressed := false
 	if st.Latest != nil {
-		newer, comparable = releasecheck.IsNewer(st.Latest.Version, Version)
+		if hit, err := svc.ObserveLatest(ctx, st.Latest.Version, st.Latest.Commit); err == nil {
+			regressed = hit
+		}
+	}
+	if regressed {
+		manifest["regressed"] = true
+	}
+
+	// 判定顺序：**先 commit，后版本号**。
+	//
+	// tag 只是别名，可以被移动/改名；commit 不会。同一个 tag 在两次发布里指向不同
+	// 提交时，"版本号相同"会得出"已是最新"的错误结论。相反，本地构建（dev+短提交号）
+	// 根本没有可比较的版本号，但只要 commit 与清单一致，"就是这一版"是确定的。
+	//
+	// 注意 commit **不相等并不等于"更新"**：本地可能领先清单若干个提交（开发者自己的
+	// 工作）。所以 commit 不同时仍退回版本号比较；两者都不可比时才承认"判断不了"。
+	id := CurrentIdentity()
+	newer, comparable := false, false
+	sameBuild := false
+	if st.Latest != nil {
+		switch {
+		case id.Commit != "" && st.Latest.Commit != "" && strings.EqualFold(id.Commit, st.Latest.Commit):
+			// 同一份代码：判定"无需更新"是对的，但界面上会并排显示两个不同的
+			// 版本号（本地构建的 tag 自述落后于已构建的提交），用户无法判断要不要点。
+			// 把它作为显式事实下发，让界面能解释这层关系，而不是改判定去触发无意义的重装。
+			sameBuild = true
+			comparable, newer = true, false
+		default:
+			newer, comparable = releasecheck.IsNewer(st.Latest.Version, id.Version)
+		}
 		manifest["latest"] = releaseView(st.Latest)
 	} else if st.LastGood != nil {
 		// 这次没抓到，但上次抓到过：版本行继续显示上次看到的版本，
@@ -368,6 +439,7 @@ func buildReleasePayload(ctx context.Context, check bool) (gin.H, error) {
 		}
 	}
 	manifest["update_available"] = st.OK() && newer
+	manifest["same_build"] = sameBuild
 	// 清单抓到了，但当前版本不是版本号（本地 dev 构建）：这不是"没有更新"，
 	// 是"判断不了"。必须能区分，否则会显示成"已是最新"。
 	manifest["comparable"] = comparable
@@ -379,6 +451,7 @@ func buildReleasePayload(ctx context.Context, check bool) (gin.H, error) {
 	agentMode := agentModeReady(agent)
 	agentView := gin.H{"online": agentOnline}
 	if agent != nil {
+		agentView["executor"] = releaseupdate.NormalizeExecutor(agent.Executor)
 		agentView["host"] = agent.Host
 		agentView["current_tag"] = agent.CurrentTag
 		agentView["version"] = agent.Version
@@ -394,16 +467,27 @@ func buildReleasePayload(ctx context.Context, check bool) (gin.H, error) {
 
 	// 阶段判定只有一个入口（releaseupdate.Evaluate）：这里的 reason、phase、
 	// 进度与旧字段 `update.blocked_reason` 全部来自同一次判定，不各算一遍。
+	// "有没有过一次成功的检查"必须显式传：进程内缓存只在**跑过 worker 的副本**上有值。
+	// 不传的话，刚启动或非 leader 副本会一路掉到 idle「已是最新」——
+	// 而这三种"不知道"恰好是最容易被误读成"不需要升级"的。
+	checked := st.OK() || !st.LastGoodAt.IsZero()
+	// 清单自己声明"正在发布"：镜像可能还没推完，既不是最新也不是可更新。
+	publishing := st.Latest != nil && st.Latest.State == releasecheck.StatePublishing
+
 	view := releaseupdate.Evaluate(releaseupdate.EvalInput{
-		Configured:      st.Configured,
-		ManifestErr:     st.ErrorKind != releasecheck.KindNone,
-		Comparable:      comparable,
-		AgentOnline:     agentOnline,
-		AgentModeReady:  agentMode,
-		UpdateAvailable: st.OK() && newer,
-		Active:          active,
-		Last:            last,
-		LatestTag:       latestTag,
+		Configured:         st.Configured,
+		ManifestErr:        st.ErrorKind != releasecheck.KindNone,
+		ManifestRegressed:  regressed,
+		Comparable:         comparable,
+		AgentOnline:        agentOnline,
+		AgentModeReady:     agentMode,
+		UpdateAvailable:    st.OK() && newer,
+		Active:             active,
+		Last:               last,
+		CurrentVersion:     id.Version,
+		LatestTag:          latestTag,
+		Checked:            checked,
+		ManifestPublishing: publishing,
 	})
 
 	update := gin.H{
@@ -421,9 +505,14 @@ func buildReleasePayload(ctx context.Context, check bool) (gin.H, error) {
 
 	payload := gin.H{
 		"current": gin.H{
-			"version": Version,
+			"version": id.Version,
+			"commit":  id.Commit,
+			"dirty":   id.Dirty,
 			"node":    nodeName,
 			"mode":    conf.EnvConfig().NodeMode,
+			// env 让界面能说对"更新程序该去哪儿装"：生产是 ld.sh updater，
+			// 本地是 scripts/dev.ps1（后端 supervise 会自动拉起 updater）。前端只按它选文案，不自己猜环境。
+			"env": conf.EnvConfig().AppEnv,
 		},
 		"phase":         view.Phase,
 		"agent":         agentView,
@@ -432,7 +521,8 @@ func buildReleasePayload(ctx context.Context, check bool) (gin.H, error) {
 		"running_tasks": running,
 	}
 	if view.Stage != "" {
-		payload["progress"] = gin.H{"stage": view.Stage, "percent": view.Percent}
+		payload["progress"] = gin.H{"stage": view.Stage, "percent": view.Percent,
+			"indeterminate": view.Indeterminate}
 	}
 	// staged 只对"已就绪"有意义：tag 取自任务行（不是清单），stale 说明清单已有更新版本。
 	if view.Phase == releaseupdate.PhaseReady && active != nil {
@@ -469,7 +559,10 @@ func jobView(job *model.ReleaseUpdateJob) gin.H {
 		"step":       job.Step,
 		"progress":   job.Progress,
 		"message":    job.Message,
-		"attempt":    job.Attempt,
+		// 备份路径：message 里"如需回退必须连带恢复备份"必须能落到具体文件，
+		// 否则那句话是可执行的指令却给不出对象。
+		"backup_path": job.BackupPath,
+		"attempt":     job.Attempt,
 	}
 	if job.FailureCode != "" {
 		out["failure_code"] = job.FailureCode

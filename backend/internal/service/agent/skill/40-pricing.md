@@ -42,10 +42,10 @@ priority: 40
 
 ## 写价之前查什么
 
-- 按量的 8 条 lane（`input_price` / `output_price` / `cache_price` / `cache_create_price` /
-  `cache_create_price_1h` / `image_price` / `audio_price` / `audio_output_price`）的字段名、
+- 价格 lane 共 9 条：8 条 token/媒体 lane（`input_price` / `output_price` / `cache_price` / `cache_create_price` /
+  `cache_create_price_1h` / `image_price` / `audio_price` / `audio_output_price`）+ `call_price`（仅 `billing_mode=call` 使用）的字段名、
   含义与"哪条必须给"：`schema_get(section="plan", entity="model")`。
-- 按规格的价目字段、档位键（`1K`/`2K`/`4K`、`480p`/`720p`/`1080p`/`2k`）、各字段上限：
+- 按规格的价目字段、档位键（`1K`/`2K`/`4K`、`480p`/`720p`/`1080p`/`2k`/`4k`）、各字段上限：
   `schema_get(section="spec_prices")`。
 - **不要照抄任何文档里的键名**：键名写错不会被归一化纠正，运行期命中不到 →
   静默回落默认价（没有默认价则直接拒绝）。
@@ -59,7 +59,8 @@ priority: 40
 4. 音频按秒：`kind` 必须是 `per_second` 并给 `per_second_price`（微/秒）。
    上游有最低计费时长就必须给 `min_price`（"最低按 10 秒收" → 10000 微 = ¥0.01），
    否则短文本会系统性少收。`max_seconds` 是防御异常时长的封顶，可选。
-5. 视频档位**没有 4k**；音频不要用 `second_price`（那是视频的档位表）。
+5. 视频档位由 `billing.VideoTierKeys` 决定：`480p`/`720p`/`1080p`/`2k`/`4k`，配了哪些档就开放哪些档；
+   音频不要用 `second_price`（那是视频的档位表）。
 6. 参考素材"按条"与"按秒"**互斥**，同时非空会被拒。
 7. 超时溢价两个字段必须**成对**出现，倍率用微比例（1.5 倍 = `1500000`）。
 8. 按量模型漏给 `input_price`、音频按秒漏给 `min_price`、把"元"当"微"填
@@ -74,7 +75,7 @@ priority: 40
 
 - 音频按秒写了 `second_price`（那是视频的档位表，音频用 `per_second_price`）
 - 音频按秒没写 `min_price`，而上游有最低计费时长 → 短文本系统性少收
-- 视频模型写 `4k`
+- 把视频秒价写进 `tier_price`（视频应按 `second_price`）
 - 半免费：输入 0、输出 1.5
 - 按量模型漏了 `input_price`
 - 把 `call_price` 填到按量模型上（字段会被严格解析拦下）

@@ -1,19 +1,23 @@
 package controller
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"strings"
 
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 
+	"lingdong-api/internal/conf"
 	"lingdong-api/internal/db"
 	"lingdong-api/internal/pkg/errs"
 	"lingdong-api/internal/pkg/logger"
 	"lingdong-api/internal/pkg/netguard"
 	"lingdong-api/internal/pkg/response"
 	"lingdong-api/internal/pkg/siteurl"
+	"lingdong-api/internal/service/grouptier"
 	"lingdong-api/internal/service/notify"
 	"lingdong-api/internal/service/payment"
 	"lingdong-api/internal/service/storage"
@@ -60,6 +64,8 @@ func AdminConfigGet(c *gin.Context) {
 		// 云存储渠道 schema：与 pay_channel_schemas 同理，前端不维护第二份字段列表。
 		"storage_schemes":   systemconfig.StorageSchemes(),
 		"storage_effective": storageEffective(),
+		// 短信渠道 schema：同 storage_schemes，前端不维护第二份字段列表。
+		"sms_schemes": systemconfig.SmsSchemes(),
 		"pay_method_options": []gin.H{
 			{"value": string(payment.MethodWechat), "label": payment.MethodWechat.Label()},
 			{"value": string(payment.MethodAlipay), "label": payment.MethodAlipay.Label()},
@@ -94,6 +100,13 @@ func AdminConfigUpdate(c *gin.Context) {
 		response.FailDef(c, errs.InvalidParam.WithMessage("请求体须为「配置键 → 值」的 JSON 对象"))
 		return
 	}
+	// 计费页签每次保存都会带上 group_tiers（即使没改）。只有内容真的变化才重算，
+	// 否则只改汇率/余额上限也会触发一次全量用户扫描。
+	tiersChanged := false
+	if raw, ok := body["group_tiers"]; ok {
+		cur, has := conf.System().Get("group_tiers")
+		tiersChanged = !has || !sameJSON(raw, cur)
+	}
 	if err := systemconfig.Update(c.Request.Context(), db.DB, c.GetUint64("user_id"), body); err != nil {
 		configFail(c, err)
 		return
@@ -102,7 +115,20 @@ func AdminConfigUpdate(c *gin.Context) {
 	for k := range body {
 		keys = append(keys, k)
 	}
-	response.OKMsg(c, "配置已保存并即时生效", gin.H{"keys": keys})
+	data := gin.H{"keys": keys}
+	// 阈值策略变化后立即按历史订单重算（手动锁定的用户由服务内部跳过）。
+	// 重算失败不回滚已保存的配置：配置本身是有效的，失败只影响存量用户的档位，
+	// 由管理员用「重算」入口重试。
+	if tiersChanged {
+		s, err := grouptier.RecomputeAll(c.Request.Context(), db.DB)
+		if err != nil {
+			logger.L().Error("保存分组升级配置后重算失败", zap.Error(err))
+			data["group_sync"] = gin.H{"error": "按历史累计重算失败，可稍后重试"}
+		} else {
+			data["group_sync"] = s
+		}
+	}
+	response.OKMsg(c, "配置已保存并即时生效", data)
 }
 
 // AdminStorageTest 处理 POST /api/admin/storage/test：对存储通道做一次读写探针。
@@ -200,6 +226,25 @@ func AdminNotifyTest(c *gin.Context) {
 		return
 	}
 	response.OKMsg(c, "测试通知已发送", gin.H{"channel": body.Channel, "target": target})
+}
+
+// sameJSON 比较两个 JSON 值的语义（键序无关、数字保留字面量精度）。
+func sameJSON(a, b []byte) bool {
+	decode := func(raw []byte) (any, bool) {
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.UseNumber()
+		var v any
+		if err := dec.Decode(&v); err != nil {
+			return nil, false
+		}
+		return v, true
+	}
+	va, okA := decode(a)
+	vb, okB := decode(b)
+	if !okA || !okB {
+		return false
+	}
+	return reflect.DeepEqual(va, vb)
 }
 
 // configFail 优先还原服务层校验错误定义（含细节 message），未知错误统一 500。

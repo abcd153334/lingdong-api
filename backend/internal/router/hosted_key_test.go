@@ -15,7 +15,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"lingdong-api/internal/db"
 	"lingdong-api/internal/model"
@@ -67,15 +66,16 @@ func TestHostedKeyLifecycle(t *testing.T) {
 	}
 	expectNoAuthCookie(t, rec, "签发托管密钥")
 
-	// ② 重复签发（rotate=false）：同一把，且**不得**再次返回明文。
-	// 若这里返回明文，接入方会以为"每次调用都能拿到凭证"，从而不在本地持久化。
+	// ② 重复签发（rotate=false）：同一把，且**回显同一明文**（2026-12-02 起明文
+	// 常可取回；每次交付写 key.reveal 审计）。接入方仍必须在本地持久化 ——
+	// 取回是补救通道，不是每次启动都来要一遍的常态。
 	rec = doAPI(t, r, http.MethodPost, "/api/user/apps/demo-app/hosted-key", token, map[string]any{})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("重复签发应 200，实际 %d %s", rec.Code, rec.Body.String())
 	}
 	second := dataOf(t, rec)
-	if p, _ := second["plaintext"].(string); p != "" {
-		t.Fatalf("重复签发不得返回明文，实际 %q", p)
+	if p, _ := second["plaintext"].(string); p != plain {
+		t.Fatalf("重复签发必须回显同一明文，实际 %q", p)
 	}
 	if id, _ := second["key"].(map[string]any)["id"].(float64); id != keyID {
 		t.Fatalf("重复签发必须返回同一把密钥，期望 id=%v，实际 %v", keyID, id)
@@ -119,11 +119,9 @@ func TestHostedKeyLifecycle(t *testing.T) {
 		}
 	}
 
-	// ⑥ 轮换：返回新明文，**旧明文在重叠窗口内仍可用**（窗口终点由 previous_expires_at 给出）。
+	// ⑥ 轮换：返回新明文，**旧明文立即失效**（2026-12-02 起无重叠窗口）。
 	//
-	// 这条断言是本模块的可用性核心：轮换是"新旧过渡"，不是"立刻掐死旧钥"。
-	// 旧实现断言的是 401（立即失效），那在单实例手工换配置时成立，但在多实例
-	// 滚动发布下等于每次轮换都制造一次故障。
+	// 接入方必须先分发新钥、确认生效后再轮换 —— 连续性由它自己保证。
 	rec = doAPI(t, r, http.MethodPost, "/api/user/apps/demo-app/hosted-key", token,
 		map[string]any{"rotate": true})
 	if rec.Code != http.StatusOK {
@@ -134,12 +132,8 @@ func TestHostedKeyLifecycle(t *testing.T) {
 	if plain2 == "" || plain2 == plain {
 		t.Fatalf("轮换必须返回新的明文")
 	}
-	keyObj, _ = rotated["key"].(map[string]any)
-	if prev, ok := keyObj["previous_expires_at"].(string); !ok || prev == "" {
-		t.Fatalf("轮换必须回显旧钥窗口终点，实际 %v", keyObj["previous_expires_at"])
-	}
-	if rec := doAPI(t, r, http.MethodGet, "/api/user/self", plain, nil); rec.Code != http.StatusOK {
-		t.Fatalf("重叠窗口内旧明文应仍可用，实际 %d %s", rec.Code, rec.Body.String())
+	if rec := doAPI(t, r, http.MethodGet, "/api/user/self", plain, nil); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("轮换后旧明文必须立即失效（401），实际 %d %s", rec.Code, rec.Body.String())
 	}
 	if rec := doAPI(t, r, http.MethodGet, "/api/user/self", plain2, nil); rec.Code != http.StatusOK {
 		t.Fatalf("轮换后新明文应可用，实际 %d %s", rec.Code, rec.Body.String())
@@ -278,13 +272,13 @@ func TestHostedKeyAppDisabledKeepsExisting(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// ① 已持有 + rotate=false：仍可读元数据，且不返回明文。
+	// ① 已持有 + rotate=false：仍可读元数据，且回显同一明文（取回不收应用状态约束）。
 	rec = doAPI(t, r, http.MethodPost, "/api/user/apps/freeze-app/hosted-key", token, map[string]any{})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("应用停用后已持有者仍应可读，实际 %d %s", rec.Code, rec.Body.String())
 	}
-	if p, _ := dataOf(t, rec)["plaintext"].(string); p != "" {
-		t.Fatalf("重复调用不得返回明文，实际 %q", p)
+	if p, _ := dataOf(t, rec)["plaintext"].(string); p != firstPlain {
+		t.Fatalf("重复调用必须回显同一明文，实际 %q", p)
 	}
 
 	// ② 已持有 + rotate=true：仍可轮换 —— 这是"不停服"的关键。
@@ -324,8 +318,8 @@ func TestHostedKeyAppDisabledBlocksFirstIssue(t *testing.T) {
 
 // ---- 自举轮换（接入方无人值守换钥） ----
 
-// TestHostedKeySelfRotate 覆盖闭环：用当前钥换新钥 → 新钥可用 + 旧钥窗口内仍可用
-// → 10 分钟内重复被拒。
+// TestHostedKeySelfRotate 覆盖闭环：用当前钥换新钥 → 新钥可用 + 旧钥立即失效
+// → 再次轮换仍可行（无最小间隔）。
 func TestHostedKeySelfRotate(t *testing.T) {
 	r, token := setupUserAPI(t)
 	seedApp(t, "self-app")
@@ -349,27 +343,24 @@ func TestHostedKeySelfRotate(t *testing.T) {
 	if newPlain == "" || newPlain == oldPlain {
 		t.Fatalf("必须返回新的明文，实际 %q", newPlain)
 	}
-	keyObj, _ := data["key"].(map[string]any)
-	if prev, ok := keyObj["previous_expires_at"]; !ok || prev == nil {
-		t.Fatal("默认窗口下必须给出上一代终点（否则接入方无法排期替换）")
-	}
 
 	// ② 新明文立即可用。
 	if rec := doAPI(t, r, http.MethodGet, "/api/user/self", newPlain, nil); rec.Code != http.StatusOK {
 		t.Fatalf("新明文应立即可用，实际 %d %s", rec.Code, rec.Body.String())
 	}
-	// ③ 旧明文在窗口内仍可用 —— 零中断的关键。
-	if rec := doAPI(t, r, http.MethodGet, "/api/user/self", oldPlain, nil); rec.Code != http.StatusOK {
-		t.Fatalf("窗口内旧明文应仍可用，实际 %d %s", rec.Code, rec.Body.String())
+	// ③ 旧明文立即失效（2026-12-02 起无重叠窗口）。
+	if rec := doAPI(t, r, http.MethodGet, "/api/user/self", oldPlain, nil); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("轮换后旧明文必须立即失效（401），实际 %d %s", rec.Code, rec.Body.String())
 	}
 
-	// ④ 10 分钟内再换 → 409（否则重启风暴会把刚发的钥挤掉）。
+	// ④ 连续再换仍可行（10 分钟最小间隔已随 M66 移除；并发保护只剩 CAS）。
 	rec = doAPI(t, r, http.MethodPost, "/api/user/key/rotate", newPlain, nil)
-	if rec.Code != http.StatusConflict {
-		t.Fatalf("10 分钟内重复轮换应 409，实际 %d %s", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusOK {
+		t.Fatalf("连续轮换应 200，实际 %d %s", rec.Code, rec.Body.String())
 	}
-	if env := decodeEnv(t, rec); env.ErrorCode != "key_rotate_busy" {
-		t.Fatalf("错误码应为 key_rotate_busy，实际 %q", env.ErrorCode)
+	third, _ := dataOf(t, rec)["plaintext"].(string)
+	if third == "" || third == newPlain {
+		t.Fatal("再次轮换必须产生更新的明文")
 	}
 }
 
@@ -402,7 +393,8 @@ func TestHostedKeySelfRotateRejectsWrongCredential(t *testing.T) {
 	}
 }
 
-// TestHostedKeyHealth 断言自检端点给出"还剩多久"与"是否在窗口期"，
+// TestHostedKeyHealth 断言自检端点如实回答"永不过期"的新语义：
+// expired_at / expires_in_seconds / previous_* 全部恒 null（字段保留为兼容），
 // 且**不**依赖应用本机时钟、**不**含恒真的 healthy 布尔。
 func TestHostedKeyHealth(t *testing.T) {
 	r, token := setupUserAPI(t)
@@ -425,16 +417,18 @@ func TestHostedKeyHealth(t *testing.T) {
 		t.Fatal("不应有 healthy 字段：能调通就说明已通过鉴权，该字段恒为真")
 	}
 	keyObj, _ := data["key"].(map[string]any)
-	secs, ok := keyObj["expires_in_seconds"].(float64)
-	if !ok || secs <= 0 {
-		t.Fatalf("必须给出正的剩余秒数，实际 %v", keyObj["expires_in_seconds"])
+	if v, ok := keyObj["expired_at"]; !ok || v != nil {
+		t.Fatalf("托管密钥 expired_at 必须恒 null，实际 %v", keyObj["expired_at"])
 	}
-	// 刚签发没有任何上一代。
+	if v, ok := keyObj["expires_in_seconds"]; !ok || v != nil {
+		t.Fatalf("expires_in_seconds 必须恒 null，实际 %v", v)
+	}
+	// previous_* 恒 null：重叠窗口已随 M66 移除。
 	if v, ok := keyObj["previous_expires_in_seconds"]; !ok || v != nil {
-		t.Fatalf("未轮换时窗口剩余应为 null，实际 %v", v)
+		t.Fatalf("previous_expires_in_seconds 必须恒 null，实际 %v", v)
 	}
 
-	// 轮换后：窗口剩余应出现且为正。
+	// 轮换后：previous_* 仍然恒 null（不是窗口归一，是机制已不存在）。
 	rec = doAPI(t, r, http.MethodPost, "/api/user/key/rotate", plain, nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("自举轮换应 200，实际 %d %s", rec.Code, rec.Body.String())
@@ -448,9 +442,8 @@ func TestHostedKeyHealth(t *testing.T) {
 		t.Fatalf("轮换后自检应 200，实际 %d %s", rec.Code, rec.Body.String())
 	}
 	keyObj, _ = dataOf(t, rec)["key"].(map[string]any)
-	prevSecs, ok := keyObj["previous_expires_in_seconds"].(float64)
-	if !ok || prevSecs <= 0 {
-		t.Fatalf("轮换后窗口剩余应为正，实际 %v", keyObj["previous_expires_in_seconds"])
+	if v, ok := keyObj["previous_expires_at"]; !ok || v != nil {
+		t.Fatalf("轮换后 previous_expires_at 必须仍恒 null，实际 %v", v)
 	}
 }
 
@@ -489,6 +482,16 @@ func TestHostedKeyBlockedRotateReturns409(t *testing.T) {
 	// 会话必须仍然有效：同一张票继续读自己（这正是 409 与 401 的分界）。
 	if rec := doAPI(t, r, http.MethodGet, "/api/user/self", token, nil); rec.Code != http.StatusOK {
 		t.Fatalf("轮换失败不得影响会话，实际 %d %s", rec.Code, rec.Body.String())
+	}
+
+	// 封禁钥 + rotate=false 也必须 409：明文回显不能"只是看看"绕过人工处置
+	// （与轮换的拒绝口径一致 —— 停用裁决优先于一切取回动作）。
+	rec = doAPI(t, r, http.MethodPost, "/api/user/apps/blocked-app/hosted-key", token, map[string]any{})
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("封禁钥回显应 409，实际 %d %s", rec.Code, rec.Body.String())
+	}
+	if env := decodeEnv(t, rec); env.ErrorCode != "key_rotate_blocked" {
+		t.Fatalf("回显拒绝错误码应为 key_rotate_blocked，实际 %q", env.ErrorCode)
 	}
 }
 
@@ -532,38 +535,6 @@ func TestHostedKeyHealthReportsDisabled(t *testing.T) {
 	// 但"能不能用来调模型"仍然是 401 —— 自检只解释原因，不放行任何数据面。
 	if rec := doAPI(t, r, http.MethodGet, "/api/user/self", plain, nil); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("被禁的钥不得因自检而可用，实际 %d %s", rec.Code, rec.Body.String())
-	}
-}
-
-// TestHostedKeyHealthNormalizesDeadWindow 断言窗口结束后 previous_* 归 null。
-//
-// prev_key_expires_at 不会在窗口结束时被清理（唯一写点是轮换），直接下发会让
-// "非 null = 还在窗口期"这条承诺永久失真：字段挂着过去的时间、剩余秒数为负。
-func TestHostedKeyHealthNormalizesDeadWindow(t *testing.T) {
-	r, token := setupUserAPI(t)
-	seedApp(t, "dead-window-app")
-	rec := doAPI(t, r, http.MethodPost, "/api/user/apps/dead-window-app/hosted-key", token, map[string]any{})
-	plain, _ := dataOf(t, rec)["plaintext"].(string)
-	keyID := uint64(dataOf(t, rec)["key"].(map[string]any)["id"].(float64))
-	past := time.Now().Add(-time.Hour)
-	if err := db.DB.Model(&model.APIKey{}).Where("id = ?", keyID).
-		Updates(map[string]any{
-			"prev_key_hash":       "deadbeef",
-			"prev_key_expires_at": past,
-		}).Error; err != nil {
-		t.Fatal(err)
-	}
-
-	rec = doAPI(t, r, http.MethodGet, "/api/user/key/health", plain, nil)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("自检应 200，实际 %d %s", rec.Code, rec.Body.String())
-	}
-	keyObj, _ := dataOf(t, rec)["key"].(map[string]any)
-	if v, ok := keyObj["previous_expires_at"]; !ok || v != nil {
-		t.Fatalf("窗口已结束必须回 null，实际 %v", v)
-	}
-	if v, ok := keyObj["previous_expires_in_seconds"]; !ok || v != nil {
-		t.Fatalf("窗口已结束剩余秒数必须回 null，实际 %v", v)
 	}
 }
 

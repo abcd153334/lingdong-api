@@ -12,6 +12,7 @@ import (
 	"gorm.io/gorm/clause"
 
 	"lingdong-api/internal/db"
+	"lingdong-api/internal/middleware"
 	"lingdong-api/internal/model"
 	"lingdong-api/internal/pkg/errs"
 	"lingdong-api/internal/pkg/pagination"
@@ -21,6 +22,7 @@ import (
 	"lingdong-api/internal/service/auth"
 	"lingdong-api/internal/service/authevent"
 	"lingdong-api/internal/service/billing"
+	"lingdong-api/internal/service/grouptier"
 	"lingdong-api/internal/service/order"
 )
 
@@ -58,17 +60,19 @@ func adminUserOrder(field string, desc bool) (string, error) {
 }
 
 type adminUserItem struct {
-	ID           uint64 `json:"id"`
-	Username     string `json:"username"`
-	Email        string `json:"email"`
-	Phone        string `json:"phone"`
-	Group        string `json:"group"`
-	Status       int    `json:"status"`
-	Role         int    `json:"role"`
-	Balance      int64  `json:"balance"`
-	Used         int64  `json:"used"`
-	RequestCount int64  `json:"request_count"`
-	KeyCount     int64  `json:"key_count"`
+	ID       uint64 `json:"id"`
+	Username string `json:"username"`
+	Email    string `json:"email"`
+	Phone    string `json:"phone"`
+	Group    string `json:"group"`
+	// GroupManual 表示分组由管理员手动锁定，累充自动升级不再覆盖。
+	GroupManual  bool  `json:"group_manual"`
+	Status       int   `json:"status"`
+	Role         int   `json:"role"`
+	Balance      int64 `json:"balance"`
+	Used         int64 `json:"used"`
+	RequestCount int64 `json:"request_count"`
+	KeyCount     int64 `json:"key_count"`
 	// BalanceLimit 是**用户级**余额上限原值（0 = 未单独设置，跟随全局配置）。
 	// 生效值必须用 conf.BalanceLimitFor 现算：把「存储值」当「生效值」下发，
 	// 管理台会在用户跟随全局时显示「上限 0」，运营据此判定该用户不能充值。
@@ -168,6 +172,7 @@ func AdminListUsers(c *gin.Context) {
 			Email:        u.Email,
 			Phone:        u.Phone,
 			Group:        u.Group,
+			GroupManual:  u.GroupManual,
 			Status:       int(u.Status),
 			Role:         int(u.Role),
 			Balance:      u.Balance,
@@ -241,9 +246,12 @@ func AdminUpdateUser(c *gin.Context) {
 		return
 	}
 	var req struct {
-		Group  *string `json:"group"`
-		Status *int    `json:"status"`
-		Role   *int    `json:"role"`
+		Group *string `json:"group"`
+		// GroupManual 为 false 表示「恢复自动升级」：解锁并按当前累计立即套档。
+		// 与 Group 同时提交且为 false 没有明确语义（先手动指定再立刻自动覆盖），拒绝。
+		GroupManual *bool `json:"group_manual"`
+		Status      *int  `json:"status"`
+		Role        *int  `json:"role"`
 		// BalanceLimit 是用户级余额上限（0 = 清空覆盖、跟随全局配置）。
 		//
 		// 为什么必须能改：这个列是「个别用户加严/放宽」的唯一出口，
@@ -270,8 +278,20 @@ func AdminUpdateUser(c *gin.Context) {
 			response.FailDef(c, errs.InvalidParam)
 			return
 		}
+		if req.GroupManual != nil && !*req.GroupManual {
+			response.FailDef(c, errs.InvalidParam.WithMessage(
+				"修改分组会锁定为手动；如需恢复自动升级，请只提交 group_manual=false"))
+			return
+		}
 		updates["group"] = *req.Group
+		// 管理员指定分组即视为手动锁档：否则下一次充值/退款会把这次分配覆盖掉。
+		updates["group_manual"] = true
 		detail["group"] = gin.H{"old": u.Group, "new": *req.Group}
+		detail["group_manual"] = gin.H{"old": u.GroupManual, "new": true}
+	}
+	if req.GroupManual != nil {
+		updates["group_manual"] = *req.GroupManual
+		detail["group_manual"] = gin.H{"old": u.GroupManual, "new": *req.GroupManual}
 	}
 	if req.Status != nil {
 		if *req.Status != 1 && *req.Status != 2 {
@@ -346,6 +366,13 @@ func AdminUpdateUser(c *gin.Context) {
 		}
 		if err := tx.Model(&model.User{}).Where("id = ?", id).Updates(updates).Error; err != nil {
 			return err
+		}
+		// 恢复自动升级：在同一事务内立即按当前累计套档，避免“已解锁但档位还是旧值”
+		// 的中间态（管理员以为恢复了，下一次充值才生效）。
+		if req.GroupManual != nil && !*req.GroupManual {
+			if _, err := grouptier.ApplyTx(tx, id); err != nil {
+				return err
+			}
 		}
 		if revokeSessions {
 			return tx.Model(&model.UserSession{}).
@@ -477,4 +504,46 @@ func AdminUserKeys(c *gin.Context) {
 		})
 	}
 	response.OK(c, gin.H{"items": items})
+}
+
+// AdminTransferOwner 处理 POST /api/admin/users/:id/owner。
+//
+// owner 是**唯一**的：一键更新、以及将来任何"能改动宿主机"的能力都挂在它上面。
+// 转让用事务 + 部分唯一索引双保险：先清旧主再置新主，中途失败不会出现两个 owner。
+// 只允许转给"启用中的管理员" —— 转给普通用户等于把系统交给一个没有管理台入口的人。
+func AdminTransferOwner(c *gin.Context) {
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil || id == 0 {
+		response.FailDef(c, errs.InvalidParam)
+		return
+	}
+
+	var u model.User
+	if err := db.DB.First(&u, id).Error; err != nil {
+		response.FailDef(c, errs.NotFound)
+		return
+	}
+	if u.Role != 0 || u.Status != 1 {
+		response.FailDefMsg(c, errs.InvalidParam, "只能把所有者转让给启用中的管理员")
+		return
+	}
+
+	if err := db.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&model.User{}).
+			Where("is_owner AND id <> ?", id).
+			Update("is_owner", false).Error; err != nil {
+			return err
+		}
+		return tx.Model(&model.User{}).Where("id = ?", id).
+			Update("is_owner", true).Error
+	}); err != nil {
+		response.FailDef(c, errs.Internal)
+		return
+	}
+
+	// 缓存 30 秒过期，这里主动失效：转让后前任不应再有更新权限。
+	middleware.InvalidateOwnerCache()
+	audit.RecordOrWarn(db.DB, c.GetUint64("user_id"), audit.ActionUserUpdate,
+		"user", strconv.FormatUint(id, 10), gin.H{"owner": true, "username": u.Username})
+	response.OK(c, gin.H{"owner_id": id})
 }

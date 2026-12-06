@@ -143,6 +143,7 @@ func TestBodyLimitPathTiers(t *testing.T) {
 		"/api/portal/files",
 		"/api/portal/me/avatar",
 		"/api/admin/icons",
+		"/api/admin/apps/1/site/assets",
 	} {
 		small := make([]byte, 2<<20)
 		if _, err := readThroughBodyLimit(t, path, "multipart/form-data", small); err != nil {

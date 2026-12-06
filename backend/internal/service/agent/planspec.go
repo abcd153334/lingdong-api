@@ -20,7 +20,6 @@ import (
 
 	"lingdong-api/internal/model"
 
-	"lingdong-api/internal/apidoc"
 	specdsl "lingdong-api/internal/relay/spec"
 	"lingdong-api/internal/service/modelcfg"
 )
@@ -178,16 +177,10 @@ type ModelData struct {
 	// Modality / BillingMode 在 update 时可以省略（沿用库内）。
 	// 用零值表达"没提交"是不够的：省略与"显式写 tokens"必须能区分，
 	// 否则一条"只改价格"的提案会把按次模型静默改成按量 —— 永久 0 元。
-	Modality    string   `json:"modality,omitempty"`
-	BillingMode *string  `json:"billing_mode,omitempty"`
-	Enabled     *bool    `json:"enabled,omitempty"`
-	Endpoints   []string `json:"endpoints,omitempty"`
-	// Capabilities 是模型能力（`apidoc.Capabilities()` 的封闭词表，如 t2v/i2v/ref_audio）。
-	//
-	// 对外文档右栏的「预设 TAB」（文生视频 / 图生视频 / 多模态）全靠它；
-	// 不填 = 空能力 = 只出该模态最基础的预设，**不阻断创建**（文档少一个 TAB
-	// 不该让建模型这件事失败）。填了就必须在词表内且与模态匹配。
-	Capabilities []string `json:"capabilities,omitempty"`
+	Modality    string  `json:"modality,omitempty"`
+	BillingMode *string `json:"billing_mode,omitempty"`
+	Enabled     *bool   `json:"enabled,omitempty"`
+	// 能力与端点由 model_contracts 持有，不再出现在模型提案里。
 	// SpecPrices 是按规格计价的价目（结构见 model.SpecPrices，单位**微**）。
 	// 严格解码：旧键名（*_quota 后缀）会直接报错，不会静默按"未配置"计费。
 	SpecPrices model.SpecPrices `json:"spec_prices,omitempty"`
@@ -307,8 +300,6 @@ type Checker interface {
 	AdapterSpecRefs(slug string) (int64, error)
 	// BoundEndpoints 返回某模型当前绑定的渠道所支持的端点键集合（规则 10 用）。
 	BoundEndpoints(modelID string) (map[string]bool, error)
-	// ModelEndpoints 返回模型当前声明的端点（update 时未给 endpoints 的兜底）。
-	ModelEndpoints(modelID string) ([]string, error)
 }
 
 // ValidationError 是带定位的提案校验错误（前端可直接高亮某个 op）。
@@ -623,23 +614,6 @@ func (p *Plan) validateData(i int, op *Operation, createdModels, boundReplaced, 
 			if _, _, err := modelcfg.ValidateSpecPrices(d.Modality, d.SpecPrices); err != nil {
 				return vErr(i, "data.spec_prices", "%v", err)
 			}
-		}
-		// 规则 5：endpoints 必须是已知端点键（apidoc 是闭集，反查不到就是编的）
-		for _, e := range d.Endpoints {
-			if e = strings.TrimSpace(e); e == "" {
-				return vErr(i, "data.endpoints", "端点键不能为空")
-			}
-			if _, ok := apidoc.KindOfEndpointKey(e); !ok {
-				return vErr(i, "data.endpoints", "未知端点 %q（可用端点见 schema 目录）", e)
-			}
-		}
-		// 规则 5b：能力必须落在封闭词表内且与模态匹配。
-		//
-		// 不校验「能力要求的端点已声明」：endpoints 留空时会按模态派生默认端点，
-		// 在这里判非法会让「不填端点」与「填能力」变成互斥操作。
-		// 空能力也不报错 —— 只出最基础的预设 TAB，不该阻断建模型。
-		if err := apidoc.ValidateCapabilityKeys(d.Modality, d.Capabilities); err != nil {
-			return vErr(i, "data.capabilities", "%v", err)
 		}
 		if op.Op == OpCreate {
 			createdModels[op.Key] = true

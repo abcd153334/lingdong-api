@@ -41,8 +41,7 @@ func sampleSnapshot() *Snapshot {
 					ResolutionFixed: "1K",
 					TierPrice:       map[string]int64{"1K": price},
 				},
-				Endpoints: model.MustJSON([]string{"images/generations"}),
-				Enabled:   true, IsDefault: true, Available: true, CreatedAt: 1700000000,
+				Enabled:     true, IsDefault: true, Available: true, CreatedAt: 1700000000,
 			},
 		},
 		Vendors: []VendorItem{

@@ -29,6 +29,9 @@ embeddings）承载不了产物，保存期会拒。
 
 五个容易踩的点：
 
+- **TTS 参考音频**：`reference_audio` 是平台标准扩展字段，声明为 `request_fields` 并在
+  `body.copy` 中映射；不要把它当 `voice`。平台调用方可以用 JSON 或 multipart，网关会先把
+  文件归一成 URL，规格适配器收到的仍是 JSON。
 - **`omit_model`**：上游请求体里没有 `model` 字段时必须写 `true`。缺省行为是一律覆盖
   `model`（那是对的：上游只认自己的型号名），但多塞一个未知键会被严格校验的上游 400。
 - **产物混排必须过滤**：上游的 `results` 常常混着封面图/字幕/多段音轨。

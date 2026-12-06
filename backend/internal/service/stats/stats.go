@@ -583,10 +583,14 @@ type UserUsageStat struct {
 //
 // 历史教训：这里曾下发 `recharge_cent`（分）与 `charge`（微）两个量纲，
 // 前端每画一次图就要各自换算一次；漏掉一次就是「充值那条线贴着 0」。
+//
+// Requests 与 Today.Requests 同一口径（COUNT(*)），末点强制等于今日，
+// 供默认模型页把「调用量」和「今日请求」画在同一张图上。
 type UserTrendPoint struct {
 	Date     string `json:"date"`
 	Charge   int64  `json:"charge"`
 	Recharge int64  `json:"recharge"`
+	Requests int64  `json:"requests"`
 }
 
 // UserOverview 聚合门户主页数据：今日/本月用量 + 本月充值 + 近 days 日趋势 + 在途任务数。
@@ -660,11 +664,12 @@ SELECT COALESCE(SUM(requests), 0) AS requests, COALESCE(SUM(errors), 0) AS error
 	// ⑤ 趋势：消耗取 usage_daily，充值取 transactions（两者都按业务日分桶）
 	trendFrom := dayStart.AddDate(0, 0, -(days - 1))
 	var usageRows []struct {
-		Date   time.Time
-		Charge int64
+		Date     time.Time
+		Charge   int64
+		Requests int64
 	}
 	if err := gdb.Raw(`
-SELECT date, COALESCE(SUM(charge), 0) AS charge
+SELECT date, COALESCE(SUM(charge), 0) AS charge, COALESCE(SUM(requests), 0) AS requests
   FROM usage_daily WHERE user_id = ? AND date >= ?::date AND date <= ?::date
  GROUP BY date`, userID, DayKey(trendFrom), DayKey(now)).Scan(&usageRows).Error; err != nil {
 		return nil, err
@@ -674,16 +679,20 @@ SELECT date, COALESCE(SUM(charge), 0) AS charge
 		return nil, err
 	}
 	charge := make(map[string]int64, len(usageRows))
+	requests := make(map[string]int64, len(usageRows))
 	for _, r := range usageRows {
 		charge[r.Date.Format("2006-01-02")] = r.Charge
+		requests[r.Date.Format("2006-01-02")] = r.Requests
 	}
 	// 不变式：趋势末点恒等于「今日费用」卡。今日桶在聚合表里最多滞后 1 小时，
 	// 不覆盖就会出现「卡片 ¥1.20、图上最后一根 ¥0.80」——同一张卡片两个数字。
+	// 请求数同理：趋势末点必须与「今日请求」卡相等。
 	charge[DayKey(now)] = out.Today.Charge
+	requests[DayKey(now)] = out.Today.Requests
 	for i := 0; i < days; i++ {
 		k := DayKey(trendFrom.AddDate(0, 0, i))
 		out.Trend = append(out.Trend, UserTrendPoint{
-			Date: k, Charge: charge[k], Recharge: recharge[k],
+			Date: k, Charge: charge[k], Recharge: recharge[k], Requests: requests[k],
 		})
 	}
 

@@ -7,7 +7,12 @@ export interface AdapterGroup {
   label: string;
   /** builtin = 随进程发布，只读（不可删/不可改 DSL），但仍可挂渠道 */
   builtin: boolean;
-  /** 图标可渲染地址（空 = 首字占位）。自建规格恒空 —— 它们没有自己的品牌图 */
+  /**
+   * 后端显式能力：能不能在线管理（改名称/图标/代码/删除）。
+   * 不要用 builtin 反推——展示分类与能力判断是两件事。
+   */
+  editable: boolean;
+  /** 图标可渲染地址（空 = 首字占位）。自建规格可配置图标，未配置时为空 */
   iconUrl: string;
   /**
    * 适配器自身被停用（规格可停用，内置恒为启用）。
@@ -49,6 +54,7 @@ export function groupChannels(adapters: AdapterInfo[], channels: ChannelItem[]):
       // 各写一遍的结果是某处显示 "openai"、某处显示 "OpenAI 兼容"。
       label: a.label || a.name || a.id,
       builtin: a.source === "builtin",
+      editable: a.editable,
       iconUrl: a.icon_url ?? "",
       disabled: a.status !== 1,
       channels: [],

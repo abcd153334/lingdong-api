@@ -7,7 +7,6 @@
 package pricing
 
 import (
-	"encoding/json"
 	"os"
 	"sort"
 	"strings"
@@ -21,8 +20,10 @@ import (
 	"lingdong-api/internal/conf"
 	"lingdong-api/internal/db"
 	"lingdong-api/internal/model"
+	"lingdong-api/internal/pkg/groupcfg"
 	"lingdong-api/internal/pkg/logger"
 	"lingdong-api/internal/pkg/money"
+	"lingdong-api/internal/service/billing"
 	"lingdong-api/internal/service/configsync"
 )
 
@@ -36,6 +37,7 @@ const cacheTTL = 10 * time.Second
 type ModelItem struct {
 	ID          string `json:"id"`
 	DisplayName string `json:"display_name"`
+	Description string `json:"description"`
 	Vendor      string `json:"vendor"`
 	VendorName  string `json:"vendor_name"`
 	VendorColor string `json:"vendor_color"`
@@ -54,13 +56,7 @@ type ModelItem struct {
 	SpecPrices model.SpecPrices `json:"spec_prices"`
 	Enabled    bool             `json:"enabled"`
 	IsDefault  bool             `json:"is_default"`
-	Endpoints  model.JSON       `json:"endpoints"`
-	// Capabilities 是模型能力声明（与 models.capabilities 同源）。
-	//
-	// 为什么要进目录：网关的**预检期**判定只能读这里（那时还没选路）。
-	// 「该模型是否支持流式出图」这类判定若放到适配器里按模型名写白名单，
-	// 就是第二真相源 —— 运营在管理台改了能力声明，适配器那份不会跟着变。
-	Capabilities model.JSON `json:"capabilities"`
+	// 能力与端点由 model_contracts 唯一持有，不再进入定价快照。
 	// Tags 是营销标签（已过滤到期项，顺序即展示顺序）。
 	//
 	// 收进快照而不是让每个出口各自查库/各自判过期：门户、网关、助手都读这一份，
@@ -328,10 +324,12 @@ func onSaleQuery(ids []string) *gorm.DB {
 		q = q.Where("id IN ?", ids)
 	}
 	if catalogRequireBinding() {
-		sub := db.DB.Model(&model.ModelBinding{}).Select("1").
-			Joins("JOIN channels c ON c.id = model_bindings.channel_id AND c.deleted_at IS NULL").
-			Where("model_bindings.model_id = models.id AND model_bindings.enabled = ? AND c.status = ?",
-				true, model.ChannelStatusEnabled)
+		// 别名 b/c 与 model.UsableBindingClause 的约定一致：判据只有一份，
+		// 这里不再自己写 enabled/status/deleted_at 的组合。
+		sub := db.DB.Table("model_bindings AS b").Select("1").
+			Joins("JOIN channels AS c ON c.id = b.channel_id").
+			Where("b.model_id = models.id AND "+model.UsableBindingClause,
+				model.UsableBindingStatus())
 		q = q.Where("EXISTS (?)", sub)
 	}
 	return q
@@ -357,20 +355,24 @@ func build() (*Snapshot, error) {
 	now := time.Now()
 	for _, m := range models {
 		v := vendorByID[m.Vendor]
+		mode := billing.EffectiveModeFor(m.BillingMode, m.SpecPrices, m.Modality)
+		spec := model.SpecPrices{}
+		if mode == model.BillingModeSpec {
+			spec = m.SpecPrices
+		}
 		items = append(items, ModelItem{
 			ID:              m.ID,
 			DisplayName:     m.DisplayName,
+			Description:     m.Description,
 			Vendor:          m.Vendor,
 			VendorName:      v.Name,
 			VendorColor:     v.Color,
 			Icon:            brandicon.Effective(m.Icon, v.Icon),
 			Modality:        m.Modality,
-			BillingMode:     m.BillingMode,
+			BillingMode:     mode,
 			Prices:          m.Prices,
-			SpecPrices:      m.EffectiveSpecPrices(),
+			SpecPrices:      spec,
 			Enabled:         m.Enabled,
-			Endpoints:       m.Endpoints,
-			Capabilities:    m.Capabilities,
 			Tags:            model.ActiveTags(model.DecodeTags(m.Tags), now),
 			MaxOutputTokens: m.MaxOutputTokens,
 			IsFree:          m.IsFree,
@@ -450,37 +452,16 @@ func reportUnknownGroup(group string) {
 	logger.L().Warn("计费分组没有折扣配置，按不打折处理", zap.String("group", group))
 }
 
-// maxGroupDiscount 是分组折扣的上限（10 倍）：正常折扣区间是 0.5–1.5，
-// 企业独占很少超过 10 倍。它同时是「手滑多打两个 0」的兜底线。
-const maxGroupDiscount = 10 * money.Scale
-
 // ConfiguredGroupDiscounts 返回 system_config 里**实际配置**的分组折扣表（微比例）。
 //
 // 返回 nil 表示「没有真相源」（配置缺失 / JSON 损坏 / 全部取值非法）。
 // 这个三态（nil / 空 / 非空）是 channel 保存校验需要的：它只在真相源存在时才
 // 比对「渠道声明的分组是否存在」，配置还没加载时不该把渠道判成非法。
 //
-// 非法值一律丢弃而不是夹紧：0 或负数会让整组免费，那是「配置写错 = 白送」的方向。
+// 解析与过滤统一在 pkg/groupcfg：这里不再直接反序列化 group_discount，
+// 否则配置从“裸整数”扩展为“对象”时会多出一个只认旧形状的读取点。
 func ConfiguredGroupDiscounts() map[string]int64 {
-	raw, ok := conf.System().Get("group_discount")
-	if !ok {
-		return nil
-	}
-	var parsed map[string]int64
-	if err := json.Unmarshal(raw, &parsed); err != nil || len(parsed) == 0 {
-		return nil
-	}
-	out := make(map[string]int64, len(parsed))
-	for k, v := range parsed {
-		if strings.TrimSpace(k) == "" || v <= 0 || v > maxGroupDiscount {
-			continue
-		}
-		out[k] = v
-	}
-	if len(out) == 0 {
-		return nil
-	}
-	return out
+	return groupcfg.Discounts()
 }
 
 // readGroupDiscounts 返回**生效**的分组折扣表（恒含 default：缺省为不打折）。

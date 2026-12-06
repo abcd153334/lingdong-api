@@ -3,7 +3,7 @@
 // 职责边界（很重要）：
 //   - 它不执行任何命令，也不知道 docker/git 的存在；
 //   - 它只维护"有没有一条更新指令、走到哪一步、结果如何"；
-//   - 真正执行的是宿主机上的 ld-updater（deploy/agent），它直接读写这张表。
+//   - 真正执行的是宿主机上的更新执行器（`lingdong-api updater`），它直接读写这张表。
 //
 // 为什么状态必须落 PostgreSQL：更新会替换 backend 自己。若状态在进程内或 Redis，
 // 新容器起来后无法回答"上次更新到哪一步了"，管理员会看到一个空白弹窗，
@@ -23,7 +23,7 @@ import (
 	"lingdong-api/internal/service/audit"
 )
 
-// 状态机（与 deploy/agent/ld-updater.sh 的写入值逐字对应）。
+// 状态机（与执行器的写入值逐字对应；契约见 codes.go 与 agent.go）。
 const (
 	StatusQueued       = "queued"
 	StatusFetching     = "fetching"
@@ -82,14 +82,26 @@ const (
 	// heartbeatTimeout：agent 的心跳是**独立子进程**每 10s 刷一次，构建期间不停。
 	// 90s = 连丢 9 次，足以排除"宿主机负载高导致一次卡顿"。
 	heartbeatTimeout = 90 * time.Second
-	// switchTimeout：切换要停旧容器、起新容器，正常几十秒；给 3 分钟。
-	// 超过它仍是 switching，说明进程在切换中途死了 —— 容器可能停在新旧之间，
-	// 这种情况**不能**当 failed 让人再点一次，必须转人工。
-	switchTimeout = 180 * time.Second
+	// switchTimeout：切换窗口的判死阈值。**必须大于它要等待的脚本预算**。
+	//
+	// 依据（此前这里是 180s，比脚本预算还短，判死会先到）：
+	//   upgrade.sh 最坏路径 = 备份(pg_dump，大库几十秒) + compose up(几十秒)
+	//   + 内部健康校验最多 120s ≈ 180–240s，而 upgrader 给 bash 的命令超时是 300s。
+	//   阈值短于 300s 的唯一后果就是：脚本还在正常跑，库已经判"切换中断"并写
+	//   manual_required —— 而这正是"库说中断、机器已是新版"的来源之一。
+	// 取 360s：300s 预算 + 一分钟余量。宁可晚 3 分钟发现真卡死，也不能误判。
+	switchTimeout = 360 * time.Second
 	// recentFailureWindow：同一个 tag 连续失败时的防抖窗口。
 	recentFailureWindow = 10 * time.Minute
 	// retention：任务表只留最近 200 条（每次提交时顺手清理）。
 	retention = 200
+	// stallTimeout：状态超过这么久没变，就认为执行器卡住了（心跳仍新鲜）。
+	// 15 分钟的依据：tag-release.sh 拉不到镜像时要本地构建，实测 3–8 分钟，
+	// 留一倍余量；再长就把"卡死"的发现时间拖到用户无法接受。
+	stallTimeout = 15 * time.Minute
+	// retentionWindow：终态记录至少保留这么久才允许被 trim 回收。
+	// 依据：排障通常在一周内发生；30 天足够覆盖"更新后隔几天才发现问题"。
+	retentionWindow = 30 * 24 * time.Hour
 	// stagedTTL：暂存包最多占位 7 天。它占着唯一更新位，不回收的话，
 	// "下载完忘了重启"会让这台机器再也提交不了新版本（只能改库）。
 	stagedTTL = 7 * 24 * time.Hour
@@ -127,6 +139,11 @@ type SubmitInput struct {
 	Force bool
 	// Mode 为空时按 oneshot 处理（旧调用方不传也不会变语义）。
 	Mode string
+	// Executor 指定由哪类执行器领取：agent（生产）或 dev（本地）。
+	// 空值按 agent 处理 —— 存量调用方（含旧测试）不需要改。
+	Executor string
+	// TargetHost 是投递目标主机名；空 = 任意一台（单机部署的默认）。
+	TargetHost string
 }
 
 // Service 是这张表的唯一读写点。
@@ -174,11 +191,17 @@ func (s *Service) Submit(ctx context.Context, in SubmitInput) (*model.ReleaseUpd
 		return nil, errors.New("releaseupdate: 未知的任务模式")
 	}
 
+	executor := in.Executor
+	if executor == "" {
+		executor = ExecutorAgent
+	}
 	job := &model.ReleaseUpdateJob{
 		RequestID:    in.RequestID,
 		TargetTag:    in.TargetTag,
 		TargetCommit: in.TargetCommit,
 		FromVersion:  in.FromVersion,
+		Executor:     executor,
+		TargetHost:   in.TargetHost,
 		Mode:         mode,
 		Status:       StatusQueued,
 		Step:         "queued",
@@ -217,8 +240,8 @@ func (s *Service) Sweep(ctx context.Context) error {
 		Updates(map[string]any{
 			"status":       StatusFailed,
 			"step":         "failed",
-			"progress":     100,
-			"failure_code": "agent_offline",
+			"progress":     ProgDone,
+			"failure_code": CodeAgentOffline,
 			"message":      "更新程序未响应（未安装或未启动），本次已作废，可重新提交",
 			"finished_at":  now,
 		}).Error; err != nil {
@@ -227,14 +250,71 @@ func (s *Service) Sweep(ctx context.Context) error {
 
 	if err := db.Model(&model.ReleaseUpdateJob{}).
 		Where("status IN ? AND COALESCE(last_heartbeat_at, started_at, requested_at) < ?",
-			[]string{StatusFetching, StatusBuilding, StatusBackingUp, StatusVerifying, StatusRollingBack},
+			[]string{StatusFetching, StatusBuilding, StatusBackingUp, StatusVerifying},
 			now.Add(-heartbeatTimeout)).
 		Updates(map[string]any{
 			"status":       StatusFailed,
 			"step":         "failed",
-			"progress":     100,
-			"failure_code": "agent_lost",
+			"progress":     ProgDone,
+			"failure_code": CodeAgentLost,
 			"message":      "更新程序失去联系，本次已中止；容器未被切换",
+			"finished_at":  now,
+		}).Error; err != nil {
+		return err
+	}
+
+	// rolling_back 必须单独判：这条路径上容器**已经**换成新版了（正在往回退）。
+	// 原来它与上面共用一句"容器未被切换 + 可再点一次"，会让人在一台
+	// "回滚死在半路"的机器上再跑一次更新。
+	if err := db.Model(&model.ReleaseUpdateJob{}).
+		Where("status = ? AND COALESCE(last_heartbeat_at, started_at, requested_at) < ?",
+			StatusRollingBack, now.Add(-heartbeatTimeout)).
+		Updates(map[string]any{
+			"status":       StatusFailed,
+			"step":         "failed",
+			"progress":     ProgDone,
+			"failure_code": CodeAgentLost,
+			"message":      "回滚过程中失去联系：容器可能停在新旧之间，请先确认服务状态再操作",
+			"finished_at":  now,
+		}).Error; err != nil {
+		return err
+	}
+
+	// 第四条：进程还活着，但长时间没有推进。
+	//
+	// 前三条都用 last_heartbeat_at 判死，而心跳恰恰在"进程活着但卡住"时最健康：
+	// docker build 卡在网络上、compose up 卡在拉镜像，主流程阻塞而心跳 goroutine
+	// 照刷 —— 前端 2 秒轮询永远没有终点。用 step_at 判"有没有进展"，
+	// 用 last_heartbeat_at 判"进程还在不在"，两者缺一不可。
+	if err := db.Model(&model.ReleaseUpdateJob{}).
+		Where("status IN ? AND COALESCE(step_at, started_at, requested_at) < ? AND COALESCE(last_heartbeat_at, started_at, requested_at) > ?",
+			[]string{StatusFetching, StatusBuilding, StatusBackingUp, StatusVerifying},
+			now.Add(-stallTimeout), now.Add(-switchTimeout)).
+		Updates(map[string]any{
+			"status":       StatusFailed,
+			"step":         "stalled",
+			"progress":     ProgDone,
+			"failure_code": CodeAgentStalled,
+			"message":      "更新程序还在运行，但长时间没有进展，本次已中止；可重新提交",
+			"finished_at":  now,
+		}).Error; err != nil {
+		return err
+	}
+
+	// 切换/回滚阶段的"活着但没进展"：上面那条 stall 规则的白名单不含这两个状态，
+	// 而下面那条只看心跳。于是"执行器还在、心跳照刷、但 Switch 挂住"（taskkill 卡死、
+	// rename 被文件过滤驱动阻塞）时**两条规则都不命中** —— 前端会永远停在"重启中"。
+	// 这里补上，判据用 step_at，与心跳新鲜度组合，语义与通用 stall 一致。
+	if err := db.Model(&model.ReleaseUpdateJob{}).
+		Where("status IN ? AND COALESCE(step_at, started_at, requested_at) < ? AND COALESCE(last_heartbeat_at, started_at, requested_at) > ?",
+			[]string{StatusSwitching, StatusRollingBack},
+			now.Add(-stallTimeout), now.Add(-switchTimeout)).
+		Updates(map[string]any{
+			"status":       StatusManualNeeded,
+			"step":         "interrupted",
+			"progress":     ProgDone,
+			"failure_code": CodeInterruptedDuringSwitch,
+			"message":      "切换阶段长时间没有进展（执行器仍在运行）：服务可能停在新旧之间，请按 runbook 人工确认",
 			"finished_at":  now,
 		}).Error; err != nil {
 		return err
@@ -246,8 +326,8 @@ func (s *Service) Sweep(ctx context.Context) error {
 		Updates(map[string]any{
 			"status":       StatusManualNeeded,
 			"step":         "interrupted",
-			"progress":     100,
-			"failure_code": "interrupted_during_switch",
+			"progress":     ProgDone,
+			"failure_code": CodeInterruptedDuringSwitch,
 			"message":      "在切换容器期间失去联系：服务可能停在新旧之间，请按 runbook 人工确认",
 			"finished_at":  now,
 		}).Error; err != nil {
@@ -265,8 +345,8 @@ func (s *Service) sweepStaged(ctx context.Context, now time.Time) error {
 		Updates(map[string]any{
 			"status":       StatusCancelled,
 			"step":         "expired",
-			"progress":     100,
-			"failure_code": "staged_expired",
+			"progress":     ProgDone,
+			"failure_code": CodeStagedExpired,
 			"message":      "暂存的更新包已过期（超过 7 天未重启），需要重新下载",
 			"finished_at":  now,
 		}).Error
@@ -365,7 +445,7 @@ func (s *Service) Discard(ctx context.Context, id uint64) error {
 		Updates(map[string]any{
 			"status":       StatusCancelled,
 			"step":         "discarded",
-			"progress":     100,
+			"progress":     ProgDone,
 			"message":      "已丢弃暂存的更新包",
 			"finished_at":  time.Now(),
 			"failure_code": "",
@@ -385,10 +465,13 @@ func (s *Service) Cancel(ctx context.Context, id uint64) error {
 	res := s.gdb.WithContext(ctx).Model(&model.ReleaseUpdateJob{}).
 		Where("id = ? AND status = ?", id, StatusQueued).
 		Updates(map[string]any{
-			"status":       StatusFailed,
+			// 必须是 cancelled 而不是 failed：两者都占"终态"，但 failed 会触发
+			// 同版本 10 分钟防抖（Submit 的判据是 status IN (failed, rolled_back)），
+			// 于是"取消一次"会让用户十分钟内重提被自己拦住，界面还显示"更新失败"。
+			"status":       StatusCancelled,
 			"step":         "cancelled",
-			"progress":     100,
-			"failure_code": "cancelled",
+			"progress":     ProgDone,
+			"failure_code": CodeCancelled,
 			"message":      "已被管理员取消",
 			"finished_at":  time.Now(),
 		})
@@ -445,7 +528,12 @@ func (s *Service) byRequestID(ctx context.Context, requestID string) (*model.Rel
 // trim 保留最近 retention 条。不做定时任务：写入频率极低，顺手删最省事。
 func (s *Service) trim(ctx context.Context) {
 	var ids []uint64
+	// 只回收**已经结束且放得够久**的记录：
+	//   - finished_at IS NOT NULL：进行中的行正是唯一索引要占的位，删了会放开并发提交；
+	//   - finished_at < now-30d：刚发生的事故是排障现场（manual_required 尤其如此），
+	//     200 条一过就硬删，等于把"为什么这台机器状态不明"的证据丢掉。
 	if err := s.gdb.WithContext(ctx).Model(&model.ReleaseUpdateJob{}).
+		Where("finished_at IS NOT NULL AND finished_at < ?", time.Now().Add(-retentionWindow)).
 		Order("id DESC").Offset(retention).Limit(200).Pluck("id", &ids).Error; err != nil || len(ids) == 0 {
 		return
 	}
@@ -481,4 +569,21 @@ func (s *Service) auditTerminal(ctx context.Context, job *model.ReleaseUpdateJob
 		Update("result_audited_at", now).Error; err == nil {
 		job.ResultAuditedAt = &now
 	}
+}
+
+// Staged 读取一条"已就绪、等待应用"的任务。
+//
+// 只给 apply 的**二次确认**用：确认框要显示"你正在安装 vX"，就必须先知道
+// 这一行到底要装什么。BeginApply 仍会自己做原子校验（防并发丢弃/重复提交），
+// 这里读到的东西只用于比对与提示，不参与状态推进。
+func (s *Service) Staged(ctx context.Context, id uint64) (*model.ReleaseUpdateJob, error) {
+	var job model.ReleaseUpdateJob
+	err := s.gdb.WithContext(ctx).Where("id = ? AND status = ?", id, StatusStaged).First(&job).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &job, nil
 }

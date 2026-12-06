@@ -706,7 +706,19 @@ func imageCharge(sp model.SpecPrices, u Usage, strictLimits bool) (int64, bool, 
 		flags = model.AnomalyImageTierUnpriced
 	}
 	amount, err := money.MulDiv(unit, n, 1)
-	return amount, capped, flags, err
+	if err != nil {
+		return 0, false, "", err
+	}
+	/* 参考图费：只对超出免计张数的附加参考图计费；edit 的源图不应重复收。 */
+	refAmount, err := refFee(sp.RefImagePrice, billableImages(u.RefImages, sp.RefImageFree))
+	if err != nil {
+		return 0, false, "", err
+	}
+	total, err := money.Sum(amount, refAmount)
+	if err != nil {
+		return 0, false, "", err
+	}
+	return total, capped, flags, nil
 }
 
 // UpgradeDeliveredTier 在结算前把计费档抬到**上游实际交付**的更高档（只升不降）。

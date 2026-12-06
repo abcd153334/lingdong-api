@@ -34,41 +34,6 @@ func (m *Model) PricingIsFree() bool {
 	}
 }
 
-// EffectiveSpecPrices 返回「当前计费方式下真正生效的规格价目」。
-//
-// 为什么需要它：`spec_prices` 与 `prices` 是两套并列的价目，`billing_mode` 只选其中
-// 一套生效。库里另一套可能是历史残留（切过计费方式、手工改库、老版本行），而
-// 所有对外投影（门户定价、内部价格快照、管理台 DTO）都在整行透传 —— 结果就是
-// 「按次」的语音模型在门户上显示 ¥/秒 的旧价目，实际扣费走的却是 prices.call。
-// 用户按看到的价算账、平台按另一套收，这是最难解释的一类账务投诉。
-//
-// 所以投影层一律取这个函数，**不要**直接读 m.SpecPrices。
-func (m *Model) EffectiveSpecPrices() SpecPrices {
-	if m == nil {
-		return SpecPrices{}
-	}
-	return EffectiveSpecPricesFor(m.BillingMode, m.SpecPrices)
-}
-
-// EffectiveSpecPricesFor 是 EffectiveSpecPrices 的按值版本，供**投影快照**复用。
-//
-// 快照（pricing.ModelItem / PublicModel）已经把行拆成了字段，拿不到 *Model，
-// 若在那边另写一份判断，两处就会各自演化 —— 一处补了、一处忘了，
-// 症状仍然是"门户显示旧价目"，且只在一部分页面上出现。
-//
-// 只把 `tokens` / `call` 判为「不该有规格价目」：
-// 空串不是"非 spec"，而是"这条查询没取 billing_mode"（例如能力补齐的
-// `Select("id","modality","spec_prices",…)`）。此时若也判空，就会让
-// 「按价目推导能力」凭空丢字段（ref_video 消失），而那条路径根本不做计费判断。
-func EffectiveSpecPricesFor(billingMode string, sp SpecPrices) SpecPrices {
-	switch billingMode {
-	case BillingModeTokens, BillingModeCall:
-		return SpecPrices{}
-	default:
-		return sp
-	}
-}
-
 // AllConfiguredZero 报告 spec 价目里是否存在价格，且全部为 0。
 //
 // 返回 false 有两种情况，两者都不是"免费"：完全没有配置；存在正价。

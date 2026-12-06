@@ -130,7 +130,7 @@ func (uc *uploadCtx) prepare() error {
 		// 本地/内网地址上游一定取不到。此时提交任务只会拿到「任务失败（未返回原因）」，
 		// 用户白等一轮、平台白付一次上游成本，而且错误完全不可归因——
 		// 所以必须在这里就停：说清是哪个地址、该改哪里。
-		return fmt.Errorf("平台对外地址 %s 是本机或内网地址，上游无法回取参考图；"+
+		return fmt.Errorf("平台对外地址 %s 是本机或内网地址，上游无法回取参考文件；"+
 			"请在「系统设置 → 站点」把 API 基址改成公网可访问的域名（当前请求 Host 不可用时不作回退）", base)
 	}
 	uc.k, uc.u, uc.base, uc.ok = k, u, base, true
@@ -215,7 +215,7 @@ func (m *multipartMaterializer) materialize(ctx context.Context, c *gin.Context)
 		if perr := up.prepare(); perr != nil {
 			return nil, perr
 		}
-		url, uerr := storeUploadedFile(ctx, up.k, up.u, filename, buf, up.base)
+		url, uerr := storeUploadedFile(ctx, up.k, up.u, filename, buf, up.base, uploadcfg.KindImage)
 		if uerr != nil {
 			return nil, uerr
 		}
@@ -266,7 +266,7 @@ func normalizeMultipartText(name, raw string) any {
 // 都在那一处维护，这里再写一份必然漂移（尤其是「谁的上传配额」这件事）。
 // 地址与上传接口同源（storage.URLOr）：云端给对象存储公开地址，上游直取，
 // 不再依赖"我们自己的域名能被上游访问到"（本地开发常踩：api_base_url 指向前端）。
-func storeUploadedFile(ctx context.Context, k *model.APIKey, u *model.User, filename string, buf []byte, base string) (string, error) {
+func storeUploadedFile(ctx context.Context, k *model.APIKey, u *model.User, filename string, buf []byte, base, kind string) (string, error) {
 	rec, err := upload.Create(ctx, upload.CreateInput{
 		UserID: u.ID, KeyID: k.ID, Filename: filename,
 		Size: int64(len(buf)), Reader: bytes.NewReader(buf),
@@ -274,7 +274,7 @@ func storeUploadedFile(ctx context.Context, k *model.APIKey, u *model.User, file
 	if err != nil {
 		// 上传域的错误是**可归因的**：文件类型不支持 / 超过限额 / 当日配额用尽 / 总容量满。
 		// 全部映射成调用方 400 并带回原文案，用户才知道该换图还是该清理。
-		return "", &CallerParamError{Msg: "参考图上传失败：" + uploadErrText(err)}
+		return "", &CallerParamError{Msg: uploadNoun(kind) + "上传失败：" + uploadErrText(err, kind)}
 	}
 	return storage.URLOr(
 		storage.Ref{Backend: rec.StorageBackend, Bucket: rec.StorageBucket, Key: rec.StorageKey},
@@ -282,17 +282,29 @@ func storeUploadedFile(ctx context.Context, k *model.APIKey, u *model.User, file
 	), nil
 }
 
+// uploadNoun 返回上传类别的中文名词（用于错误前缀与提示）。
+func uploadNoun(kind string) string {
+	if kind == uploadcfg.KindAudio {
+		return "参考音频"
+	}
+	return "参考图"
+}
+
 // uploadErrText 把上传域错误翻成可执行的中文提示。
-func uploadErrText(err error) string {
+func uploadErrText(err error, kind string) string {
+	noun, hint := "图片", upload.ImageFileHint
+	if kind == uploadcfg.KindAudio {
+		noun, hint = "音频", upload.AudioFileHint
+	}
 	switch {
 	case errors.Is(err, upload.ErrDisabled):
-		return "平台未开启文件上传，无法接收 multipart 文件；请改用公网直链形式（image_url）"
+		return "平台未开启文件上传，无法接收 multipart 文件；请改用公网直链形式"
 	case errors.Is(err, upload.ErrTypeUnsupported):
-		return "图片格式不受支持（支持 png / jpg / jpeg / webp）"
+		return noun + "格式不受支持（支持 " + hint + "）"
 	case errors.Is(err, upload.ErrTooLarge):
-		return "图片超过单文件大小上限"
+		return noun + "超过单文件大小上限"
 	case errors.Is(err, upload.ErrEmpty):
-		return "图片为空文件"
+		return noun + "为空文件"
 	case errors.Is(err, upload.ErrDailyLimit):
 		return "该 API KEY 今日上传次数已用尽"
 	case errors.Is(err, upload.ErrConcurrency):

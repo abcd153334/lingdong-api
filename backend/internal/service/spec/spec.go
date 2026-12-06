@@ -27,6 +27,8 @@ import (
 	"lingdong-api/internal/relay"
 	specdsl "lingdong-api/internal/relay/spec"
 	"lingdong-api/internal/service/configsync"
+	"lingdong-api/internal/service/contract"
+	iconsvc "lingdong-api/internal/service/icon"
 	"lingdong-api/internal/service/iconindex"
 	"lingdong-api/internal/service/iconref"
 )
@@ -58,8 +60,12 @@ type Item struct {
 	Vendor string `json:"vendor"`
 	// AdapterID 是渠道侧引用的值（`spec:<slug>`），前端直接回填进渠道表单。
 	AdapterID string `json:"adapter_id"`
-	Status    int    `json:"status"`
-	Version   int    `json:"version"`
+	// Icon 是图标 token（编辑回填用）；IconURL 是同一个图标经 iconref 派生的地址。
+	// 两者都不是第二份真相：token 是唯一存储值，地址只由 iconref.URL 计算。
+	Icon    string `json:"icon"`
+	IconURL string `json:"icon_url"`
+	Status  int    `json:"status"`
+	Version int    `json:"version"`
 	// Endpoints 是已声明的端点键（含 @poll 轮询端点），按字典序。
 	Endpoints []string `json:"endpoints"`
 	// Caps 是由端点派生的能力矩阵（text/image/video/...），不接受手工声明。
@@ -98,6 +104,8 @@ type Input struct {
 	Slug   string
 	Label  string
 	Vendor string
+	// Icon 为 nil 表示不改（新建 = 空图标）；显式 "" 表示清空。
+	Icon *string
 	// Status 为 0 时按"启用"处理（新建默认启用；更新时 0 表示不改）。
 	Status int
 	// Spec 是规格 DSL 原文；允许在其中省略 slug/label/vendor（由入参补齐）。
@@ -147,6 +155,18 @@ func prepare(in Input, slug string) (*specdsl.Spec, json.RawMessage, error) {
 		return nil, nil, err
 	}
 	return s, out, nil
+}
+
+// normalizeIcon 校验并归一图标 token（空串 = 清空）。
+//
+// 走 iconsvc.Validate 而不是只校验形状：一个形状合法但对象已被清理的
+// `upload:<ulid>` 会落库成「保存成功、对外 404」。渠道/模型/供应商都走同一入口。
+func normalizeIcon(ctx context.Context, raw string) (string, error) {
+	v, err := iconsvc.Validate(ctx, raw)
+	if err != nil {
+		return "", &specdsl.FieldError{Field: "icon", Message: "图标不合法或已被清理，请重新选择"}
+	}
+	return v, nil
 }
 
 // List 返回全部规格（按 slug 排序）。
@@ -204,6 +224,13 @@ func CreateTx(ctx context.Context, gdb *gorm.DB, in Input) (*Item, error) {
 	if status != model.SpecStatusEnabled && status != model.SpecStatusDisabled {
 		return nil, &specdsl.FieldError{Field: "status", Message: "状态取值不合法"}
 	}
+	icon := ""
+	if in.Icon != nil {
+		icon, err = normalizeIcon(ctx, *in.Icon)
+		if err != nil {
+			return nil, err
+		}
+	}
 	// 先查重给友好提示；并发下靠 uq_adapter_specs_slug 兜底（23505 → ErrSlugTaken）。
 	var exists int64
 	if err := gdb.WithContext(ctx).Model(&model.AdapterSpec{}).Where("slug = ?", slug).Count(&exists).Error; err != nil {
@@ -216,6 +243,7 @@ func CreateTx(ctx context.Context, gdb *gorm.DB, in Input) (*Item, error) {
 		Slug:    slug,
 		Label:   s.Label,
 		Vendor:  s.Vendor,
+		Icon:    icon,
 		Status:  int16(status),
 		Version: 1,
 		OwnerID: in.OwnerID,
@@ -274,6 +302,14 @@ func UpdateTx(ctx context.Context, gdb *gorm.DB, id uint64, in Input) (*Item, er
 		"spec":       model.JSON(specJSON),
 		"version":    gorm.Expr("version + 1"),
 		"updated_at": time.Now(),
+	}
+	if in.Icon != nil {
+		icon, ierr := normalizeIcon(ctx, *in.Icon)
+		if ierr != nil {
+			return nil, ierr
+		}
+		// 用 map 写 ""：GORM 对带 default 的列会丢掉 struct 零值。
+		updates["icon"] = icon
 	}
 	if in.Status != 0 {
 		if in.Status != model.SpecStatusEnabled && in.Status != model.SpecStatusDisabled {
@@ -485,15 +521,17 @@ func SetStatusTx(ctx context.Context, gdb *gorm.DB, id uint64, status int) error
 	return nil
 }
 
-// Delete 软删规格；有渠道引用时拒绝。
-// Delete 删除一份规格（仍被渠道引用时拒绝）。
+// Delete 物理删除一份规格；仍被渠道引用时拒绝。
 //
-// 为什么整段包在事务里并 `SELECT ... FOR UPDATE` 住那一行：
+// 为什么仍是"先数引用再删除"并整段包在事务里、`SELECT ... FOR UPDATE` 住那一行：
 // 「数引用」与「删」之间如果有别的事务刚好建了一条指向本规格的渠道，
 // 就会留下一条**指向已删规格的渠道** —— 它保存时校验通过、管理台显示启用，
 // 而每次调用都是 503，且没有任何提示告诉你原因。
 // 渠道保存侧对 spec:<slug> 取 SHARE 锁（channel.AdapterResolvable），
 // 这里取 UPDATE 锁，两者互斥，竞态窗口被关掉。
+//
+// 删除用 Unscoped：需求要求物理删除，不再留下软删行。
+// 模型保留 DeletedAt 只是为了兼容历史数据，唯一索引仍带 `deleted_at IS NULL`。
 func Delete(ctx context.Context, id uint64) error {
 	var row model.AdapterSpec
 	err := db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -511,7 +549,7 @@ func Delete(ctx context.Context, id uint64) error {
 		if n > 0 {
 			return ErrInUse
 		}
-		return tx.Delete(&model.AdapterSpec{}, id).Error
+		return tx.Unscoped().Delete(&model.AdapterSpec{}, id).Error
 	})
 	if err != nil {
 		return err
@@ -585,6 +623,8 @@ func InvalidateLocal(slug string) {
 func Invalidate(slug string) {
 	InvalidateLocal(slug)
 	configsync.NotifySpec(slug)
+	// 规格变更可能改变模型的可用端点/能力 → 契约快照必须失效。
+	contract.Invalidate()
 }
 
 // Watch 是规格的多副本兜底巡检（ctx 取消即停）。
@@ -658,6 +698,8 @@ func toItem(row *model.AdapterSpec, channelCount int64, withSpec bool) Item {
 		Label:        row.Label,
 		Vendor:       row.Vendor,
 		AdapterID:    AdapterID(row.Slug),
+		Icon:         row.Icon,
+		IconURL:      iconref.URL(iconref.BrowserBase, row.Icon),
 		Status:       int(row.Status),
 		Version:      row.Version,
 		Endpoints:    keys,

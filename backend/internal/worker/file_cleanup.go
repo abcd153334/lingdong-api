@@ -13,6 +13,8 @@ import (
 const (
 	filePurgeInterval     = 5 * time.Minute
 	filePurgeBatch        = 500
+	longTermPurgeInterval = time.Hour
+	longTermPurgeBatch    = 500
 	artifactPurgeInterval = time.Hour
 	artifactPurgeBatch    = 200
 )
@@ -44,6 +46,31 @@ func (j *FilePurgeJob) Run(ctx context.Context) error {
 
 // LastCount 返回上一轮实际删除的记录数（worker.Counted 接口）。
 func (j *FilePurgeJob) LastCount() int { return int(j.last.Load()) }
+
+// LongTermPurgeJob 清理到期长期存储文件（对象 + 记录）。
+//
+// 保留期以天为单位，小时级节拍足够；过期文件在读取侧已经按“不存在”处理，
+// 本任务只负责释放物理空间。
+type LongTermPurgeJob struct{ last atomic.Int64 }
+
+// NewLongTermPurgeJob 构造长期存储清理任务。
+func NewLongTermPurgeJob() *LongTermPurgeJob { return &LongTermPurgeJob{} }
+
+// Name 返回任务标识。
+func (*LongTermPurgeJob) Name() string { return "longterm_purge" }
+
+// Interval 返回清理节拍。
+func (*LongTermPurgeJob) Interval() time.Duration { return longTermPurgeInterval }
+
+// Run 执行一轮清理。
+func (j *LongTermPurgeJob) Run(ctx context.Context) error {
+	st, err := upload.PurgeExpiredLongTerm(ctx, longTermPurgeBatch)
+	j.last.Store(int64(st.Deleted))
+	return err
+}
+
+// LastCount 返回上一轮实际删除的记录数。
+func (j *LongTermPurgeJob) LastCount() int { return int(j.last.Load()) }
 
 // ArtifactPurgeJob 清理到期任务产物（files 表，保留天数由 file_retention_days 配置）。
 type ArtifactPurgeJob struct{ last atomic.Int64 }

@@ -16,7 +16,7 @@ const (
 // transactions.type 的取值全集。
 //
 // 语义：freeze/release 是冻结期的两笔对冲；settle 是差额扣款；recharge/redeem/refund/
-// adjust/invite 是外部入账；refund_revert 是退款失败后的补偿入账。
+// adjust/invite/register_bonus 是外部入账；refund_revert 是退款失败后的补偿入账。
 // 对账按 type 分组比对，字符串写错 = 该笔钱消失。
 //
 // 邀请返利**没有**自己的流水类型：返利额度是 affiliate_rewards 的派生量，
@@ -35,7 +35,19 @@ const (
 	TxnAdjust       = "adjust"
 	TxnInvite       = "invite"
 	TxnRefundRevert = "refund_revert"
+	// TxnRegisterBonus 是新用户注册赠送。它不属于充值/调账/邀请：
+	// 计入充值会污染累充升级与统计，复用 adjust 会让用户侧流水显示成“调账”。
+	TxnRegisterBonus = "register_bonus"
 )
+
+// TransactionTypes 是 transactions.type 的**唯一清单**。
+//
+// controller 的筛选白名单从这里派生；apicontract 的接口文档枚举由测试与本清单比对。
+// 新增流水类型时只改这里与写入端，不再维护第二份手写 map。
+var TransactionTypes = []string{
+	TxnFreeze, TxnSettle, TxnRelease, TxnRecharge, TxnRedeem,
+	TxnRefund, TxnAdjust, TxnInvite, TxnRefundRevert, TxnRegisterBonus,
+}
 
 // transactions.ref_type 的取值全集（决定唯一索引的幂等维度）。
 const (
@@ -45,6 +57,8 @@ const (
 	// 它不参与资金唯一索引（不是每单一次），但必须与 usage/order 一起被认出来，
 	// 否则按 ref_type 分组统计时这一族会被归入"未知"。
 	RefTypeAffiliate = "affiliate"
+	// RefTypeUser 是账户级入账（注册赠送等），按用户维度关联，不绑定订单/用量。
+	RefTypeUser = "user"
 )
 
 // orders.status 的取值全集。

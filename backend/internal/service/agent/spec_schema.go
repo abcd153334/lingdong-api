@@ -93,7 +93,7 @@ var specFieldNotes = map[string]map[string]string{
 		"message_path": "错误信息所在路径（用于把上游原话回给调用方）",
 	},
 	"request_field": {
-		"name":     "调用方传的字段名（小写字母开头）；不能与平台契约字段同名",
+		"name":     "调用方传的字段名（小写字母开头）；不能与平台契约字段同名；reference_audio 是 audio/speech 的标准扩展字段，可声明",
 		"type":     "string / number / integer / boolean / url",
 		"desc":     "给用户看的说明，会进公网文档；不要写上上游地址或密钥前缀；url 类型必填说明",
 		"enum":     "只有 string 可用",
@@ -129,6 +129,8 @@ var specRules = []string{
 	"计费维度字段不能写进 body.const（见 reserved_const_keys），否则同一模型的不同渠道会按不同口径计费",
 	"规格 slug 创建后不可改；提案里写 operations[].key，服务端会覆盖到 spec.slug",
 	"非标参数不要硬塞进已有字段：把上游多要的东西声明成 request_fields，再用 body.copy 或 path 占位符映射（把音色名当参考音频 URL 发出去是真实事故）",
+	"audio/speech 对调用方同时支持 JSON 与 multipart；规格适配器只重建 JSON 请求体，上游若要求 multipart 仍需写代码适配",
+	"参考音频用 request_fields.reference_audio 声明并在 body.copy 中映射；不要把它当 voice；reference_audio 优先于 voice，input 上限 4096 字符",
 	"同族多个工作流/型号只写一份规格：path 用 {upstream_model}，换 workflow 只改绑定的 upstream_model，不要复制整份规格",
 	"request_fields 声明了就必须被消费（出现在 body.copy/arrays 或 path 占位符里），否则保存期会报「声明了但不会发给上游」",
 	"上游 results 混排（封面/字幕/音轨）时必须用 result_urls.where 过滤，否则会取到第 0 个非目标产物",

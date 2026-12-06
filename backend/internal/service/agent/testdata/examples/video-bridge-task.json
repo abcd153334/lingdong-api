@@ -63,8 +63,6 @@
         "vendor": "kuaishou",
         "modality": "video",
         "billing_mode": "spec",
-        "endpoints": ["video/generations"],
-        "capabilities": ["t2v", "i2v", "first_last"],
         "spec_prices": { "kind": "per_video", "max_seconds": 10, "second_price": { "720p": 9000 } }
       }
     },

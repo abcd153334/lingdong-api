@@ -23,12 +23,16 @@ export interface PreviewItem {
   kind: MediaKind;
   mime?: string;
   bytes?: number;
-  /** 源 1：上游 http(s) 链接（仅管理台使用，直连预览） */
+  /** 源 1：可直接渲染的地址（上游 http(s) 链接，或从原始响应提取的 data: URL） */
   url?: string;
+  /** 内联媒体 data URL（从原始响应提取；不落媒体副本） */
+  data?: string;
   /** 源 2：平台既有产物（异步任务的 contents，只读） */
   artifact?: { taskId: string; index: number };
-  /** 源 3：同步调用的产物（走门户媒体代理，不暴露上游地址） */
+  /** 源 3：同步调用的产物（走平台媒体代理，不暴露上游地址） */
   usage?: { usageId: number; index: number };
+  /** 管理台“打开原链接”的上游地址（不用于渲染，避免防盗链/过期直接坏图） */
+  sourceUrl?: string;
   /** 不可预览的原因（内联数据 / 链接已脱敏 / 内容未留存） */
   unavailable?: string;
 }
@@ -55,9 +59,9 @@ function fmtBytes(n?: number): string {
   return `${(n / 1024 / 1024).toFixed(1)} MB`;
 }
 
-/** 有可用的字节来源（三选一）。 */
+/** 有可用的字节来源（四选一）。 */
 function hasSource(it: PreviewItem): boolean {
-  return Boolean(it.url || it.artifact || it.usage);
+  return Boolean(it.data || it.url || it.artifact || it.usage);
 }
 
 /**
@@ -69,10 +73,10 @@ function hasSource(it: PreviewItem): boolean {
  */
 export function artifactPreviewItems(
   taskId: string,
-  arts: { index: number; content_type: string; bytes: number; kind?: string }[],
+  arts: { index: number; content_type: string; bytes: number; kind?: string; url?: string }[],
 ): PreviewItem[] {
   return arts.map((a) => ({
-    kind: resolveMediaKind(a.kind, a.content_type),
+    kind: resolveMediaKind(a.kind, a.content_type, a.url),
     mime: a.content_type,
     bytes: a.bytes,
     artifact: { taskId, index: a.index },
@@ -93,7 +97,7 @@ export function MediaPreview({ items, admin }: MediaPreviewProps) {
       <div className="cd-media-grid">
         {items.map((it, i) => (
           <MediaCell
-            key={`${it.kind}-${it.artifact?.index ?? it.usage?.index ?? i}-${it.url ?? ""}`}
+            key={`${it.kind}-${it.artifact?.index ?? it.usage?.index ?? i}-${it.data ?? it.url ?? ""}`}
             item={it}
             admin={admin}
             onOpen={() => setOpenAt(i)}
@@ -116,15 +120,16 @@ export function MediaPreview({ items, admin }: MediaPreviewProps) {
 /** 网格单元：图片直接出缩略图；其它类型只画类型与大小（点击才加载）。 */
 function MediaCell({ item, admin, onOpen }: { item: PreviewItem; admin: boolean; onOpen: () => void }) {
   const [failed, setFailed] = useState(false);
-  const kind = resolveMediaKind(item.kind, item.mime, item.url);
+  const kind = resolveMediaKind(item.kind, item.mime, item.data || item.url);
   const label = KIND_TEXT[kind];
   const can = hasSource(item) && canRender(kind);
-  // 只有"小图 + 走平台端点"才自动取流：直链直接 <img>，视频音频本来就该点击加载。
-  const wantThumb = kind === "image" && !item.url && (item.bytes ?? 0) <= THUMB_MAX_BYTES;
+  // 只有"走平台端点的图"才自动取流：直链/内联直接渲染，视频音频本来就该点击加载。
+  const wantThumb =
+    kind === "image" && !item.data && !item.url && (item.bytes ?? 0) <= THUMB_MAX_BYTES;
   const { url: thumbURL, loading: thumbLoading, error: thumbError } = useSourceBlob(item, admin, wantThumb);
 
   if (kind === "image" && !failed) {
-    const src = item.url || thumbURL || "";
+    const src = item.data || item.url || thumbURL || "";
     if (src) {
       return (
         <button type="button" className="cd-media-item" onClick={onOpen} aria-label={`预览${label}`}>
@@ -187,7 +192,7 @@ function useSourceBlob(item: PreviewItem | undefined, admin: boolean, enabled: b
   const q = useQuery({
     queryKey: ["call-media-blob", admin, taskId, index, usageId, usageIndex],
     queryFn: () =>
-      byUsage ? fetchUsageMediaBlob(usageId, usageIndex) : fetchTaskContentBlob(taskId, index, admin),
+      byUsage ? fetchUsageMediaBlob(usageId, usageIndex, admin) : fetchTaskContentBlob(taskId, index, admin),
     enabled: on,
     staleTime: Infinity,
     gcTime: 60_000,
@@ -215,11 +220,11 @@ interface LightboxProps {
 }
 
 /** 全屏预览层。 */
-function MediaLightbox({ items, index, admin, onClose, onIndex }: LightboxProps) {
+export function MediaLightbox({ items, index, admin, onClose, onIndex }: LightboxProps) {
   const item = items[index];
   const total = items.length;
-  const kind = resolveMediaKind(item.kind, item.mime, item.url);
-  const needsFetch = !item.url && (Boolean(item.artifact) || Boolean(item.usage));
+  const kind = resolveMediaKind(item.kind, item.mime, item.data || item.url);
+  const needsFetch = !item.data && !item.url && (Boolean(item.artifact) || Boolean(item.usage));
   const { url: sourceURL, blob, loading, error } = useSourceBlob(item, admin, needsFetch);
   const ref = useRef<HTMLDivElement>(null);
   const [text, setText] = useState<string | null>(null);
@@ -292,7 +297,7 @@ function MediaLightbox({ items, index, admin, onClose, onIndex }: LightboxProps)
   // 样式再恢复，在「从抽屉里打开预览」时会把底下的抽屉一起解锁。
   useEffect(() => lockScroll(), []);
 
-  const src = item.url || sourceURL || "";
+  const src = item.data || item.url || sourceURL || "";
   const tooBig = (item.bytes ?? 0) > MAX_PLAY_BYTES;
   const label = KIND_TEXT[kind];
 
@@ -343,8 +348,8 @@ function MediaLightbox({ items, index, admin, onClose, onIndex }: LightboxProps)
               <a className="lb-btn" href={src} download={`call-media-${index + 1}`}>
                 下载
               </a>
-              {item.url ? (
-                <a className="lb-btn" href={item.url} target="_blank" rel="noreferrer">
+              {item.sourceUrl ? (
+                <a className="lb-btn" href={item.sourceUrl} target="_blank" rel="noreferrer">
                   打开原链接
                 </a>
               ) : null}

@@ -34,9 +34,12 @@ const (
 	// 反复检查 JSON 字段——但真正要做的是改成 multipart 表单（或先走
 	// /v1/files 上传）。两个码分开后，错误文案能直接指出要改的动作。
 	CodeMultipartRequired = "multipart_required"
-	CodeUnauthorized      = "unauthorized"
-	CodeForbidden         = "forbidden"
-	CodeNotFound          = "not_found"
+	// CodeManifestPublishBlocked 表示 manifest 内容不满足发布条件（422）。
+	// 与 invalid_param 分开：请求形状合法，问题在内容；响应 data.issues 逐条给位置。
+	CodeManifestPublishBlocked = "manifest_publish_blocked"
+	CodeUnauthorized           = "unauthorized"
+	CodeForbidden              = "forbidden"
+	CodeNotFound               = "not_found"
 	// CodeMethodNotAllowed 表示路径存在、方法不对（405）。
 	//
 	// 必须与 not_found 分开：对 /v1/chat/completions 用 GET 是**配置错误**，
@@ -115,20 +118,6 @@ const (
 
 	// 应用插件（声明式）域。
 	//
-	// 刻意**不复用**已下线插件系统（2026-10-25）的命名与 URL：那套是"执行第三方代码"，
-	// 这里是"解释一份声明"，混用会让人以为执行型插件复活了（见 controller/health_test.go）。
-	CodePluginNotFound         = "plugin_not_found"
-	CodePluginManifestInvalid  = "plugin_manifest_invalid"
-	CodePluginAlreadyInstalled = "plugin_already_installed"
-	CodePluginNotInstalled     = "plugin_not_installed"
-	CodePluginDisabled         = "plugin_disabled"
-	CodePluginEntityNotFound   = "plugin_entity_not_found"
-	CodePluginRecordNotFound   = "plugin_record_not_found"
-	CodePluginRecordConflict   = "plugin_record_conflict"
-	CodePluginVersionConflict  = "plugin_version_conflict"
-	CodePluginLimitExceeded    = "plugin_limit_exceeded"
-	CodePluginInUse            = "plugin_in_use"
-
 	// 文件域（S8，口径 = v2.0 §4.3.2「文件域」清单）
 	CodeFileDisabled        = "file_disabled"         // 总闸 uploads.enabled=false
 	CodeFileMissing         = "file_missing"          // 未携带 file 字段
@@ -154,6 +143,10 @@ const (
 	// 它也**不会**回落到本地磁盘 —— 一旦回落，文件会写进容器层并在重建时消失，
 	// 而管理台看起来一切正常。
 	CodeStorageNotConfigured = "storage_not_configured"
+	// CodeStorageDisabled 表示该用户当前分组没有分配长期存储（storage_mb=0 或分组不存在）。
+	CodeStorageDisabled = "storage_disabled"
+	// CodeStorageQuotaExceeded 表示写入后超过该分组的长期存储容量上限。
+	CodeStorageQuotaExceeded = "storage_quota_exceeded"
 
 	// 计费域
 	CodeModelNotFound     = "model_not_found"
@@ -239,7 +232,7 @@ const (
 	// 那把钥 —— 用 401 表达会让浏览器端把"目标钥被封"当成"你的登录掉了"，
 	// 表现就是点一次轮换被踢回登录页。
 	CodeKeyRotateBlocked = "key_rotate_blocked"
-	CodeKeyRotateBusy    = "key_rotate_busy"   // 同一把托管密钥正在被并发轮换
+	CodeKeyRotateBusy    = "key_rotate_busy"   // 并发轮换已被另一请求抢先完成
 	CodeKeyLimitReached  = "key_limit_reached" // 单用户的 KEY 数量上限
 	CodeModelExists      = "model_exists"      // 模型 ID 已存在
 	// CodeModelConflict 是模型乐观锁冲突（面板整组保存 / 表单并发编辑）。
@@ -270,9 +263,8 @@ const (
 
 	// 网关域（S5，v2.0 §4.3.2 对外错误体 code）
 	CodeInvalidAPIKey       = "invalid_api_key"      // KEY 不存在/非法
-	CodeKeyExpired          = "key_expired"          // KEY 已过期
+	CodeKeyExpired          = "key_expired"          // KEY 已过期（自建 KEY 的显式有效期）
 	CodeKeyDisabled         = "key_disabled"         // KEY 已被禁用（可区分于不存在/非法）
-	CodeKeyRetired          = "key_retired"          // KEY 已被轮换取代（重叠窗口已结束）
 	CodeKeyIPDenied         = "key_ip_denied"        // 来源 IP 不在白名单
 	CodeInsufficientBalance = "insufficient_balance" // 余额/KEY 额度不足
 	CodeModelNotAllowed     = "model_not_allowed"    // 模型不在 KEY 白名单
@@ -501,18 +493,6 @@ var (
 	ReleaseUpdateBlocked    = Def{CodeReleaseUpdateBlocked, 409, "本次更新被拒绝"}
 	ReleaseNotFound         = Def{CodeReleaseNotFound, 404, "更新任务不存在"}
 
-	PluginNotFound         = Def{CodePluginNotFound, 404, "插件不存在"}
-	PluginManifestInvalid  = Def{CodePluginManifestInvalid, 422, "插件定义不合法"}
-	PluginAlreadyInstalled = Def{CodePluginAlreadyInstalled, 409, "该应用已安装此插件"}
-	PluginNotInstalled     = Def{CodePluginNotInstalled, 404, "该应用未安装此插件"}
-	PluginDisabled         = Def{CodePluginDisabled, 409, "该插件当前不可用"}
-	PluginEntityNotFound   = Def{CodePluginEntityNotFound, 404, "插件里没有这个数据对象"}
-	PluginRecordNotFound   = Def{CodePluginRecordNotFound, 404, "记录不存在"}
-	PluginRecordConflict   = Def{CodePluginRecordConflict, 409, "该值已被占用"}
-	PluginVersionConflict  = Def{CodePluginVersionConflict, 409, "内容已被他人修改，请刷新后重试"}
-	PluginLimitExceeded    = Def{CodePluginLimitExceeded, 400, "超出插件容量上限"}
-	PluginInUse            = Def{CodePluginInUse, 409, "仍有应用在使用该插件"}
-
 	NotFound         = Def{CodeNotFound, 404, "资源不存在"}
 	MethodNotAllowed = Def{CodeMethodNotAllowed, 405, "请求方法不被允许"}
 	RateLimited      = Def{CodeRateLimited, 429, "请求过于频繁"}
@@ -544,6 +524,12 @@ var (
 
 	// StorageNotConfigured 是写路径的拒绝：平台还没选存储位置。
 	StorageNotConfigured = Def{CodeStorageNotConfigured, 503, "平台尚未配置存储位置，暂时无法接收文件，请联系管理员"}
+
+	// StorageDisabled 是长期存储的分配闸：该分组没有容量，换凭证也不行。
+	StorageDisabled = Def{CodeStorageDisabled, 403, "该用户分组未分配长期存储"}
+	// StorageQuotaExceeded 与 FileStorageFull 同为 429：容量是“当前写不进去”，
+	// 客户端应提示用户删除旧文件而不是重试同一个请求。
+	StorageQuotaExceeded = Def{CodeStorageQuotaExceeded, 429, "长期存储容量已满"}
 
 	ModelNotFound     = Def{CodeModelNotFound, 404, "模型不存在"}
 	ChannelNameExists = Def{CodeChannelNameExists, 409, "渠道名已存在，请换一个名称"}
@@ -600,9 +586,13 @@ var (
 	SunoConflict       = Def{CodeSunoConflict, 409, "请求冲突"}
 	SunoRateLimited    = Def{CodeSunoRateLimited, 429, "请求过于频繁"}
 	SunoServerError    = Def{CodeSunoServerError, 500, "服务端异常"}
-	// KeyRotateBusy：并发轮换的保护。必须能重试，且**不能**返回任何明文 ——
-	// 返回一把已被覆盖的钥等于给调用方一个必然 401 的配置。
-	KeyRotateBusy = Def{CodeKeyRotateBusy, 409, "该密钥正在被轮换，请稍后重试"}
+	// KeyRotateBusy：并发轮换冲突。2026-12-02 起（无重叠窗口、无防抖间隔）它
+	// 只意味着一件事：**另一请求已经完成轮换并拿到了新明文**，你用来鉴权的
+	// 旧明文（若在用）已随之作废。因此**不能**返回任何明文（返回一把已被
+	// 覆盖的钥等于给调用方一个必然 401 的配置），也**不能**引导"稍后重试"：
+	// 重试要么在鉴权阶段就 401（带旧明文），要么作废对方刚交付的明文。
+	// 正确动作是等对方分发完成，或经签发端点（rotate=false）取回当前明文。
+	KeyRotateBusy = Def{CodeKeyRotateBusy, 409, "另一个请求已完成轮换并拿到新明文；请勿重试，先确认其分发已完成"}
 	// KeyRotateBlocked 是"目标钥被平台封禁"：409 而不是 401，因为调用方
 	// 带来的凭证（会话票）是有效的，冲突在资源状态上。语义上是**不可重试**的，
 	// 文案必须直接指向人工通道，否则应用会反复重试一个永远不会成功的动作。
@@ -629,12 +619,9 @@ var (
 	AdapterSpecInvalid  = Def{CodeAdapterSpecInvalid, 400, "规格内容不合法"}
 	ChannelConflict     = Def{CodeChannelConflict, 409, "渠道已被他人修改，请刷新后重试"}
 
-	InvalidAPIKey = Def{CodeInvalidAPIKey, 401, "API KEY 无效"}
-	KeyExpired    = Def{CodeKeyExpired, 401, "API KEY 已过期"}
-	KeyDisabled   = Def{CodeKeyDisabled, 401, "API KEY 已被禁用"}
-	// KeyRetired 与 InvalidAPIKey 分开：前者是"该换钥了"（有序运维动作），
-	// 后者是"这个值根本不存在"（配置写错）。混在一起会让接入方排查方向完全跑偏。
-	KeyRetired          = Def{CodeKeyRetired, 401, "API KEY 已被轮换，请更新为新密钥"}
+	InvalidAPIKey       = Def{CodeInvalidAPIKey, 401, "API KEY 无效"}
+	KeyExpired          = Def{CodeKeyExpired, 401, "API KEY 已过期"}
+	KeyDisabled         = Def{CodeKeyDisabled, 401, "API KEY 已被禁用"}
 	KeyIPDenied         = Def{CodeKeyIPDenied, 401, "来源 IP 不在白名单"}
 	InsufficientBalance = Def{CodeInsufficientBalance, 402, "额度不足"}
 	ModelNotAllowed     = Def{CodeModelNotAllowed, 403, "该模型不在 API KEY 白名单"}
@@ -731,7 +718,10 @@ var (
 	// 只是**内容不满足发布条件**，且响应用的 `data.problems` 逐条说明改哪里。
 	// 用 400 会与「你传错了参数」混在一个分支里，前端就没法把问题列表渲染成清单。
 	DocPublishBlocked = Def{CodeDocPublishBlocked, 422, "文档体检未通过，不能发布"}
-	DocKeyExists      = Def{CodeDocKeyExists, 409, "这个标识已被占用，请换一个"}
+	// ManifestPublishBlocked 与 DocPublishBlocked 同构：422 让调用方按码分支，
+	// data 里带可逐条渲染的清单。
+	ManifestPublishBlocked = Def{CodeManifestPublishBlocked, 422, "模型参数体检未通过，不能发布"}
+	DocKeyExists           = Def{CodeDocKeyExists, 409, "这个标识已被占用，请换一个"}
 )
 
 var registry = map[string]Def{
@@ -752,17 +742,6 @@ var registry = map[string]Def{
 	ReleaseUpdateInProgress.Code: ReleaseUpdateInProgress,
 	ReleaseUpdateBlocked.Code:    ReleaseUpdateBlocked,
 	ReleaseNotFound.Code:         ReleaseNotFound,
-	PluginNotFound.Code:          PluginNotFound,
-	PluginManifestInvalid.Code:   PluginManifestInvalid,
-	PluginAlreadyInstalled.Code:  PluginAlreadyInstalled,
-	PluginNotInstalled.Code:      PluginNotInstalled,
-	PluginDisabled.Code:          PluginDisabled,
-	PluginEntityNotFound.Code:    PluginEntityNotFound,
-	PluginRecordNotFound.Code:    PluginRecordNotFound,
-	PluginRecordConflict.Code:    PluginRecordConflict,
-	PluginVersionConflict.Code:   PluginVersionConflict,
-	PluginLimitExceeded.Code:     PluginLimitExceeded,
-	PluginInUse.Code:             PluginInUse,
 	NotFound.Code:                NotFound,
 	MethodNotAllowed.Code:        MethodNotAllowed,
 	RateLimited.Code:             RateLimited,
@@ -775,6 +754,8 @@ var registry = map[string]Def{
 	FileExpired.Code: FileExpired, StorageUnavailable.Code: StorageUnavailable,
 	StorageBackendMissing.Code: StorageBackendMissing,
 	StorageNotConfigured.Code:  StorageNotConfigured,
+	StorageDisabled.Code:       StorageDisabled,
+	StorageQuotaExceeded.Code:  StorageQuotaExceeded,
 	ModelNotFound.Code:         ModelNotFound,
 	ChannelNameExists.Code:     ChannelNameExists,
 
@@ -812,23 +793,23 @@ var registry = map[string]Def{
 	AgentProposalStale.Code: AgentProposalStale, AgentProposalDrift.Code: AgentProposalDrift,
 	AgentOutOfScope.Code:     AgentOutOfScope,
 	AgentBudgetExceeded.Code: AgentBudgetExceeded, AgentDocTooLarge.Code: AgentDocTooLarge,
-	AgentDocEmpty.Code:        AgentDocEmpty,
-	AgentDocBinary.Code:       AgentDocBinary,
-	AgentAskExpired.Code:      AgentAskExpired,
-	AgentAskAnswered.Code:     AgentAskAnswered,
-	AgentAwaitingAnswer.Code:  AgentAwaitingAnswer,
-	AgentProbeRequired.Code:   AgentProbeRequired,
-	AgentAskInvalid.Code:      AgentAskInvalid,
-	AgentDryRunFailed.Code:    AgentDryRunFailed,
-	DocVersionConflict.Code:   DocVersionConflict,
-	DocPublishBlocked.Code:    DocPublishBlocked,
-	DocKeyExists.Code:         DocKeyExists,
-	AdapterNotRegistered.Code: AdapterNotRegistered,
-	AdapterSpecConflict.Code:  AdapterSpecConflict, AdapterSpecInvalid.Code: AdapterSpecInvalid,
+	AgentDocEmpty.Code:          AgentDocEmpty,
+	AgentDocBinary.Code:         AgentDocBinary,
+	AgentAskExpired.Code:        AgentAskExpired,
+	AgentAskAnswered.Code:       AgentAskAnswered,
+	AgentAwaitingAnswer.Code:    AgentAwaitingAnswer,
+	AgentProbeRequired.Code:     AgentProbeRequired,
+	AgentAskInvalid.Code:        AgentAskInvalid,
+	AgentDryRunFailed.Code:      AgentDryRunFailed,
+	DocVersionConflict.Code:     DocVersionConflict,
+	DocPublishBlocked.Code:      DocPublishBlocked,
+	ManifestPublishBlocked.Code: ManifestPublishBlocked,
+	DocKeyExists.Code:           DocKeyExists,
+	AdapterNotRegistered.Code:   AdapterNotRegistered,
+	AdapterSpecConflict.Code:    AdapterSpecConflict, AdapterSpecInvalid.Code: AdapterSpecInvalid,
 	ChannelConflict.Code: ChannelConflict,
 
 	InvalidAPIKey.Code: InvalidAPIKey, KeyExpired.Code: KeyExpired, KeyDisabled.Code: KeyDisabled,
-	KeyRetired.Code:          KeyRetired,
 	KeyIPDenied.Code:         KeyIPDenied,
 	InsufficientBalance.Code: InsufficientBalance, ModelNotAllowed.Code: ModelNotAllowed,
 	ModalityNotAllowed.Code: ModalityNotAllowed, EndpointUnsupported.Code: EndpointUnsupported,

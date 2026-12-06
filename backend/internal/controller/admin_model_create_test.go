@@ -167,7 +167,7 @@ func TestCreateModelWithoutEndpoints(t *testing.T) {
 	if err := gdb.Where("id = ?", "m-noep").Take(&got).Error; err != nil {
 		t.Fatalf("读回模型失败: %v", err)
 	}
-	if len(got.Endpoints) != 0 && string(got.Endpoints) != "[]" {
-		t.Fatalf("没有提交端点就不能凭空补上，实际 %s", string(got.Endpoints))
+	if got.ID != "m-noep" {
+		t.Fatalf("模型未落库: %+v", got)
 	}
 }

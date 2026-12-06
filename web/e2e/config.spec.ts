@@ -16,50 +16,78 @@ const STORAGE_SCHEMES = [
     id: "s3",
     name: "S3 兼容",
     fields: [
-      ["endpoint", "Endpoint", "1"],
-      ["bucket", "Bucket", "1"],
-      ["access_key", "Access Key", "1"],
-      ["secret_key", "Secret Key", "1"],
-      ["region", "地域（默认 us-east-1）", "0"],
-      ["path_style", "Path Style（true 走路径寻址）", "0"],
+      ["endpoint", "Endpoint", "1", "0"],
+      ["bucket", "Bucket", "1", "0"],
+      ["access_key", "Access Key", "1", "1"],
+      ["secret_key", "Secret Key", "1", "1"],
+      ["region", "地域（默认 us-east-1）", "0", "0"],
+      ["path_style", "Path Style（true 走路径寻址）", "0", "0"],
     ],
   },
   {
     id: "minio",
     name: "MinIO",
     fields: [
-      ["endpoint", "Endpoint", "1"],
-      ["bucket", "Bucket", "1"],
-      ["access_key", "Access Key", "1"],
-      ["secret_key", "Secret Key", "1"],
-      ["region", "地域（默认 us-east-1）", "0"],
-      ["path_style", "Path Style（true 走路径寻址）", "0"],
+      ["endpoint", "Endpoint", "1", "0"],
+      ["bucket", "Bucket", "1", "0"],
+      ["access_key", "Access Key", "1", "1"],
+      ["secret_key", "Secret Key", "1", "1"],
+      ["region", "地域（默认 us-east-1）", "0", "0"],
+      ["path_style", "Path Style（true 走路径寻址）", "0", "0"],
     ],
   },
   {
     id: "oss",
     name: "阿里云 OSS",
     fields: [
-      ["endpoint", "Endpoint（如 oss-cn-hangzhou.aliyuncs.com）", "1"],
-      ["bucket", "Bucket", "1"],
-      ["access_key_id", "AccessKey ID", "1"],
-      ["access_key_secret", "AccessKey Secret", "1"],
+      ["endpoint", "Endpoint（如 oss-cn-hangzhou.aliyuncs.com）", "1", "0"],
+      ["bucket", "Bucket", "1", "0"],
+      ["access_key_id", "AccessKey ID", "1", "1"],
+      ["access_key_secret", "AccessKey Secret", "1", "1"],
     ],
   },
   {
     id: "cos",
     name: "腾讯云 COS",
     fields: [
-      ["region", "地域（如 ap-guangzhou）", "1"],
-      ["bucket", "Bucket（name-appid）", "1"],
-      ["secret_id", "SecretId", "1"],
-      ["secret_key", "SecretKey", "1"],
-      ["endpoint", "访问域名（可选，私有化/加速域名）", "0"],
+      ["region", "地域（如 ap-guangzhou）", "1", "0"],
+      ["bucket", "Bucket（name-appid）", "1", "0"],
+      ["secret_id", "SecretId", "1", "1"],
+      ["secret_key", "SecretKey", "1", "1"],
+      ["endpoint", "访问域名（可选，私有化/加速域名）", "0", "0"],
     ],
   },
 ];
 
-/** 管理台配置全量 fixture（32 键，与 `systemconfig.Keys` 逐字一致；敏感叶子以 Mask 回显） */
+/**
+ * 短信渠道 schema（GET /api/admin/config 的 `sms_schemes`），与
+ * backend/internal/service/systemconfig.SmsSchemes() 一致。
+ */
+const SMS_SCHEMES = [
+  {
+    id: "aliyun",
+    name: "阿里云短信",
+    fields: [
+      ["access_key_id", "AccessKey ID", "1", "1"],
+      ["access_key_secret", "AccessKey Secret", "1", "1"],
+      ["sign_name", "短信签名", "1", "0"],
+      ["template_code", "模板 CODE", "1", "0"],
+    ],
+  },
+  {
+    id: "tencent",
+    name: "腾讯云短信",
+    fields: [
+      ["secret_id", "SecretId", "1", "1"],
+      ["secret_key", "SecretKey", "1", "1"],
+      ["sdk_app_id", "SDK App ID", "1", "0"],
+      ["sign_name", "短信签名", "1", "0"],
+      ["template_id", "模板 ID", "1", "0"],
+    ],
+  },
+];
+
+/** 管理台配置全量 fixture（33 键，与 `systemconfig.Keys` 逐字一致；敏感叶子以 Mask 回显） */
 const CONFIG = {
   // 运营模式：默认开启（关闭 = 纯服务端）
   portal_enabled: true,
@@ -79,10 +107,15 @@ const CONFIG = {
     currency_symbol: "¥",
   },
   // 折扣按**微比例**存（1e6 = 不打折）：1 元 100% → 0.9 折 = 900000
-  group_discount: { default: 1000000, vip: 900000 },
+  group_discount: {
+    default: { discount: 1000000, storage_mb: 0, retention_days: 0 },
+    vip: { discount: 900000, storage_mb: 0, retention_days: 0 },
+  },
+  group_tiers: { groups: { default: { threshold: 0, auto: true }, vip: { threshold: 100000000, auto: true } } },
   cny_per_usd: 7.2,
   balance_limit: 50000000,
   min_topup: 1,
+  register_bonus: 0,
   custom_topup_enabled: true,
   pay_channels: [
     {
@@ -245,6 +278,8 @@ async function stub(page: Page, opts: StubOptions = {}): Promise<string[]> {
             pay_channel_schemas: PAY_CHANNEL_SCHEMAS,
             // 云存储渠道 schema 的唯一真相源在后端（StorageSchemes），前端只负责渲染
             storage_schemes: STORAGE_SCHEMES,
+            // 短信渠道 schema 的唯一真相源在后端（SmsSchemes），与 storage_schemes 同构
+            sms_schemes: SMS_SCHEMES,
             // 进程里正在用的写入位置（storage.Effective）：与表单草稿值 storage.active 不同
             storage_effective: {
               active: "none", label: "本地磁盘", bucket: "", endpoint: "", writable: true,
@@ -442,8 +477,9 @@ test.describe("S10 系统配置与通知 · 管理台", () => {
     // 默认页签 = 通用（品牌与准入是最先要配的东西），且不带 URL 参数
     await expect(page).toHaveURL(/\/admin\/config$/);
     await expect(page.getByRole("tab", { name: "通用" })).toHaveAttribute("aria-selected", "true");
-    await expect(page.locator(".card")).toHaveCount(6);
-    for (const title of ["运营模式", "版本与更新", "站点品牌", "注册与准入", "站点公告", "站点内容"]) {
+    // 版本与更新已收口到侧栏站名旁的版本号弹层（ReleaseDialog），不再占配置卡
+    await expect(page.locator(".card")).toHaveCount(5);
+    for (const title of ["运营模式", "站点品牌", "注册与准入", "站点公告", "站点内容"]) {
       await expect(card(page, title)).toBeVisible();
     }
 
@@ -839,6 +875,73 @@ test.describe("S10 系统配置与通知 · 管理台", () => {
     expect(calls).toContain("PUT /api/admin/config");
   });
 
+  test("分组折扣与累充升级合并为一张表：按组开关、无全局开关、保存下发 group_tiers", async ({
+    page,
+  }) => {
+    await seedAuth(page, { role: 0 });
+    await stub(page);
+    const payloads: Record<string, unknown>[] = [];
+    await page.route(
+      (url) => url.pathname === "/api/admin/config",
+      async (route) => {
+        if (route.request().method() === "PUT") payloads.push(route.request().postDataJSON());
+        await route.fallback();
+      },
+    );
+
+    await page.goto("/admin/config?tab=billing");
+    const table = page.locator(".gtbl");
+    await expect(table.locator(".gtbl-head")).toContainText("分组名");
+    await expect(table.locator(".gtbl-head")).toContainText("折扣");
+    await expect(table.locator(".gtbl-head")).toContainText("存储容量");
+    await expect(table.locator(".gtbl-head")).toContainText("有效期");
+    await expect(table.locator(".gtbl-head")).toContainText("累充额度");
+    await expect(table.locator(".gtbl-head")).toContainText("自动升级");
+    // 每个分组一行；default 是兜底档：开关固定开、不可删除
+    await expect(table.locator(".gtbl-row")).toHaveCount(2);
+    const defRow = table.locator(".gtbl-row").first();
+    await expect(defRow.getByLabel("default 自动升级", { exact: true })).toBeChecked();
+    await expect(defRow.getByLabel("default 自动升级", { exact: true })).toBeDisabled();
+    await expect(defRow.getByRole("button", { name: "删除" })).toBeDisabled();
+    // 没有独立的全局「启用自动升级」开关：开关只存在于每个分组行内
+    await expect(page.getByText("启用自动升级")).toHaveCount(0);
+
+    // 分组名逐字输入：key 曾取分组名，改名会让整行重挂载、敲一个字符就失焦。
+    // 定位用行内位置而不是 aria-label：改名后 aria-label 本身也会变。
+    const nameInput = table.locator(".gtbl-row").nth(1).locator(".gtbl-name");
+    await nameInput.click();
+    await nameInput.press("End");
+    await nameInput.press("p");
+    await expect(nameInput).toBeFocused();
+    await expect(nameInput).toHaveValue("vipp");
+    await nameInput.press("Backspace");
+    await expect(nameInput).toHaveValue("vip");
+
+    // 折扣按文本编辑：0.85 的「0.」中间态不能被受控值归一掉（否则小数点打不进去）
+    const disc = table.getByLabel("vip 折扣", { exact: true });
+    await disc.click();
+    await disc.press("Control+a");
+    for (const key of ["0", ".", "8", "5"]) await disc.press(key);
+    await expect(disc).toHaveValue("0.85");
+
+    // 单独关闭 vip 的自动升级：阈值保留，仅退出里程碑
+    await table.getByLabel("vip 自动升级", { exact: true }).uncheck();
+    // 长期存储两列：容量与有效期必须随同一次保存提交
+    await table.getByLabel("vip 存储容量", { exact: true }).fill("10240");
+    await table.getByLabel("vip 有效期", { exact: true }).fill("365");
+    await page.getByRole("button", { name: "保存本页" }).click();
+    await expect.poll(() => payloads.length).toBe(1);
+    expect(payloads[0].group_discount).toMatchObject({
+      vip: { discount: 850000, storage_mb: 10240, retention_days: 365 },
+    });
+    expect(payloads[0].group_tiers).toMatchObject({
+      groups: {
+        default: { threshold: 0, auto: true },
+        vip: { threshold: 100000000, auto: false },
+      },
+    });
+  });
+
   test("按页签保存：只提交本页的键，其它页签的改动不跟着走", async ({ page }) => {
     await seedAuth(page, { role: 0 });
     await stub(page);
@@ -875,7 +978,7 @@ test.describe("S10 系统配置与通知 · 管理台", () => {
     await expect(page.getByText("本页配置已保存并即时生效")).toBeVisible();
 
     expect(payloads).toHaveLength(1);
-    // 只带计费页签的 6 个键 + site（币种是计费页签的字段）。
+    // 只带计费页签的 7 个键 + site（币种是计费页签的字段）。
     // 支付渠道已是独立页签；通知/模型/安全等未改动的页签**不能**进包：那些页签里的
     // 半填草稿一旦被顺带提交，整次保存会被后端拒绝，运营只能在「先保存」和「继续填」之间二选一。
     expect(Object.keys(payloads[0]).sort()).toEqual([
@@ -884,6 +987,7 @@ test.describe("S10 系统配置与通知 · 管理台", () => {
       "cny_per_usd",
       "custom_topup_enabled",
       "group_discount",
+      "group_tiers",
       "min_topup",
       "site",
     ]);
@@ -945,6 +1049,28 @@ test.describe("S10 系统配置与通知 · 管理台", () => {
     expect((payload as { auth_mfa?: { policy?: string } }).auth_mfa?.policy).toBe("required_for_admin");
     // 注册与准入与二次验证同属「通用」页签：两者一起提交，不会拆到两个分片里
     expect(Object.keys(payload as unknown as Record<string, unknown>)).toContain("auth_register");
+  });
+
+  test("注册与准入：注册赠送金额按元输入、按微提交", async ({ page }) => {
+    await seedAuth(page, { role: 0 });
+    await stub(page);
+
+    let payload: Record<string, unknown> | null = null;
+    await page.route(
+      (url) => url.pathname === "/api/admin/config",
+      async (route) => {
+        if (route.request().method() === "PUT") payload = route.request().postDataJSON();
+        await route.fallback();
+      },
+    );
+
+    await page.goto("/admin/config");
+    await page.locator("#cfg-regbonus").fill("1.5");
+    await page.getByRole("button", { name: "保存本页" }).click();
+    await expect(page.getByText("本页配置已保存并即时生效")).toBeVisible();
+
+    expect(payload).not.toBeNull();
+    expect((payload as { register_bonus?: number }).register_bonus).toBe(1_500_000);
   });
 
   test("支付渠道：方式多选/单选、回调地址展示、新增停用渠道、参数按协议渲染、删除二次确认", async ({ page }) => {

@@ -24,13 +24,18 @@ import (
 
 const releaseTestSchema = "ld_test_release_ctrl"
 
-const releaseIndexDDL = `
-CREATE UNIQUE INDEX IF NOT EXISTS uq_release_update_active
-  ON release_update_jobs ((true))
-  WHERE status IN ('queued','fetching','building','backing_up','switching','verifying','rolling_back');
-CREATE UNIQUE INDEX IF NOT EXISTS uq_release_update_request
-  ON release_update_jobs (request_id);
-`
+// releaseIndexDDL 用 db/indexes.go 的**真实定义**建索引。
+//
+// 不从测试里抄谓词：抄的那份曾漏掉 'staged'，导致测试建出的约束比生产松。
+func releaseIndexDDL(t *testing.T) string {
+	t.Helper()
+	active, ok := db.IndexSQL("uq_release_update_active_v2")
+	if !ok {
+		t.Fatal("db/indexes.go 里找不到 uq_release_update_active_v2")
+	}
+	return active + ";\n" +
+		`CREATE UNIQUE INDEX IF NOT EXISTS uq_release_update_request ON release_update_jobs (request_id);`
+}
 
 func withReleaseDB(t *testing.T) *gorm.DB {
 	t.Helper()
@@ -64,7 +69,7 @@ func withReleaseDB(t *testing.T) *gorm.DB {
 		&model.AdminAudit{}, &model.Task{}); err != nil {
 		t.Fatalf("迁移失败: %v", err)
 	}
-	if err := gdb.Exec(releaseIndexDDL).Error; err != nil {
+	if err := gdb.Exec(releaseIndexDDL(t)).Error; err != nil {
 		t.Fatalf("建索引失败: %v", err)
 	}
 	prev := db.DB
@@ -84,7 +89,7 @@ func withReleaseDB(t *testing.T) *gorm.DB {
 
 // seedAgent 写一条"刚刚上报"的心跳。
 //
-// 提交更新现在要求更新程序在线：用例没有心跳就等于"机器上没装 ld-updater"，
+// 提交更新现在要求更新程序在线：用例没有心跳就等于"机器上没装更新执行器"，
 // 任何合法提交都会被 409 挡下。这层前置必须显式造出来，不能让用例靠"先跳过校验"通过。
 func seedAgent(t *testing.T, gdb *gorm.DB) {
 	t.Helper()
@@ -154,6 +159,17 @@ func TestReleasePayloadNotConfigured(t *testing.T) {
 // nextPatchVersion 把 "vX.Y.Z" 的 Z 加一（解析失败时退回一个必然更高的值）。
 //
 // 存在的理由：发布版本的用例只能相对当前版本写，任何绝对版本号都会在下次发版时翻红。
+// useReleaseVersion 把当前版本固定成一个可比较的发布 tag。
+//
+// 这些用例测的是"提交校验"，而不是"版本从哪来"；真实进程里 Version 可能由 buildinfo
+// 兜底成 dev+<短提交号>（不可解析），固定它之后断言才不受构建方式影响。
+func useReleaseVersion(t *testing.T, v string) {
+	t.Helper()
+	prev := Version
+	Version = v
+	t.Cleanup(func() { Version = prev })
+}
+
 func nextPatchVersion(v string) string {
 	parts := strings.Split(strings.TrimPrefix(v, "v"), ".")
 	if len(parts) != 3 {
@@ -191,7 +207,7 @@ func TestReleaseUpdateRejectsDowngrade(t *testing.T) {
 
 // 更新程序不在线时必须在提交那一刻拒绝，而不是入队 60 秒后判 agent_offline。
 func TestReleaseUpdateRejectsAgentOffline(t *testing.T) {
-	withReleaseDB(t) // 刻意不写心跳 = 机器上没有 ld-updater
+	withReleaseDB(t) // 刻意不写心跳 = 机器上没有更新执行器
 	c, w := releaseCtx(t, http.MethodPost, "/api/admin/system/release/update",
 		map[string]any{"target_tag": nextPatchVersion(Version), "request_id": "req-offline-01"})
 	AdminReleaseUpdate(c)
@@ -207,6 +223,7 @@ func TestReleaseUpdateRejectsAgentOffline(t *testing.T) {
 func TestReleaseUpdateRejectsSameVersion(t *testing.T) {
 	gdb := withReleaseDB(t)
 	seedAgent(t, gdb)
+	useReleaseVersion(t, "v2.9.9")
 
 	c, w := releaseCtx(t, http.MethodPost, "/api/admin/system/release/update",
 		map[string]any{"target_tag": Version, "request_id": "req-same-00001"})
@@ -224,26 +241,43 @@ func TestReleaseUpdateRejectsSameVersion(t *testing.T) {
 	}
 }
 
-// 当前版本不是版本号（本地构建）时，任何 tag 都无法判断先后 —— 必须拒绝。
-func TestReleaseUpdateRejectsUnparsableCurrentVersion(t *testing.T) {
+// 身份不可信（既没 -X 注入、也没 buildinfo）时必须拒绝：
+// 这时连"跑的是什么"都不知道，任何 tag 都可能把它降级。
+func TestReleaseUpdateRejectsUnknownIdentity(t *testing.T) {
 	gdb := withReleaseDB(t)
 	seedAgent(t, gdb)
-
-	prev := Version
-	Version = "dev"
-	t.Cleanup(func() { Version = prev })
+	useReleaseVersion(t, "unknown")
 
 	c, w := releaseCtx(t, http.MethodPost, "/api/admin/system/release/update",
-		map[string]any{"target_tag": "v9.9.9", "request_id": "req-unparsable"})
+		map[string]any{"target_tag": "v9.9.9", "request_id": "req-unknown1"})
 	AdminReleaseUpdate(c)
 	if w.Code != http.StatusConflict {
-		t.Fatalf("当前版本不可解析应 409，实际 %d（%s）", w.Code, w.Body.String())
+		t.Fatalf("身份不可信应 409，实际 %d（%s）", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), "无法识别") {
+		t.Fatalf("应说明版本无法识别，实际 %s", w.Body.String())
+	}
+}
+
+// 本地 dev 构建（dev+短提交号）没有可比较的版本号，但**必须允许提交**：
+// 先后关系由执行器用 git 判定（它能看祖先关系），后端拦下来等于本地永远不能更新。
+func TestReleaseUpdateAllowsDevBuild(t *testing.T) {
+	gdb := withReleaseDB(t)
+	seedAgent(t, gdb)
+	useReleaseVersion(t, "dev+180b1bd")
+
+	c, w := releaseCtx(t, http.MethodPost, "/api/admin/system/release/update",
+		map[string]any{"target_tag": "v9.9.9", "request_id": "req-devbld1"})
+	AdminReleaseUpdate(c)
+	if w.Code != http.StatusOK {
+		t.Fatalf("本地构建应允许提交，实际 %d（%s）", w.Code, w.Body.String())
 	}
 }
 
 func TestReleaseUpdateInProgressThenCurrent(t *testing.T) {
 	gdb := withReleaseDB(t)
 	seedAgent(t, gdb)
+	useReleaseVersion(t, "v2.9.9")
 	// 目标版本必须**从 Version 派生**：写死 "v2.2.0" 时它会随发布变成"降级"，
 	// 于是这条用例在 v2.2.11 那天开始恒红 —— 而它真正要测的是"第二条 active 冲突"。
 	first := nextPatchVersion(Version)

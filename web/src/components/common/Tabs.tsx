@@ -5,7 +5,7 @@ import { Icon, type IconName } from "./Icon";
 export interface TabItem<K extends string = string> {
   key: K;
   label: string;
-  /** 计数徽标：仅视觉提示，aria-hidden（不能进可访问名，否则 name:"插件" 精确匹配会失败） */
+  /** 计数徽标：仅视觉提示，aria-hidden（不能进可访问名，否则 name 精确匹配会失败） */
   count?: number;
   /**
    * 未保存标记（小圆点）：aria-hidden，理由同上 —— 页签的可访问名必须只有文字，
@@ -18,8 +18,7 @@ export interface TabItem<K extends string = string> {
   /**
    * 单项附加类名，渲染到 `button.tab` 上。
    *
-   * 用途只有一个：需要**逐项定位**的布局（例如应用管理弹窗里「插件」清单页签
-   * 恒靠最右的 `tab--pin`）。不要用它改颜色/字号 —— 那些归变体（`variant`）。
+   * 用途只有一个：需要**逐项定位**的布局。不要用它改颜色/字号 —— 那些归变体（`variant`）。
    */
   className?: string;
 }
@@ -70,7 +69,7 @@ export function Tabs<K extends string = string>({
    *
    * 为什么必须有：窄屏（≤1023）与弹窗内的页签条恒 `nowrap + overflow-x:auto`，
    * 从别处切到一个在视口外的页签时，画面只换了面板内容、页签条还停着，
-   * 用户会以为「点了没反应」（应用管理弹窗的插件页签就是这种场景）。
+   * 用户会以为「点了没反应」。
    *
    * 只横向调整 tablist 自己的 `scrollLeft`，**不用 `scrollIntoView`**：
    * 后者会把所有可滚祖先一起滚，表现为整页被顶一下。

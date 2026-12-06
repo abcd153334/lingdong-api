@@ -85,6 +85,15 @@ func settleSession(c *gin.Context, sess *billing.Session, cand Candidate, usage 
 	// WithoutCancel，但那是跨包约定 —— 这里显式写一次，改动 billing 时不会静默丢结算。
 	settleCtx, cancelSettle := context.WithTimeout(context.WithoutCancel(c.Request.Context()), 10*time.Second)
 	defer cancelSettle()
+	// 先留交付证据：Settle 可能失败并回滚，但上游已经产出内容时不能再按
+	// “无证据孤儿”退款。MarkDelivery 独立短事务，不改终态。
+	evidenceCtx, cancelEvidence := context.WithTimeout(context.WithoutCancel(c.Request.Context()), 3*time.Second)
+	if err := billingService().MarkDelivery(evidenceCtx, sess.UsageID, upstreamID, source, status); err != nil {
+		metrics.Inc(metrics.NameUsageMarkDeliveryFailed, "reason", "db")
+		logger.L().Warn("交付证据落库失败（主结算继续）",
+			zap.Uint64("usage_id", sess.UsageID), zap.String("upstream_id", upstreamID), zap.Error(err))
+	}
+	cancelEvidence()
 	var err error
 	for attempt := 0; attempt < 3; attempt++ {
 		_, err = billingService().Settle(settleCtx, sess, in)

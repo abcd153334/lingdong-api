@@ -354,6 +354,82 @@ var details = map[string]Detail{
 		TrialRisk: RiskSafe,
 	},
 
+	"account.group_progress": {
+		Returns: []Return{
+			ret("enabled", TypeBoolean, "累计充值自动升级是否开启").
+				WithNote("false 时其余字段无意义，客户端应整卡隐藏"),
+			ret("manual", TypeBoolean, "分组是否由管理员手工设定").
+				WithNote("true 表示不参与自动升降档，客户端不应展示「去充值升级」入口"),
+			ret("total_paid", TypeInteger, "累计充值额度（**微**）：已支付充值订单实付 + 兑换码入账"),
+			ret("next_group", TypeString, "下一档分组名；已达最高档为空串"),
+			ret("remaining", TypeInteger, "距下一档还差的额度（微）；已达最高档为 0"),
+			ret("top_threshold", TypeInteger, "最高档门槛（微），即进度条的满刻度"),
+			ret("percent", TypeInteger, "0–100 的整体进度（`total_paid / top_threshold`）"),
+			ret("levels", TypeArray, "里程碑列表，按门槛升序").
+				WithNote("每项 `{group, threshold, discount, reached, current}`；" +
+					"`discount` 为微比例（1000000 = 不打折），与 `GET /api/user/self` 的 group_discount 同口径"),
+		},
+		Errors: []ErrCode{
+			errCode("unauthorized", "缺少或无效的 Authorization: Bearer"),
+			errCode("session_expired", "凭证已过期，请重新登录"),
+		},
+		RespExample: map[string]any{
+			"enabled": true, "manual": false, "total_paid": 128000000,
+			"next_group": "vip", "remaining": 72000000,
+			"top_threshold": 500000000, "percent": 25,
+			"levels": []any{
+				map[string]any{"group": "default", "threshold": 0, "discount": 1000000, "reached": true, "current": false},
+				map[string]any{"group": "vip", "threshold": 200000000, "discount": 950000, "reached": false, "current": false},
+			},
+		},
+		TrialRisk: RiskSafe,
+	},
+
+	"account.avatar_upload": {
+		Params: []Param{
+			form("file", TypeFile, ReqRequired, "头像图片文件（multipart/form-data 字段）").
+				WithNote("PNG/JPEG/WebP，≤2MB；服务端居中裁切为 128×128 WebP 后入库，" +
+					"响应 `avatar_url` 即入库值，可直接 `<img src>`"),
+		},
+		Returns: []Return{
+			ret("avatar_url", TypeString, "当前头像（data URL）；与 `GET /api/user/self` 下发的同源"),
+		},
+		Errors: []ErrCode{
+			errCode("unauthorized", "缺少或无效的 Authorization: Bearer"),
+			errCode("session_required", "所用凭证是 API KEY（自建或托管）：头像仅会话票可用，"+
+				"请让用户登录后操作（PII 边界与 self 的 avatar_url 置空一致）"),
+			errCode("session_expired", "会话票已过期，请重新登录"),
+			errCode("file_missing", "请求不是 multipart/form-data 或缺 `file` 字段"),
+			errCode("file_empty", "文件内容为空"),
+			errCode("file_too_large", "文件超过 2MB（含超限后的 413 语义）"),
+			errCode("file_type_unsupported", "只支持 PNG / JPEG / WebP（svg/gif/bmp 一律拒）"),
+			errCode("invalid_param", "图片解析失败或编码后仍超限，请换一张"),
+		},
+		// multipart 端点的"请求示例"是字段占位：真实值是二进制文件，
+		// 试运行面板会以文件选择器呈现（<binary> 是 OpenAPI 的约定占位写法）。
+		ReqExample: map[string]any{"file": "<binary>"},
+		RespExample: map[string]any{
+			"avatar_url": "data:image/webp;base64,UklGRhIAAABXRUJQVlA4TAYAAAAvAAAAAAfQ//73v/+BiO/ClQ==",
+		},
+		TrialRisk:  RiskConfirm,
+		SessionWhy: WhySession,
+	},
+
+	"account.avatar_delete": {
+		Returns: []Return{
+			ret("avatar_url", TypeString, "恒为空串；客户端据此回落默认头像").
+				WithNote("不是 null：空串表示「确定没有头像」，null 会让接入方误判为字段缺失"),
+		},
+		Errors: []ErrCode{
+			errCode("unauthorized", "缺少或无效的 Authorization: Bearer"),
+			errCode("session_required", "所用凭证是 API KEY（自建或托管）"),
+			errCode("session_expired", "会话票已过期，请重新登录"),
+		},
+		RespExample: map[string]any{"avatar_url": ""},
+		TrialRisk:   RiskConfirm,
+		SessionWhy:  WhySession,
+	},
+
 	"apps.profile": {
 		Params: []Param{
 			path("slug", "应用标识（终端内置的那个串，不是应用名称）"),
@@ -446,43 +522,53 @@ var details = map[string]Detail{
 		TrialRisk: RiskSafe,
 	},
 
-	"apps.plugin_records": {
+	"apps.site": {
 		Params: []Param{
-			path("slug", "应用标识（终端内置的那个串，不是应用名称）"),
-			path("plugin", "插件标识（manifest 的 `key`）"),
-			path("entity", "数据对象标识（manifest 的 `entities[].key`，不是对象名称）"),
-			query("page", TypeInteger, ReqOptional, "页码，从 1 开始（默认 1）"),
-			query("page_size", TypeInteger, ReqOptional, "每页条数（默认 20，上限 50；越界按边界收敛）"),
+			path("slug", "应用标识（默认内置应用为 default）"),
 		},
 		Returns: []Return{
-			ret("plugin.key", TypeString, "插件标识"),
-			ret("plugin.name", TypeString, "插件名称"),
-			ret("plugin.version", TypeString, "目录当前版本（与安装时的版本可能不同）"),
-			ret("entity.key", TypeString, "数据对象标识"),
-			ret("entity.name", TypeString, "数据对象名称"),
-			ret("items[].record_key", TypeString, "记录标识（不透明；只适合当列表 key，不承担查询语义）"),
-			ret("items[].data", TypeObject, "只含 `entities[].public` 声明的字段").
-				WithNote("字段集合由插件定义，这里不逐列列出；未声明的字段**不会**出现"),
-			ret("items[].updated_at", TypeString, "更新时间（`YYYY-MM-DD HH:MM:SS`，服务器本地时区）"),
-			ret("total", TypeInteger, "符合条件的总数（用于分页；不是本页条数）"),
-			ret("page", TypeInteger, "当前页码"),
-			ret("page_size", TypeInteger, "当前每页条数"),
+			ret("enabled", TypeBoolean, "官网是否上线；false 时只返回 brandName"),
+			ret("brand.name", TypeString, "品牌展示名（来自应用品牌）"),
+			ret("brand.logoUrl", TypeString, "品牌 Logo 绝对地址"),
+			ret("hero.media.videoUrl", TypeString, "首屏背景视频绝对地址"),
+			ret("hero.media.videoPosterUrl", TypeString, "首屏视频封面绝对地址"),
+			ret("gallery[].videoUrl", TypeString, "作品视频绝对地址；空表示图片作品"),
+			ret("tutorials[].url", TypeString, "教程地址"),
+			ret("download.windowsUrl", TypeString, "Windows 下载地址；优先官网覆盖值，其次最新版本"),
+			ret("download.version", TypeString, "最新已发布版本号"),
+			ret("seo.title", TypeString, "SEO 标题"),
+			ret("images", TypeObject, "页面图位覆盖 map（key → {url, alt}）"),
 		},
 		Errors: []ErrCode{
-			errCode("plugin_not_found", "该应用下没有这个插件，或未开放对外读取（不区分，避免枚举）"),
-			errCode("plugin_entity_not_found", "插件里没有这个数据对象，或该对象没有声明可公开字段"),
+			errCode("app_not_found", "该标识不存在或不是默认应用"),
 			errCode("rate_limited", "单 IP 请求过于频繁"),
 			errCode("internal_error", "服务端异常"),
 		},
 		RespExample: map[string]any{
-			"plugin": map[string]any{"key": "ticket", "name": "工单", "version": "1.0.0"},
-			"entity": map[string]any{"key": "ticket", "name": "工单"},
-			"items": []any{map[string]any{
-				"record_key": "01J8Z0K3M4N5P6Q7R8S9T0V1W2",
-				"data":       map[string]any{"title": "登录后首页空白", "status": "open"},
-				"updated_at": "2026-11-18 10:00:00",
-			}},
-			"total": 1, "page": 1, "page_size": 20,
+			"enabled": true,
+			"brand": map[string]any{
+				"name": "灵动", "tagline": "一句话标语", "description": "简介",
+				"logoUrl":    "https://api.example.com/api/icons/b/logo",
+				"faviconUrl": "https://api.example.com/api/apps/default/assets/01H...",
+			},
+			"download": map[string]any{
+				"windowsUrl": "https://dl.example.com/app.exe", "macUrl": "",
+				"version": "1.4.0", "releaseNotes": "修复若干问题",
+			},
+			"seo":    map[string]any{"title": "灵动", "description": "简介", "ogImageUrl": ""},
+			"images": map[string]any{},
+		},
+		TrialRisk: RiskSafe,
+	},
+	"apps.asset": {
+		Params: []Param{
+			path("slug", "应用标识（默认内置应用为 default）"),
+			path("assetID", "媒资 ID（管理台上传后返回）"),
+		},
+		Errors: []ErrCode{
+			errCode("app_not_found", "该标识不存在或不是默认应用"),
+			errCode("file_not_found", "媒资不存在"),
+			errCode("rate_limited", "单 IP 请求过于频繁"),
 		},
 		TrialRisk: RiskSafe,
 	},
@@ -511,12 +597,64 @@ var details = map[string]Detail{
 		TrialRisk: RiskSafe,
 	},
 
+	"apps.local_models": {
+		Params: []Param{
+			path("slug", "应用标识（默认内置应用为 default）"),
+		},
+		Returns: []Return{
+			ret("app_slug", TypeString, "应用标识"),
+			ret("allowed", TypeBoolean, "当前用户是否可使用自定义模型"),
+			ret("mode", TypeString, "策略模式：off / all / group"),
+			ret("min_group", TypeString, "mode=group 时的最低用户组；其它模式为空串"),
+			ret("current_group", TypeString, "当前用户的用户分组"),
+			ret("reason", TypeString, "判定原因").WithNote("disabled / all / group_reached / group_not_reached / config_invalid"),
+			ret("updated_at", TypeString, "应用行的最后更新时间（RFC3339）；零值时不出现"),
+			ret("unlock", TypeObject, "分组解锁进度").WithNote(
+				"仅 mode=group 且未达标时出现：required_group / required_threshold / total_paid / remaining / percent / levels；levels[] 含 group/threshold/discount/reached/current"),
+		},
+		Errors: []ErrCode{
+			errCode("app_not_found", "该应用标识不存在"),
+			errCode("unauthorized", "缺少或无效的凭证"),
+			errCode("internal_error", "服务端异常"),
+		},
+		RespExample: map[string]any{
+			"app_slug": "default", "allowed": false, "mode": "group",
+			"min_group": "vip", "current_group": "default",
+			"reason": "group_not_reached", "updated_at": "2026-12-05T10:00:00Z",
+		},
+		TrialRisk: RiskSafe,
+	},
+
+	"apps.local_models_stream": {
+		Params: []Param{
+			path("slug", "应用标识（默认内置应用为 default）"),
+		},
+		Returns: []Return{
+			ret("event", TypeString, "事件名").WithNote("policy / ping"),
+			ret("data", TypeObject, "事件数据").WithNote(
+				"policy 事件与 GET /api/user/apps/:slug/local-models 相同；ping 无业务数据"),
+		},
+		Errors: []ErrCode{
+			errCode("app_not_found", "该应用标识不存在"),
+			errCode("unauthorized", "缺少或无效的凭证"),
+		},
+		RespExample: map[string]any{
+			"event": "policy",
+			"data": map[string]any{
+				"app_slug": "default", "allowed": false, "mode": "group",
+				"min_group": "vip", "current_group": "default", "reason": "group_not_reached",
+			},
+		},
+		TrialRisk: RiskSafe,
+	},
+
 	"apps.hosted_key": {
 		Params: []Param{
 			path("slug", "应用标识"),
 			body("rotate", TypeBoolean, ReqOptional, "是否换成一把新密钥").
 				WithDefault("false").
-				WithNote("true 时立即签发新明文；**旧明文默认继续可用 72 小时**（平台可配，见响应 previous_expires_at），应用应在该窗口内完成替换").
+				WithNote("true 时立即签发新明文，**旧明文立即失效**（无重叠窗口）——" +
+					"必须先分发新钥、确认生效后再轮换；false 且已持有可用钥时返回**实时明文**（解密回显）").
 				WithExample(false),
 			body("name", TypeString, ReqOptional, "密钥备注名").
 				WithNote("只在首次签发时生效，轮换不改名").WithExample("生产环境"),
@@ -532,17 +670,18 @@ var details = map[string]Detail{
 			ret("key.rotated", TypeBoolean, "本次是否执行了轮换"),
 			ret("key.issued_at", TypeString, "密钥签发时间"),
 			ret("key.status", TypeInteger, "1 启用 / 2 禁用").
-				WithNote("2 有两种成因：`admin_block`（管理员封禁，轮换**不会**解禁）与闲置超期（轮换即恢复）"),
+				WithNote("2 的唯一成因是 `admin_block`（管理员封禁）：被封的钥**不**回显明文、轮换**不会**解禁"),
 			ret("key.expired_at", TypeString, "有效期").
-				WithNote("托管密钥按「闲置过期」判定：活跃使用会自动续期；`null` 表示不过期"),
+				WithNote("**恒为 `null`**：托管密钥永不过期（字段保留为兼容）"),
 			ret("key.amount_limit", TypeInteger, "消费上限（微）；0 = 不限制").
 				WithNote("顶额且余额充足时会自动上调，硬顶为账户余额"),
 			ret("key.used", TypeInteger, "该密钥累计消费（微）"),
 			ret("key.rpm_limit", TypeInteger, "每分钟请求上限；0 = 不限制"),
 			ret("key.previous_expires_at", TypeString, "上一把明文的最后可用时间（RFC3339）").
-				WithNote("轮换后旧钥的重叠窗口终点；`null` = 没有上一代可用（首次签发或窗口为 0）"),
+				WithNote("**恒为 `null`**：轮换无重叠窗口（旧明文轮换即失效），字段保留为兼容"),
 			ret("plaintext", TypeString, "密钥明文").
-				WithNote("**空串表示没有新明文**（命中已有密钥且未轮换）。绝不能用空串覆盖你存的凭证"),
+				WithNote("**恒非空**（可用钥）：首签 = 新明文；已持有 = 解密回显。" +
+					"每次明文交付都写 key.reveal 审计。取回是补救通道，接入方仍应在本地持久化凭证"),
 		},
 		Errors: []ErrCode{
 			errCode("app_not_found", "应用标识不存在；或应用已停用且你**尚未**持有该应用的密钥"+
@@ -550,21 +689,21 @@ var details = map[string]Detail{
 			errCode("session_required", "本端点只接受登录会话票，API 密钥不可用"),
 			errCode("forbidden", "该应用已关闭自助签发（**只挡首次接入**；已持有密钥的轮换不受影响）"),
 			errCode("invalid_param", "请求体不是合法 JSON"),
-			errCode("key_rotate_busy", "该密钥正在被并发轮换，请稍后重试（响应不含明文）"),
-			errCode("key_rotate_blocked", "该钥已被平台封禁，轮换无法解除，需要平台解锁（响应不含明文）"+
+			errCode("key_rotate_busy", "另一个并发请求**已经完成**轮换并拿到新明文；你手里的旧明文（若在用）已作废。**不要重试**——先确认对方的分发已完成，或用 rotate=false 取回当前明文"),
+			errCode("key_rotate_blocked", "该钥已被平台封禁：轮换与明文回显都被拒绝，需要平台解锁"+
 				"；**409 而非 401** —— 你的登录会话是有效的，冲突在目标钥的状态上"),
-			errCode("service_unavailable", "平台未声明任何写权限点，无法签发（部署配置问题）"),
+			errCode("service_unavailable", "平台未声明任何写权限点，或密钥密文无法解密（部署/存储问题）"),
 			errCode("internal_error", "服务端异常"),
 		},
 		ReqExample: map[string]any{"rotate": false, "name": "生产环境"},
 		RespExample: map[string]any{
 			"app": map[string]any{"id": 7, "slug": "default", "name": "默认应用"},
 			"key": map[string]any{
-				"id": 42, "prefix": "ld-abc123", "created": true, "rotated": false,
+				"id": 42, "prefix": "ld-abc123", "created": false, "rotated": false,
 				"issued_at": "2026-11-03T10:00:00Z", "status": 1,
-				"expired_at": "2027-05-02T10:00:00Z", "amount_limit": 100000000,
+				"expired_at": nil, "amount_limit": 100000000,
 				"previous_expires_at": nil,
-				"used":                0, "rpm_limit": 600,
+				"used":                5000000, "rpm_limit": 600,
 			},
 			"plaintext": "ld-abc123def456",
 		},
@@ -583,11 +722,12 @@ var details = map[string]Detail{
 			ret("key.scopes", TypeArray, "该密钥换到的权限点（契约 ∩ 平台策略）").
 				WithNote("平台关掉 billing:write 时，轮换后该权限点会被裁掉 —— 配置说不要就是不要"),
 			ret("key.status", TypeInteger, "1 启用 / 2 禁用").
-				WithNote("只在**可自愈**的禁用（闲置超期）下才会被恢复；管理员封禁直接返回 401 key_disabled，不返回明文"),
-			ret("key.expired_at", TypeString, "新的有效期（自本次轮换起重新拉满）"),
+				WithNote("2 的唯一成因是 `admin_block`（管理员封禁）：直接返回 401 key_disabled，不返回明文"),
+			ret("key.expired_at", TypeString, "有效期").
+				WithNote("**恒为 `null`**：托管密钥永不过期（字段保留为兼容）"),
 			ret("key.previous_expires_at", TypeString, "上一把明文的最后可用时间（RFC3339）").
-				WithNote("`null` = 没有上一代可用（窗口配成 0，或自救时原窗口已结束）。" +
-					"**多副本部署必须在它到点前把新明文分发到所有实例**"),
+				WithNote("**恒为 `null`**：轮换无重叠窗口（旧明文轮换即失效），字段保留为兼容。" +
+					"接入方必须在本地持久化凭证，丢了经 apps.hosted-key 重新取回"),
 			ret("key.amount_limit", TypeInteger, "消费上限（微）；0 = 不限制"),
 			ret("key.used", TypeInteger, "该密钥累计消费（微）"),
 			ret("key.rpm_limit", TypeInteger, "每分钟请求上限；0 = 不限制"),
@@ -598,17 +738,17 @@ var details = map[string]Detail{
 			errCode("unauthorized", "缺少凭证，或用的是会话票/自建 KEY（本端点只认应用托管密钥）"),
 			errCode("scope_denied", "凭证是一把**自建** API KEY，不是托管密钥"),
 			errCode("key_disabled", "该钥已被平台封禁，轮换不会解除；请停止重试并联系平台"),
-			errCode("key_rotate_busy", "10 分钟内已轮换过，或另一个请求正在并发轮换。**当前钥仍然有效，不要重试**"),
+			errCode("key_rotate_busy", "另一个并发请求**已经完成**轮换并拿到新明文——你用来鉴权的这把旧明文已随之作废。**不要重试**：重试会在鉴权阶段 401；从对方的分发通道取新明文，或用会话票经签发端点（rotate=false）取回当前明文"),
 			errCode("invalid_api_key", "该钥已不存在（鉴权后到轮换前被拆除）"),
 			errCode("service_unavailable", "平台未声明任何写权限点，无法签发（部署配置问题）"),
-			errCode("rate_limited", "超过该钥的 RPM/并发上限，或触发了自举轮换的频率限制"),
+			errCode("rate_limited", "超过该钥的 RPM/并发上限"),
 			errCode("internal_error", "服务端异常"),
 		},
 		RespExample: map[string]any{
 			"key": map[string]any{
 				"id": 42, "prefix": "ld-new789", "scopes": []any{"file:write", "task:write"},
-				"status": 1, "expired_at": "2027-05-02T10:00:00Z",
-				"previous_expires_at": "2026-11-06T22:30:00Z",
+				"status": 1, "expired_at": nil,
+				"previous_expires_at": nil,
 				"amount_limit":        100000000, "used": 5000000, "rpm_limit": 600,
 			},
 			"plaintext": "ld-new789abc",
@@ -620,22 +760,23 @@ var details = map[string]Detail{
 	"keys.health": {
 		Returns: []Return{
 			ret("server_time", TypeString, "服务器当前时间（RFC3339）").
-				WithNote("用它算窗口剩余，不依赖调用方本机时钟"),
+				WithNote("用它对齐服务器时间，不依赖调用方本机时钟"),
 			ret("key.id", TypeInteger, "密钥 ID"),
 			ret("key.prefix", TypeString, "密钥前缀"),
 			ret("key.status", TypeInteger, "1 启用 / 2 禁用").
-				WithNote("本端点只验明文、不看状态，所以**禁用/过期的钥也能查**它。这是它与数据端点的分界：它只解释原因，不放行任何调用"),
+				WithNote("本端点只验明文、不看状态，所以**被禁用的钥也能查**它。这是它与数据端点的分界：它只解释原因，不放行任何调用"),
 			ret("key.disabled_reason", TypeString, "禁用成因").
-				WithNote("`admin_block` = 平台封禁（轮换不会解除，需联系平台）；" +
-					"`expired` = 闲置超期（轮换即可恢复）；空串 = 启用中"),
+				WithNote("`admin_block` = 平台封禁（轮换不会解除，需联系平台）；空串 = 启用中。" +
+					"闲置超期机制已移除（2026-12-02 起），不会再出现 `expired`"),
 			ret("key.via_previous", TypeBoolean, "本次是否用**上一代明文**鉴权").
-				WithNote("true 且 `previous_expires_in_seconds` 为 `null` = 这一代已退役，必须换成新钥"),
-			ret("key.expired_at", TypeString, "有效期；`null` = 不过期"),
-			ret("key.expires_in_seconds", TypeInteger, "距有效期末尾的秒数；`null` = 不过期").
-				WithNote("服务端算好的相对值（不必处理时钟漂移）。**负值 = 已过期**，不钳到 0"),
+				WithNote("**恒为 `false`**：轮换无重叠窗口（字段保留为兼容）"),
+			ret("key.expired_at", TypeString, "有效期；**恒为 `null`**（托管密钥永不过期，字段保留为兼容）"),
+			ret("key.expires_in_seconds", TypeInteger, "距有效期末尾的秒数").
+				WithNote("**恒为 `null`**（字段保留为兼容）"),
 			ret("key.previous_expires_at", TypeString, "上一代明文的最后可用时间").
-				WithNote("非 `null` 表示**还在窗口期**，须在它到点前完成替换；窗口结束后回 `null`"),
-			ret("key.previous_expires_in_seconds", TypeInteger, "窗口剩余秒数；`null` = 不在窗口期"),
+				WithNote("**恒为 `null`**：轮换无重叠窗口，旧明文轮换即失效（字段保留为兼容）"),
+			ret("key.previous_expires_in_seconds", TypeInteger, "窗口剩余秒数").
+				WithNote("**恒为 `null`**（字段保留为兼容）"),
 			ret("key.scopes", TypeArray, "该密钥具备的权限点"),
 			ret("key.allow_ips", TypeArray, "IP 白名单；空数组 = 不限制").
 				WithNote("本端点**不校验 IP**，所以被 401 key_ip_denied 拒绝时也能查到这里，确认是不是白名单的问题"),
@@ -660,7 +801,7 @@ var details = map[string]Detail{
 			"key": map[string]any{
 				"id": 42, "prefix": "ld-abc123", "status": 1, "disabled_reason": "",
 				"via_previous": false,
-				"expired_at":   "2027-05-02T10:00:00Z", "expires_in_seconds": 15552000,
+				"expired_at":   nil, "expires_in_seconds": nil,
 				"previous_expires_at": nil, "previous_expires_in_seconds": nil,
 				"scopes": []any{"file:write", "task:write"}, "allow_ips": []any{},
 				"amount_limit": 100000000, "used": 5000000, "rpm_limit": 600,
@@ -1070,7 +1211,8 @@ var details = map[string]Detail{
 		},
 		Errors: []ErrCode{
 			errCode("not_found", "密钥不存在或不属于当前账号"),
-			errCode("hosted_key_managed", "该密钥由接入应用托管，平台不提供回显（丢了只能轮换）"),
+			errCode("hosted_key_managed", "该密钥由接入应用托管：门户不回显它的明文，"+
+				"接入方可用会话票调 apps.hosted-key（rotate=false）随时取回"),
 			errCode("session_required", "API 密钥不能回显 API 密钥"),
 		},
 		RespExample: map[string]any{"plaintext": "ld-abc123def456"},
@@ -1151,6 +1293,10 @@ var details = map[string]Detail{
 			ret("modality_dist[].modality", TypeString, "模态"),
 			ret("modality_dist[].requests", TypeInteger, "该模态的请求数"),
 			ret("modality_dist[].charge", TypeInteger, "该模态的扣费（微）"),
+			ret("currency_dist[].currency", TypeString, "结算币种（空币种已归一到 CNY）"),
+			ret("currency_dist[].requests", TypeInteger, "该币种的请求数"),
+			ret("currency_dist[].charge", TypeInteger, "该币种的已结算扣费（微，不含 pending）"),
+			ret("currency_dist[].frozen", TypeInteger, "该币种的进行中冻结（微，仅 pending）"),
 		},
 		Errors: []ErrCode{
 			errCode("invalid_param", "start/end 不是 RFC3339、end 早于 start、key_id 非数字"),
@@ -1162,6 +1308,12 @@ var details = map[string]Detail{
 				"id": 9001, "key_id": 42, "key_name": "生产环境", "model": "gpt-4o-mini",
 				"modality": "chat", "status": "succeeded", "prompt_tokens": 120,
 				"completion_tokens": 340, "charge": 1250, "currency": "CNY",
+			}},
+			"modality_dist": []any{map[string]any{
+				"modality": "chat", "requests": 128, "charge": 160000,
+			}},
+			"currency_dist": []any{map[string]any{
+				"currency": "CNY", "requests": 128, "charge": 160000, "frozen": 0,
 			}},
 		},
 		TrialRisk: RiskSafe,
@@ -1326,9 +1478,13 @@ var details = map[string]Detail{
 
 	"billing.transactions": {
 		Params: []Param{
+			query("view", TypeString, ReqOptional, "视图：raw 内部账 / consume 最终消费 / wallet 充值退款").
+				WithEnum("raw", "consume", "wallet").
+				WithDefault("raw").
+				WithNote("raw 含 freeze/settle/release，仅用于对账；用户侧请用 consume/wallet"),
 			query("type", TypeString, ReqOptional, "按流水类型过滤").
 				WithEnum("freeze", "settle", "release", "recharge", "redeem",
-					"refund", "adjust", "invite", "refund_revert").
+					"refund", "adjust", "invite", "refund_revert", "register_bonus").
 				WithNote("未知类型返回 400，不是静默忽略"),
 			query("page", TypeInteger, ReqOptional, "页码，从 1 开始").WithDefault("1").WithExample(1),
 			query("page_size", TypeInteger, ReqOptional, "每页条数").WithDefault("20").WithExample(20),
@@ -1339,10 +1495,11 @@ var details = map[string]Detail{
 			ret("page_size", TypeInteger, "每页条数"),
 			ret("items[].id", TypeInteger, "流水 ID"),
 			ret("items[].type", TypeString, "流水类型").
-				WithNote("freeze/settle/release 是任务冻结的三态；recharge 是充值到账"),
+				WithNote("raw 含 freeze/settle/release；consume 视图固定为 consume；wallet 含充值/退款/调整/注册赠送"),
 			ret("items[].amount", TypeInteger, "变动额（**微**，正为入账、负为出账）"),
 			ret("items[].balance_after", TypeInteger, "变动后余额（微）").
-				WithNote("用它可以直接拼出对账曲线：本行 balance_after == 上一行 balance_after + 本行 amount"),
+				WithNote("raw 视图可拼对账曲线；consume 视图是该笔最终消费后的快照"),
+			ret("items[].model", TypeString, "模型标识（仅 consume 视图）"),
 			ret("items[].reason", TypeString, "变动原因（人话）"),
 			ret("items[].created_at", TypeString, "发生时间（RFC3339）"),
 		},
@@ -1812,5 +1969,132 @@ var details = map[string]Detail{
 		ScopeEnforced: true,
 		// 成功是 **204 无响应体**（不是 `{"code":0}`），失败才是 JSON 信封。
 		// 这条由 catalog 的 Media=empty 表达，不声明 Returns、不标 NoData。
+	},
+
+	// ==================== 长期存储（5 条） ====================
+	// 对照：controller/longterm_file.go + service/upload/longterm.go。
+	// 容量/有效期来自 group_discount；压缩/类型/单文件上限复用 uploads 配置。
+	"storage.upload": {
+		Params: []Param{
+			form("file", TypeFile, ReqRequired, "原文件（multipart/form-data 字段）").
+				WithNote("允许的后缀与单文件上限由系统「文件上传」配置决定；图片会按同一配置压缩"),
+		},
+		Returns: []Return{
+			ret("id", TypeString, "文件 ID（字符串，不是数字）"),
+			ret("filename", TypeString, "落库文件名").
+				WithNote("压缩改变格式时后缀会同步变化（如 .png → .jpg）"),
+			ret("safe_name", TypeString, "落盘安全名"),
+			ret("size_bytes", TypeInteger, "实际写入存储的字节数（压缩后）"),
+			ret("content_type", TypeString, "MIME 类型").WithNote("由后缀派生，不信任客户端上传的 Content-Type"),
+			ret("url", TypeString, "直链").WithNote("统一为平台 /sf/{id}/{name}，由平台代理读取并校验过期"),
+			ret("key_id", TypeInteger, "上传时所用的密钥 ID；会话票上传为 0"),
+			ret("key_name", TypeString, "密钥备注名"),
+			ret("created_at", TypeString, "上传时间"),
+			ret("expires_at", TypeString, "过期时间").WithNote("由上传时用户所在分组的有效期决定，改组不重算"),
+			ret("remaining_seconds", TypeInteger, "剩余可用秒数"),
+		},
+		Errors: []ErrCode{
+			errCode("storage_disabled", "当前用户分组未分配长期存储"),
+			errCode("storage_quota_exceeded", "写入后超过分组容量上限"),
+			errCode("file_too_large", "超过单文件上限"),
+			errCode("file_type_unsupported", "扩展名/魔数不在允许范围内"),
+			errCode("file_empty", "文件内容为空"),
+			errCode("file_missing", "未携带 file 字段"),
+			errCode("storage_unavailable", "存储服务暂时不可用"),
+			errCode("storage_not_configured", "平台尚未配置存储位置"),
+			errCode("storage_backend_missing", "记录所在的存储后端已不可用"),
+			errCode("scope_denied", "所用凭证没有 file:write 权限"),
+		},
+		RespExample: map[string]any{
+			"id": "01J...", "filename": "photo.jpg", "safe_name": "photo.jpg",
+			"size_bytes": 204800, "content_type": "image/jpeg",
+			"url":    "https://cdn.example.com/longterm/42/01J.../photo.jpg",
+			"key_id": 7, "key_name": "网页应用A",
+			"expires_at": "2027-12-05T10:00:00Z", "remaining_seconds": 31536000,
+		},
+		ReqExample:    map[string]any{"file": "<binary>"},
+		TrialRisk:     RiskConfirm,
+		ScopeEnforced: true,
+	},
+	"storage.list": {
+		Params: []Param{
+			query("key_id", TypeInteger, ReqOptional, "按密钥过滤").
+				WithNote("不是正整数返回 400"),
+			query("page", TypeInteger, ReqOptional, "页码，从 1 开始").WithDefault("1"),
+			query("page_size", TypeInteger, ReqOptional, "每页条数").WithDefault("20"),
+		},
+		Returns: []Return{
+			ret("total", TypeInteger, "总条数"),
+			ret("page", TypeInteger, "当前页码"),
+			ret("page_size", TypeInteger, "每页条数"),
+			ret("items[].id", TypeString, "文件 ID"),
+			ret("items[].filename", TypeString, "落库文件名"),
+			ret("items[].safe_name", TypeString, "落盘安全名"),
+			ret("items[].size_bytes", TypeInteger, "字节数（压缩后）"),
+			ret("items[].content_type", TypeString, "MIME 类型"),
+			ret("items[].url", TypeString, "直链"),
+			ret("items[].key_id", TypeInteger, "上传时所用的密钥 ID"),
+			ret("items[].key_name", TypeString, "密钥备注名"),
+			ret("items[].created_at", TypeString, "上传时间"),
+			ret("items[].expires_at", TypeString, "过期时间"),
+			ret("items[].remaining_seconds", TypeInteger, "剩余可用秒数"),
+		},
+		Errors: []ErrCode{
+			errCode("invalid_param", "key_id 非数字，或分页越界"),
+			errCode("unauthorized", "缺少或无效的凭证"),
+		},
+		TrialRisk: RiskSafe,
+		Sortable:  []string{"created_at", "size"},
+	},
+	"storage.get": {
+		Params: []Param{
+			path("id", "文件 ID（字符串形态）"),
+		},
+		Returns: []Return{
+			ret("id", TypeString, "文件 ID"),
+			ret("filename", TypeString, "落库文件名"),
+			ret("safe_name", TypeString, "落盘安全名"),
+			ret("size_bytes", TypeInteger, "字节数（压缩后）"),
+			ret("content_type", TypeString, "MIME 类型"),
+			ret("url", TypeString, "直链"),
+			ret("key_id", TypeInteger, "上传时所用的密钥 ID"),
+			ret("key_name", TypeString, "密钥备注名"),
+			ret("created_at", TypeString, "上传时间"),
+			ret("expires_at", TypeString, "过期时间"),
+			ret("remaining_seconds", TypeInteger, "剩余可用秒数"),
+		},
+		Errors: []ErrCode{
+			errCode("file_not_found", "文件不存在、已过期，或不属于当前账号"),
+		},
+		TrialRisk: RiskSafe,
+	},
+	"storage.delete": {
+		Params: []Param{
+			path("id", "文件 ID（字符串形态）"),
+		},
+		Errors: []ErrCode{
+			errCode("file_not_found", "文件不存在、已过期，或不属于当前账号"),
+			errCode("storage_unavailable", "存储服务暂时不可用，记录已保留"),
+			errCode("storage_backend_missing", "记录所在的存储后端已不可用，请联系管理员"),
+			errCode("scope_denied", "所用凭证没有 file:write 权限"),
+		},
+		TrialRisk:     RiskConfirm,
+		ScopeEnforced: true,
+		// 成功 204 无响应体，不声明 Returns。
+	},
+	"storage.usage": {
+		Returns: []Return{
+			ret("enabled", TypeBoolean, "当前分组是否分配了长期存储"),
+			ret("group", TypeString, "用户当前分组"),
+			ret("quota_mb", TypeInteger, "分组容量上限（MB）").WithNote("未分配时为 0"),
+			ret("retention_days", TypeInteger, "分组有效期（天）").WithNote("未分配时为 0"),
+			ret("used_bytes", TypeInteger, "未过期文件的在存字节数"),
+			ret("remaining_bytes", TypeInteger, "剩余可用字节数").WithNote("未分配或已超限时为 0"),
+			ret("file_count", TypeInteger, "未过期文件数"),
+		},
+		Errors: []ErrCode{
+			errCode("unauthorized", "缺少或无效的凭证"),
+		},
+		TrialRisk: RiskSafe,
 	},
 }

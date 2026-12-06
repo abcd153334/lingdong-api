@@ -202,6 +202,11 @@ func TestImageCountHintSingleSource(t *testing.T) {
 		{"组图 auto 用 max_images", ImageCountInput{SeqAuto: true, MaxImages: 6, MaxN: 10}, 6},
 		{"组图 auto 没给上限 → max_n", ImageCountInput{SeqAuto: true, MaxN: 4}, 4},
 		{"图层拆分按 max_n", ImageCountInput{LayerDecomp: true, MaxN: 15}, 15},
+		// 5.5：max_n=100，未传 max_images 按官方默认 30；显式值优先，超上限夹到 100。
+		{"5.5 图层缺省 30", ImageCountInput{LayerDecomp: true, MaxN: 100}, 30},
+		{"5.5 图层显式 50", ImageCountInput{LayerDecomp: true, LayerMaxImages: 50, MaxN: 100}, 50},
+		{"5.5 图层超上限夹到 100", ImageCountInput{LayerDecomp: true, LayerMaxImages: 200, MaxN: 100}, 100},
+		{"5.0 图层仍是 17", ImageCountInput{LayerDecomp: true, MaxN: 17}, 17},
 		// 两个参数同时出现：图层是"一次调用的产物形态"，必须压过组图。
 		// 以前是两个独立 if（SeqAuto 后写覆盖），这里返回 4，而注释与测试名都说 15。
 		{"图层压过组图（显式 max_images）", ImageCountInput{LayerDecomp: true, SeqAuto: true, MaxImages: 4, MaxN: 15}, 15},

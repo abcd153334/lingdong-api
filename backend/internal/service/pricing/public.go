@@ -38,19 +38,20 @@ type PublicVendor struct {
 type PublicModel struct {
 	ID          string `json:"id"`
 	DisplayName string `json:"display_name"`
+	Description string `json:"description"`
 	Vendor      string `json:"vendor"`
 	VendorName  string `json:"vendor_name"`
 	VendorColor string `json:"vendor_color"`
 	// IconURL 已是派生结果（模型自己的 or 供应商的，见 brandicon.Effective），
 	// 且已转成可直接渲染的绝对地址；空 = 退回首字占位。
-	IconURL     string           `json:"icon_url"`
-	Modality    string           `json:"modality"`
-	BillingMode string           `json:"billing_mode"`
-	Prices      model.Prices     `json:"prices"`
-	SpecPrices  model.SpecPrices `json:"spec_prices"`
-	IsDefault   bool             `json:"is_default"`
-	IsFree      bool             `json:"is_free"`
-	Endpoints   model.JSON       `json:"endpoints"`
+	IconURL         string           `json:"icon_url"`
+	Modality        string           `json:"modality"`
+	BillingMode     string           `json:"billing_mode"`
+	Prices          model.Prices     `json:"prices"`
+	SpecPrices      model.SpecPrices `json:"spec_prices"`
+	IsDefault       bool             `json:"is_default"`
+	IsFree          bool             `json:"is_free"`
+	MaxOutputTokens int              `json:"max_output_tokens"`
 	// Tags 是营销标签（已过滤到期项）。无标签时是 `[]`，永远是数组。
 	Tags      []model.ModelTagView `json:"tags"`
 	CreatedAt int64                `json:"created_at"`
@@ -105,20 +106,21 @@ func publicFrom(snap *Snapshot, base string) *PublicSnapshot {
 	for _, m := range snap.Models {
 		used[m.Vendor] = struct{}{}
 		out.Models = append(out.Models, PublicModel{
-			ID:          m.ID,
-			DisplayName: m.DisplayName,
-			Vendor:      m.Vendor,
-			VendorName:  m.VendorName,
-			VendorColor: m.VendorColor,
-			IconURL:     iconref.URL(base, m.Icon),
-			Modality:    m.Modality,
-			BillingMode: m.BillingMode,
-			Prices:      m.Prices,
-			SpecPrices:  model.EffectiveSpecPricesFor(m.BillingMode, m.SpecPrices),
-			IsDefault:   m.IsDefault,
-			IsFree:      m.IsFree,
-			Endpoints:   m.Endpoints,
-			CreatedAt:   m.CreatedAt,
+			ID:              m.ID,
+			DisplayName:     m.DisplayName,
+			Description:     m.Description,
+			Vendor:          m.Vendor,
+			VendorName:      m.VendorName,
+			VendorColor:     m.VendorColor,
+			IconURL:         iconref.URL(base, m.Icon),
+			Modality:        m.Modality,
+			BillingMode:     m.BillingMode,
+			Prices:          m.Prices,
+			SpecPrices:      m.SpecPrices,
+			IsDefault:       m.IsDefault,
+			IsFree:          m.IsFree,
+			MaxOutputTokens: m.MaxOutputTokens,
+			CreatedAt:       m.CreatedAt,
 			// 新建切片：直接赋值会让响应与 10s 全局缓存共享底层数组，
 			// 任何调用方 append/改元素都会污染下一个人拿到的快照。
 			Tags: append([]model.ModelTagView{}, m.Tags...),

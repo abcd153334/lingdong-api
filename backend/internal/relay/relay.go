@@ -214,4 +214,10 @@ type relayHead struct {
 	SeqOptions struct {
 		MaxImages int64 `json:"max_images"`
 	} `json:"sequential_image_generation_options"`
+	// LayerOptions 是图层拆分的 max_images（官方 5.5 新增）。
+	//
+	// 必须是嵌套结构：写扁平 tag 不会命中 encoding/json，运行期恒 0。
+	LayerOptions struct {
+		MaxImages int64 `json:"max_images"`
+	} `json:"layer_decomposition_options"`
 }

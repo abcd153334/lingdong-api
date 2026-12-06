@@ -161,7 +161,7 @@ func withTestDB(t *testing.T) *gorm.DB {
 	if err != nil {
 		t.Fatalf("连接测试 schema 失败: %v", err)
 	}
-	if err := gdb.AutoMigrate(&model.User{}, &model.APIKey{}, &model.Upload{}, &model.File{}); err != nil {
+	if err := gdb.AutoMigrate(&model.User{}, &model.APIKey{}, &model.Upload{}, &model.File{}, &model.LongTermFile{}); err != nil {
 		t.Fatalf("迁移测试表失败: %v", err)
 	}
 	prev := db.DB
@@ -637,7 +637,7 @@ func TestCreateCompressedMetadata(t *testing.T) {
 	uid, kid := seedUserAndKey(t, db.DB)
 
 	s := uploadcfg.Defaults()
-	s.Compress = uploadcfg.Compress{Enabled: true, Quality: 60, Format: uploadcfg.FormatWebP}
+	s.Compress = uploadcfg.Compress{Enabled: true, Quality: 60, Format: uploadcfg.FormatJPEG}
 	setUploads(t, s)
 
 	body := noisePNG(t, 640, 480)
@@ -647,13 +647,13 @@ func TestCreateCompressedMetadata(t *testing.T) {
 	if err != nil {
 		t.Fatalf("上传失败: %v", err)
 	}
-	if rec.ContentType != "image/webp" {
-		t.Fatalf("应落成 image/webp，实际 %s", rec.ContentType)
+	if rec.ContentType != "image/jpeg" {
+		t.Fatalf("应落成 image/jpeg，实际 %s", rec.ContentType)
 	}
-	if !strings.HasSuffix(rec.SafeName, ".webp") || !strings.HasSuffix(rec.Filename, ".webp") {
-		t.Fatalf("文件名后缀应同步为 webp: %s / %s", rec.Filename, rec.SafeName)
+	if !strings.HasSuffix(rec.SafeName, ".jpg") || !strings.HasSuffix(rec.Filename, ".jpg") {
+		t.Fatalf("文件名后缀应同步为 jpg: %s / %s", rec.Filename, rec.SafeName)
 	}
-	if !strings.HasSuffix(rec.StorageKey, ".webp") {
+	if !strings.HasSuffix(rec.StorageKey, ".jpg") {
 		t.Fatalf("对象 key 末段应带新后缀: %s", rec.StorageKey)
 	}
 	if rec.SizeBytes >= int64(len(body)) {

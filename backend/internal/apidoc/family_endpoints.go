@@ -49,6 +49,7 @@ var familyEndpointTable = map[string][]FamilyEndpoint{
 	FamilyVideosWan:        docsVideosWan,
 	FamilyVideosAgnes:      docsVideosAgnes,
 	FamilyMusicSuno:        docsMusicSuno,
+	FamilyAudioIndexTTS:    docsAudioTTS,
 	FamilyAudioWhisper:     docsAudioWhisper,
 }
 
@@ -57,8 +58,6 @@ var familyEndpointTable = map[string][]FamilyEndpoint{
 // 顺序 = 本族自己的清单 + 末尾追加「查询任务状态」（异步族才有，见 family_tasks.go）。
 // 追加是**派生**的而不是在每族文件里各写一行：漏写的表现是"这个节点没有查询接口"，
 // 不报错、也不好发现；而它完全由传输契约的 `AcceptsAsync` 决定，不该再抄一遍。
-//
-// 暂未上架的族返回空切片：调用方（播种）不需要为它建节点。
 func FamilyEndpointsOf(f FamilyDoc) []FamilyEndpoint {
 	out := familyEndpointTable[f.Key]
 	if len(out) == 0 {

@@ -20,7 +20,11 @@ import (
 // 写"≤8 层"会让模型误以为自己的合法规格超标。
 const exampleArgBudget = 4 << 10
 
-// TestExamplesPassValidateDraft 是本组最重要的一条：示例必须真的能过。
+// TestExamplesPassValidateDraft 是本组最重要的**全链路**用例：示例必须真的能过。
+//
+// 默认 CI 由 skill_facts_test.go 的 TestExamplesPassPlanStructure 兜底
+// （DecodePlan + ValidateStructure，不依赖 DB）；本用例需要 LD_TEST_DSN，
+// 用来验证 trialApply 的完整预演路径。
 //
 // 走的是模型完全一样的入口（ExecTool → validate_draft → DecodePlan →
 // ValidateStructure → trialApply），不是单独调某个 Validate。

@@ -7,6 +7,7 @@ import { Field } from "@/components/common/Field";
 import { sendCodeText } from "@/lib/sendCode";
 import { ApiError } from "@/lib/apiClient";
 import { Input } from "@/components/common/Input";
+import { SecretInput } from "@/components/common/SecretInput";
 import { MoneyInput } from "@/components/common/MoneyInput";
 import { PageHead } from "@/components/common/PageHead";
 import { PageTabs } from "@/components/common/PageTabs";
@@ -18,9 +19,9 @@ import { EntitySelect } from "@/components/common/EntitySelect";
 import { SwitchRow } from "@/components/common/SwitchRow";
 import { SiteLogo } from "@/components/common/SiteLogo";
 import { PayChannelsCard } from "@/components/admin/PayChannelsCard";
-import { PAY_METHOD_ITEMS, SECRET_KEYS } from "@/lib/payChannel";
+import { PAY_METHOD_ITEMS } from "@/lib/payChannel";
 import { CHANNEL_META } from "@/lib/contactChannel";
-import { getMoneyCtx, groupDiscountText, money2, ratioPercent } from "@/lib/money";
+import { getMoneyCtx, money2, ratioPercent } from "@/lib/money";
 import { FALLBACK_SCHEMAS } from "@/lib/payChannelSchema";
 import { usePageTabs, type PageTab } from "@/lib/pageTabs";
 import {
@@ -46,6 +47,8 @@ import type {
   AnnouncementType,
   AuthMfaSettings,
   EmailTpl,
+  GroupDiscountRule,
+  GroupDiscountValue,
   Modality,
 } from "@/types";
 
@@ -127,36 +130,11 @@ const EM_ENCRYPTIONS: [string, string][] = [
 type ChannelScheme = {
   id: string;
   name: string;
-  /** [键, 标签, 是否必填] */
-  fields: [string, string, boolean][];
+  /** [键, 标签, 是否必填, 是否敏感] */
+  fields: [string, string, boolean, boolean][];
 };
 
 /** 云存储渠道 schema 由后端下发（AdminConfigResult.storage_schemes），前端不再维护副本 */
-
-/** 短信渠道（必填项与后端 smsSchemes 一致） */
-const SMS_SCHEMES: ChannelScheme[] = [
-  {
-    id: "aliyun",
-    name: "阿里云短信",
-    fields: [
-      ["access_key_id", "AccessKey ID", true],
-      ["access_key_secret", "AccessKey Secret", true],
-      ["sign_name", "短信签名", true],
-      ["template_code", "模板 CODE", true],
-    ],
-  },
-  {
-    id: "tencent",
-    name: "腾讯云短信",
-    fields: [
-      ["secret_id", "SecretId", true],
-      ["secret_key", "SecretKey", true],
-      ["sdk_app_id", "SDK App ID", true],
-      ["sign_name", "短信签名", true],
-      ["template_id", "模板 ID", true],
-    ],
-  },
-];
 
 const MODALITY_CARDS: { key: Modality; label: string }[] = [
   { key: "chat", label: "文本对话" },
@@ -243,6 +221,14 @@ export function AdminConfigPage() {
   const [noticeDlg, setNoticeDlg] = useState<{ index: number | null; draft: AnnouncementItem } | null>(null);
   // 「新增后缀」的输入草稿：按类别各存一份，避免在一行里打字把别的行也清空。
   const [draftExt, setDraftExt] = useState<Record<string, string>>({});
+  /**
+   * 分组折扣输入草稿（按分组名）。
+   *
+   * 折扣要按「文本」编辑：受控值若是 `micro / scale` 的 number，"0." 这种中间态
+   * 会被立刻归一成 `0`，小数点根本打不进去（0.85 只能先打 85 再加点）。
+   * 因此输入期间以原始字符串为准，只有解析出合法数值才回写微比例。
+   */
+  const [discDraft, setDiscDraft] = useState<Record<string, string>>({});
   const logoRef = useRef<HTMLInputElement>(null);
   const faviconRef = useRef<HTMLInputElement>(null);
 
@@ -251,6 +237,12 @@ export function AdminConfigPage() {
     if (data && form === null) {
       const built: AdminConfigValues = structuredClone(data.config);
       built.email.templates = fillTemplates(built.email.templates);
+      // 旧后端可能仍返回裸整数；统一归一成对象，后续表格只处理一种形状。
+      const gd: Record<string, GroupDiscountValue> = {};
+      for (const [name, v] of Object.entries(built.group_discount ?? {})) {
+        gd[name] = typeof v === "number" ? { discount: v, storage_mb: 0, retention_days: 0 } : v;
+      }
+      built.group_discount = gd;
       // 运营模式缺键 = 开启（与后端 conf.Bool 的默认值同语义）：
       // 不能因为键还没写库就让表单显示成「已关闭」——那会让人以为线上真的关了。
       built.portal_enabled = built.portal_enabled ?? true;
@@ -369,7 +361,12 @@ export function AdminConfigPage() {
   const storageSchemes: ChannelScheme[] = (data?.storage_schemes ?? []).map((s) => ({
     id: s.id,
     name: s.name,
-    fields: s.fields.map(([key, label, req]) => [key, label, req === "1"] as [string, string, boolean]),
+    fields: s.fields.map(([key, label, req, secret]) => [key, label, req === "1", secret === "1"] as [
+      string,
+      string,
+      boolean,
+      boolean,
+    ]),
   }));
   const storageActive: ChannelScheme = storageSchemes.find((s) => s.id === storage.active) ??
     storageSchemes[0] ?? { id: storage.active, name: storage.active, fields: [] };
@@ -380,7 +377,19 @@ export function AdminConfigPage() {
         .filter(Boolean)
         .join(" ")
     : "";
-  const smsActive = SMS_SCHEMES.find((s) => s.id === sms.active) ?? SMS_SCHEMES[0];
+  // 短信渠道 schema 同样由后端下发（systemconfig.SmsSchemes），与云存储同源同构。
+  const smsSchemes: ChannelScheme[] = (data?.sms_schemes ?? []).map((s) => ({
+    id: s.id,
+    name: s.name,
+    fields: s.fields.map(([key, label, req, secret]) => [key, label, req === "1", secret === "1"] as [
+      string,
+      string,
+      boolean,
+      boolean,
+    ]),
+  }));
+  const smsActive: ChannelScheme = smsSchemes.find((s) => s.id === sms.active) ??
+    smsSchemes[0] ?? { id: sms.active, name: sms.active, fields: [] };
 
   /* ------------------- 币种切换：金额口径的实时提示 -------------------
    *
@@ -391,10 +400,19 @@ export function AdminConfigPage() {
   const currencyDraftChanged = (form.site.currency || "CNY") !== (initial?.site.currency || "CNY");
   /** 符号跟着币种走，不可自定义（配置里已无 currency_symbol） */
   const symNow = form.site.currency === "USD" ? "$" : "¥";
+  // 旧后端/旧库可能没有 group_tiers：表单按关闭 + 只有 default 渲染，保存时再落新键。
+  const groupTiers = form.group_tiers ?? {
+    groups: { default: { threshold: 0, auto: true } },
+  };
   const symWas = initial?.site.currency === "USD" ? "$" : "¥";
   const scale = getMoneyCtx().scale;
   /** 折扣输入（倍数，0.9 = 九折）；库里存的是微比例 */
   const discountOf = (micro: number): number => (micro > 0 ? micro / scale : 1);
+  /** 把 union（旧整数 / 新对象）归一成表格可编辑的规则对象。 */
+  const asRule = (v: GroupDiscountValue | undefined): GroupDiscountRule => {
+    if (typeof v === "number") return { discount: v, storage_mb: 0, retention_days: 0 };
+    return v ?? { discount: scale, storage_mb: 0, retention_days: 0 };
+  };
 
   /**
    * 邀请返利的**单笔**成本算式（保存前唯一能发现「赠金比充值还高」的地方）。
@@ -453,12 +471,57 @@ export function AdminConfigPage() {
         }
       }
     }
+    if (tab === "billing") {
+      const names = Object.keys(form.group_discount ?? {});
+      if (names.some((n) => !n.trim())) {
+        toast.error("分组名不能为空");
+        return;
+      }
+      for (const [name, v] of Object.entries(form.group_discount ?? {})) {
+        const r = asRule(v);
+        if (r.storage_mb > 1_048_576) {
+          toast.error(`分组「${name}」的存储容量不能超过 1048576 MB`);
+          return;
+        }
+        if (r.storage_mb > 0 && (r.retention_days < 1 || r.retention_days > 3650)) {
+          toast.error(`分组「${name}」已分配存储容量，请填写 1–3650 天的有效期`);
+          return;
+        }
+        if (r.storage_mb === 0 && r.retention_days !== 0) {
+          toast.error(`分组「${name}」未分配存储容量，有效期应为 0`);
+          return;
+        }
+      }
+      const tiers = form.group_tiers?.groups ?? {};
+      const seen = new Map<number, string>();
+      for (const name of names) {
+        const r = tiers[name];
+        if (!r?.auto) continue;
+        if (name !== "default" && r.threshold <= 0) {
+          toast.error(`分组「${name}」开启自动升级后，累充额度必须大于 0`);
+          return;
+        }
+        const prev = seen.get(r.threshold);
+        if (prev) {
+          toast.error(`分组「${prev}」与「${name}」的累充额度不能相同`);
+          return;
+        }
+        seen.set(r.threshold, name);
+      }
+    }
     save.mutate(configTabPayload(tab, form, initial), {
-      onSuccess: () => {
+      onSuccess: (res) => {
         // 基线只推进本页签那一片：整份替换会把其它页签里未保存的编辑
         // 一起标记成「已保存」——切回去看着已生效、实际没落库。
         setInitial((prev) => (prev ? mergeTabBaseline(tab, form, prev) : prev));
-        toast.success("本页配置已保存并即时生效");
+        const sync = res.group_sync;
+        if (sync?.error) {
+          toast.warning(`配置已保存，但按历史累计重算失败：${sync.error}`);
+        } else if (sync && !sync.skipped && (sync.changed ?? 0) > 0) {
+          toast.success(`本页配置已保存并即时生效；已按累计重新套档 ${sync.changed} 人`);
+        } else {
+          toast.success("本页配置已保存并即时生效");
+        }
       },
       // 后端只回中文文案（ApiError 无字段路径），按「key 前缀」+「领域文案」两级定位出错的页签，
       // 避免运营拿着 toast 在 7 个分区里翻。命中不唯一就不跳（跳错比不跳更糟）。
@@ -587,25 +650,6 @@ export function AdminConfigPage() {
                       保存后本节点立即生效；其它节点最迟 30 秒同步，已打开的页面会在下一次操作时要求重新登录。
                     </div>
                   ) : null}
-                </Card>
-                <Card
-                  title="版本与更新"
-                  sub="发布清单地址：管理台据此判断有没有新版本；留空 = 用官方清单，填 off = 关闭检查"
-                >
-                  <Field
-                    label="发布清单地址"
-                    tip="发布清单的 https 地址，保存后立即生效。检查更新在侧栏顶部、站名右侧的版本号里。"
-                  >
-                    <Input
-                      value={form.release_manifest_url ?? ""}
-                      placeholder="留空 = 官方发布清单；off = 关闭自动检查"
-                      onChange={(e) => patch((f) => ({ ...f, release_manifest_url: e.target.value }))}
-                    />
-                  </Field>
-                  <div className="small muted">
-                    只接受 https 公网地址：清单决定“要不要把线上换成另一个版本”，明文链路可以被中间人改写。
-                    地址变更后旧结果立即作废，需重新检查一次。
-                  </div>
                 </Card>
                 <Card title="站点品牌" sub="名称 / 图标 / 对外地址与页脚；保存后全站即时生效">
                   <Field label="站点 Logo 图片（可选）">
@@ -842,6 +886,18 @@ export function AdminConfigPage() {
                       />
                     </Field>
                   </div>
+                  <div className="form-grid form-grid--3">
+                    <Field
+                      label={`新用户注册赠送（${symNow}，0 = 不赠送）`}
+                      htmlFor="cfg-regbonus"
+                    >
+                      <MoneyInput
+                        id="cfg-regbonus"
+                        value={form.register_bonus ?? 0}
+                        onChange={(v) => patch((f) => ({ ...f, register_bonus: v ?? 0 }))}
+                      />
+                    </Field>
+                  </div>
                   <Field
                     label="可用联系方式渠道"
                     req
@@ -877,6 +933,14 @@ export function AdminConfigPage() {
                     要求联系方式验证时，所选渠道必须已在「通知」页启用（短信未启用时勾「手机号」保存会被拒绝）；
                     选「强制管理员绑定」要求操作者本人已绑定 TOTP。
                   </div>
+                  {(form.register_bonus ?? 0) > 0 &&
+                  form.auth_register.mode !== "closed" &&
+                  form.auth_register.contact_verify === "off" ? (
+                    <div className="alert-banner warn" role="status">
+                      已开启注册赠送但未要求联系方式验证：开放注册下可能被批量注册刷取赠金，
+                      建议改为「必须验证」或「仅限邀请」。
+                    </div>
+                  ) : null}
                 </Card>
 
                 <Card
@@ -945,54 +1009,156 @@ export function AdminConfigPage() {
 
             {panel === "billing" && (
               <>
-                <Card title="计费参数" sub="分组折扣、汇率与充值限制">
-                  <Field
-                    label="分组折扣"
-                    tip="折扣按微比例存储（1e6 = 不打折）。这里按倍数填：0.9 = 九折、1 = 不打折、1.2 = 加价 20%"
-                  >
-                    <div>
-                      {/* `?? {}` 不是防御性冗余：缺这个键时 `Object.entries(undefined)` 会抛
-                          「Cannot convert undefined or null to object」，整个配置页被错误边界
-                          换成 "Something went wrong!"（其余三处调用点本来就带 `?? {}`）。 */}
-                      {Object.entries(form.group_discount ?? {}).map(([name, micro]) => (
-                        <div className="gr-row gr-row--disc" key={name}>
+                <Card title="分组折扣与计费参数" sub="分组名单、折扣、累充升级开关、汇率与充值限制">
+                  <div className="gtbl" role="table" aria-label="分组折扣配置">
+                    <div className="gtbl-head" role="row">
+                      <span>分组名</span>
+                      <span>折扣</span>
+                      <span>存储容量(MB)</span>
+                      <span>有效期(天)</span>
+                      <span>累充额度</span>
+                      <span>自动升级</span>
+                      <span>操作</span>
+                    </div>
+                    {/* key 不能取分组名：改名会让 key 变化 → 整行重挂载 → 输入一个字符就失焦 */}
+                    {Object.entries(form.group_discount ?? {}).map(([name, value], rowIndex) => {
+                      const disc = asRule(value);
+                      const tier = groupTiers.groups[name] ?? { threshold: 0, auto: name === "default" };
+                      return (
+                        <div className="gtbl-row" role="row" key={rowIndex}>
                           <Input
-                            className="gn"
+                            className="gtbl-name"
                             value={name}
                             readOnly={name === "default"}
-                            aria-label="分组名"
+                            aria-label={`${name} 分组名`}
                             onChange={(e) => {
                               const value = e.target.value;
                               patch((f) => {
-                                const next: Record<string, number> = {};
+                                const next: Record<string, GroupDiscountRule> = {};
                                 for (const [k, v] of Object.entries(f.group_discount ?? {})) {
-                                  next[k === name ? value : k] = v;
+                                  next[k === name ? value : k] = asRule(v);
                                 }
-                                return { ...f, group_discount: next };
+                                const groups = { ...(f.group_tiers?.groups ?? {}) };
+                                if (groups[name]) {
+                                  groups[value] = groups[name];
+                                  delete groups[name];
+                                }
+                                if (!groups.default) groups.default = { threshold: 0, auto: true };
+                                return { ...f, group_discount: next, group_tiers: { groups } };
                               });
                             }}
                           />
-                          <input
-                            className="gv mono"
-                            type="number"
-                            step="0.05"
-                            min="0.01"
-                            max="10"
-                            value={discountOf(micro)}
-                            aria-label="分组折扣"
-                            onChange={(e) =>
+                          <Input
+                            className="gtbl-disc mono"
+                            inputMode="decimal"
+                            value={discDraft[name] ?? String(discountOf(disc.discount))}
+                            aria-label={`${name} 折扣`}
+                            onChange={(e) => {
+                              const raw = e.target.value.trim();
+                              // 只接受「数字 + 最多一个小数点」的输入，避免粘贴进字母
+                              if (!/^\d*\.?\d*$/.test(raw)) return;
+                              setDiscDraft((m) => ({ ...m, [name]: raw }));
+                              const v = Number(raw);
+                              // 中间态（"" / "0." / "0"）不回写微比例：一写回就会把小数点吃掉
+                              if (raw === "" || !Number.isFinite(v) || v <= 0) return;
                               patch((f) => ({
                                 ...f,
                                 group_discount: {
                                   ...f.group_discount,
-                                  // 折扣以微比例落库：0.9 → 900000。四舍五入保证 0.9 存成 900000
-                                  // 而不是 899999（后者会让每次扣费少一分钱里的极小一截）。
-                                  [name]: Math.round(num(e.target.value) * scale),
+                                  // 0.85 → 850000；四舍五入避免 849999。
+                                  [name]: { ...asRule(f.group_discount[name]), discount: Math.round(v * scale) },
                                 },
-                              }))
+                              }));
+                            }}
+                            onBlur={() =>
+                              // 失焦后回到「已落库值」的规范文本：非法中间态自然丢弃
+                              setDiscDraft((m) => {
+                                const next = { ...m };
+                                delete next[name];
+                                return next;
+                              })
                             }
                           />
-                          <span className="small muted">{groupDiscountText(micro)}</span>
+                          <Input
+                            className="gtbl-storage mono"
+                            type="number"
+                            inputMode="numeric"
+                            min={0}
+                            max={1_048_576}
+                            value={String(disc.storage_mb ?? 0)}
+                            aria-label={`${name} 存储容量`}
+                            onChange={(e) => {
+                              const raw = e.target.value.trim();
+                              if (!/^\d*$/.test(raw)) return;
+                              const v = raw === "" ? 0 : Number(raw);
+                              patch((f) => ({
+                                ...f,
+                                group_discount: {
+                                  ...f.group_discount,
+                                  [name]: { ...asRule(f.group_discount[name]), storage_mb: v },
+                                },
+                              }));
+                            }}
+                          />
+                          <Input
+                            className="gtbl-days mono"
+                            type="number"
+                            inputMode="numeric"
+                            min={0}
+                            max={3650}
+                            value={String(disc.retention_days ?? 0)}
+                            aria-label={`${name} 有效期`}
+                            onChange={(e) => {
+                              const raw = e.target.value.trim();
+                              if (!/^\d*$/.test(raw)) return;
+                              const v = raw === "" ? 0 : Number(raw);
+                              patch((f) => ({
+                                ...f,
+                                group_discount: {
+                                  ...f.group_discount,
+                                  [name]: { ...asRule(f.group_discount[name]), retention_days: v },
+                                },
+                              }));
+                            }}
+                          />
+                          <MoneyInput
+                            aria-label={`${name} 累充额度`}
+                            value={name === "default" ? 0 : tier.threshold || null}
+                            disabled={name === "default"}
+                            onChange={(v) =>
+                              patch((f) => {
+                                const groups = { ...(f.group_tiers?.groups ?? {}) };
+                                const auto = name === "default" ? true : (groups[name]?.auto ?? false);
+                                const threshold = v ?? 0;
+                                if (name !== "default" && !auto && threshold <= 0) {
+                                  delete groups[name];
+                                } else {
+                                  groups[name] = { threshold, auto };
+                                }
+                                if (!groups.default) groups.default = { threshold: 0, auto: true };
+                                return { ...f, group_tiers: { groups } };
+                              })
+                            }
+                          />
+                          <SwitchRow
+                            label=""
+                            ariaLabel={`${name} 自动升级`}
+                            checked={name === "default" || tier.auto}
+                            disabled={name === "default"}
+                            onChange={(checked) =>
+                              patch((f) => {
+                                const groups = { ...(f.group_tiers?.groups ?? {}) };
+                                const threshold = groups[name]?.threshold ?? 0;
+                                if (!checked && name !== "default" && threshold <= 0) {
+                                  delete groups[name];
+                                } else {
+                                  groups[name] = { threshold, auto: name === "default" ? true : checked };
+                                }
+                                if (!groups.default) groups.default = { threshold: 0, auto: true };
+                                return { ...f, group_tiers: { groups } };
+                              })
+                            }
+                          />
                           <button
                             type="button"
                             className="btn btn-sm"
@@ -1001,36 +1167,52 @@ export function AdminConfigPage() {
                               patch((f) => {
                                 const next = { ...f.group_discount };
                                 delete next[name];
-                                return { ...f, group_discount: next };
+                                const groups = { ...(f.group_tiers?.groups ?? {}) };
+                                delete groups[name];
+                                return { ...f, group_discount: next, group_tiers: { groups } };
                               })
                             }
                           >
                             删除
                           </button>
                         </div>
-                      ))}
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        onClick={() =>
-                          patch((f) => ({
-                            ...f,
-                            group_discount: {
-                              ...f.group_discount,
-                              [`group${Object.keys(f.group_discount ?? {}).length + 1}`]: scale,
-                            },
-                          }))
-                        }
-                      >
-                        <Icon name="plus" size={14} />
-                        新增分组
-                      </button>
-                    </div>
-                  </Field>
+                      );
+                    })}
+                  </div>
+                  <div className="small muted count-line">
+                    分组名单与折扣是全站计费口径；「自动升级」开启后，该组会出现在门户里程碑中。
+                    存储容量/有效期只作用于长期存储接口；压缩、类型与单文件上限仍复用「存储」页签的全局上传配置。
+                    重命名/删除分组不会迁移存量用户的分组归属。
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() =>
+                      patch((f) => {
+                        const used = new Set(Object.keys(f.group_discount ?? {}));
+                        let i = used.size + 1;
+                        while (used.has(`group${i}`)) i++;
+                        const name = `group${i}`;
+                        const groups = { ...(f.group_tiers?.groups ?? {}) };
+                        if (!groups.default) groups.default = { threshold: 0, auto: true };
+                        return {
+                          ...f,
+                          group_discount: {
+                            ...f.group_discount,
+                            [name]: { discount: scale, storage_mb: 0, retention_days: 0 },
+                          },
+                          group_tiers: { groups },
+                        };
+                      })
+                    }
+                  >
+                    <Icon name="plus" size={14} />
+                    新增分组
+                  </button>
                   {(data?.orphan_groups?.length ?? 0) > 0 && (
                     <div className="alert-banner warn">
                       {data!.orphan_groups!.length} 个分组未配置折扣，将按不打折（1.0）计费：
-                      {data!.orphan_groups!.join("、")}。请在下方为这些分组补上折扣。
+                      {data!.orphan_groups!.join("、")}。请在上表中为这些分组补上折扣。
                     </div>
                   )}
                   <div className="form-grid form-grid--4">
@@ -1080,8 +1262,11 @@ export function AdminConfigPage() {
                   {currencyDraftChanged && (
                     <div className="alert-banner warn">
                       切换币种不会重算已存的金额：最低充值仍为 {money2(form.min_topup)}、余额上限{" "}
-                      {form.balance_limit > 0 ? money2(form.balance_limit) : "不限"}，
-                      但它们的含义从 {symWas} 变成了 {symNow}。请确认这两个数值是否需要一并调整。
+                      {form.balance_limit > 0 ? money2(form.balance_limit) : "不限"}
+                      {(form.register_bonus ?? 0) > 0
+                        ? `、注册赠送仍为 ${money2(form.register_bonus ?? 0)}`
+                        : ""}
+                      ，但它们的含义从 {symWas} 变成了 {symNow}。请确认这些数值是否需要一并调整。
                     </div>
                   )}
                   <div className="small muted count-line">
@@ -1259,15 +1444,21 @@ export function AdminConfigPage() {
                   </Field>
                   {storageActive.fields.length > 0 ? (
                     <div className="form-grid">
-                      {storageActive.fields.map(([key, label, required]) => (
+                      {storageActive.fields.map(([key, label, required, secret]) => (
                         <Field key={key} label={label} req={required}>
-                          <input
-                            className="mono"
-                            type={SECRET_KEYS.has(key) ? "password" : "text"}
-                            autoComplete="off"
-                            value={storage.channels[storageActive.id]?.[key] ?? ""}
-                            onChange={(e) => setChannelParam("storage", storageActive.id, key, e.target.value)}
-                          />
+                          {secret ? (
+                            <SecretInput
+                              className="mono"
+                              value={storage.channels[storageActive.id]?.[key] ?? ""}
+                              onChange={(v) => setChannelParam("storage", storageActive.id, key, v)}
+                            />
+                          ) : (
+                            <Input
+                              className="mono"
+                              value={storage.channels[storageActive.id]?.[key] ?? ""}
+                              onChange={(e) => setChannelParam("storage", storageActive.id, key, e.target.value)}
+                            />
+                          )}
                         </Field>
                       ))}
                     </div>
@@ -1509,12 +1700,10 @@ export function AdminConfigPage() {
                         />
                       </Field>
                       <Field label="认证密码" req>
-                        <input
+                        <SecretInput
                           className="mono"
-                          type="password"
-                          autoComplete="off"
                           value={form.email.password}
-                          onChange={(e) => patch((f) => ({ ...f, email: { ...f.email, password: e.target.value } }))}
+                          onChange={(v) => patch((f) => ({ ...f, email: { ...f.email, password: v } }))}
                         />
                       </Field>
                       <Field label="发件人地址" req>
@@ -1583,21 +1772,27 @@ export function AdminConfigPage() {
                     )}
                     <Field label="短信渠道">
                       <SegmentedChips
-                        items={SMS_SCHEMES.map((s) => ({ key: s.id, label: s.name }))}
+                        items={smsSchemes.map((s) => ({ key: s.id, label: s.name }))}
                         value={sms.active}
                         onChange={(key) => patch((f) => ({ ...f, sms: { ...f.sms, active: key } }))}
                       />
                     </Field>
                     <div className="form-grid">
-                      {smsActive.fields.map(([key, label, required]) => (
+                      {smsActive.fields.map(([key, label, required, secret]) => (
                         <Field key={key} label={label} req={required}>
-                          <input
-                            className="mono"
-                            type={SECRET_KEYS.has(key) ? "password" : "text"}
-                            autoComplete="off"
-                            value={sms.channels[smsActive.id]?.[key] ?? ""}
-                            onChange={(e) => setChannelParam("sms", smsActive.id, key, e.target.value)}
-                          />
+                          {secret ? (
+                            <SecretInput
+                              className="mono"
+                              value={sms.channels[smsActive.id]?.[key] ?? ""}
+                              onChange={(v) => setChannelParam("sms", smsActive.id, key, v)}
+                            />
+                          ) : (
+                            <Input
+                              className="mono"
+                              value={sms.channels[smsActive.id]?.[key] ?? ""}
+                              onChange={(e) => setChannelParam("sms", smsActive.id, key, e.target.value)}
+                            />
+                          )}
                         </Field>
                       ))}
                     </div>

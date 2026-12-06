@@ -153,3 +153,13 @@ func TestShapeRespIDStableFormat(t *testing.T) {
 		t.Fatal("响应 id 不该能被当作媒体能力 token 解出来")
 	}
 }
+
+func TestShapeFrameSanitizesUpstreamError(t *testing.T) {
+	out := shapeFrame(kindChat, "m", "r", []byte(`{"error":{"message":"upstream vendor secret host","type":"vendor"}}`))
+	if bytes.Contains(out, []byte("vendor secret host")) {
+		t.Fatalf("upstream error leaked: %s", out)
+	}
+	if !bytes.Contains(out, []byte("upstream_error")) {
+		t.Fatalf("sanitized code missing: %s", out)
+	}
+}

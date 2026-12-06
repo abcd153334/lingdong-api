@@ -54,10 +54,17 @@ func ParseSubmit(body []byte) (*SubmitRequest, error) {
 		SeqOptions  struct {
 			MaxImages json.RawMessage `json:"max_images"`
 		} `json:"sequential_image_generation_options"`
+		LayerOptions struct {
+			MaxImages json.RawMessage `json:"max_images"`
+		} `json:"layer_decomposition_options"`
 		Background string `json:"background"`
-		MV         string `json:"mv"`
-		Tags       string `json:"tags"`
-		Title      string `json:"title"`
+		// 蒙版：平台正式名 mask_url，mask 是上游/官方 SDK 惯性写法。
+		// 两者只用于提交前公网校验，不改变出站字段与计费。
+		MaskURL string `json:"mask_url"`
+		Mask    string `json:"mask"`
+		MV      string `json:"mv"`
+		Tags    string `json:"tags"`
+		Title   string `json:"title"`
 	}
 	if err := json.Unmarshal(body, &raw); err != nil {
 		return nil, ErrInvalidParam
@@ -122,6 +129,7 @@ func ParseSubmit(body []byte) (*SubmitRequest, error) {
 	return &SubmitRequest{
 		Model: raw.Model, Prompt: raw.Prompt, Seconds: secs, Resolution: resolution,
 		Refs: col.refs, Body: body, links: col.links, hasInlineVideo: col.hasInlineVideo,
+		MaskURL: firstNonEmpty(strings.TrimSpace(raw.MaskURL), strings.TrimSpace(raw.Mask)),
 		Params: params{
 			Model: raw.Model, Prompt: raw.Prompt, Seconds: secs, Resolution: resolution,
 			References: col.refs, Metadata: raw.Metadata,
@@ -130,7 +138,7 @@ func ParseSubmit(body []byte) (*SubmitRequest, error) {
 			SizeRaw: strings.TrimSpace(raw.Size), ResolutionRaw: strings.TrimSpace(raw.Resolution),
 			ImageSizeRaw: strings.TrimSpace(raw.ImageSize),
 			SeqImageGen:  strings.TrimSpace(raw.SeqImageGen), MaxImages: parseLooseInt(raw.SeqOptions.MaxImages),
-			LayerDecomp: looseTrue(raw.LayerDecomp),
+			LayerDecomp: looseTrue(raw.LayerDecomp), LayerMaxImages: parseLooseInt(raw.LayerOptions.MaxImages),
 			AspectRatio: strings.TrimSpace(raw.AspectRatio), Quality: strings.TrimSpace(raw.Quality),
 			Background: strings.TrimSpace(raw.Background),
 			MusicMV:    strings.TrimSpace(raw.MV), Tags: strings.TrimSpace(raw.Tags), Title: strings.TrimSpace(raw.Title),

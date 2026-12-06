@@ -12,6 +12,7 @@ import (
 	"lingdong-api/internal/pkg/siteurl"
 	"lingdong-api/internal/service/announcement"
 	"lingdong-api/internal/service/authcfg"
+	"lingdong-api/internal/service/grouptier"
 	"lingdong-api/internal/service/notify"
 	"lingdong-api/internal/service/verify"
 )
@@ -120,6 +121,9 @@ func PortalConfig(c *gin.Context) {
 		// 人机验证是自托管图形验证码，**没有任何密钥**需要下发或保管。
 		"auth":                 authcfg.Encode(verify.Ready),
 		"custom_topup_enabled": conf.System().Bool("custom_topup_enabled", true),
+		// 分组累充升级开关（只读投影）：关闭时门户不渲染进度卡、也不会发生自动套档。
+		// 阈值与分组清单不下发；登录后由 /portal/group-progress 返回本人进度。
+		"group_upgrade_enabled": grouptier.Enabled(),
 		// 默认值必须与下单校验同源（order.minTopup 的默认是 1 个货币单位）。
 		// 这里曾经写死 `1` —— 那是 **1 微**，门户于是显示「最低 ¥0.000001」，
 		// 用户看到这个数字根本不知道能不能充。

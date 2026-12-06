@@ -51,7 +51,6 @@ import {
   type ModelForm,
   type PriceLane,
 } from "./modelForm";
-import { EndpointEditor } from "./EndpointEditor";
 
 /**
  * 模型新建 / 编辑弹窗。
@@ -130,10 +129,6 @@ export function ModelDialog({
   const tierKeys = catalogQuery.data?.spec_prices?.tier_keys;
   const suggestVideoTiers = tierKeys?.video?.length ? tierKeys.video : FALLBACK_VIDEO_TIERS;
   const suggestImageTiers = tierKeys?.image?.length ? tierKeys.image : FALLBACK_IMAGE_TIERS;
-  // 端点闭集：目录可用时为数组，失败/未就绪时为 null（端点没有本地兜底，D5）。
-  // null 与「空数组」必须区分：null = 不渲染勾选项、不提交 endpoints；空数组 = 合法地一个都不勾。
-  const catalogEndpoints = catalogQuery.data?.endpoints ?? null;
-
 
   /**
    * 档位清单 = 建议词表 ∪ 已配的键。
@@ -246,18 +241,6 @@ export function ModelDialog({
   })();
 
   /**
-   * 张数上限的提示文案。
-   *
-   * 两条互相冲突的约束必须在这里同时可见，否则运营只会看到"留空 = 128 张"，
-   * 然后把一个支持图层拆分的模型的上限填成 4 —— 保存成功、启用成功，
-   * 直到用户第一次请求图层拆分才 400（`imageCountHint=17 > max_n`），
-   * 而那时报错信息离「这里少填了一个数字」已经很远了。
-   *
-   * 判据：模型（编辑态）声明了 image_layer 能力时才提示。
-   * 新建时拿不到能力声明（它由后端预设/接口写入，本页不编辑），
-   * 所以此时不提示而不是乱猜。
-   */
-  /**
    * 默认档（`resolution_fixed`）与已填档位的关系（只提示、不拦）。
    *
    * 默认档决定「不传 size / auto」时按哪一档计费，是运营最需要看见的一件事。
@@ -291,19 +274,6 @@ export function ModelDialog({
       text: `默认档 ${def}（${unit === undefined ? "未定价" : microToInput(unit)}）：不传 size / auto 按它计费；写价目外的档位按最高档 ${highest[0]} 计费`,
       warn: false,
     };
-  })();
-
-  // 基础说明走 tip（静态规则）；只有"与图层拆分冲突"这类实时冲突才留在明面。
-  const maxNHint = (() => {
-    const caps = editingId ? (model?.capabilities ?? []) : [];
-    if (!caps.includes("image_layer")) return undefined;
-    const raw = form.spec.max_n.trim();
-    if (raw === "") return `该模型支持图层拆分，上限需 ≥ 17（1 张底图 + 16 张图层）`;
-    const n = Number(raw);
-    if (Number.isFinite(n) && n > 0 && n < 17) {
-      return `该模型支持图层拆分（image_layer）：上限填 ${raw} 会让带 layer_decomposition 的请求被判「张数超限」，请改成 ≥ 17`;
-    }
-    return undefined;
   })();
 
   const submitModel = async () => {
@@ -358,12 +328,6 @@ export function ModelDialog({
           ...(t.untilDate ? { until: t.untilDate } : {}),
         })),
     };
-    // 端点：目录可用时**恒提交**（含 []，否则"清空端点"永远不生效）；
-    // 目录失败时**不提交**（省略 = 不改，D5）。endpoints 键在 body 类型上可选，
-    // 这里只在 catalogEndpoints 非 null 时写。
-    if (catalogEndpoints !== null) {
-      body.endpoints = form.endpoints;
-    }
     // 编辑时带版本号做乐观锁：两个管理员同时改价，后写的那次会 409 而不是静默覆盖。
     // 新建没有版本（后端 version 从 1 起）。
     if (editingId) {
@@ -387,6 +351,7 @@ export function ModelDialog({
         // 不在这里补 `|| id`：补了库里就没有"未配置"这个状态了。
         upstream_model: binding.upstream.trim(),
         weight,
+        // 绑定即启用：人工路径没有第二开关，这是真相源（后端 toModelBinding 同口径）。
         enabled: true,
       };
     }
@@ -543,22 +508,6 @@ export function ModelDialog({
           </button>
         }
       >
-        {/* 渠道视图里编辑的是**全局**模型：不说明的话，"在这里改价"很容易被理解成
-            "只改当前渠道的价"（真正的渠道级配置是绑定自己的上游名/权重/启停）。 */}
-        {editingId && channel ? (
-          <p className="ms-note muted small">
-          模型与价格是全局的，对所有渠道一起生效；只想改本渠道的，用列表行里的「绑定设置」。
-        </p>
-        ) : null}
-        {/* 出厂来源：同 ID 模型可能由**另一个预设组**先建成（如 minimax-h3 由秘塔建、
-            Grsai 组只补绑定）。价目/能力留在先写组那一份，运营启用前要能看见是谁写的。
-            只读，不做任何自动对账或改价。 */}
-        {editingId && model?.preset_group ? (
-          <p className="ms-note muted small">
-            出厂来源：{model.preset_group.replace(/^builtin\./, "")}
-            （该模型的价目与能力由这个预设组写入；同 ID 的其他组只补绑定，不会覆盖它）
-          </p>
-        ) : null}
         <div className="form-grid">
           {/* 身份区：图标 + 名称同一行（左图右文），模型 ID 与供应商随后。
              不用 tip/hint：UI 契约门禁对 Tip/Hint 有基线棘轮，这里靠 placeholder 表达即可。 */}
@@ -620,31 +569,6 @@ export function ModelDialog({
               value={form.billing_mode}
               onChange={(e) => setForm((f) => ({ ...f, billing_mode: e.target.value as BillingMode }))}
             />
-          </Field>
-          {/* 端点编辑器：闭集来自 schema 目录（后端 apidoc 是唯一真相源），
-              不预勾（空 = 按模态兜底、不进文档）。目录拉不到时不渲染勾选项、
-              也不提交 endpoints 键（D5：没有本地兜底，清空端点会静默让模型从文档消失）。 */}
-          <Field
-            label="端点"
-            span
-            tip="留空 = 运行时按模态兜底，但不会出现在接入文档里；勾选 = 该模型确实对外提供这些接口，文档与 /v1/models 据此生成"
-          >
-            {catalogEndpoints === null ? (
-              <div className="ms-endpoints-empty muted small">
-                目录加载失败，端点暂不可编辑（其他字段可正常保存）
-                <button type="button" className="btn btn-sm" onClick={() => void catalogQuery.refetch()}>
-                  重试
-                </button>
-              </div>
-            ) : (
-              <EndpointEditor
-                catalog={catalogEndpoints}
-                capabilities={catalogQuery.data?.capabilities ?? []}
-                modality={form.modality}
-                value={form.endpoints}
-                onChange={(eps) => setForm((f) => ({ ...f, endpoints: eps }))}
-              />
-            )}
           </Field>
           <Field label="描述" htmlFor="mf-desc" span>
             <textarea
@@ -1148,7 +1072,6 @@ export function ModelDialog({
                   req
                   htmlFor="mf-nmax"
                   tip={`1–${MAX_IMAGE_N}。决定单次生成的最坏金额与结算上限；超出的部分不向用户收费`}
-                  hint={maxNHint}
                 >
                   <input
                     id="mf-nmax"

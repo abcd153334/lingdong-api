@@ -48,6 +48,15 @@ function renderCard(ui: React.ReactNode) {
 }
 
 describe("AgentProposalCard", () => {
+  it("collapsible 默认收起：不渲染应用按钮，展开后才出现", () => {
+    renderCard(<AgentProposalCard proposal={proposal()} collapsible defaultCollapsed />);
+    expect(screen.getByText("展开提案卡")).toBeTruthy();
+    expect(screen.queryByTestId("agent-apply-7")).toBeNull();
+    fireEvent.click(screen.getByText("展开提案卡"));
+    expect(screen.getByTestId("agent-apply-7")).toBeTruthy();
+    expect(screen.getByText("收起")).toBeTruthy();
+  });
+
   it("骨架模式不渲染任何动作按钮", () => {
     renderCard(<AgentProposalCard proposal={proposal()} preview />);
     expect(screen.queryByTestId("agent-apply-7")).toBeNull();

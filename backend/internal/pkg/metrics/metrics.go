@@ -58,7 +58,7 @@ const (
 	// 这是**编程错误**的计数器，正常恒为 0。它一旦非 0，就说明某条路径能跨用户
 	// 读任务；空 Scope 已从「不加条件」改成「拒绝」，这条曲线是用来抓漏改的调用点。
 	NameTaskScopeMissing = "task_scope_missing_total"
-	NameChannelFailures     = "channel_failures_total"
+	NameChannelFailures  = "channel_failures_total"
 	// NameChannelKeyUnusable 统计「渠道里有 key 但一把都用不了」的次数（按 reason 分档：
 	// empty / disabled / broken / mixed）。
 	//
@@ -72,6 +72,7 @@ const (
 	// （还有别的 key），所以没有这条曲线时，坏 key 会一直躺在池子里没人发现。
 	NameChannelKeyDecryptFailures = "channel_key_decrypt_failures_total"
 	NameUsageAnomaly              = "usage_anomaly_total"
+	NameUsageMarkDeliveryFailed   = "usage_mark_delivery_failed_total"
 	NameTaskPurgedTotal           = "task_purged_total"
 	NameTaskRetentionReport       = "task_retention_candidates"
 	NameStorageBytes              = "storage_bytes"
@@ -177,7 +178,7 @@ const (
 	//
 	// 以前对账差异只写日志：没有指标就没有告警规则，资金异常只能靠人翻日志发现，
 	// 而"昨天有差异、今天没了"与"昨天到今天都没跑"在日志里长得一模一样。
-	NameBillingReconcileFundDiff = "billing_reconcile_fund_diff"
+	NameBillingReconcileFundDiff  = "billing_reconcile_fund_diff"
 	NameBillingReconcileWatchDiff = "billing_reconcile_watch_diff"
 	NameBillingReconcileTimestamp = "billing_reconcile_last_success_timestamp_seconds"
 )
@@ -194,7 +195,8 @@ var defs = map[string]Def{
 		"渠道密钥全不可用次数（按 reason=empty/disabled/broken/mixed；配置事故，不熔断）"},
 	NameChannelKeyDecryptFailures: {TypeCounter,
 		"密钥池中解密失败的条数（单条坏 key 不会让请求失败，所以要单独可见）"},
-	NameUsageAnomaly: {TypeCounter, "用量异常标记次数（按 anomaly kind）"},
+	NameUsageAnomaly:            {TypeCounter, "用量异常标记次数（按 anomaly kind）"},
+	NameUsageMarkDeliveryFailed: {TypeCounter, "交付证据落库失败次数（不影响主结算）"},
 	NameKlingSound: {TypeCounter,
 		"可灵 sound 判定次数（按 source；unknown_version 非零说明型号命名没被版本正则覆盖）"},
 	NameTaskPurgedTotal:     {TypeCounter, "按保留策略清理的任务数"},

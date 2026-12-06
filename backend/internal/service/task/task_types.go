@@ -43,6 +43,12 @@ type SubmitRequest struct {
 	links []string
 	// hasInlineVideo 表示含 data: 内联参考视频（读不到时长 → 按秒计费时必须在冻结前拒）。
 	hasInlineVideo bool
+
+	// MaskURL 是图像蒙版地址（平台字段名 mask_url；mask 是入站兼容别名）。
+	//
+	// 只用于提交前的公网校验：不落 params、不计入素材费、不参与重放。
+	// 出站字段名仍由适配器归一（两者都会写成 mask_url）。
+	MaskURL string
 }
 
 // inputRefItem 是 input_reference 的一项（type + 三种链接字段）。
@@ -108,6 +114,8 @@ type params struct {
 	SeqImageGen string `json:"seq_image_gen,omitempty"`
 	MaxImages   int64  `json:"max_images,omitempty"`
 	LayerDecomp bool   `json:"layer_decomp,omitempty"`
+	// LayerMaxImages 是 layer_decomposition_options.max_images（0 = 未指定）。
+	LayerMaxImages int64 `json:"layer_max_images,omitempty"`
 	// Anomaly 是提交期产生的对账标记（档位未配价、未传时长…），结算时并进 usages.anomaly。
 	//
 	// 参数不再被拦截之后，"平台按兜底口径计费"这件事只能靠标记留证：

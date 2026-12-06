@@ -101,17 +101,19 @@ func makeChannel(t *testing.T, gdb *gorm.DB, name string) model.Channel {
 	return ch
 }
 
-// TestApplyBindingsPersistsDisabledBinding 是 GORM 零值覆盖缺陷的回归用例。
+// TestApplyBindingsNormalizesEnabledTrue 锁住人工路径的唯一归一。
 //
-// 背景：model_bindings.enabled 列声明 default:true，GORM 对零值字段会「不写入」，
-// 于是「停用绑定」被静默保存成启用。修复：差量落库走 map，不依赖结构体零值语义。
-func TestApplyBindingsPersistsDisabledBinding(t *testing.T) {
+// 新语义「勾选即绑定且启用」下，controller 的 toModelBinding 恒写 enabled=true：
+// 旧前端/老 API 即使显式传 false 也不会再落库成停用。真正的停用能力只剩 AI 提案
+// 的 OpDisable（SetBindingEnabledTx），那条路径的 GORM 零值回归在 modelcfg 包
+// bindings_replace_test.go 里独立守着，不依赖本测试。
+func TestApplyBindingsNormalizesEnabledTrue(t *testing.T) {
 	gdb := withBindingDB(t)
-	m := model.Model{ID: "gpt-4o", DisplayName: "GPT-4o", Vendor: "openai", Modality: "chat", BillingMode: model.BillingModeTokens, Enabled: true,
-		Endpoints: model.MustJSON([]string{"chat/completions"})}
+	m := model.Model{ID: "gpt-4o", DisplayName: "GPT-4o", Vendor: "openai", Modality: "chat", BillingMode: model.BillingModeTokens, Enabled: true}
 	if err := gdb.Select("*").Create(&m).Error; err != nil {
 		t.Fatalf("造模型失败: %v", err)
 	}
+	seedModelContract(t, gdb, m.ID, "chat.completions")
 	ch := makeChannel(t, gdb, "c1")
 	r := bindingRouter(t)
 
@@ -123,8 +125,8 @@ func TestApplyBindingsPersistsDisabledBinding(t *testing.T) {
 	if err := gdb.Where("model_id = ? AND channel_id = ?", "gpt-4o", ch.ID).First(&row).Error; err != nil {
 		t.Fatalf("读取绑定失败: %v", err)
 	}
-	if row.Enabled {
-		t.Fatal("enabled=false 被 default:true 覆盖：停用绑定实际落库为启用")
+	if !row.Enabled {
+		t.Fatal("人工提交 enabled=false 必须归一为启用（勾选即绑定且启用）")
 	}
 	if row.Weight != 3 {
 		t.Fatalf("权重应为 3，实际 %d", row.Weight)
@@ -146,11 +148,11 @@ func TestApplyBindingsPersistsDisabledBinding(t *testing.T) {
 // TestApplyBindingsValidatesInput 覆盖「写进去不报错、运行期才炸」的输入。
 func TestApplyBindingsValidatesInput(t *testing.T) {
 	gdb := withBindingDB(t)
-	m := model.Model{ID: "gpt-4o-mini", DisplayName: "mini", Vendor: "openai", Modality: "chat", Enabled: true,
-		Endpoints: model.MustJSON([]string{"chat/completions"})}
+	m := model.Model{ID: "gpt-4o-mini", DisplayName: "mini", Vendor: "openai", Modality: "chat", Enabled: true}
 	if err := gdb.Select("*").Create(&m).Error; err != nil {
 		t.Fatalf("造模型失败: %v", err)
 	}
+	seedModelContract(t, gdb, m.ID, "chat.completions")
 	ch1 := makeChannel(t, gdb, "c1")
 	ch2 := makeChannel(t, gdb, "c2")
 	r := bindingRouter(t)
@@ -208,11 +210,11 @@ func TestApplyBindingsValidatesInput(t *testing.T) {
 // 两人同时改同一模型的不同渠道时，后写者会把对方改动覆盖回旧值。
 func TestApplyBindingsLeavesOtherChannelsUntouched(t *testing.T) {
 	gdb := withBindingDB(t)
-	m := model.Model{ID: "gpt-4o", DisplayName: "GPT-4o", Vendor: "openai", Modality: "chat", Enabled: true,
-		Endpoints: model.MustJSON([]string{"chat/completions"})}
+	m := model.Model{ID: "gpt-4o", DisplayName: "GPT-4o", Vendor: "openai", Modality: "chat", Enabled: true}
 	if err := gdb.Select("*").Create(&m).Error; err != nil {
 		t.Fatalf("造模型失败: %v", err)
 	}
+	seedModelContract(t, gdb, m.ID, "chat.completions")
 	ch1 := makeChannel(t, gdb, "c1")
 	ch2 := makeChannel(t, gdb, "c2")
 	r := bindingRouter(t)
@@ -246,11 +248,11 @@ func TestApplyBindingsLeavesOtherChannelsUntouched(t *testing.T) {
 // TestApplyBindingsRejectsZeroUsableOnSale 在售模型清空绑定的边界。
 func TestApplyBindingsRejectsZeroUsableOnSale(t *testing.T) {
 	gdb := withBindingDB(t)
-	m := model.Model{ID: "gpt-4o", DisplayName: "GPT-4o", Vendor: "openai", Modality: "chat", Enabled: true,
-		Endpoints: model.MustJSON([]string{"chat/completions"})}
+	m := model.Model{ID: "gpt-4o", DisplayName: "GPT-4o", Vendor: "openai", Modality: "chat", Enabled: true}
 	if err := gdb.Select("*").Create(&m).Error; err != nil {
 		t.Fatalf("造模型失败: %v", err)
 	}
+	seedModelContract(t, gdb, m.ID, "chat.completions")
 	ch := makeChannel(t, gdb, "c1")
 	r := bindingRouter(t)
 	if w := putAll(t, r, "gpt-4o", `[{"channel_id":`+strconv.FormatUint(ch.ID, 10)+`,"upstream_model":"u"}]`); w.Code != http.StatusOK {
@@ -292,11 +294,11 @@ func TestApplyBindingsRejectsZeroUsableOnSale(t *testing.T) {
 // TestApplyBindingsCASConflict 守 CAS：过期 version → 409 model_conflict。
 func TestApplyBindingsCASConflict(t *testing.T) {
 	gdb := withBindingDB(t)
-	m := model.Model{ID: "gpt-4o", DisplayName: "GPT-4o", Vendor: "openai", Modality: "chat", Enabled: true,
-		Endpoints: model.MustJSON([]string{"chat/completions"})}
+	m := model.Model{ID: "gpt-4o", DisplayName: "GPT-4o", Vendor: "openai", Modality: "chat", Enabled: true}
 	if err := gdb.Select("*").Create(&m).Error; err != nil {
 		t.Fatalf("造模型失败: %v", err)
 	}
+	seedModelContract(t, gdb, m.ID, "chat.completions")
 	ch := makeChannel(t, gdb, "c1")
 	r := bindingRouter(t)
 	if w := putAll(t, r, "gpt-4o", `[{"channel_id":`+strconv.FormatUint(ch.ID, 10)+`,"upstream_model":"u"}]`); w.Code != http.StatusOK {
@@ -319,11 +321,11 @@ func TestApplyBindingsCASConflict(t *testing.T) {
 // TestGetBindingsReturnsFit 守 GET 契约：返回 model / bindings / fit 三个键。
 func TestGetBindingsReturnsFit(t *testing.T) {
 	gdb := withBindingDB(t)
-	m := model.Model{ID: "gpt-4o", DisplayName: "GPT-4o", Vendor: "openai", Modality: "chat", Enabled: true,
-		Endpoints: model.MustJSON([]string{"chat/completions"})}
+	m := model.Model{ID: "gpt-4o", DisplayName: "GPT-4o", Vendor: "openai", Modality: "chat", Enabled: true}
 	if err := gdb.Select("*").Create(&m).Error; err != nil {
 		t.Fatalf("造模型失败: %v", err)
 	}
+	seedModelContract(t, gdb, m.ID, "chat.completions")
 	ch := makeChannel(t, gdb, "c1")
 	r := bindingRouter(t)
 	if w := putAll(t, r, "gpt-4o", `[{"channel_id":`+strconv.FormatUint(ch.ID, 10)+`,"upstream_model":"u"}]`); w.Code != http.StatusOK {

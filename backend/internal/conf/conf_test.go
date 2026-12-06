@@ -63,3 +63,14 @@ func TestEnvDefaultsForB7(t *testing.T) {
 		t.Fatalf("剩余空间下限默认应为 5GB，实际 %d", env.CapacityWarnMinFreeGB)
 	}
 }
+
+func TestCloudManifestFlag(t *testing.T) {
+	t.Setenv("LD_CLOUD_MANIFEST", "true")
+	if !Load().CloudManifest {
+		t.Fatal("LD_CLOUD_MANIFEST=true 应打开 CloudManifest")
+	}
+	t.Setenv("LD_CLOUD_MANIFEST", "0")
+	if Load().CloudManifest {
+		t.Fatal("LD_CLOUD_MANIFEST=0 应关闭 CloudManifest")
+	}
+}
