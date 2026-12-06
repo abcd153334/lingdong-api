@@ -10,6 +10,9 @@ import (
 //
 // 环境变量对同 UID 的任意进程都可读（Linux /proc/<pid>/environ），插件子进程
 // 默认还会整份继承。密钥只在启动瞬间需要一次，之后一律从 EnvConfig() 取。
+//
+// JWT_SECRET 是历史变量：登录态已改为服务端会话，代码不再读取；保留在这里
+// 只为从旧部署的进程环境里清除它。
 var sensitiveEnvKeys = []string{
 	"DATABASE_URL",
 	"JWT_SECRET",
@@ -42,7 +45,6 @@ func SensitiveEnvKeys() []string {
 func ChildEnv(e Env) []string {
 	pairs := map[string]string{
 		"DATABASE_URL":       e.DatabaseURL,
-		"JWT_SECRET":         e.JWTSecret,
 		"APP_ENCRYPTION_KEY": e.AppEncryptionKey,
 		"REDIS_PASSWORD":     e.RedisPassword,
 	}
@@ -58,20 +60,14 @@ func ChildEnv(e Env) []string {
 // publicSecretValues 是**在本仓库里公开过的**示例密钥。
 //
 // 它们出现在 docker-compose.yml / .env.example / 开发脚本里，任何读过源码的人
-// 都能拿它签名。留作默认值等于「部署即失陷」：
-//   - JWT_SECRET 空或公开 → 可离线自签 HS256，伪造 uid=1 即超级管理员
-//     （鉴权只按 uid 查库、role 取 DB，不需要知道任何口令）；
+// 都能拿它解密。留作默认值等于「部署即失陷」：
 //   - APP_ENCRYPTION_KEY 公开 → users 的 API KEY 密文、渠道密钥、/v1/media 能力
 //     链接的派生密钥全部可被还原或伪造。
 //
 // 所以这里不是"建议"，是启动闸门：生产环境命中这些值直接拒绝启动。
 var publicSecretValues = map[string]string{
-	"dev-only-change-me":               "JWT_SECRET",
 	"0123456789abcdef0123456789abcdef": "APP_ENCRYPTION_KEY",
 }
-
-// minJWTSecretLen 是 HS256 建议的最小密钥长度（RFC 7518 §3.2：≥ 摘要长度 256 bit）。
-const minJWTSecretLen = 32
 
 // APP_ENCRYPTION_KEY 的长度门槛。
 //

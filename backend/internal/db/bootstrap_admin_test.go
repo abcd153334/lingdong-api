@@ -7,6 +7,32 @@ import (
 
 // 出厂口令是本轮部署简化里唯一"功能正确性 + 安全语义"同时挂在一条语句上的地方：
 // 改错一个字，要么进不去（口令不是 admin123），要么永久弱口令（不再强制改密）。
+func TestValidateBootstrapAdminPassword(t *testing.T) {
+	cases := []struct {
+		name string
+		pw   string
+		ok   bool
+	}{
+		{"出厂弱口令", "admin123", false},
+		{"全数字", "123456789012", false},
+		{"全小写", "abcdefghijkl", false},
+		{"仅两类字符", "Abcdefghijkl", false},
+		{"含空白", "correct horse battery", false},
+		{"11 位强组合", "Str0ng!Boot", false},
+		{"12 位强组合", "Str0ng!Boots", true},
+		{"四类字符", "Str0ng!Bootstrap", true},
+	}
+	for _, c := range cases {
+		err := validateBootstrapAdminPassword(c.pw)
+		if c.ok && err != nil {
+			t.Fatalf("%s：强口令被拒：%v", c.name, err)
+		}
+		if !c.ok && err == nil {
+			t.Fatalf("%s：弱口令被放行：%q", c.name, c.pw)
+		}
+	}
+}
+
 func TestBootstrapAdminPassword(t *testing.T) {
 	t.Run("未设置时用出厂口令并要求改密", func(t *testing.T) {
 		t.Setenv(bootstrapAdminEnv, "")

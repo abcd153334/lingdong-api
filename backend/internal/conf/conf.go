@@ -19,10 +19,6 @@ type Env struct {
 	RedisAddr     string
 	RedisPassword string
 	RedisDB       int
-	// JWTSecret 已废弃：登录态改为服务端会话（user_sessions + httpOnly Cookie），
-	// 不再签发任何可被离线伪造的令牌，因此没有"签名密钥"这个东西。
-	// 字段暂时保留仅为兼容既有 .env（多余环境变量不影响启动），代码中不再读取。
-	JWTSecret        string
 	AppEncryptionKey string
 	LogLevel         string
 	// StorageDir 是本地文件存储根目录（storage.active=none|minio 时的本地副本根路径）。
@@ -220,7 +216,6 @@ func Load() Env {
 		RedisAddr:        getenv("REDIS_ADDR", "localhost:6379"),
 		RedisPassword:    os.Getenv("REDIS_PASSWORD"),
 		RedisDB:          getenvInt("REDIS_DB", 0),
-		JWTSecret:        os.Getenv("JWT_SECRET"),
 		AppEncryptionKey: os.Getenv("APP_ENCRYPTION_KEY"),
 		LogLevel:         getenv("LOG_LEVEL", "info"),
 		StorageDir:       getenv("STORAGE_DIR", "./data"),

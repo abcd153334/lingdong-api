@@ -79,6 +79,7 @@ case "${1-}" in
     # 出厂口令是公开值，直接说清楚，不藏在日志或文件里。
     port="$(sed -n 's/^APP_PORT=//p' "$DIR/.env" 2>/dev/null | tail -1)"
     echo "  管理台: http://127.0.0.1:${port:-8088}   账号 admin / admin123（首个登录会被强制改密）"
+    echo "  生产显式设置 LD_BOOTSTRAP_ADMIN_PASSWORD 时需 ≥12 位且至少 3 类字符，不要用 admin123 跳过强制改密"
     ;;
   init)        bash "$DIR/scripts/init-env.sh" ;;
   down)

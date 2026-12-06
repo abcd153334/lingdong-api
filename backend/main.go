@@ -123,8 +123,8 @@ func main() {
 		gin.SetMode(gin.ReleaseMode)
 	}
 
-	// 密钥闸门必须排在**任何数据访问之前**：空/公开的 JWT_SECRET 等于把管理员
-	// 登录态交给任何读过源码的人，此时连数据库都不该连。
+	// 密钥闸门必须排在**任何数据访问之前**：APP_ENV 未声明、APP_ENCRYPTION_KEY
+	// 空/公开/过短、生产 CORS=* 或测试验证码，都应在这里拒绝启动。
 	if warns, verr := conf.ValidateSecrets(env); verr != nil {
 		log.Fatal("密钥配置不安全，拒绝启动", zap.Error(verr))
 	} else {

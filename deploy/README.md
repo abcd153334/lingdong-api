@@ -16,7 +16,8 @@ bash deploy/ld.sh up
 首个登录会被强制改密 —— 出厂口令只负责让你进门：
 
 > 想跳过强制改密（CI、自动化建环境）：部署前 `export LD_BOOTSTRAP_ADMIN_PASSWORD='...'`，
-> 只在**首次建号**时生效。
+> 只在**首次建号**时生效。生产（`APP_ENV=prod`）下该口令必须 ≥12 位、无空白、至少含 3 类字符，
+> 否则创建管理员时拒绝启动；不要用 `admin123` 之类的弱口令绕开强制改密。
 
 **改过之后忘了怎么办**：库里存的是 bcrypt，读不出原文。库还在就新建一个管理员重置；
 库也没了就用备份恢复（见 §6）。
@@ -356,6 +357,8 @@ curl -sS http://127.0.0.1:8088/api/health?deep=1
 `admin` / `admin123`，写死在代码里（`backend/internal/db/seed.go` 的 `defaultBootstrapPassword`）。
 只在**首次建号**时生效：账号已存在时 seed 走 `ON CONFLICT DO NOTHING`，改这个常量不会重置
 任何已有账号的口令。
+生产环境若显式设置 `LD_BOOTSTRAP_ADMIN_PASSWORD`，必须 ≥12 位、无空白、至少含 3 类字符，
+否则创建管理员时拒绝启动；不要用 `admin123` 之类的弱口令跳过强制改密。
 
 **改过之后忘了怎么办？**
 口令存的是 bcrypt，从库里读不出原文。库还在就新建一个管理员重置（或从上一次备份恢复）；

@@ -7,6 +7,8 @@ import (
 	"os"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"go.uber.org/zap"
 	"golang.org/x/crypto/bcrypt"
@@ -26,6 +28,7 @@ import (
 // 历史上这里是 "123456" 的 bcrypt 摘要，而且没有任何开关能拦住它 ——
 // 每一个全新库（含生产）开箱即带一个口令公开的超管。现在改为：
 //   - 配了 LD_BOOTSTRAP_ADMIN_PASSWORD 就用它（运维显式选择，不强制改密，避免打断脚本）；
+//     仅在**首次建号**时生效；生产环境还会校验长度与字符类别，弱口令拒绝启动。
 //   - 没配就用内置出厂值 admin123，并置 must_change_password（首登强制改密）。
 //
 // 无论哪种来源，口令都不落仓库、不进镜像。
@@ -82,6 +85,7 @@ func Seed(gdb *gorm.DB) error {
 	if err := seedAdmin(gdb); err != nil {
 		return err
 	}
+	warnPendingPasswordChange(gdb)
 	if err := seedSystemConfig(gdb); err != nil {
 		return err
 	}
@@ -198,6 +202,25 @@ func SeedModalityDefaults(gdb *gorm.DB) error {
 func seedAdmin(gdb *gorm.DB) error {
 	now := time.Now()
 	password, isFactoryDefault := bootstrapAdminPassword()
+
+	// 先查存在：ON CONFLICT 的语义是"已存在就不动"，因此已有 admin 时
+	// LD_BOOTSTRAP_ADMIN_PASSWORD 根本不生效，不能拿它去卡重启。
+	var existing int64
+	if err := gdb.Table("users").Where("username = ?", "admin").Count(&existing).Error; err != nil {
+		return fmt.Errorf("db: 查询管理员是否存在失败: %w", err)
+	}
+	if existing > 0 {
+		if !isFactoryDefault {
+			logger.L().Warn("LD_BOOTSTRAP_ADMIN_PASSWORD 已设置但管理员已存在；该变量仅首次建号生效")
+		}
+		return nil
+	}
+	if !isFactoryDefault && isProdEnv() {
+		if err := validateBootstrapAdminPassword(password); err != nil {
+			return fmt.Errorf("LD_BOOTSTRAP_ADMIN_PASSWORD 不满足生产强度: %w", err)
+		}
+	}
+
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	if err != nil {
 		return fmt.Errorf("db: 生成管理员口令摘要失败: %w", err)
@@ -288,6 +311,61 @@ func bootstrapAdminPassword() (string, bool) {
 		return v, false
 	}
 	return defaultBootstrapPassword, true
+}
+
+// isProdEnv 与 conf 的 APP_ENV 口径一致：只认 prod（大小写/空白容错）。
+func isProdEnv() bool {
+	return strings.EqualFold(strings.TrimSpace(os.Getenv("APP_ENV")), "prod")
+}
+
+// validateBootstrapAdminPassword 是生产显式口令的强度门槛。
+//
+// 只约束"运维显式指定且本次会建号"的路径：出厂 admin123 有强制改密兜底，
+// 不在本函数里处理；已有 admin 时 env 不生效，也不应因此阻断重启。
+func validateBootstrapAdminPassword(pw string) error {
+	if utf8.RuneCountInString(pw) < 12 {
+		return fmt.Errorf("至少 12 位（当前 %d 位）", utf8.RuneCountInString(pw))
+	}
+	if pw == defaultBootstrapPassword {
+		return fmt.Errorf("不能使用出厂默认口令")
+	}
+	var lower, upper, digit, symbol bool
+	for _, r := range pw {
+		switch {
+		case unicode.IsSpace(r):
+			return fmt.Errorf("不能包含空白字符")
+		case unicode.IsLower(r):
+			lower = true
+		case unicode.IsUpper(r):
+			upper = true
+		case unicode.IsDigit(r):
+			digit = true
+		default:
+			symbol = true
+		}
+	}
+	classes := 0
+	for _, ok := range []bool{lower, upper, digit, symbol} {
+		if ok {
+			classes++
+		}
+	}
+	if classes < 3 {
+		return fmt.Errorf("至少包含 3 类字符（小写/大写/数字/符号），当前 %d 类", classes)
+	}
+	return nil
+}
+
+// warnPendingPasswordChange 在启动后提示仍未修改初始口令的账号；查询失败只告警。
+func warnPendingPasswordChange(gdb *gorm.DB) {
+	var n int64
+	if err := gdb.Table("users").Where("must_change_password = ?", true).Count(&n).Error; err != nil {
+		logger.L().Warn("检查未修改初始口令的账号失败", zap.Error(err))
+		return
+	}
+	if n > 0 {
+		logger.L().Warn("存在未修改初始口令的账号，请尽快登录修改", zap.Int64("count", n))
+	}
 }
 
 func seedSystemConfig(gdb *gorm.DB) error {
