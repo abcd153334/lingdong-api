@@ -2,14 +2,12 @@ package contractderive
 
 import (
 	"sort"
-	"strconv"
 	"strings"
 
 	"lingdong-api/internal/apidoc"
 	"lingdong-api/internal/model"
 	"lingdong-api/internal/modelcap"
 	"lingdong-api/internal/modelfield"
-	"lingdong-api/internal/service/billing"
 	"lingdong-api/internal/service/contract"
 )
 
@@ -110,6 +108,20 @@ func suggestImage(m model.Model, facts []BindingFacts, template modelfield.Model
 		// 按次计费的图片模型没有档位价目：给一个可编辑的起点，避免矩阵为空。
 		tiers = []string{"1K"}
 	}
+	// 契约 size 的默认值取首个档位；官方默认档由 resolution_fixed 声明。
+	// 字典序会把 1.5K 排在 1K 前，必须显式把默认档提到首位。
+	if fixed := strings.TrimSpace(m.SpecPrices.ResolutionFixed); fixed != "" {
+		if idx := indexFold(tiers, fixed); idx > 0 {
+			/* 不能原地 append 旋转：tiers[:idx] 与 tiers[idx+1:] 共用底层数组，
+			 * 先写坏第 idx 位再拼前缀会得到 "2K,1K,2K" 这类重复档位，
+			 * 契约随即因「选项值重复」编译失败（模型没有契约 = 云端不可用）。 */
+			reordered := make([]string, 0, len(tiers))
+			reordered = append(reordered, tiers[idx])
+			reordered = append(reordered, tiers[:idx]...)
+			reordered = append(reordered, tiers[idx+1:]...)
+			tiers = reordered
+		}
+	}
 	aspectValues := append([]string(nil), template.OptionDefaults.Aspects...)
 	counts := suggestCounts(m, template)
 	edit := hasAnyCap(facts, "edit_image") || hasAnyField(facts, "image", "images", "reference_images")
@@ -124,6 +136,15 @@ func suggestImage(m model.Model, facts []BindingFacts, template modelfield.Model
 		Counts:  counts,
 	}
 	return rules
+}
+
+func indexFold(values []string, target string) int {
+	for i, value := range values {
+		if strings.EqualFold(strings.TrimSpace(value), target) {
+			return i
+		}
+	}
+	return -1
 }
 
 func suggestCounts(m model.Model, template modelfield.ModelTemplate) []int64 {
@@ -150,40 +171,18 @@ func suggestCounts(m model.Model, template modelfield.ModelTemplate) []int64 {
 func suggestPixels(tiers, aspects []string) map[string]map[string]string {
 	out := make(map[string]map[string]string, len(tiers))
 	for _, tier := range tiers {
-		side, ok := billing.TierSidePixels(tier)
-		if !ok {
-			continue
-		}
 		row := make(map[string]string, len(aspects))
 		for _, aspect := range aspects {
-			row[aspect] = pixelOf(side, aspect)
+			if px := apidoc.PixelForTierAspect(tier, aspect); px != "" {
+				row[aspect] = px
+			}
 		}
-		out[tier] = row
+		/* 整档都推不出来就不写入空行：缺格由契约校验报告，不能伪造矩阵 */
+		if len(row) > 0 {
+			out[tier] = row
+		}
 	}
 	return out
-}
-
-func pixelOf(side int, aspect string) string {
-	if aspect == "auto" || aspect == "adaptive" {
-		return "auto"
-	}
-	parts := strings.Split(aspect, ":")
-	if len(parts) != 2 {
-		return ""
-	}
-	w, err1 := strconv.Atoi(parts[0])
-	h, err2 := strconv.Atoi(parts[1])
-	if err1 != nil || err2 != nil || w <= 0 || h <= 0 {
-		return ""
-	}
-	width := side
-	height := int(float64(side) * float64(h) / float64(w))
-	width -= width % 2
-	height -= height % 2
-	if width <= 0 || height <= 0 {
-		return ""
-	}
-	return strconv.Itoa(width) + "x" + strconv.Itoa(height)
 }
 
 func suggestVideo(m model.Model, facts []BindingFacts, template modelfield.ModelTemplate) *modelcap.VideoRules {

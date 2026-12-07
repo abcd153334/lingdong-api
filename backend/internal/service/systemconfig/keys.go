@@ -12,7 +12,7 @@ const Mask = "******"
 // Keys 是冻结的键集（33 个）。
 //
 // 新增/删除键要同时改：seed、前端 AdminConfigValues、e2e config.spec 的键数断言、
-// docs/v1.1 的 system_config 键表。prototype/mock-data.js 是设计稿快照，不参与运行。
+// docs/v1.1 的 system_config 键表。历史设计稿已归档到 _workspace/archive/prototype，不参与运行。
 //
 // 已删除的三个键（不再有对应概念，留痕备查）：
 //   - recharge_ratio：额度刻度（qpc）。金额已是绝对微，没有「1 元兑多少额度」这层换算；

@@ -29,6 +29,7 @@ APP_ENV=prod
 POSTGRES_PASSWORD=dummy_password_for_config
 REDIS_PASSWORD=dummy_password_for_config
 APP_ENCRYPTION_KEY=0123456789abcdef0123456789abcdef
+LD_IMAGE=ghcr.io/abcd153334/lingdong-api
 # 集群编排要求的共享依赖与节点角色（仅用于 config 解析）。
 DATABASE_URL=postgres://postgres:postgres@db:5432/ld?sslmode=disable
 REDIS_ADDR=redis:6379
@@ -59,6 +60,17 @@ if TAG=v0.0.0 docker compose --env-file "$TMP_ENV" -f optional/cluster/docker-co
   echo "PASS cluster 可解析"
 else
   echo "FAIL cluster 无法解析：$(head -2 /tmp/ld-c2.err | tr '\n' ' ')"
+  fail=1
+fi
+
+echo "== 正向：LD_IMAGE 仓库名 + TAG 拼出精确镜像"
+img_line="$(LD_IMAGE=registry.example.com/you/lingdong-api TAG=v1.2.3 \
+  docker compose --env-file "$TMP_ENV" -f docker-compose.yml config 2>/dev/null \
+  | sed -n 's/^ *image: *//p' | grep 'registry.example.com/you/lingdong-api' | head -n1 || true)"
+if [ "$img_line" = "registry.example.com/you/lingdong-api:v1.2.3" ]; then
+  echo "PASS LD_IMAGE 与 TAG 拼接一致"
+else
+  echo "FAIL LD_IMAGE/TAG 拼接异常：${img_line:-<空>}"
   fail=1
 fi
 

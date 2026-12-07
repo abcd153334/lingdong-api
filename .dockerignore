@@ -30,3 +30,8 @@ artifacts
 backend/data
 .trae
 .trae-html-share-packages
+_workspace
+.dev
+.dev-logs
+.screenshots
+AGENTS.md

@@ -215,6 +215,9 @@ func seedAdmin(gdb *gorm.DB) error {
 		}
 		return nil
 	}
+	if err := bootstrapAdminPolicy(existing, isFactoryDefault, isProdEnv()); err != nil {
+		return err
+	}
 	if !isFactoryDefault && isProdEnv() {
 		if err := validateBootstrapAdminPassword(password); err != nil {
 			return fmt.Errorf("LD_BOOTSTRAP_ADMIN_PASSWORD 不满足生产强度: %w", err)
@@ -248,7 +251,9 @@ func seedAdmin(gdb *gorm.DB) error {
 	if res.RowsAffected > 0 {
 		msg := "已创建管理员账号 admin"
 		if isFactoryDefault {
-			msg += "，出厂口令见 README「初始口令」，首个登录会被强制改密"
+			msg += "（dev/test 出厂口令，首个登录会被强制改密）"
+		} else {
+			msg += "（初始口令来自 LD_BOOTSTRAP_ADMIN_PASSWORD，仅首次建号生效）"
 		}
 		logger.L().Info(msg, zap.String("username", "admin"))
 	}
@@ -302,10 +307,11 @@ func seedDefaultApp(gdb *gorm.DB) error {
 	return nil
 }
 
-// bootstrapAdminPassword 返回初始超管口令，以及它是否取的是出厂默认值。
+// bootstrapAdminPassword 返回初始超管口令，以及它是否取的是 dev/test 出厂默认值。
 //
 // 第二个返回值直接决定 must_change_password：出厂口令写在本仓库文档里、人人可见，
 // 只够进门，进门必须先改密；运维显式指定的口令视为有意选择（CI、自动化建环境），不拦。
+// 生产环境不允许落到出厂默认值，由 bootstrapAdminPolicy 在 seedAdmin 里拒绝。
 func bootstrapAdminPassword() (string, bool) {
 	if v := strings.TrimSpace(os.Getenv(bootstrapAdminEnv)); v != "" {
 		return v, false
@@ -318,9 +324,19 @@ func isProdEnv() bool {
 	return strings.EqualFold(strings.TrimSpace(os.Getenv("APP_ENV")), "prod")
 }
 
+// bootstrapAdminPolicy 是生产首次建号的安全闸门：
+// 空库 + APP_ENV=prod + 未设置 LD_BOOTSTRAP_ADMIN_PASSWORD 时，
+// 拒绝把公开的 admin123 写进生产库。dev/test 保持原行为（并强制首登改密）。
+func bootstrapAdminPolicy(existing int64, isFactoryDefault, prod bool) error {
+	if existing == 0 && prod && isFactoryDefault {
+		return fmt.Errorf("APP_ENV=prod 必须设置 LD_BOOTSTRAP_ADMIN_PASSWORD（≥12 位、3 类字符）；先执行 bash deploy/ld.sh init 生成，或显式设置环境变量")
+	}
+	return nil
+}
+
 // validateBootstrapAdminPassword 是生产显式口令的强度门槛。
 //
-// 只约束"运维显式指定且本次会建号"的路径：出厂 admin123 有强制改密兜底，
+// 只约束"运维显式指定且本次会建号"的路径：dev/test 出厂 admin123 有强制改密兜底，
 // 不在本函数里处理；已有 admin 时 env 不生效，也不应因此阻断重启。
 func validateBootstrapAdminPassword(pw string) error {
 	if utf8.RuneCountInString(pw) < 12 {

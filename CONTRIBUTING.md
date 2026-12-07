@@ -24,7 +24,9 @@ powershell -File scripts/verify.ps1  # 本地全量（run.sh + Playwright）
 
 以下**永不入库**，`scripts/check-repo-hygiene.sh` 会拦：
 
-`docs/`、`API文档/`、`prototype/`、`lab/`、`data/`、`evidence/`、`.workbuddy/`
+`docs/`、`API文档/`、`_workspace/`、`prototype/`、`lab/`、`data/`、`evidence/`、`.workbuddy/`
+
+工作区布局、临时文件、文档归档与删除安全规则见根目录 [`AGENTS.md`](AGENTS.md)。
 
 密钥、口令、云 AK、生产域名、内网拓扑、个人邮箱 —— **零容忍**。
 

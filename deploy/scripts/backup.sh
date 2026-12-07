@@ -16,6 +16,9 @@
 source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/lib/compose.sh"
 
+# 备份含用户、余额、流水、邮箱等数据：默认按最严格权限落盘。
+umask 077
+
 OUT_DIR="$DEPLOY_DIR/backups"
 KEEP_DAYS=14
 # auto：按 storage.active 判断（默认行为）；1：强制打包；0：强制跳过。
@@ -35,9 +38,12 @@ while [ $# -gt 0 ]; do
 done
 
 require_docker
+pg_cid="$(compose ps -q postgres 2>/dev/null | head -n1 | tr -d '\r' || true)"
+[ -n "$pg_cid" ] || die "当前编排没有本地 postgres 服务（cluster/外部库）：backup.sh 只支持单机内置 PG；请用宿主 pg_dump/psql 手工备份"
 [ -n "$DSN" ] || DSN="$(resolve_dsn)"
 
 mkdir -p "$OUT_DIR"
+chmod 700 "$OUT_DIR"
 ts="$(date +%Y%m%d-%H%M%S)"
 dump="$OUT_DIR/lingdong-$ts.dump"
 meta="$OUT_DIR/lingdong-$ts.verify.txt"
@@ -49,6 +55,7 @@ if ! compose exec -T postgres pg_dump "$DSN" --format=custom --no-owner --no-acl
   die "pg_dump 失败（检查 DATABASE_URL 与 postgres 容器状态）"
 fi
 [ -s "$dump" ] || die "dump 为空：$dump"
+chmod 600 "$dump"
 ok "dump 完成（$(du -h "$dump" | awk '{print $1}')）"
 
 log "采集账务指纹"
@@ -104,12 +111,14 @@ fi
   echo "storage_active = $storage_active"
   echo "note        = APP_ENCRYPTION_KEY 不在此文件中，必须单独保管"
 } > "$meta"
+chmod 600 "$meta"
 ok "指纹已写入 $(basename "$meta")"
 
 if [ "$WITH_STORAGE" = "1" ]; then
   tgz="$OUT_DIR/lingdong-storage-$ts.tgz"
   log "打包本地文件副本（storagedata）→ $tgz"
   if compose exec -T backend tar czf - -C /app/data . > "$tgz"; then
+    chmod 600 "$tgz"
     echo "storage_file = $(basename "$tgz")" >> "$meta"
     echo "storage_sha256 = $(sha256_of "$tgz")" >> "$meta"
     ok "storage 打包完成"

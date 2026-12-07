@@ -6,7 +6,7 @@ import (
 )
 
 // 出厂口令是本轮部署简化里唯一"功能正确性 + 安全语义"同时挂在一条语句上的地方：
-// 改错一个字，要么进不去（口令不是 admin123），要么永久弱口令（不再强制改密）。
+// dev/test 改错一个字，要么进不去，要么永久弱口令；生产不允许落到公开出厂口令。
 func TestValidateBootstrapAdminPassword(t *testing.T) {
 	cases := []struct {
 		name string
@@ -29,6 +29,30 @@ func TestValidateBootstrapAdminPassword(t *testing.T) {
 		}
 		if !c.ok && err == nil {
 			t.Fatalf("%s：弱口令被放行：%q", c.name, c.pw)
+		}
+	}
+}
+
+func TestBootstrapAdminPolicy(t *testing.T) {
+	cases := []struct {
+		name      string
+		existing  int64
+		factory   bool
+		prod      bool
+		wantError bool
+	}{
+		{"生产空库 + 出厂口令", 0, true, true, true},
+		{"生产空库 + 显式口令", 0, false, true, false},
+		{"生产已有 admin + 出厂口令", 1, true, true, false},
+		{"dev/test 空库 + 出厂口令", 0, true, false, false},
+	}
+	for _, c := range cases {
+		err := bootstrapAdminPolicy(c.existing, c.factory, c.prod)
+		if c.wantError && err == nil {
+			t.Fatalf("%s：期望拒绝，实际放行", c.name)
+		}
+		if !c.wantError && err != nil {
+			t.Fatalf("%s：期望放行，实际拒绝：%v", c.name, err)
 		}
 	}
 }

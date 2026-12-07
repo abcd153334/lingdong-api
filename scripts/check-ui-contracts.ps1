@@ -7,7 +7,7 @@
 # 设计约束：
 #   1) 只做静态断言（grep 级），不启动 dev server、不依赖后端；可随时单跑；
 #   2) 失败即阻断（退出码 1），并由 scripts/verify.ps1 串行链调用；
-#   3) 每次运行归档 outputs/gate-reports/ui-contracts-<stamp>.md。
+#   3) 每次运行归档 _workspace/reports/gates/ui-contracts-<stamp>.md。
 #
 # 用法：
 #   powershell -File scripts/check-ui-contracts.ps1
@@ -24,7 +24,7 @@ $WebDir = Join-Path $Root 'web'
 $SrcDir = Join-Path $WebDir 'src'
 $PagesDir = Join-Path $SrcDir 'pages'
 $StyleDir = Join-Path $SrcDir 'styles'
-$ReportDir = Join-Path $Root 'outputs/gate-reports'
+$ReportDir = Join-Path $Root '_workspace/reports/gates'
 
 if (-not (Test-Path $PagesDir)) { Write-Host "pages dir not found: $PagesDir" -ForegroundColor Red; exit 1 }
 if (-not (Test-Path $ReportDir)) { New-Item -ItemType Directory -Path $ReportDir -Force | Out-Null }

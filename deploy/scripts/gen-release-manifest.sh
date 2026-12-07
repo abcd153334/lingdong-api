@@ -14,6 +14,7 @@
 set -euo pipefail
 
 source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/lib/version.sh"
 
 TAG_ARG="${1-}"
 [ -n "$TAG_ARG" ] || die "用法：bash deploy/scripts/gen-release-manifest.sh <TAG> [--notes 文案] [--out 路径]"
@@ -31,14 +32,8 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-case "$TAG_ARG" in
-  local|latest) die "拒绝 $TAG_ARG：清单里的版本必须是可追溯的发布 tag" ;;
-esac
-
-# 与后端 releasecheck 同一套形状（vX.Y.Z + 可选后缀）。两边不一致的后果是
-# "发布者按清单写对了、管理台却判非法"。
-if ! printf '%s' "$TAG_ARG" | grep -Eq '^v?[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}([-+][0-9A-Za-z.]+)?$'; then
-  die "版本号形状不合法：$TAG_ARG（应为 vX.Y.Z）"
+if ! is_release_tag "$TAG_ARG"; then
+  die "版本号形状不合法：$TAG_ARG（只接受稳定版 vX.Y.Z；预发布不要进入正式清单）"
 fi
 
 # commit 只在能解析到 tag 时写入：它是"tag 没被移动"的凭据，

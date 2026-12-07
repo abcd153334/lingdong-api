@@ -17,6 +17,11 @@
 source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/lib/compose.sh"
 
+# 兼容旧 .env：升级到引入 LD_IMAGE 的版本时，幂等补齐缺失键（不覆盖已有值）。
+if [ -f "$ENV_FILE" ]; then
+  bash "$SCRIPT_DIR/init-env.sh" >/dev/null 2>&1 || true
+fi
+
 # 清掉执行器带过来的数据库连接串。
 #
 # 一键更新的执行器是 systemd 服务，它的 EnvironmentFile（/etc/lingdong/updater.conf）
@@ -165,8 +170,11 @@ fi
 # 健康检查才发现 —— 而那时外层命令预算已经烧掉一半，回滚窗口被挤压。
 sleep 2
 # 两种模式都要判：全量 `up -d` 同样可能"建出来就崩"，只是它还多带了 pg/redis。
-if [ "$(docker inspect -f '{{.State.Running}}' lingdong-backend 2>/dev/null)" != "true" ]; then
-  die "后端容器未处于运行态（建出来即退出）—— 先看 docker logs lingdong-backend"
+# 用 compose 服务名取容器 ID，单机（container_name）与 cluster（无 container_name）都适用。
+backend_cid="$(compose ps -q backend 2>/dev/null | head -n1 | tr -d '\r' || true)"
+[ -n "$backend_cid" ] || die "找不到 backend 容器（compose ps -q backend 为空）—— 先看 docker compose logs backend"
+if [ "$(docker inspect -f '{{.State.Running}}' "$backend_cid" 2>/dev/null)" != "true" ]; then
+  die "后端容器未处于运行态（建出来即退出）—— 先看 docker compose logs backend"
 fi
 
 case "$HEALTH_WAIT" in

@@ -55,6 +55,19 @@ case "${1-}" in
         echo "版本：$TAG（取自当前 checkout 的 tag）"
       fi
     fi
+    # --pull 不带 TAG = 拉 latest，无法回答“回滚到哪一版”。生产直接拒绝。
+    if [ "$pull" = "1" ] && [ -z "${TAG:-}" ]; then
+      app_env="$(sed -n 's/^APP_ENV=//p' "$DIR/.env" 2>/dev/null | tail -1)"
+      case "$app_env" in
+        prod)
+          echo "FAIL APP_ENV=prod 时 --pull 必须指定 TAG（禁止 latest）：先 git checkout <TAG> 或 export TAG=<TAG>" >&2
+          exit 1
+          ;;
+        *)
+          echo "WARN 未指定 TAG，--pull 将使用 :latest（仅适合试用，不可回滚到明确版本）" >&2
+          ;;
+      esac
+    fi
     if [ "$pull" = "1" ]; then
       # --pull 拉预构建镜像（几十秒）。拉不到就**自动退回本地构建**：
       # 国内服务器访问 ghcr.io 时通时不通，在这里硬失败等于把用户堵在门外。
@@ -68,7 +81,7 @@ case "${1-}" in
       # 默认构建：验的是"这份 checkout 能不能跑"。镜像已存在时 Docker 会复用层缓存。
       ( cd "$DIR" && docker compose -f "$COMPOSE_FILE" up -d --build "${args[@]}" )
     fi
-    bash "$DIR/scripts/healthcheck.sh" --wait 180
+    bash "$DIR/scripts/healthcheck.sh" --wait 180 --require-db
     # 记账：让 deploy/.release 与"正在跑的版本"一致。
     # agent 用它回答"上一版是谁"（回退点）、upgrade.sh 用它打印回滚命令，
     # 而它们只认 tag-release.sh 写的格式 —— `up` 是另一条起站路径，必须补这一步。
@@ -76,10 +89,15 @@ case "${1-}" in
       bash "$DIR/scripts/tag-release.sh" "$TAG" --record-only >/dev/null 2>&1 \
         || echo "⚠ 写 deploy/.release 失败（不影响运行；自动回退点会缺失）" >&2
     fi
-    # 出厂口令是公开值，直接说清楚，不藏在日志或文件里。
+    # 生产初始口令只在 .env 里，不打印明文；dev/test 才提示公开的出厂口令。
     port="$(sed -n 's/^APP_PORT=//p' "$DIR/.env" 2>/dev/null | tail -1)"
-    echo "  管理台: http://127.0.0.1:${port:-8088}   账号 admin / admin123（首个登录会被强制改密）"
-    echo "  生产显式设置 LD_BOOTSTRAP_ADMIN_PASSWORD 时需 ≥12 位且至少 3 类字符，不要用 admin123 跳过强制改密"
+    app_env="$(sed -n 's/^APP_ENV=//p' "$DIR/.env" 2>/dev/null | tail -1)"
+    if [ "$app_env" = "prod" ]; then
+      echo "  管理台: http://127.0.0.1:${port:-8088}   账号 admin"
+      echo "  初始口令见 deploy/.env 的 LD_BOOTSTRAP_ADMIN_PASSWORD（权限 600，仅首次建号生效）"
+    else
+      echo "  管理台: http://127.0.0.1:${port:-8088}   账号 admin / admin123（dev/test 出厂口令，首个登录强制改密）"
+    fi
     ;;
   init)        bash "$DIR/scripts/init-env.sh" ;;
   down)

@@ -38,6 +38,8 @@ done
 [ "$CONFIRM" = "1" ] || die "这是破坏性操作：必须显式加 --i-know（并在非生产库上先演练）"
 [ -n "$TARGET_DSN" ] || die "必须指定 --target-dsn（不要把备份直接覆盖到生产库）"
 require_docker
+pg_cid="$(compose ps -q postgres 2>/dev/null | head -n1 | tr -d '\r' || true)"
+[ -n "$pg_cid" ] || die "当前编排没有本地 postgres 服务（cluster/外部库）：restore.sh 只支持单机内置 PG；请用宿主 pg_restore/psql 手工恢复"
 
 # 默认找同名 verify 文件
 if [ -z "$VERIFY_FILE" ]; then

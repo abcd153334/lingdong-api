@@ -44,8 +44,8 @@ location ^~ /
     proxy_set_header X-Real-IP $remote_addr;
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     proxy_set_header REMOTE-HOST $remote_addr;
-    proxy_set_header Upgrade $http_upgrade;
-    proxy_set_header Connection $connection_upgrade;
+    # 本系统使用 SSE，不使用 WebSocket；不设置 Upgrade/Connection，
+    # 避免面板 nginx.conf 未定义 $connection_upgrade 时 nginx -t 失败。
     # 对外绝对地址（图标 icon_url、任务产物直链、文档示例）由 siteurl.Base 推导，
     # 没有 site.api_base_url 配置时它用这个头判 scheme。不传就一律算成 http，
     # 于是 https 站点里下发 http 的图片地址，浏览器按混合内容拦掉。

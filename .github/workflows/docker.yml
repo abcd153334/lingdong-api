@@ -69,10 +69,7 @@ jobs:
       - name: 校验版本号形状
         run: |
           TAG="${{ steps.meta.outputs.tag }}"
-          case "$TAG" in
-            v[0-9]*.[0-9]*.[0-9]*) ;;
-            *) echo "VERSION 不是发布 tag：'$TAG'（应为 vX.Y.Z）" >&2; exit 1 ;;
-          esac
+          bash deploy/scripts/check-release-tag.sh "$TAG"
 
       - uses: docker/build-push-action@v6
         with:

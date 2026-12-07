@@ -11,7 +11,7 @@
 #   powershell -File scripts/verify.ps1
 #   powershell -File scripts/verify.ps1 -SkipPlaywright
 #
-# 报告落在 outputs/gate-reports/（已被 .gitignore 忽略）。
+# 报告落在 _workspace/reports/gates/（已被 .gitignore 忽略）。
 # 退出码：0 = 全部通过；1 = 存在失败（报告已归档）
 
 [CmdletBinding()]
@@ -24,7 +24,7 @@ param(
 $ErrorActionPreference = 'Continue'
 $Root = Split-Path -Parent $PSScriptRoot
 $Workspace = Split-Path -Parent $Root
-$ReportDir = Join-Path $Root 'outputs/gate-reports'
+$ReportDir = Join-Path $Root '_workspace/reports/gates'
 
 if (-not (Test-Path $ReportDir)) { New-Item -ItemType Directory -Path $ReportDir -Force | Out-Null }
 

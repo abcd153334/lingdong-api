@@ -104,7 +104,7 @@ func arkModelSeeds() []presetModel {
 		RefImagesMax: 10,
 		Counts:       []int64{1},
 		Aspects:      seedreamAspects(),
-		Pixels:       apidoc.Seedream55TierPixels,
+		Pixels:       seedreamPixels([]string{"1K", "1.5K", "2K"}),
 	}, seedream55ExtraParams())
 	// 输入图 0.05 元/张；RefImageFree 不配置 = 无免费张数。
 	seedream55.Spec.RefImagePrice = ptr(money.MustParse("0.05"))
@@ -162,7 +162,7 @@ func arkModelSeeds() []presetModel {
 		RefImagesMax: 9, RefVideosMax: 3, RefAudiosMax: 3,
 		VideoAspects: videoAspects(), Durations: durationRange(4, 15),
 	}, seedanceExtraParams())
-	// 官方图片价（参考售价）：
+	// 平台图片参考价（官方 API 文档不含价格，最终以官方价目/运营确认为准）：
 	//   pro 1K/1.5K=0.30、2K 单图 0.60 / 图层 0.30 → 平台单档取中间 0.45；
 	//   flash 0.12/张；lite 0.22/张。
 	seedreamPro := img("doubao-seedream-5-0-pro-260628", "Seedream 5.0 pro", []apidoc.Cap{
@@ -170,7 +170,7 @@ func arkModelSeeds() []presetModel {
 	}, map[string]int64{
 		"1K": money.MustParse("0.30"), "1.5K": money.MustParse("0.30"), "2K": money.MustParse("0.45"),
 	}, "2K", 17, &presetCapability{
-		RefImagesMax: 10, Counts: []int64{1}, Aspects: seedreamAspects(), Pixels: apidoc.Seedream55TierPixels,
+		RefImagesMax: 10, Counts: []int64{1}, Aspects: seedreamAspects(), Pixels: seedreamPixels([]string{"1K", "1.5K", "2K"}),
 	}, seedreamProExtraParams())
 	// 首张输入图免费，第 2 张起 0.02 元/张。
 	seedreamPro.Spec.RefImagePrice = ptr(money.MustParse("0.02"))
@@ -180,7 +180,7 @@ func arkModelSeeds() []presetModel {
 	}, map[string]int64{
 		"1K": money.MustParse("0.12"), "1.5K": money.MustParse("0.12"), "2K": money.MustParse("0.12"),
 	}, "2K", 17, &presetCapability{
-		RefImagesMax: 10, Counts: []int64{1}, Aspects: seedreamAspects(), Pixels: apidoc.Seedream55TierPixels,
+		RefImagesMax: 10, Counts: []int64{1}, Aspects: seedreamAspects(), Pixels: seedreamPixels([]string{"1K", "1.5K", "2K"}),
 	}, seedreamProExtraParams())
 	seedreamLite := img("doubao-seedream-5-0-260128", "Seedream 5.0 lite", []apidoc.Cap{
 		apidoc.CapT2I, apidoc.CapI2I, apidoc.CapImageGroup,
@@ -188,7 +188,7 @@ func arkModelSeeds() []presetModel {
 	}, map[string]int64{
 		"2K": money.MustParse("0.22"), "3K": money.MustParse("0.22"), "4K": money.MustParse("0.22"),
 	}, "2K", 15, &presetCapability{
-		RefImagesMax: 14, Aspects: seedreamAspects(), Pixels: apidoc.SeedreamLiteTierPixels,
+		RefImagesMax: 14, Counts: []int64{1}, Aspects: seedreamAspects(), Pixels: seedreamPixels([]string{"2K", "3K", "4K"}),
 	}, seedreamLiteExtraParams())
 	return []presetModel{
 		// —— 图像 ——
@@ -204,9 +204,33 @@ func arkModelSeeds() []presetModel {
 	}
 }
 
-// seedreamAspects 是 Seedream 支持的 11 个画幅（平台统一要求，含 9:21）。
+// seedreamPixels 按模型实际档位从全局矩阵取格；3K 等未预设行由同一公式兜底。
+func seedreamPixels(tiers []string) map[string]map[string]string {
+	out := make(map[string]map[string]string, len(tiers))
+	for _, tier := range tiers {
+		row := make(map[string]string, len(seedreamAspects()))
+		for _, aspect := range seedreamAspects() {
+			if px := apidoc.PixelForTierAspect(tier, aspect); px != "" {
+				row[aspect] = px
+			}
+		}
+		if len(row) > 0 {
+			out[tier] = row
+		}
+	}
+	return out
+}
+
+// seedreamAspects 是 Seedream 支持的 15 个通用画幅（与服务端/桌面 pixel-presets 一致）。
 func seedreamAspects() []string {
-	return []string{"1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3", "5:4", "4:5", "21:9", "9:21"}
+	// 官方《图片生成 API》size 一节列出的 11 个画幅。
+	// 不能扩到通用表的 1:3 / 3:1 / 2:1 / 1:2：这几个画幅在 2K 已经被
+	// 面积/长边上限顶满（如 2K 1:3 = 1280x3840），更高档位推不出**不同**像素，
+	// 契约会把两个档位归并成同一个选项值而整体编译失败（模型失去契约）。
+	return []string{
+		"1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3",
+		"5:4", "4:5", "21:9", "9:21",
+	}
 }
 
 // videoAspects 是官方视频宽高比（含 adaptive）。

@@ -10,9 +10,10 @@
 | `8088` | 本系统**唯一对外端口**（宿主 `127.0.0.1:8088` → 应用的 8080），`deploy/.env` 的 `APP_PORT` 可改 |
 | `443` | 用户真正访问的端口，由下面两种入口之一提供 |
 
-**不要再给入口层配静态缓存、gzip、安全响应头**：这些由应用自己下发（`internal/webui`），
-入口层只做 TLS 与转发。配两遍只会出现两套真相源 —— 以前那套 nginx 配置就因此
-同时存在"双份 Cache-Control"和"nosniff 被 `add_header` 中断"两个 bug。
+**不要再给入口层配静态缓存、gzip、多余安全响应头**：这些由应用自己下发（`internal/webui`），
+入口层只做 TLS 与转发。唯一例外是 `X-Content-Type-Options: nosniff`（应用只在部分响应上设置，
+入口层补全更安全）；HSTS 按下面的上线顺序显式开启。配两遍只会出现两套真相源 ——
+以前那套 nginx 配置就因此同时存在"双份 Cache-Control"和"nosniff 被 `add_header` 中断"两个 bug。
 
 ## 两种正式入口，选一种
 
@@ -92,7 +93,7 @@ API 域名开 h3 零收益：关掉 `listen 443 quic` / `http3 on` / `Alt-Svc` �
 ## 上线顺序（HSTS 尤其）
 
 1. 先只开 80，确认 ACME 能签发（`/.well-known/acme-challenge/` 可达）。
-2. 开 443 + `http2 on`，**先不加 HSTS**，用 `curl -I https://域名` 与浏览器各验一遍。
+2. 开 443 + `listen 443 ssl http2`（兼容 nginx 1.22/1.24），**先不加 HSTS**，用 `curl -I https://域名` 与浏览器各验一遍。
 3. 再加 `Strict-Transport-Security: max-age=31536000; includeSubDomains`。
 4. 出问题时只能 `max-age=0` 撤回——浏览器已经记住的那一年无法撤销，所以第 2 步不能省。
 
@@ -102,7 +103,7 @@ API 域名开 h3 零收益：关掉 `listen 443 quic` / `http3 on` / `Alt-Svc` �
 curl -sS http://127.0.0.1:8088/api/health        # 本机入口本身通（不经过 TLS 层）
 nginx -t                                         # 语法
 curl -sSI http://域名 | head -1                  # 301 → https
-curl -sSI https://域名 | grep -i strict-transport
+curl -sSI https://域名 | grep -i strict-transport   # 仅在已开启 HSTS 后检查
 curl -sS  https://域名/api/health                # 200，version 与 deploy/.release 一致
 # 长请求不被掐断（需要 LD_DIAG_HOLD_TOKEN）
 curl -sS "https://域名/api/diag/hold?seconds=120"

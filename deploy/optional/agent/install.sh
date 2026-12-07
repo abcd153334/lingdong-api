@@ -49,7 +49,7 @@ if [ "$UNINSTALL" = "1" ]; then
   exit 0
 fi
 
-command -v docker >/dev/null 2>&1 || { echo "缺少 docker：先按 docs/deployment/installation/docker.md 装好" >&2; exit 1; }
+command -v docker >/dev/null 2>&1 || { echo "缺少 docker：先按 https://docs.docker.com/engine/install/ 装好" >&2; exit 1; }
 command -v git >/dev/null 2>&1 || { echo "缺少 git" >&2; exit 1; }
 [ -d "$REPO_PATH/.git" ] || { echo "$REPO_PATH 不是 git 工作区：生产目录必须是独立 clone" >&2; exit 1; }
 
@@ -59,7 +59,10 @@ source "$REPO_PATH/deploy/scripts/lib/common.sh"
 source "$REPO_PATH/deploy/scripts/lib/compose.sh"
 
 [ -f "$REPO_PATH/deploy/.env" ] || { echo "缺 $REPO_PATH/deploy/.env：先按 deploy/.env.example 生成" >&2; exit 1; }
-compose_ps_running | grep -qx postgres || { echo "postgres 容器未运行：先 docker compose up -d" >&2; exit 1; }
+compose_ps_running | grep -qx postgres || {
+  echo "当前编排没有本地 postgres 容器（cluster/外部库）：执行器请手工配置 /etc/lingdong/updater.conf" >&2
+  exit 1
+}
 
 # 取当前发布镜像：显式 --image > deploy/.release 的 version > 直接 die。
 # 不猜 "latest"：那会把执行器装成"某个不属于这台机器的版本"。

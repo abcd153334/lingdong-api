@@ -34,7 +34,7 @@ section() { printf '\n\033[1m%s\033[0m\n' "$1"; }
 # ---------- 1. 顶层白名单 ----------
 section "1/5 顶层范围"
 ALLOWED_TOP='^(\.github|backend|web|deploy|scripts|testdata)/'
-ALLOWED_ROOT='^(README\.md|CONTRIBUTING\.md|\.gitignore|\.gitattributes|\.dockerignore)$'
+ALLOWED_ROOT='^(README\.md|CONTRIBUTING\.md|AGENTS\.md|\.gitignore|\.gitattributes|\.dockerignore)$'
 bad_top=$(git ls-files | grep -vE "$ALLOWED_TOP" | grep -vE "$ALLOWED_ROOT")
 if [ -n "$bad_top" ]; then
   while IFS= read -r f; do report "不允许的顶层路径: $f"; done <<< "$(echo "$bad_top" | head -20)"
@@ -46,7 +46,7 @@ fi
 
 # ---------- 2. 禁止路径 ----------
 section "2/5 禁止路径"
-DENY='^(docs/|API文档/|prototype/|lab/|data/|evidence/|outputs/|xunhupay-master/|new-api/|源代码|\.trae/|\.workbuddy/|deploy/backups/|deploy/\.release|scripts/dev(\.ps1|-db\.ps1|-env\.ps1|-up\.ps1)$|scripts/setup-pg-user\.ps1$|scripts/live-rebuild\.py$|scripts/reset-doc-groups\.ps1$|scripts/duomi-nano-protocol\.sql$|scripts/gen-docs-fixtures\.mjs$|deploy/scripts/check-docs\.sh$|deploy/scripts/gen-env-doc\.sh$)'
+DENY='^(docs/|API文档/|_workspace/|prototype/|lab/|data/|evidence/|outputs/|xunhupay-master/|new-api/|源代码|\.trae/|\.workbuddy/|\.dev-logs/|\.screenshots/|deploy/backups/|deploy/\.release|scripts/dev(\.ps1|-db\.ps1|-env\.ps1|-up\.ps1)$|scripts/setup-pg-user\.ps1$|scripts/live-rebuild\.py$|scripts/reset-doc-groups\.ps1$|scripts/duomi-nano-protocol\.sql$|scripts/gen-docs-fixtures\.mjs$|deploy/scripts/check-docs\.sh$|deploy/scripts/gen-env-doc\.sh$)'
 bad_path=$(git ls-files | grep -E "$DENY")
 if [ -n "$bad_path" ]; then
   while IFS= read -r f; do report "禁止入库: $f"; done <<< "$(echo "$bad_path" | head -20)"
@@ -58,7 +58,7 @@ fi
 
 # ---------- 3. .md 白名单 ----------
 section "3/5 文档白名单"
-MD_ALLOWED='^(README\.md|CONTRIBUTING\.md|deploy/README\.md|deploy/edge/[^/]*\.md|deploy/edge/[^/]+/[^/]*\.md|deploy/optional/[^/]+/[^/]*\.md|backend/internal/service/agent/skill/[^/]+\.md|backend/internal/apidoc/testdata/[^/]+\.md)$'
+MD_ALLOWED='^(README\.md|CONTRIBUTING\.md|AGENTS\.md|deploy/README\.md|deploy/edge/[^/]*\.md|deploy/edge/[^/]+/[^/]*\.md|deploy/optional/[^/]+/[^/]*\.md|backend/internal/service/agent/skill/[^/]+\.md|backend/internal/apidoc/testdata/[^/]+\.md)$'
 bad_md=$(git ls-files '*.md' | grep -vE "$MD_ALLOWED")
 if [ -n "$bad_md" ]; then
   while IFS= read -r f; do report "多余文档: $f"; done <<< "$(echo "$bad_md" | head -20)"

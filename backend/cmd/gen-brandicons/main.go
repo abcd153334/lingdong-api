@@ -10,7 +10,7 @@
 //
 //	go run ./cmd/gen-brandicons
 //
-// 源目录是仓库根的 `API文档/ai-logo`，只在开发机存在、不参与编译；
+// 源目录是本地工作区的 `_workspace/reference/API文档/ai-logo`，只在开发机存在、不参与编译；
 // 真正被打包的是产物 internal/assets/brandicon/icons/*.png（go:embed）。
 // `go:embed` 不允许引用包目录之外的路径，所以必须先复制进来。
 package main
@@ -26,7 +26,7 @@ import (
 
 const (
 	// srcDir 相对 backend/（本命令的约定工作目录）。
-	srcDir = "../API文档/ai-logo"
+	srcDir = "../_workspace/reference/API文档/ai-logo"
 	// dstDir 必须与 go:embed 的路径一致。
 	dstDir = "internal/assets/brandicon/icons"
 )

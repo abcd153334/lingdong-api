@@ -17,7 +17,8 @@
 
 services:
   backend:
-    image: "${LD_IMAGE:-ghcr.io/abcd153334/lingdong-api:${TAG:?TAG 必须显式指定（禁止 latest）}}"
+    # LD_IMAGE 只写仓库名，不带 tag；版本由 TAG 决定（cluster 必须给精确 TAG）。
+    image: "${LD_IMAGE:?LD_IMAGE 必须配置为镜像仓库名（不含 tag）}:${TAG:?TAG 必须显式指定（禁止 latest）}"
     build:
       context: ../../..
       dockerfile: deploy/backend.Dockerfile

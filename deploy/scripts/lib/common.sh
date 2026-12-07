@@ -82,22 +82,16 @@ resolve_app_port() {
   printf '%s' "${p:-8088}"
 }
 
-# 应用镜像的完整引用。镜像名只有一处定义（编排的默认值），脚本按同一规则拼，
-# 否则「tag-release 构建的名字」与「upgrade 检查的名字」会各写一份、迟早分叉。
-# 用户的私有仓库用 .env 里的 LD_IMAGE 覆盖（完整引用或"仓库名"两种写法都接受）。
-APP_IMAGE_REPO="ghcr.io/abcd153334/lingdong-api"
-
+# 应用镜像引用：LD_IMAGE 只允许写仓库名（不含 tag），版本一律由 TAG 拼上。
+# 与 docker-compose.yml / cluster 编排保持同一语义，避免「安装的是 A、启动的是 B」。
 app_image() {
-  local tag="${1:-latest}" explicit
-  explicit="$(read_env LD_IMAGE '')"
-  if [ -n "$explicit" ]; then
-    case "$explicit" in
-      *:*) printf '%s' "$explicit" ;;
-      *)   printf '%s:%s' "$explicit" "$tag" ;;
-    esac
-    return 0
-  fi
-  printf '%s:%s' "$APP_IMAGE_REPO" "$tag"
+  local tag="${1:-latest}" repo
+  repo="$(read_env LD_IMAGE '')"
+  [ -n "$repo" ] || die "LD_IMAGE 未配置（deploy/.env 中填镜像仓库名，不含 tag；bash deploy/ld.sh init 可生成）"
+  case "${repo##*/}" in
+    *:*) die "LD_IMAGE 不能包含 tag：$repo（只写仓库名，版本由 TAG 决定）" ;;
+  esac
+  printf '%s:%s' "$repo" "$tag"
 }
 
 # 端口是否已被监听。三种探测手段按可用性降级：

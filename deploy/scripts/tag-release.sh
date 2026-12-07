@@ -16,6 +16,12 @@
 
 source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/lib/compose.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/lib/version.sh"
+
+# 兼容旧 .env：引入 LD_IMAGE 后，旧文件可能缺键；幂等补齐，不覆盖已有值。
+if [ -f "$ENV_FILE" ]; then
+  bash "$SCRIPT_DIR/init-env.sh" >/dev/null 2>&1 || true
+fi
 
 TAG_ARG=""
 PULL=0
@@ -49,9 +55,9 @@ if [ -z "$TAG_ARG" ]; then
 fi
 [ -n "$TAG_ARG" ] || die "无法确定版本号：请显式传 TAG（例：bash deploy/scripts/tag-release.sh v2.1.1）"
 
-case "$TAG_ARG" in
-  local|latest) die "拒绝使用 $TAG_ARG 作为发布版本：它无法回答「现在跑的是哪一版」" ;;
-esac
+if ! is_release_tag "$TAG_ARG"; then
+  die "发布版本必须是稳定版 vX.Y.Z（收到：$TAG_ARG）；local/latest/预发布都不允许"
+fi
 
 require_docker
 require_cmd awk
@@ -91,7 +97,9 @@ backend_id="$(docker image inspect -f '{{.Id}}' "$IMG" 2>/dev/null || true)"
 # 于是 .release 里的 data_epoch 从上线起永远是 unknown，"数据迁移变了必须连带恢复数据"
 # 这条保护也就从未生效。改成「条数/名称哈希」：它同时能发现"多了一条"和"换了一条"。
 epoch="unknown"
-if docker inspect -f '{{.State.Running}}' lingdong-postgres 2>/dev/null | grep -q true; then
+# 用 compose 服务名判断本地 PG；cluster/外部库没有 postgres 服务，不能写死单机容器名。
+pg_cid="$(compose ps -q postgres 2>/dev/null | head -n1 | tr -d '\r' || true)"
+if [ -n "$pg_cid" ] && [ "$(docker inspect -f '{{.State.Running}}' "$pg_cid" 2>/dev/null)" = "true" ]; then
   dsn="$(resolve_dsn)"
   epoch_err="$(mktemp)"
   row="$(compose exec -T postgres psql "$dsn" --no-psqlrc --tuples-only --no-align \
@@ -104,6 +112,8 @@ if docker inspect -f '{{.State.Running}}' lingdong-postgres 2>/dev/null | grep -
     warn "无法读取 data_epoch（将写 unknown）：$(tr -d '\r' < "$epoch_err" | head -3 | tr '\n' ' ')"
   fi
   rm -f "$epoch_err"
+else
+  warn "当前编排没有本地 postgres 服务（cluster/外部库）：data_epoch 记为 unknown；升级/回滚请手工核对数据迁移"
 fi
 
 previous=""

@@ -1,6 +1,6 @@
 # 灵动 API · 部署
 
-> **三个数字**：3 个容器、1 个端口、0 个必填配置。
+> **三个数字**：3 个容器、1 个公网入口端口、0 个需要手填的必填配置（密钥自动生成）。
 > 页面与 API 在同一个进程里（前端产物 `go:embed` 进二进制），所以没有独立的 nginx 容器，
 > 也没有第二层转发头可配错。
 
@@ -10,14 +10,15 @@ cd lingdong-api
 bash deploy/ld.sh up
 ```
 
-看到 `PASS 深探通过` 就完成了。打开 `http://127.0.0.1:8088`，用**出厂账号 `admin` / `admin123`** 登录。
+看到 `PASS 深探通过` 就完成了。打开 `http://127.0.0.1:8088`，用账号 `admin` 登录。
 
-这个口令是写死在代码里的常量（`db.defaultBootstrapPassword`），不需要翻日志、不需要找文件。
-首个登录会被强制改密 —— 出厂口令只负责让你进门：
+生产（`APP_ENV=prod`）的初始口令由 `ld.sh init` 生成并写入 `deploy/.env` 的
+`LD_BOOTSTRAP_ADMIN_PASSWORD`（权限 600）；`ld.sh up` 只提示位置，不打印明文。
+它只在**首次建号**时生效，且必须 ≥12 位、无空白、至少含 3 类字符。
+dev/test 才使用出厂口令 `admin123`，并在首个登录强制改密：
 
-> 想跳过强制改密（CI、自动化建环境）：部署前 `export LD_BOOTSTRAP_ADMIN_PASSWORD='...'`，
-> 只在**首次建号**时生效。生产（`APP_ENV=prod`）下该口令必须 ≥12 位、无空白、至少含 3 类字符，
-> 否则创建管理员时拒绝启动；不要用 `admin123` 之类的弱口令绕开强制改密。
+> 想跳过强制改密（CI、自动化建环境）：部署前 `export LD_BOOTSTRAP_ADMIN_PASSWORD='...'`。
+> 生产环境不要用 `admin123` 之类的弱口令。
 
 **改过之后忘了怎么办**：库里存的是 bcrypt，读不出原文。库还在就新建一个管理员重置；
 库也没了就用备份恢复（见 §6）。
@@ -34,7 +35,7 @@ bash deploy/ld.sh up
 
 桌面端「AI 模型管理 → 调用日志」的云端请求/响应正文来自服务端 `call_io`：
 
-- 需要 `deploy/.env` 显式设置 `LD_CALL_IO=1`（模板已开启）；不开启时账单/耗时/token 仍可见，
+- **默认关闭**；需要时在 `deploy/.env` 显式追加 `LD_CALL_IO=1`。不开启时账单/耗时/token 仍可见，
   详情会提示「未开启调用报文留存或已过保留期」。
 - 正文默认 `LD_CALL_IO_BODY=full`（脱敏后保存）；合规收紧可改 `meta`（只留结构摘要）。
 - 默认保留 7 天（`LD_CALL_IO_RETENTION_DAYS`）；超过后详情只剩账单。
@@ -46,14 +47,14 @@ bash deploy/ld.sh up
 
 | 容器 | 作用 | 对外 |
 |---|---|---|
-| `lingdong-backend` | Go 单进程：页面 + `/api` + `/v1` + `/f/` | `127.0.0.1:8088` |
-| `lingdong-postgres` | 业务库（命名卷 `pgdata`） | 仅 compose 内网 |
+| `lingdong-backend` | Go 单进程：页面 + `/api` + `/v1` + `/f/` | 公网入口 `127.0.0.1:8088` |
+| `lingdong-postgres` | 业务库（命名卷 `pgdata`） | compose 内网 + 宿主回环 `127.0.0.1:55432`（供更新执行器） |
 | `lingdong-redis` | 限流桶、验证码、worker leader 锁（命名卷 `redisdata`） | 仅 compose 内网 |
 
 - **只有一个对外端口** `127.0.0.1:8088`（`.env` 的 `APP_PORT` 可改），且只绑回环 ——
   对外服务必须在它前面放一层终止 TLS 的入口。
 - 上传/产物落 `storagedata` 卷（容器内 `/app/data`）。
-- 配置只有一个文件：`deploy/.env`，由 `ld.sh init` 生成（3 个随机密钥，权限 600）。
+- 配置只有一个文件：`deploy/.env`，由 `ld.sh init` 生成（3 个随机密钥 + 生产初始管理员口令，权限 600）。
   **它一旦丢失，库内密文（渠道密钥、托管密钥、直链签名）就解不开了** —— 请与数据库备份一起保管。
 
 ---
@@ -62,8 +63,8 @@ bash deploy/ld.sh up
 
 ```bash
 bash deploy/ld.sh up            # 启动 / 应用改动（自动生成 .env、构建、等健康）
-bash deploy/ld.sh up --pull     # 用发布镜像启动（不打 tag 时拉 :latest，几十秒；
-                                #  拉不到会自动退回本地构建，国内网络不必先祈祷）
+bash deploy/ld.sh up --pull     # 用发布镜像启动：prod 必须指定 TAG；dev 无 TAG 才用 :latest
+                                #  拉不到会自动退回本地构建，国内网络不必先祈祷
 bash deploy/ld.sh ps            # 容器状态
 bash deploy/ld.sh logs          # 跟踪 backend 日志（默认）
 bash deploy/ld.sh health        # 浅探 + 深探（DB/Redis 真可用）
@@ -78,7 +79,7 @@ bash deploy/ld.sh preflight     # 部署前体检（可选）
 
 ## 3. 配置
 
-`ld.sh init` 生成的 `.env` 只有 6 行，全部自动填好：
+`ld.sh init` 生成最小键集，全部自动填好：
 
 | 键 | 说明 |
 |---|---|
@@ -86,8 +87,11 @@ bash deploy/ld.sh preflight     # 部署前体检（可选）
 | `POSTGRES_PASSWORD` | 库口令，同时用于派生 `DATABASE_URL`；只允许 `A-Za-z0-9_-` |
 | `REDIS_PASSWORD` | Redis 口令（限流键与 leader 锁都在里面） |
 | `APP_ENCRYPTION_KEY` | 库内密文主密钥，**全节点同值、与备份分开保管** |
+| `LD_IMAGE` | 镜像仓库名，**不含 tag**；版本由 `TAG` 决定 |
 | `LD_COOKIE_SECURE` | `auto`（默认）/`true`/`false`：`auto` = https 才给 Cookie 加 `Secure` |
-| `APP_PORT` | 对外端口，默认 8088 |
+| `APP_PORT` | 公网入口端口，默认 8088 |
+
+生产首次启动还会自动生成 `LD_BOOTSTRAP_ADMIN_PASSWORD`（强随机，仅首次建号生效）。
 
 其余开关（时区、可信代理、跨域、指标、留存、并发）都是可选，键名与默认值见
 [`.env.example`](.env.example) —— 它是字典，不需要复制。
@@ -97,7 +101,8 @@ bash deploy/ld.sh preflight     # 部署前体检（可选）
 1. **`LD_TRUSTED_PROXIES` 必须含 `127.0.0.1/32`**（编排默认已含）。入口在宿主机上时，
    容器看到的来源是回环；不信任它，所有公网用户会被当成同一个 IP，限流与登录锁定互相误伤。
 2. **`APP_ENCRYPTION_KEY` 不要改**。改了口令只需重建库；改了密钥，库还在但密文全废。
-3. **数据库不发布宿主端口**。排障用 `docker compose exec postgres psql -U lingdong -d lingdong`。
+3. **数据库只绑宿主回环**（默认 `127.0.0.1:55432`，公网不可达；给更新执行器直连用）。
+   排障用 `docker compose exec postgres psql -U lingdong -d lingdong`。
 
 ---
 
@@ -151,9 +156,11 @@ HSTS 建议先不加、跑通后再加（浏览器记住一年，撤回只能 `m
 
 ```bash
 bash deploy/ld.sh backup
-# → deploy/backups/<时间戳>/ 下：dump、sha256、指纹校验单、本地产物包
+# → deploy/backups/lingdong-<时间戳>.dump
+#   deploy/backups/lingdong-<时间戳>.verify.txt（sha256 + 账务指纹）
+#   deploy/backups/lingdong-storage-<时间戳>.tgz（本地存储时的产物包）
 
-bash deploy/scripts/restore.sh deploy/backups/<时间戳>/xxx.dump \
+bash deploy/scripts/restore.sh deploy/backups/lingdong-<时间戳>.dump \
      --target-dsn 'postgres://lingdong:<口令>@postgres:5432/lingdong_drill?sslmode=disable' --i-know
 ```
 
@@ -279,7 +286,8 @@ Apply（切换段，用户点「重启并更新」后）
 - **PATCH**：修复
 
 打 tag 即发布：CI 构建多架构镜像 → 推 GHCR → 更新 `release-manifest` 分支。
-`tag-release.sh` 与 CI 必须接受同一形状 `^v[0-9]+\.[0-9]+\.[0-9]+$`。
+`tag-release.sh` 与 CI 共用 `deploy/scripts/check-release-tag.sh`，只接受稳定版
+`^v[0-9]+\.[0-9]+\.[0-9]+$`；预发布不要进入 `latest`/正式清单。
 
 发布后 5 项验收：
 
@@ -318,15 +326,15 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev.ps1
 
 ### E. 用自己的镜像
 
-`ld.sh up` 与 `upgrade.sh` 默认拉 `ghcr.io/abcd153334/lingdong-api:<TAG>` 预构建镜像。
-想换成自己构建的，两种做法：
+`upgrade.sh` 在本地缺镜像时会拉 `LD_IMAGE:<TAG>` 预构建镜像；`ld.sh up` 默认本地构建，
+只有 `--pull` 才拉。想换成自己构建的，两种做法：
 
 ```bash
 # 1) 本地构建并记账（不推送任何仓库），之后的 up / upgrade 就用这个 TAG
 bash deploy/scripts/tag-release.sh v1.0.0
 
 # 2) 推到自己的镜像仓库：在 deploy/.env 里改 LD_IMAGE，再正常 up / upgrade
-LD_IMAGE=registry.example.com/you/lingdong-api
+LD_IMAGE=registry.example.com/you/lingdong-api   # 只写仓库名，不带 tag；版本由 TAG 决定
 ```
 
 镜像由 `deploy/backend.Dockerfile` 单文件多阶段构建，前端静态资源 `go:embed` 进二进制，
@@ -360,15 +368,18 @@ curl -sS http://127.0.0.1:8088/api/health?deep=1
 `LD_TRUSTED_PROXIES` 少了 `127.0.0.1/32`（入口与容器同机时必须信任回环）。
 
 **初始口令是什么？**
-`admin` / `admin123`，写死在代码里（`backend/internal/db/seed.go` 的 `defaultBootstrapPassword`）。
-只在**首次建号**时生效：账号已存在时 seed 走 `ON CONFLICT DO NOTHING`，改这个常量不会重置
-任何已有账号的口令。
-生产环境若显式设置 `LD_BOOTSTRAP_ADMIN_PASSWORD`，必须 ≥12 位、无空白、至少含 3 类字符，
-否则创建管理员时拒绝启动；不要用 `admin123` 之类的弱口令跳过强制改密。
+- 生产（`APP_ENV=prod`）：`ld.sh init` 生成强随机 `LD_BOOTSTRAP_ADMIN_PASSWORD` 写入
+  `deploy/.env`（权限 600）；`ld.sh up` 只提示位置，不打印明文。
+- dev/test：出厂口令 `admin` / `admin123`，首个登录强制改密。
+- 只在**首次建号**时生效：账号已存在时 seed 走 `ON CONFLICT DO NOTHING`，改这个值不会重置
+  任何已有账号的口令。
+生产环境未设置 `LD_BOOTSTRAP_ADMIN_PASSWORD` 且尚未建号时会拒绝启动，避免公开默认口令；
+显式设置时必须 ≥12 位、无空白、至少含 3 类字符。
 
 **改过之后忘了怎么办？**
 口令存的是 bcrypt，从库里读不出原文。库还在就新建一个管理员重置（或从上一次备份恢复）；
-`down -v` 重建过库的话，下个启动会重新建 admin，又是 `admin123`。
+`down -v` 重建过库的话，下个启动会重新建 admin：生产继续使用 `deploy/.env` 里自动生成的
+`LD_BOOTSTRAP_ADMIN_PASSWORD`；dev/test 才是 `admin123`。
 
 **按钮灰着？**
 「下载更新」/「重启并更新」能不能点由后端判定，弹窗会写原因，按原因处理：
@@ -402,6 +413,10 @@ curl -sS http://127.0.0.1:8088/api/health?deep=1
 **能不能多机部署？**
 可以，但那是可选组件：[`deploy/optional/cluster/`](optional/cluster/docker-compose.node.yml)
 （多节点共用一个库与一个 Redis，见 §3 关于 `APP_ENCRYPTION_KEY` 必须同值的说明）。
+
+> cluster 目前是进阶形态：单机的 `backup.sh` / `restore.sh` / `ld.sh updater` 依赖本地
+> `postgres` 容器，不覆盖外部库；集群的升级/备份/恢复按 `docs/deployment/multi-node.md`
+> 手工执行，脚本遇到无本地 PG 会明确报错，不会静默失败。
 
 ---
 

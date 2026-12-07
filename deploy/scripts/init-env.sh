@@ -24,6 +24,12 @@ rand_hex() {
   fi
 }
 
+# 生产初始管理员口令：固定前缀保证同时含大写/小写/数字三类，
+# 后面接 32 位随机十六进制；总长度 35，满足后端 ≥12 位 + ≥3 类字符。
+rand_password() {
+  printf 'Aa1%s' "$(rand_hex 16)"
+}
+
 # 键是否已存在（含空值也算存在：空值由后端 ValidateSecrets 明确拒绝并说清原因，
 # 我们不去猜用户为什么留空）。
 has_key() { grep -qE "^[[:space:]]*$1=" "$ENV_FILE" 2>/dev/null; }
@@ -49,25 +55,34 @@ if [ ! -f "$ENV_FILE" ]; then
   umask 077
   cat > "$ENV_FILE" <<'EOF'
 # 由 `bash deploy/ld.sh init` 生成（v2.2.0）。
-# 这四个值缺一不可，且不要手改：改了口令要重建库，改了加密密钥解不开库内密文。
+# 最小键集：前四个值缺一不可，且不要手改；改了口令要重建库，改了加密密钥解不开库内密文。
 # 更多可选项（时区、跨域、指标、留痕）见 deploy/.env.example，按需追加即可。
 APP_ENV=prod
 EOF
 fi
 
+ensure_key APP_ENV            "prod"
 ensure_key POSTGRES_PASSWORD "$(rand_hex 16)"
 ensure_key REDIS_PASSWORD     "$(rand_hex 16)"
 ensure_key APP_ENCRYPTION_KEY "$(rand_hex 32)"
+# 镜像仓库名（不含 tag）：compose 与 upgrade/tag-release 共用，版本由 TAG 决定。
+ensure_key LD_IMAGE           "ghcr.io/abcd153334/lingdong-api"
 # auto：按请求实际协议决定 Cookie 的 Secure（https 才加）。
 # 好处是「本机 http 先验一遍」与「生产上 TLS」共用同一份配置，不需要改环境变量。
 ensure_key LD_COOKIE_SECURE   "auto"
-# 唯一对外端口。改这里即可，脚本与文档都读同一个键。
+# 唯一公网入口端口。改这里即可，脚本与文档都读同一个键。
 ensure_key APP_PORT           "8088"
+
+# 生产首次建号不能再用公开的 admin123：没有显式口令时生成强随机值。
+# dev/test 保留 admin123（并由后端强制首登改密），方便本地/CI。
+if [ "$(value_of APP_ENV)" = "prod" ] && ! has_key LD_BOOTSTRAP_ADMIN_PASSWORD; then
+  ensure_key LD_BOOTSTRAP_ADMIN_PASSWORD "$(rand_password)"
+fi
 
 chmod 600 "$ENV_FILE"
 
 if [ "$fresh" = "1" ]; then
-  ok "已生成 $ENV_FILE（权限 600，含 3 个随机密钥）"
+  ok "已生成 $ENV_FILE（权限 600，含 3 个随机密钥与生产初始管理员口令）"
 elif [ -n "$created" ]; then
   ok "已补全 $ENV_FILE 的缺失键：$created（已有值未改动）"
 else

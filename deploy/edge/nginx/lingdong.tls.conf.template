@@ -31,8 +31,8 @@ server {
 }
 
 server {
-    listen 443 ssl;
-    http2 on;
+    # 兼容 nginx 1.22/1.24（http2 on 需要 ≥1.25.1）；1.25+ 会有 deprecated 提示但可用。
+    listen 443 ssl http2;
     server_name __DOMAIN__;
     server_tokens off;
 
@@ -43,9 +43,10 @@ server {
     ssl_session_cache   shared:SSL:10m;
     ssl_session_timeout 1d;
 
-    # HSTS 放到第 4 步再加（见 deploy/edge/README.md 的上线顺序）：
+    # HSTS 默认关闭：按 deploy/edge/README.md 的上线顺序，验证通过后再取消注释。
     # 浏览器记住一年，撤回只能 max-age=0，且对已缓存的客户端无效。
-    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+    # add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+    # nosniff 是入口层唯一保留的安全头（应用只在部分响应上设置）。
     add_header X-Content-Type-Options "nosniff" always;
 
     # 图标路由单独一段：它没有扩展名，落进通用 location 会被

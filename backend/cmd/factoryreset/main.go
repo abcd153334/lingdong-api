@@ -1,7 +1,7 @@
 // factoryreset 把当前实例的渠道 / 模型 / 绑定 / 能力 / 契约恢复为出厂预设。
 //
 // 语义（与「恢复出厂」一致）：
-//   - 删除全部渠道、模型、绑定、能力规则、契约，以及 builtin_presets.* 进度标记；
+//   - 删除全部渠道、模型、绑定、能力规则、参数档案（model_profiles）、契约，以及 builtin_presets.* 进度标记；
 //   - 重新执行 presets.Seed，按 presets_builtin.json 重建出厂内容（渠道停用、模型停用）；
 //   - 渠道上**已填写且能解密**的密钥原样保留并回写到同名同源的出厂渠道。
 //
@@ -141,8 +141,13 @@ func collectKeys(gdb *gorm.DB) ([]savedChannel, error) {
 
 func reset(gdb *gorm.DB) error {
 	return gdb.Transaction(func(tx *gorm.DB) error {
+		/*
+		 * model_profiles 是管理员对单个模型的参数默认值覆盖（`param_defaults`），
+		 * 不属于出厂内容；不删它，恢复出厂后「参数默认值」仍是上一次的人工值，
+		 * 界面看起来像"出厂声明"，实际是旧配置。必须与能力/契约一起清掉。
+		 */
 		for _, table := range []string{
-			"model_bindings", "model_capabilities", "model_contracts", "models", "channels",
+			"model_bindings", "model_capabilities", "model_profiles", "model_contracts", "models", "channels",
 		} {
 			if err := tx.Exec("DELETE FROM " + table).Error; err != nil {
 				return fmt.Errorf("清空 %s: %w", table, err)

@@ -88,8 +88,9 @@ services:
   backend:
     # 优先用发布出来的镜像（用户端 `ld.sh up` 只 pull，几十秒起站）；
     # 本地没有该标签时 compose 会自动 build（自建/离线场景不变）。
-    # 覆盖镜像：LD_IMAGE=registry.example.com/lingdong-api:vX
-    image: "${LD_IMAGE:-ghcr.io/abcd153334/lingdong-api:${TAG:-latest}}"
+    # 覆盖镜像仓库：LD_IMAGE=registry.example.com/you/lingdong-api
+    # LD_IMAGE 只写仓库名，不带 tag；版本由 TAG 决定，避免“检查的是 repo:TAG、跑的是 latest”。
+    image: "${LD_IMAGE:?LD_IMAGE 必须配置为镜像仓库名（不含 tag）}:${TAG:-latest}"
     build:
       context: ..
       dockerfile: deploy/backend.Dockerfile

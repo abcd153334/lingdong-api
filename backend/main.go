@@ -214,6 +214,11 @@ func main() {
 		if err := presets.ReconcileBuiltinMusicCapabilities(gdb); err != nil {
 			return fmt.Errorf("内置音乐能力校正: %w", err)
 		}
+		// 像素矩阵校正（一次性）：旧版按长边公式生成的 gpt-image 默认矩阵会越界；
+		// 只修正管理员从未保存过的内置行，不覆盖人工配置。
+		if err := presets.ReconcileBuiltinImagePixels(gdb); err != nil {
+			return fmt.Errorf("内置图片像素校正: %w", err)
+		}
 		seedDur = time.Since(seedStart)
 		dataStart := time.Now()
 		// 支付相关数据迁移（幂等）：回填 orders.expire_at 与支付身份、关闭不可支付订单、

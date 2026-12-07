@@ -50,7 +50,7 @@ sed -e 's|__UPSTREAM__|http://127.0.0.1:8088|g' \
 ## 验收
 
 ```bash
-curl -sSI https://__DOMAIN__ | head -1                  # 200/301，且有 Strict-Transport-Security
+curl -sSI https://__DOMAIN__ | head -1                  # 200/301；如已按文档开启 HSTS，再检查 Strict-Transport-Security
 curl -sS  https://__DOMAIN__/api/health                 # version 必须等于 deploy/.release 的 version
 curl -sS  "https://__DOMAIN__/api/diag/hold?seconds=90" # 需 LD_DIAG_HOLD_TOKEN；90s 不被掐断
 ```

@@ -1,10 +1,8 @@
 package presets
 
 import (
+	"lingdong-api/internal/apidoc"
 	"lingdong-api/internal/modelcap"
-	"lingdong-api/internal/service/billing"
-	"strconv"
-	"strings"
 )
 
 // applyPresetCapability 把预置覆盖项落到规则上（全量覆盖；首次写入使用）。
@@ -182,42 +180,15 @@ func ensurePixelMatrix(img *modelcap.ImageRules, aspects []string) {
 			row = map[string]string{}
 			img.Pixels[tier] = row
 		}
-		side, ok := billing.TierSidePixels(tier)
-		if !ok {
-			continue
-		}
 		for _, aspect := range aspects {
 			if v, exists := row[aspect]; exists && v != "" {
 				continue
 			}
-			if px := pixelOfSide(side, aspect); px != "" {
+			if px := apidoc.PixelForTierAspect(tier, aspect); px != "" {
 				row[aspect] = px
 			}
 		}
 	}
-}
-
-func pixelOfSide(side int, aspect string) string {
-	if aspect == "auto" || aspect == "adaptive" {
-		return "auto"
-	}
-	parts := strings.Split(aspect, ":")
-	if len(parts) != 2 {
-		return ""
-	}
-	w, err1 := strconv.Atoi(parts[0])
-	h, err2 := strconv.Atoi(parts[1])
-	if err1 != nil || err2 != nil || w <= 0 || h <= 0 {
-		return ""
-	}
-	width := side
-	height := int(float64(side) * float64(h) / float64(w))
-	width -= width % 2
-	height -= height % 2
-	if width <= 0 || height <= 0 {
-		return ""
-	}
-	return strconv.Itoa(width) + "x" + strconv.Itoa(height)
 }
 
 func stringOptions(values []string) []modelcap.Option {

@@ -76,6 +76,16 @@ if [ -n "$key" ]; then
   fi
 fi
 
+ld_image="$(read_env LD_IMAGE '')"
+if [ -z "$ld_image" ]; then
+  fail "LD_IMAGE 为空 —— 必须填镜像仓库名（不含 tag）；重跑 bash deploy/ld.sh init 可补齐"
+else
+  case "${ld_image##*/}" in
+    *:*) fail "LD_IMAGE 不能包含 tag：$ld_image（只写仓库名，版本由 TAG 决定）" ;;
+    *) pass "LD_IMAGE 仓库名合法：$ld_image" ;;
+  esac
+fi
+
 pgpw="$(read_env POSTGRES_PASSWORD '')"
 if [ -n "$pgpw" ]; then
   case "$pgpw" in

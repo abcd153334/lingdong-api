@@ -27,7 +27,7 @@ POST /suno/submit/{kind}       GET  /suno/fetch/{id}
 
 ## 快速开始
 
-前置：Docker 与 Docker Compose v2。
+前置：Docker、Docker Compose v2、`curl`（健康检查）；推荐有 `git`（版本推导）与 `openssl`（随机密钥）。
 
 ```bash
 git clone https://github.com/abcd153334/lingdong-api.git && cd lingdong-api
@@ -35,13 +35,14 @@ bash deploy/ld.sh up        # 自动生成配置 → 起 3 个容器 → 等健�
 curl -fsS http://127.0.0.1:8088/api/health
 ```
 
-初始管理员账号是 `admin`，出厂口令写在代码里（`admin123`），首次登录会强制改密；
-`bash deploy/ld.sh up` 结束时也会把它打印出来（不需要翻日志）。
-生产不要用 `admin123` 之类的弱口令跳过强制改密：显式设 `LD_BOOTSTRAP_ADMIN_PASSWORD`
-时必须 ≥12 位且至少含 3 类字符，否则创建管理员时拒绝启动（仅首次建号生效）。
+初始管理员账号是 `admin`。生产（`APP_ENV=prod`）的初始口令由 `ld.sh init` 生成并写入
+`deploy/.env` 的 `LD_BOOTSTRAP_ADMIN_PASSWORD`（权限 600），`ld.sh up` 只提示位置，不打印明文；
+未设置且尚未建号时后端会拒绝启动。dev/test 使用出厂口令 `admin123`，首次登录强制改密。
+显式设置 `LD_BOOTSTRAP_ADMIN_PASSWORD` 时必须 ≥12 位且至少含 3 类字符（仅首次建号生效）。
 
 本机 `http://127.0.0.1:8088` 即可打开站点（管理员登录 → 首次强制改密 → 建渠道 → 建 KEY）。
-**这个 8088 是整套系统唯一的对外端口**，且只绑回环：对外服务要在它前面放一层终止 TLS 的入口，
+**这个 8088 是整套系统唯一的公网入口端口**，且只绑回环（宿主回环另有 PG 55432，仅供更新执行器）；
+对外服务要在它前面放一层终止 TLS 的入口，
 两种都随仓提供 —— 宝塔面板反代见 [`deploy/edge/bt/`](deploy/edge/bt/README.md)，
 独立 nginx 见 [`deploy/edge/`](deploy/edge/README.md)。完整步骤见
 [`deploy/README.md`](deploy/README.md)。
@@ -50,8 +51,9 @@ curl -fsS http://127.0.0.1:8088/api/health
 > nginx 容器，也没有第二层转发头可配错。生产建议加 TLS；明文入口能登录，
 > 但会话票据会以明文过链路（仅适合首次验证）。
 
-> 本系统**不支持 SQLite，Redis 不可省**。账务约束与 worker leader 锁（资金互斥）
-> 依赖 PostgreSQL 与 Redis，因此是硬依赖而非可选缓存。
+> 本系统**不支持 SQLite，Redis 不可省**。Redis 用于限流桶、验证码与 worker leader 锁；
+> 默认 `LD_LEADER_LOCK_STRICT=1` 时 Redis 不可用会暂停定时任务，Web 仍可启动但功能降级，
+> 不是“没有也能完整运行”的可选缓存。
 
 ### 部署与运维命令
 
@@ -59,11 +61,11 @@ curl -fsS http://127.0.0.1:8088/api/health
 |---|---|
 | 起停 | `bash deploy/ld.sh up\|down\|restart` |
 | 升级 | `git checkout <TAG>` → `bash deploy/scripts/upgrade.sh <TAG> --app-only`（**必须先 checkout**：编排随 tag 变） |
-| 回滚 | `git checkout <旧TAG>` → `bash deploy/scripts/upgrade.sh <旧TAG> --app-only --no-backup`（`data_epoch` 变过须连带恢复备份；脚本不会替你判断） |
+| 回滚 | `git checkout <旧TAG>` → `bash deploy/scripts/upgrade.sh <旧TAG> --app-only --no-backup --no-drain`（当前版本不健康时排空会失败；`data_epoch` 变过须连带恢复备份） |
 | 备份 / 恢复 | `bash deploy/scripts/backup.sh` / `bash deploy/scripts/restore.sh` |
 | 健康检查 | `bash deploy/scripts/healthcheck.sh --expect-version <TAG> --require-db` |
 | 本地构建镜像 | `bash deploy/scripts/tag-release.sh <TAG>`（构建 + 记账，不推送） |
-| 一键更新代理 | `bash deploy/ld.sh updater`（systemd 常驻，不挂 `docker.sock` 进 Web；直接跑 `install.sh` 需要手填仓库路径） |
+| 一键更新代理 | `bash deploy/ld.sh updater`（systemd 常驻的宿主机 root 进程，需要 Docker 控制权；`docker.sock` 不挂进 Web 容器；直接跑 `install.sh` 需要手填仓库路径） |
 
 ## 开发与构建
 
@@ -94,13 +96,22 @@ LD_REQUIRE_TEST_DSN=1 go test -p 1 ./internal/...
 backend/            Go + Gin（入口 main.go，业务在 internal/）
 web/                前端（Vite + React + TS）
 deploy/             编排、镜像、部署与升级脚本、更新代理
-scripts/            质量门禁（verify.ps1、check-repo-hygiene.sh 等）
+scripts/            质量门禁（verify.ps1、check-repo-hygiene.sh、workspace-clean.ps1）
 testdata/           前后端共用的规格夹具
+
+# 以下为本地工作区（不入公开仓）
+AGENTS.md           开发与工作区规则唯一入口
+docs/               长期知识库（索引见 docs/README.md）
+.dev/               本地工具链与测试库
+_workspace/         统一临时区（tmp / reports / archive / reference / backup）
 ```
+
+> 克隆公开仓只会得到系统代码；`docs/`、`_workspace/`、`.dev/` 需要从原工作区单独带走。
 
 ## 仓库约定
 
 本仓**只承载系统代码**：设计文档、厂商资料、原型、备份、第三方源码副本一律不入库。
+工作区布局、临时文件与删除安全规则见 [`AGENTS.md`](AGENTS.md)。
 提交前必须通过：
 
 ```bash
