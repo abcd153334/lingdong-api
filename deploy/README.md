@@ -339,6 +339,13 @@ Redis 不可用且 `LD_LEADER_LOCK_STRICT=1`。修 Redis；单实例可临时设
 **历史产物/图片 410，新生成的正常**
 对象只落在一台机器；多机必须切云存储。
 
+**部署停在「探测地址」**
+不是网络慢，是后端没起来（容器可能在重启循环）。`ld.sh up` 现在会自动打印后端
+最近日志；首行若是 `password authentication failed for user "lingdong" (SQLSTATE 28P01)`：
+`deploy/.env` 的 `POSTGRES_PASSWORD` 与已有 `pgdata` 卷不一致。`ld.sh up` 会在
+启动编排前自动认证并把数据库口令对齐到 `.env`（数据不动）；若提示无法自动修正，
+恢复原来的 `.env`，或按提示手工 `ALTER ROLE`。**不要 `down -v`**，那会清空数据。
+
 **容器反复重启**
 ```bash
 docker compose logs --tail=80 backend | head -20

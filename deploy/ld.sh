@@ -93,6 +93,13 @@ case "${1-}" in
           ;;
       esac
     fi
+    # 内置库先对账口令：pgdata 卷已存在时 POSTGRES_PASSWORD 不生效（镜像只在空卷
+    # 建角色），而 pg_isready 不校验口令。跳过这一步，结果是 postgres 报 healthy、
+    # 后端以 28P01 无限重启、`up` 卡在"探测地址"。ensure-db.sh 会认证一次并
+    # 在必要时把角色口令对齐到 .env（数据不动）。
+    if [ "$DEPENDENCY_MODE" = "builtin" ]; then
+      bash "$DIR/scripts/ensure-db.sh"
+    fi
     if [ "$pull" = "1" ]; then
       # --pull 拉预构建镜像（几十秒）。拉不到就**自动退回本地构建**：
       # 国内服务器访问 ghcr.io 时通时不通，在这里硬失败等于把用户堵在门外。

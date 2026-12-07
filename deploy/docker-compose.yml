@@ -44,11 +44,18 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-lingdong} -d ${POSTGRES_DB:-lingdong}"]
+      # 必须**真正认证一次**，不能只用 pg_isready：
+      # pg_isready 走本地 socket，不校验口令，卷已存在时（POSTGRES_PASSWORD 被忽略）
+      # 即使口令与 deploy/.env 不一致也照样报 healthy。后果是后端 SASL 认证失败
+      # 无限重启（SQLSTATE 28P01），而部署脚本只看到"探测地址"一直不通过。
+      # 用 TCP + 真实口令跑一条查询，让这种不一致在 depends_on 处就失败。
+      test: ["CMD-SHELL", "PGPASSWORD=\"$$POSTGRES_PASSWORD\" psql -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\" -tAc 'select 1' >/dev/null 2>&1"]
       interval: 5s
       timeout: 5s
       retries: 10
-      start_period: 10s
+      # 首次 initdb / 大卷崩溃恢复在小机器上可能超过 10 秒；给足启动窗口，
+      # 避免把"还在初始化"误判成 unhealthy 而卡住后端的 depends_on。
+      start_period: 30s
     logging:
       driver: json-file
       options:

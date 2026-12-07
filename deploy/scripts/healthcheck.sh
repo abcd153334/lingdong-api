@@ -58,6 +58,25 @@ log "探测地址：$BASE"
 
 require_cmd curl
 
+# 等待期用：读后端容器状态。区分「慢启动」与「启动失败」的唯一信号 ——
+# 后者（如数据库口令错误 28P01）会让容器反复重启，HTTP 探测只能看到 000。
+backend_state() {
+  command -v docker >/dev/null 2>&1 || return 0
+  local cid
+  cid="$(compose ps -q backend 2>/dev/null | head -n1 | tr -d '\r')"
+  [ -n "$cid" ] || return 0
+  docker inspect -f '{{.State.Status}} {{.RestartCount}}' "$cid" 2>/dev/null | tr -d '\r' || true
+}
+
+# 失败时把后端状态与日志直接打出来：启动失败的原因在 fatal 那一行，
+# 不该让部署者再自己猜"该看哪里"。
+dump_backend_logs() {
+  printf '\n---- backend 状态与最近日志（启动失败的真实原因）----\n' >&2
+  compose ps backend >&2 2>/dev/null || true
+  compose logs --tail=60 backend >&2 2>/dev/null || true
+  printf -- '------------------------------------------------------\n' >&2
+}
+
 probe() {
   local url="$1" out code
   out="$(curl -sS --max-time 5 -w '\n%{http_code}' "$url" 2>/dev/null || true)"
@@ -72,8 +91,16 @@ json_str() {
 }
 
 deadline=$(( $(date +%s) + WAIT ))
+start_ts="$(date +%s)"
+attempt=0
 seen_version=""
+# 只看**本次等待期间**的重启增量：容器可能是上一次失败后留下的，
+# 绝对计数会把"已经修好、只是启动稍慢"误判成仍在崩溃循环。
+base_state="$(backend_state)"
+base_rc="${base_state##* }"
+if [ "$base_state" = "$base_rc" ]; then base_rc=0; fi
 while :; do
+  attempt=$((attempt + 1))
   shallow="$(probe "$BASE/api/health")"
   code="${shallow##*$'\n'}"
   body="${shallow%$'\n'*}"
@@ -85,10 +112,35 @@ while :; do
     case "$seen_version" in "$EXPECT"*) break ;; esac
   fi
   if [ "$(date +%s)" -ge "$deadline" ]; then
+    dump_backend_logs
     if [ "$code" = "200" ] && [ -n "$EXPECT" ]; then
       die "版本核对失败：期望 $EXPECT，实际 ${seen_version:-<空>}（$BASE/api/health）—— 镜像可能没重建，或 -ldflags 注入失效"
     fi
-    die "浅探失败：HTTP $code（$BASE/api/health）—— 先看 docker compose logs backend"
+    die "浅探失败：HTTP $code（$BASE/api/health）—— 上面是后端最近日志"
+  fi
+  # 每 ~10 秒看一次容器：重启循环说明是**启动失败**，不是"首次迁移慢"。
+  # 继续等到 900 秒只会把真正的错误（例如数据库口令 28P01）藏起来。
+  if [ $((attempt % 5)) -eq 0 ]; then
+    state="$(backend_state)"
+    if [ -n "$state" ]; then
+      st="${state%% *}"
+      rc="${state##* }"
+      case "$st" in
+        restarting|exited|dead)
+          dump_backend_logs
+          die "后端容器状态 $st（不是慢启动）：修好上面的错误后重跑 bash deploy/ld.sh up"
+          ;;
+      esac
+      if [ "$st" != "$rc" ] && [ "$rc" -ge 0 ] 2>/dev/null; then
+        delta=$((rc - base_rc))
+        # 重启重置为 0 时 delta 为负：说明容器被重建过，不是崩溃循环。
+        if [ "$delta" -ge 2 ]; then
+          dump_backend_logs
+          die "后端在等待期内重启了 $delta 次（启动失败循环）：修好上面的错误后重跑 bash deploy/ld.sh up"
+        fi
+      fi
+    fi
+    log "等待后端就绪：HTTP ${code:-000}（已等 $(( $(date +%s) - start_ts ))s）"
   fi
   sleep 2
 done

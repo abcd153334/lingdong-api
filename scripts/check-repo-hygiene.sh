@@ -91,7 +91,7 @@ fi
 
 # ---------- 5. 误产物 ----------
 section "5/5 误产物"
-NOEXT=$(git ls-files | awk -F/ '{n=$NF; if (n !~ /\./ && n != "Makefile" && n != "LICENSE" && n != "NOTICE") print}')
+NOEXT=$(git ls-files | awk -F/ '{n=$NF; if (n !~ /\./ && n != "Makefile" && n != "LICENSE" && n != "NOTICE" && n != "VERSION") print}')
 if [ -n "$NOEXT" ]; then
   while IFS= read -r f; do report "无扩展名散落文件: $f"; done <<< "$NOEXT"
 else
