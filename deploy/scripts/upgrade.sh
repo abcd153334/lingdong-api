@@ -94,6 +94,11 @@ require_docker
 # （同一原因让执行器副本住在 /opt/lingdong/updater）。只把偏差说清楚，由人做那一步。
 if [ -d "$DEPLOY_DIR/../.git" ]; then
   cur_tag="$(git -C "$DEPLOY_DIR/.." describe --tags --exact-match 2>/dev/null || true)"
+  # 不在 tag 上（默认分支 main 的常态）时用仓库根 VERSION：与 ld.sh 同一口径，
+  # 否则 main 克隆每次升级都会误报"源码/编排未对齐"。
+  if [ -z "$cur_tag" ] && [ -f "$ROOT_DIR/VERSION" ]; then
+    cur_tag="$(tr -d '[:space:]' < "$ROOT_DIR/VERSION")"
+  fi
   if [ "$cur_tag" != "$TAG_ARG" ]; then
     warn "源码/编排未对齐：当前 checkout=${cur_tag:-无 tag}，目标=$TAG_ARG"
     cat <<EOF

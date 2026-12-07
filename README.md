@@ -30,20 +30,20 @@ POST /suno/submit/{kind}       GET  /suno/fetch/{id}
 前置：Docker、Docker Compose v2、`curl`（健康检查）；推荐有 `git`（版本推导）与 `openssl`（随机密钥）。
 
 ```bash
-# 方式一：git（<TAG> 换成最新发布 tag，如 v2.10.6）
-git clone --branch <TAG> --depth 1 https://github.com/abcd153334/lingdong-api.git
+# 方式一：git（默认分支 main 即最新发布，不需要指定版本号）
+git clone https://github.com/abcd153334/lingdong-api.git
 cd lingdong-api
 bash deploy/ld.sh up
 
-# 方式二：下载对应 Tag 的 ZIP，解压后直接执行
+# 方式二：下载 Tag 的 ZIP，解压后直接执行
 bash deploy/ld.sh up
 ```
 
-> 发布包自带 `VERSION`，git 克隆和 Tag ZIP 都会得到同一个版本号，也都能走
-> 发布包更新链路；不再需要手动 `TAG=...` 或额外 `git checkout`。
+> 发布身份来自仓库根 `VERSION`：git 克隆（含默认分支 main）与 Tag ZIP 得到
+> 同一个版本号，也都能走发布包更新链路；不需要手动 `TAG=...` 或 `git checkout <TAG>`。
 >
 > 国内网络首次本地构建若卡在 Alpine APK / Docker Hub，优先用预构建镜像：
-> `TAG=<TAG> bash deploy/ld.sh up --pull`；或按
+> `bash deploy/ld.sh up --pull`；或按
 > [`deploy/README.md`](deploy/README.md)「国内网络 / 构建失败」覆盖 `APK_MIRROR` / Docker 镜像加速。
 
 使用外部 PostgreSQL/Redis：`bash deploy/ld.sh init --external`，再按

@@ -51,10 +51,13 @@ case "${1-}" in
     if [ "$DEPENDENCY_MODE" = "external" ]; then
       bash "$DIR/scripts/preflight.sh" || exit 1
     fi
-    # 版本号：环境里给了 TAG 就用它，否则取当前 checkout 的**精确 tag**。
-    # 为什么必须做这一步：VERSION 经 -ldflags -X 注入二进制，/api/health.version
-    # 是「跑的是哪一版」的唯一判据。clone 到 tag 是标准部署姿势，若这里不推导，
-    # 发布出来的实例一律报 dev —— 回滚后没人分得清在跑什么。
+    # 版本号：环境里给了 TAG 就用它；否则先试当前 checkout 的精确 tag，
+    # 不在 tag 上（默认分支 main 的常态）再退回仓库根的 VERSION。
+    #
+    # 为什么必须回退 VERSION：VERSION 经 -ldflags -X 注入二进制，是「跑的是哪一版」
+    # 的唯一判据。只认 exact tag 会把 main 克隆一律判成 dev —— 版本显示、自动更新、
+    # 回滚点全部失效。而发布流程保证 VERSION == 最新发布 tag，Tag ZIP 用的也是
+    # 同一份 VERSION，所以两种部署方式在这里必须同口径。
     if [ -z "${TAG:-}" ]; then
       if [ -d "$DIR/../.git" ]; then
         TAG="$(git -C "$DIR/.." describe --tags --exact-match 2>/dev/null || true)"
@@ -62,22 +65,21 @@ case "${1-}" in
           export TAG
           echo "版本：$TAG（取自当前 checkout 的 tag）"
         fi
-      elif [ -f "$DIR/../VERSION" ]; then
-        # GitHub tag ZIP / 解压包没有 .git，但发布包自带 VERSION；
-        # 它和 git checkout 的 tag 是同一个发布身份，不再要求用户手动补 TAG。
+      fi
+      if [ -z "${TAG:-}" ] && [ -f "$DIR/../VERSION" ]; then
         TAG="$(tr -d '[:space:]' < "$DIR/../VERSION")"
         if [ -n "$TAG" ]; then
           export TAG
-          echo "版本：$TAG（取自发布包 VERSION）"
+          echo "版本：$TAG（当前 checkout 不在 tag 上，取自发布包 VERSION）"
         fi
       fi
     fi
-    # 没有精确 tag 时不要静默发布 dev：把“为什么不能自动更新”直接说清楚。
+    # 既不在 tag 上、也没有 VERSION：来源不明，才拒绝静默发布 dev。
     if [ -z "${TAG:-}" ]; then
       app_env="$(sed -n 's/^APP_ENV=//p' "$ENV_FILE" 2>/dev/null | tail -1)"
       if [ "$app_env" = "prod" ]; then
-        warn "当前 checkout 不在任何发布 tag 上：构建版本会记为 dev，自动更新不可用。"
-        warn "发布部署请先：git fetch --tags && git checkout <最新TAG>；不要用 Download ZIP。"
+        warn "无法确定发布版本（既不在 tag 上，也没有仓库根 VERSION）：构建版本会记为 dev，自动更新不可用。"
+        warn "请用发布 tag 或对应 Tag 的源码包部署。"
       fi
     fi
     # --pull 不带 TAG = 拉 latest，无法回答“回滚到哪一版”。生产直接拒绝。

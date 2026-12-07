@@ -10,19 +10,19 @@
 前置：Docker Engine ≥ 24、Docker Compose v2、`curl`；推荐有 `git` 与 `openssl`。
 
 ```bash
-# 方式一：git（<TAG> 换成最新发布 tag）
-git clone --branch <TAG> --depth 1 https://github.com/abcd153334/lingdong-api.git
+# 方式一：git（默认分支 main 即最新发布，不需要指定版本号）
+git clone https://github.com/abcd153334/lingdong-api.git
 cd lingdong-api
 bash deploy/ld.sh up
 
-# 方式二：下载对应 Tag 的 ZIP，解压后
+# 方式二：下载 Tag 的 ZIP，解压后
 bash deploy/ld.sh up
 ```
 
 看到 `PASS 深探通过` 即完成。打开 `http://127.0.0.1:8088`，账号 `admin` / `admin123`。
 
-> Tag ZIP 和 git 克隆是同一发布身份：包内 `VERSION` 决定版本号，更新走发布包
-> 下载 + 校验 + 切换，不再依赖 `.git`。不需要手动 `TAG=...` 或额外 checkout。
+> 发布身份来自仓库根 `VERSION`：git 克隆（含默认分支 main）与 Tag ZIP 得到同一个
+> 版本号，更新走发布包下载 + 校验 + 切换，不再依赖 `.git` 或 checkout 到 tag。
 >
 > **一次性迁移**：`v2.10.5` 及更早的 ZIP 包没有发布包更新器，旧执行器无法自升级。
 > 请手动解压 `v2.10.6` 覆盖一次（保留 `deploy/.env` 与 `deploy/backups`），执行
