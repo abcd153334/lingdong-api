@@ -364,16 +364,10 @@ func insertEndpointChildren(tx *gorm.DB, node model.DocNode, epID uint64, s apid
 	for _, kv := range s.Doc.Example {
 		ex[kv.K] = kv.V
 	}
-	// 请求字段
-	for i, f := range s.Doc.Fields {
-		if f.Example == nil {
-			if v, ok := ex[f.Name]; ok {
-				f.Example = v
-			}
-		}
-		if err := createField(tx, epID, nil, f, i, rep); err != nil {
-			return err
-		}
+	// 请求字段：一次批量写入。外部数据库（尤其跨机房）单行 INSERT 的往返成本
+	// 会让首次启动从秒级变成十分钟级，字段与枚举必须批量化。
+	if err := createFields(tx, epID, nil, s.Doc.Fields, ex, rep); err != nil {
+		return err
 	}
 	// 响应变体（含各自返回字段）。
 	//
@@ -408,10 +402,8 @@ func insertEndpointChildren(tx *gorm.DB, node model.DocNode, epID uint64, s apid
 		if len(returns) == 0 {
 			returns = s.Doc.Returns
 		}
-		for i, f := range returns {
-			if err := createField(tx, epID, &rec.ID, f, i, rep); err != nil {
-				return err
-			}
+		if err := createFields(tx, epID, &rec.ID, returns, nil, rep); err != nil {
+			return err
 		}
 	}
 	// 预设（调用方式）：`$model` 在这里一次性换成 model 字段的示例值，
@@ -460,26 +452,51 @@ func insertEndpointChildren(tx *gorm.DB, node model.DocNode, epID uint64, s apid
 	return nil
 }
 
-func createField(tx *gorm.DB, epID uint64, variantID *uint64, f apidoc.Field, sort int, rep *SeedReport) error {
-	rec := model.DocEndpointField{
-		EndpointID: epID, VariantID: variantID,
-		In: string(f.In), Name: f.Name, Type: string(f.Type),
-		Required: string(f.Required), RequiredNote: f.RequiredNote,
-		DefaultValue: f.Default, Desc: f.Desc,
-		EnumSource: enumSourceOf(f), Constraints: constraintsJSON(f.Constraints),
-		// 出厂标注同样只写一次，之后归后台所有。
-		OnlyModels: f.OnlyModels,
-		Tier:       string(f.Tier), Passthrough: f.Passthrough, SketchSkip: f.SketchSkip,
-		Example: anyJSON(f.Example), Sort: sort,
+// createFields 批量写入字段与枚举。
+//
+// 为什么必须批量：字段与枚举是首次启动里数量最大的一类行；跨机房数据库
+// 单行 INSERT 的 RTT 约 100ms，几千行就是一个不可能通过健康检查的启动时间。
+// 这里按 200 行一批，枚举按 500 行一批，语义与逐行写入完全一致。
+func createFields(tx *gorm.DB, epID uint64, variantID *uint64, fields []apidoc.Field, example map[string]any, rep *SeedReport) error {
+	if len(fields) == 0 {
+		return nil
 	}
-	if err := tx.Create(&rec).Error; err != nil {
+	rows := make([]model.DocEndpointField, 0, len(fields))
+	enums := make([][]string, len(fields))
+	for i, f := range fields {
+		if example != nil && f.Example == nil {
+			if v, ok := example[f.Name]; ok {
+				f.Example = v
+			}
+		}
+		rows = append(rows, model.DocEndpointField{
+			EndpointID: epID, VariantID: variantID,
+			In: string(f.In), Name: f.Name, Type: string(f.Type),
+			Required: string(f.Required), RequiredNote: f.RequiredNote,
+			DefaultValue: f.Default, Desc: f.Desc,
+			EnumSource: enumSourceOf(f), Constraints: constraintsJSON(f.Constraints),
+			// 出厂标注同样只写一次，之后归后台所有。
+			OnlyModels: f.OnlyModels,
+			Tier:       string(f.Tier), Passthrough: f.Passthrough, SketchSkip: f.SketchSkip,
+			Example: anyJSON(f.Example), Sort: i,
+		})
+		enums[i] = f.Enum
+	}
+	if err := tx.CreateInBatches(&rows, 200).Error; err != nil {
 		return err
 	}
-	rep.Fields++
-	for i, v := range f.Enum {
-		if err := tx.Create(&model.DocFieldEnum{
-			FieldID: rec.ID, Value: v, Sort: i * 10,
-		}).Error; err != nil {
+	rep.Fields += len(rows)
+
+	var enumRows []model.DocFieldEnum
+	for i, vals := range enums {
+		for j, v := range vals {
+			enumRows = append(enumRows, model.DocFieldEnum{
+				FieldID: rows[i].ID, Value: v, Sort: j * 10,
+			})
+		}
+	}
+	if len(enumRows) > 0 {
+		if err := tx.CreateInBatches(&enumRows, 500).Error; err != nil {
 			return err
 		}
 	}

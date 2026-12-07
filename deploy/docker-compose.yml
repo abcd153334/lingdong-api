@@ -158,9 +158,10 @@ services:
       interval: 10s
       timeout: 6s
       retries: 6
-      # 启动期要跑迁移/种子/文档对账；与集群保持同一档（180s），
-      # 不够会被反复 kill 形成启动循环。
-      start_period: 180s
+      # 启动期要跑迁移/种子/文档对账；与集群保持同一档（600s）。
+      # 外置数据库跨机房时首启播种可能长达数分钟，不够会被反复 kill
+      # 形成启动循环。
+      start_period: 600s
     logging:
       driver: json-file
       options:

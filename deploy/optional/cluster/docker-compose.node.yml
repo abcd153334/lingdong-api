@@ -56,7 +56,7 @@ services:
       timeout: 6s
       retries: 6
       # 首启要跑迁移与种子；多节点同时启动时后到的节点还要等 advisory lock。
-      start_period: 180s
+      start_period: 600s
     # 先停 HTTP 再停 Worker；长请求按断连处理（不结算）。
     stop_grace_period: 120s
     logging:

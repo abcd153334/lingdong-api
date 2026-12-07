@@ -88,7 +88,7 @@ case "${1-}" in
       # 默认构建：验的是"这份 checkout 能不能跑"。镜像已存在时 Docker 会复用层缓存。
       compose up -d --build --remove-orphans "${args[@]}"
     fi
-    bash "$DIR/scripts/healthcheck.sh" --wait 180 --require-db
+    bash "$DIR/scripts/healthcheck.sh" --wait 600 --require-db
     # 记账：让 deploy/.release 与"正在跑的版本"一致。
     # agent 用它回答"上一版是谁"（回退点）、upgrade.sh 用它打印回滚命令，
     # 而它们只认 tag-release.sh 写的格式 —— `up` 是另一条起站路径，必须补这一步。
