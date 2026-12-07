@@ -40,6 +40,14 @@ case "$(uname -s 2>/dev/null || echo unknown)" in
     ;;
 esac
 
+# ---------- 1.5 兼容旧 .env（升级链路的关键一步）----------
+# v2.9.8 起 LD_IMAGE 成为必填；但旧版 updater 检出目标 tag 后是**直接**调用本脚本的，
+# 不会经过 ld.sh init / upgrade.sh 的迁移逻辑，于是旧 .env 会在 preflight 被误杀。
+# 这里幂等补齐缺失键（已有值绝不覆盖），让旧 updater 也能升到带新键的版本。
+if [ -f "$SCRIPT_DIR/init-env.sh" ]; then
+  bash "$SCRIPT_DIR/init-env.sh" >/dev/null 2>&1 || warn "自动补齐 .env 缺失项失败；下面会指出具体缺哪项"
+fi
+
 # ---------- 2. 必填项 ----------
 for k in APP_ENV POSTGRES_PASSWORD REDIS_PASSWORD APP_ENCRYPTION_KEY; do
   v="$(read_env "$k" '')"

@@ -275,6 +275,8 @@ func (a *agentPlatform) Prepare(ctx context.Context, job *model.ReleaseUpdateJob
 		}
 	}()
 
+	// preflight.sh 自身会幂等补齐旧 .env 的新增必填键（旧版 updater 没有 init 阶段，
+	// 但检出的目标 tag 会带上这个迁移逻辑；例如 v2.9.8 的 LD_IMAGE）。
 	if err := a.bash(ctx, "preflight.sh"); err != nil {
 		return Stage{}, failStage(releaseupdate.CodePreflightFailed, "环境体检未通过，未做任何切换", err)
 	}
