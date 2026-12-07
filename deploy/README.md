@@ -10,12 +10,23 @@
 前置：Docker Engine ≥ 24、Docker Compose v2、`curl`；推荐有 `git` 与 `openssl`。
 
 ```bash
-git clone https://github.com/abcd153334/lingdong-api.git
+# 方式一：git（<TAG> 换成最新发布 tag）
+git clone --branch <TAG> --depth 1 https://github.com/abcd153334/lingdong-api.git
 cd lingdong-api
+bash deploy/ld.sh up
+
+# 方式二：下载对应 Tag 的 ZIP，解压后
 bash deploy/ld.sh up
 ```
 
 看到 `PASS 深探通过` 即完成。打开 `http://127.0.0.1:8088`，账号 `admin` / `admin123`。
+
+> Tag ZIP 和 git 克隆是同一发布身份：包内 `VERSION` 决定版本号，更新走发布包
+> 下载 + 校验 + 切换，不再依赖 `.git`。不需要手动 `TAG=...` 或额外 checkout。
+>
+> **一次性迁移**：`v2.10.5` 及更早的 ZIP 包没有发布包更新器，旧执行器无法自升级。
+> 请手动解压 `v2.10.6` 覆盖一次（保留 `deploy/.env` 与 `deploy/backups`），执行
+> `bash deploy/ld.sh up && bash deploy/ld.sh updater`；之后 ZIP 也能一键更新。
 
 - **所有环境统一**使用出厂口令 `admin123`，首次登录强制改密。
 - `ld.sh up` 结束时会直接打印这组账号口令，不需要翻日志或 `.env`。
@@ -275,6 +286,9 @@ bash deploy/scripts/restore.sh lingdong-<时间戳>.dump \
 ---
 
 ## 8. 升级与回滚
+
+> 发布前先更新仓库根 `VERSION` 为目标 tag；`tag-release.sh` 与 CI 会校验
+> `VERSION == TAG`。Tag ZIP 和 git 克隆都靠它识别发布身份。
 
 镜像标签即版本，禁止 `latest` 进生产：
 

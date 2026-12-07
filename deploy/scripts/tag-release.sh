@@ -59,6 +59,10 @@ fi
 if ! is_release_tag "$TAG_ARG"; then
   die "发布版本必须是稳定版 vX.Y.Z（收到：$TAG_ARG）；local/latest/预发布都不允许"
 fi
+if [ -f "$ROOT_DIR/VERSION" ]; then
+  pkg_version="$(tr -d '[:space:]' < "$ROOT_DIR/VERSION")"
+  [ "$pkg_version" = "$TAG_ARG" ] || die "VERSION=$pkg_version 与发布 TAG=$TAG_ARG 不一致：先更新仓库根 VERSION 再打 tag"
+fi
 
 require_docker
 require_cmd awk

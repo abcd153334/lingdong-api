@@ -178,6 +178,9 @@ type Params struct {
 	Once bool
 	// DryRun 为真时只打印计划，不做任何写操作。
 	DryRun bool
+	// ArchiveBaseURL 是发布包下载根（如 GitHub archive/refs/tags）。
+	// 生产更新不依赖 git：按 TAG 拼出 <base>/<tag>.tar.gz。
+	ArchiveBaseURL string
 }
 
 // ExePath 返回本地规范二进制路径。

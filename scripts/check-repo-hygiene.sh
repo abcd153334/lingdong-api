@@ -34,7 +34,7 @@ section() { printf '\n\033[1m%s\033[0m\n' "$1"; }
 # ---------- 1. 顶层白名单 ----------
 section "1/5 顶层范围"
 ALLOWED_TOP='^(\.github|backend|web|deploy|scripts|testdata)/'
-ALLOWED_ROOT='^(README\.md|CONTRIBUTING\.md|AGENTS\.md|\.gitignore|\.gitattributes|\.dockerignore)$'
+ALLOWED_ROOT='^(README\.md|CONTRIBUTING\.md|AGENTS\.md|VERSION|\.gitignore|\.gitattributes|\.dockerignore)$'
 bad_top=$(git ls-files | grep -vE "$ALLOWED_TOP" | grep -vE "$ALLOWED_ROOT")
 if [ -n "$bad_top" ]; then
   while IFS= read -r f; do report "不允许的顶层路径: $f"; done <<< "$(echo "$bad_top" | head -20)"

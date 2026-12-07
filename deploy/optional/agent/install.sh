@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 安装 / 升级宿主机更新执行器（`lingdong-api updater`）。**必须用 root 执行**。
 #
-# 为什么执行器住在 /opt/lingdong/updater 而不是仓库里：一次更新会 `git checkout`
+# 为什么执行器住在 /opt/lingdong/updater 而不是仓库里：一次更新会替换部署文件
 # 整个工作区，运行中的程序不能依赖"自己的工作目录不会被改写"。运行副本必须在
 # 仓库之外，仓库里的 deploy/optional/agent/ 只是发布源。
 #
@@ -50,8 +50,7 @@ if [ "$UNINSTALL" = "1" ]; then
 fi
 
 command -v docker >/dev/null 2>&1 || { echo "缺少 docker：先按 https://docs.docker.com/engine/install/ 装好" >&2; exit 1; }
-command -v git >/dev/null 2>&1 || { echo "缺少 git" >&2; exit 1; }
-[ -d "$REPO_PATH/.git" ] || { echo "$REPO_PATH 不是 git 工作区：生产目录必须是独立 clone" >&2; exit 1; }
+[ -d "$REPO_PATH/deploy" ] || { echo "$REPO_PATH 缺少 deploy/：先完成部署目录" >&2; exit 1; }
 
 # shellcheck source=/dev/null
 source "$REPO_PATH/deploy/scripts/lib/common.sh"
@@ -141,9 +140,9 @@ Requires=docker.service
 
 [Service]
 Type=simple
-ExecStart=$BIN updater
+ExecStart=$BIN updater --repo $REPO_PATH
 EnvironmentFile=$CONF
-# 工作目录必须是仓库根：git 与 deploy 脚本都按相对路径找东西。
+# 工作目录是部署根；--repo 显式传入，ZIP 解压目录（没有 .git）也能安装执行器。
 WorkingDirectory=$REPO_PATH
 # 进程意外退出 = 上一次更新状态未知：重启后继续领取新任务，
 # 被中断的那一笔由后端按心跳判死（不会有两个进程抢同一次切换）。

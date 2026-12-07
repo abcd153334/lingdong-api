@@ -179,18 +179,19 @@ func buildParams(env conf.Env, kind string, interval time.Duration, backendPID i
 	}
 
 	p := &Params{
-		Kind:       kind,
-		RepoRoot:   repoRoot,
-		BackendDir: filepath.Join(repoRoot, "backend"),
-		DeployDir:  filepath.Join(repoRoot, "deploy"),
-		DevDir:     filepath.Join(repoRoot, ".dev"),
-		ToolsDir:   toolsDir(repoRoot),
-		HealthURL:  resolveHealthURL(kind, repoRoot, healthURL),
-		BackendPID: backendPID,
-		Env:        conf.ChildEnv(env),
-		Interval:   interval,
-		Once:       once,
-		DryRun:     dryRun,
+		Kind:           kind,
+		RepoRoot:       repoRoot,
+		BackendDir:     filepath.Join(repoRoot, "backend"),
+		DeployDir:      filepath.Join(repoRoot, "deploy"),
+		DevDir:         filepath.Join(repoRoot, ".dev"),
+		ToolsDir:       toolsDir(repoRoot),
+		HealthURL:      resolveHealthURL(kind, repoRoot, healthURL),
+		BackendPID:     backendPID,
+		Env:            conf.ChildEnv(env),
+		Interval:       interval,
+		Once:           once,
+		DryRun:         dryRun,
+		ArchiveBaseURL: archiveBaseURL(),
 	}
 	if p.BackendPID == 0 {
 		if raw := strings.TrimSpace(os.Getenv("LD_BACKEND_PID")); raw != "" {

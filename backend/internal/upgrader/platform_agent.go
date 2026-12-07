@@ -250,55 +250,14 @@ func (a *agentPlatform) Prepare(ctx context.Context, job *model.ReleaseUpdateJob
 	if err := assertTag(job.TargetTag); err != nil {
 		return Stage{}, err
 	}
-	commit, err := a.p.fetchTag(ctx, job.TargetTag)
-	if err != nil {
-		return Stage{}, err
-	}
-	if err := assertCommitMatches(commit, job.TargetCommit); err != nil {
-		return Stage{}, err
-	}
-	if err := a.p.assertCleanWorktree(ctx); err != nil {
-		return Stage{}, err
-	}
 	if err := checkDisk(a.dockerRoot(ctx), minFreeGBAgent); err != nil {
 		return Stage{}, err
 	}
 
-	// 从这里开始工作区被动过：无论后面哪一步失败，都要还原到运行版本。
-	if err := a.checkout(ctx, job.TargetTag); err != nil {
-		return Stage{}, failStage(releaseupdate.CodeCheckoutFailed, "检出 "+job.TargetTag+" 失败", err)
-	}
-	done := false
-	defer func() {
-		if !done {
-			a.restoreCheckout(ctx)
-		}
-	}()
-
-	// preflight.sh 自身会幂等补齐旧 .env 的新增必填键（旧版 updater 没有 init 阶段，
-	// 但检出的目标 tag 会带上这个迁移逻辑；例如 v2.9.8 的 LD_IMAGE）。
-	if err := a.bash(ctx, "preflight.sh"); err != nil {
-		return Stage{}, failStage(releaseupdate.CodePreflightFailed, "环境体检未通过，未做任何切换", err)
-	}
-	// --pull：优先用 GHCR 上的发布镜像（几十秒），拉不到才本地构建（3–8 分钟）。
-	// 生产的宿主通常没有 Go/pnpm 工具链，本地构建只是兜底。
-	if err := a.bash(ctx, "tag-release.sh", job.TargetTag, "--pull", "--stage"); err != nil {
-		// 超时与真正的构建失败必须分开：前者换个时间重试有意义，后者要看构建输出。
-		// 文案也要分开 —— 界面上 message 优先于 FAIL_HINT。
-		code := releaseupdate.CodeBuildFailed
-		msg := "更新包准备失败（拉取与本地构建都失败），未做任何切换"
-		if errors.Is(err, context.DeadlineExceeded) {
-			code = releaseupdate.CodeBuildTimeout
-			msg = "更新包准备超时（下载或构建超过 15 分钟），未做任何切换，可重试"
-		}
-		return Stage{}, failStage(code, msg, err)
-	}
-	done = true
-
-	// 只下载不应用时，把工作区还原成运行版本：用户可能几小时后才点"重启"，
-	// 中间这段时间"工作区 = 运行版本"必须成立（手工执行任何 deploy 脚本都靠它）。
-	if job.Mode == releaseupdate.ModePrepare {
-		a.restoreCheckout(ctx)
+	// 发布包 = 唯一更新来源：git / ZIP 都下载同一个 tag archive，
+	// 不再要求生产目录是 git 工作区，也不再用 checkout 改工作区。
+	if err := a.prepareArchive(ctx, job); err != nil {
+		return Stage{}, err
 	}
 
 	version, image, err := a.stagedImage()
@@ -309,7 +268,60 @@ func (a *agentPlatform) Prepare(ctx context.Context, job *model.ReleaseUpdateJob
 		return Stage{}, failStage(releaseupdate.CodeBuildFailed,
 			"暂存记录与目标不一致：staged="+version+"，目标="+job.TargetTag, nil)
 	}
-	return Stage{Tag: job.TargetTag, Commit: commit, Artifact: image}, nil
+	return Stage{Tag: job.TargetTag, Commit: job.TargetCommit, Artifact: image}, nil
+}
+
+// stagedRoot 是发布包解压目录；使用确定性路径，Prepare 与 Apply 两个进程都能重建。
+func (a *agentPlatform) stagedRoot(tag string) string {
+	return filepath.Join(a.p.DeployDir, ".update", tag)
+}
+
+func (a *agentPlatform) stagedDeploy(tag string) string {
+	return filepath.Join(a.stagedRoot(tag), "deploy")
+}
+
+// prepareArchive 下载 tag 发布包，在包内完成体检与镜像准备。
+func (a *agentPlatform) prepareArchive(ctx context.Context, job *model.ReleaseUpdateJob) error {
+	tag := job.TargetTag
+	base := a.p.ArchiveBaseURL
+	if base == "" {
+		base = archiveBaseURL()
+	}
+	src := archiveURL(base, tag)
+	root, err := downloadArchive(ctx, src, a.stagedRoot(tag), tag)
+	if err != nil {
+		return failStage(releaseupdate.CodeFetchFailed, "发布包下载或校验失败，未做任何切换", err)
+	}
+	stagedDeploy := filepath.Join(root, "deploy")
+	if _, err := os.Stat(filepath.Join(stagedDeploy, "scripts", "preflight.sh")); err != nil {
+		return failStage(releaseupdate.CodeFetchFailed, "发布包缺少 deploy/scripts", err)
+	}
+	// .env 是机器状态，不进发布包；把当前值复制到暂存目录供体检与 compose 使用。
+	if err := copyFileMode(filepath.Join(a.p.DeployDir, ".env"), filepath.Join(stagedDeploy, ".env"), 0o600); err != nil {
+		return failStage(releaseupdate.CodeFetchFailed, "复制 deploy/.env 到暂存目录失败", err)
+	}
+	// .release 是机器状态：复制进暂存目录，upgrade.sh/tag-release 才能保留 previous 与 data_epoch。
+	releaseSrc := filepath.Join(a.p.DeployDir, ".release")
+	if err := copyFileMode(releaseSrc, filepath.Join(stagedDeploy, ".release"), 0o644); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return failStage(releaseupdate.CodeFetchFailed, "复制 deploy/.release 到暂存目录失败", err)
+	}
+	if err := a.p.run(ctx, root, "bash", filepath.Join(stagedDeploy, "scripts", "preflight.sh")); err != nil {
+		return failStage(releaseupdate.CodePreflightFailed, "环境体检未通过，未做任何切换", err)
+	}
+	if err := a.p.run(ctx, root, "bash", filepath.Join(stagedDeploy, "scripts", "tag-release.sh"), tag, "--pull", "--stage"); err != nil {
+		code := releaseupdate.CodeBuildFailed
+		msg := "更新包准备失败（拉取与本地构建都失败），未做任何切换"
+		if errors.Is(err, context.DeadlineExceeded) {
+			code = releaseupdate.CodeBuildTimeout
+			msg = "更新包准备超时（下载或构建超过 15 分钟），未做任何切换，可重试"
+		}
+		return failStage(code, msg, err)
+	}
+	// apply 进程只认真实 deploy/.release.staged；暂存文件复制回来，内容仍来自目标包。
+	if err := copyFileMode(filepath.Join(stagedDeploy, ".release.staged"), filepath.Join(a.p.DeployDir, ".release.staged"), 0o644); err != nil {
+		return failStage(releaseupdate.CodeBuildFailed, "暂存记录复制失败", err)
+	}
+	return nil
 }
 
 // Backup 在切换前备份数据库，返回 dump 路径。
@@ -339,13 +351,102 @@ func (a *agentPlatform) Backup(ctx context.Context, job *model.ReleaseUpdateJob)
 // 两处都等会让自动更新路径变成双倍超时，且失败码被脚本统一成 switch_failed，
 // 丢掉"起来了但不健康（verify_failed）"这个关键区分。
 func (a *agentPlatform) Switch(ctx context.Context, st Stage) error {
-	// apply 是另一个进程的另一次执行：暂存期间工作区已被还原，这里要重新检出。
+	// 发布包路径：apply 与 prepare 是两个进程，暂存目录按 tag 确定，不依赖内存。
+	stagedDeploy := a.stagedDeploy(st.Tag)
+	if _, err := os.Stat(filepath.Join(stagedDeploy, "scripts", "upgrade.sh")); err == nil {
+		// 暂存到重启之间用户可能改过 .env/.release：切换前刷新一次机器状态。
+		if err := copyFileMode(filepath.Join(a.p.DeployDir, ".env"), filepath.Join(stagedDeploy, ".env"), 0o600); err != nil {
+			return failSwitch(releaseupdate.CodeSwitchFailed, "刷新暂存 .env 失败，未做任何切换", err)
+		}
+		if err := copyFileMode(filepath.Join(a.p.DeployDir, ".release"), filepath.Join(stagedDeploy, ".release"), 0o644); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return failSwitch(releaseupdate.CodeSwitchFailed, "刷新暂存 .release 失败，未做任何切换", err)
+		}
+		// 先备份当前 deploy：切换脚本可能在镜像已切后失败，回滚必须能恢复旧编排。
+		if err := a.backupDeploy(st.Tag); err != nil {
+			return failSwitch(releaseupdate.CodeSwitchFailed, "备份当前 deploy 失败，未做任何切换", err)
+		}
+		if err := a.p.run(ctx, a.stagedRoot(st.Tag), "bash", filepath.Join(stagedDeploy, "scripts", "upgrade.sh"),
+			st.Tag, "--from-staged", "--app-only", "--no-backup", "--no-preflight", "--no-health"); err != nil {
+			return failSwitch(releaseupdate.CodeSwitchFailed, "新版本未能起来", err)
+		}
+		if err := a.promoteDeploy(st.Tag, stagedDeploy); err != nil {
+			return failSwitch(releaseupdate.CodeSwitchFailed, "新版本已启动但部署文件落盘失败", err)
+		}
+		return nil
+	}
+
+	// 兼容旧 updater 留下的暂存任务：没有发布包目录时仍走 git 检出路径。
+	// 新任务的 Prepare 不会再生成这种状态；它只用于平滑迁移。
 	if err := a.checkout(ctx, st.Tag); err != nil {
 		return failSwitch(releaseupdate.CodeSwitchFailed, "检出 "+st.Tag+" 失败，未做任何切换", err)
 	}
 	if err := a.bash(ctx, "upgrade.sh", st.Tag,
 		"--from-staged", "--app-only", "--no-backup", "--no-preflight", "--no-health"); err != nil {
 		return failSwitch(releaseupdate.CodeSwitchFailed, "新版本未能起来", err)
+	}
+	return nil
+}
+
+// backupDeploy 在切换前保存当前部署文件与 VERSION，供失败回滚。
+func (a *agentPlatform) backupDeploy(tag string) error {
+	backup := filepath.Join(a.p.DeployDir, ".update", "backup-"+tag)
+	if err := os.RemoveAll(backup); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(backup, 0o755); err != nil {
+		return err
+	}
+	skipState := map[string]bool{".env": true, "backups": true, ".update": true, ".release.staged": true}
+	if err := copyTree(a.p.DeployDir, backup, skipState); err != nil {
+		return fmt.Errorf("备份当前 deploy 失败: %w", err)
+	}
+	if err := copyFileMode(filepath.Join(a.p.RepoRoot, "VERSION"), filepath.Join(backup, "VERSION"), 0o644); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("备份 VERSION 失败: %w", err)
+	}
+	return nil
+}
+
+// promoteDeploy 把暂存包里的 deploy 运行时文件落回真实 deploy 目录。
+// .env / backups / .update 是机器状态，不覆盖；旧文件已由 backupDeploy 备份。
+func (a *agentPlatform) promoteDeploy(tag, stagedDeploy string) error {
+	skip := map[string]bool{".env": true, "backups": true, ".update": true, ".release.staged": true}
+	if err := copyTree(stagedDeploy, a.p.DeployDir, skip); err != nil {
+		_ = a.restoreDeploy(tag)
+		return fmt.Errorf("写入新 deploy 失败: %w", err)
+	}
+	if err := copyFileMode(filepath.Join(a.stagedRoot(tag), "VERSION"), filepath.Join(a.p.RepoRoot, "VERSION"), 0o644); err != nil {
+		_ = a.restoreDeploy(tag)
+		return fmt.Errorf("写入 VERSION 失败: %w", err)
+	}
+	// 真实目录里的暂存标记已不再需要；.release 已由 upgrade.sh 在暂存目录写好并复制过来。
+	_ = os.Remove(filepath.Join(a.p.DeployDir, ".release.staged"))
+	return nil
+}
+
+// restoreDeploy 把 promote 前的 deploy 文件恢复，供回滚使用。
+func (a *agentPlatform) restoreDeploy(tag string) error {
+	backup := filepath.Join(a.p.DeployDir, ".update", "backup-"+tag)
+	if _, err := os.Stat(backup); err != nil {
+		return nil
+	}
+	entries, err := os.ReadDir(a.p.DeployDir)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		switch e.Name() {
+		case ".env", "backups", ".update":
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(a.p.DeployDir, e.Name())); err != nil {
+			return err
+		}
+	}
+	if err := copyTree(backup, a.p.DeployDir, nil); err != nil {
+		return err
+	}
+	if err := copyFileMode(filepath.Join(backup, "VERSION"), filepath.Join(a.p.RepoRoot, "VERSION"), 0o644); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
 	}
 	return nil
 }
@@ -380,10 +481,15 @@ func (a *agentPlatform) Rollback(ctx context.Context, job *model.ReleaseUpdateJo
 	}
 
 	// 回滚必须**整体**回退：镜像与编排同源。
-	// 生产事故（2026-12-02）：一键更新失败后回滚，工作区还停在新 tag，
-	// 于是拿"新编排 + 旧镜像"重启 —— 编排里的 DB 地址/环境与旧镜像不匹配，
-	// 容器进崩溃循环，而库里的结论是 rollback_failed。
-	if err := a.checkout(ctx, wantVersion); err != nil {
+	// 发布包更新没有 git 可 checkout，改用 promote 前的 deploy 文件备份。
+	backup := filepath.Join(a.p.DeployDir, ".update", "backup-"+job.TargetTag)
+	archiveUpdate := false
+	if _, statErr := os.Stat(backup); statErr == nil {
+		archiveUpdate = true
+		if err := a.restoreDeploy(job.TargetTag); err != nil {
+			return failSwitch(releaseupdate.CodeRollbackFailed, "回滚前无法恢复上一版 deploy 文件", err)
+		}
+	} else if err := a.checkout(ctx, wantVersion); err != nil {
 		// 不能 Warn 后继续：工作区停在新 tag 时，回滚就是拿"旧镜像 + 新编排"
 		// 重启 —— 2026-12-02 事故正是这么把一次可自愈的失败变成"回滚也失败"。
 		// 宁可明确判失败让人介入，也不要制造一个"看起来回滚过"的中间态。
@@ -398,8 +504,10 @@ func (a *agentPlatform) Rollback(ctx context.Context, job *model.ReleaseUpdateJo
 	// 先把"跑的是哪一版"的记录还原回去，再还原工作区：
 	// restoreCheckout 要按 .release 的 version 检出，顺序反了会检出到 revert-<id>。
 	a.restoreRelease(job.ID)
-	// 镜像回去了，工作区也要跟着回去（否则"工作区 = 运行版本"这条不变式留下一个反例）。
-	a.restoreCheckout(ctx)
+	if !archiveUpdate {
+		// 镜像回去了，工作区也要跟着回去（否则"工作区 = 运行版本"这条不变式留下一个反例）。
+		a.restoreCheckout(ctx)
+	}
 	return nil
 }
 

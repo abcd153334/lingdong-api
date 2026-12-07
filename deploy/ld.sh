@@ -56,10 +56,28 @@ case "${1-}" in
     # 是「跑的是哪一版」的唯一判据。clone 到 tag 是标准部署姿势，若这里不推导，
     # 发布出来的实例一律报 dev —— 回滚后没人分得清在跑什么。
     if [ -z "${TAG:-}" ]; then
-      TAG="$(git -C "$DIR/.." describe --tags --exact-match 2>/dev/null || true)"
-      if [ -n "$TAG" ]; then
-        export TAG
-        echo "版本：$TAG（取自当前 checkout 的 tag）"
+      if [ -d "$DIR/../.git" ]; then
+        TAG="$(git -C "$DIR/.." describe --tags --exact-match 2>/dev/null || true)"
+        if [ -n "$TAG" ]; then
+          export TAG
+          echo "版本：$TAG（取自当前 checkout 的 tag）"
+        fi
+      elif [ -f "$DIR/../VERSION" ]; then
+        # GitHub tag ZIP / 解压包没有 .git，但发布包自带 VERSION；
+        # 它和 git checkout 的 tag 是同一个发布身份，不再要求用户手动补 TAG。
+        TAG="$(tr -d '[:space:]' < "$DIR/../VERSION")"
+        if [ -n "$TAG" ]; then
+          export TAG
+          echo "版本：$TAG（取自发布包 VERSION）"
+        fi
+      fi
+    fi
+    # 没有精确 tag 时不要静默发布 dev：把“为什么不能自动更新”直接说清楚。
+    if [ -z "${TAG:-}" ]; then
+      app_env="$(sed -n 's/^APP_ENV=//p' "$ENV_FILE" 2>/dev/null | tail -1)"
+      if [ "$app_env" = "prod" ]; then
+        warn "当前 checkout 不在任何发布 tag 上：构建版本会记为 dev，自动更新不可用。"
+        warn "发布部署请先：git fetch --tags && git checkout <最新TAG>；不要用 Download ZIP。"
       fi
     fi
     # --pull 不带 TAG = 拉 latest，无法回答“回滚到哪一版”。生产直接拒绝。

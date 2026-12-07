@@ -71,6 +71,13 @@ jobs:
           TAG="${{ steps.meta.outputs.tag }}"
           bash deploy/scripts/check-release-tag.sh "$TAG"
 
+      - name: 校验发布包 VERSION
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          GOT="$(tr -d '[:space:]' < VERSION)"
+          [ "$GOT" = "$TAG" ] || { echo "VERSION=$GOT 与 tag=$TAG 不一致" >&2; exit 1; }
+          echo "VERSION=$GOT"
+
       - uses: docker/build-push-action@v6
         with:
           context: .
@@ -126,6 +133,7 @@ jobs:
                   "notes": os.environ["NOTES"][:500],
                   "commit": os.environ["COMMIT"],
                   "url": f"https://github.com/{os.environ['REPO']}/releases/tag/{tag}",
+                  "archive_url": f"https://github.com/{os.environ['REPO']}/archive/refs/tags/{tag}.tar.gz",
               },
           }
           with open("release.json", "w", encoding="utf-8") as f:

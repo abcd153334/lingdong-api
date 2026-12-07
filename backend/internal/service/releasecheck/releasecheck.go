@@ -81,6 +81,8 @@ type Release struct {
 	Notes       string `json:"notes"`
 	Commit      string `json:"commit"`
 	URL         string `json:"url"`
+	// ArchiveURL 是发布包（tar.gz）地址；ZIP/git 部署的一键更新都从这里取源码树。
+	ArchiveURL string `json:"archive_url,omitempty"`
 	// Digest 是镜像摘要（`sha256:...`）。可选：老清单没有它，按"未知"处理，
 	// **不阻断**更新（否则所有存量清单都会失效）。有它时校验镜像身份，
 	// 把"清单说 vX"与"实际装的镜像"绑在一起。
@@ -572,6 +574,7 @@ func parseManifest(body []byte) (*Release, string) {
 	rel.Tag = strings.TrimSpace(rel.Tag)
 	rel.Commit = strings.TrimSpace(rel.Commit)
 	rel.URL = strings.TrimSpace(rel.URL)
+	rel.ArchiveURL = strings.TrimSpace(rel.ArchiveURL)
 	rel.Notes = strings.TrimSpace(rel.Notes)
 	rel.PublishedAt = strings.TrimSpace(rel.PublishedAt)
 	rel.Digest = strings.TrimSpace(rel.Digest)
@@ -593,6 +596,9 @@ func parseManifest(body []byte) (*Release, string) {
 	}
 	// 发布说明里的链接会渲染成可点的 <a>：只允许 https，避免 javascript: 之类。
 	if rel.URL != "" && !strings.HasPrefix(rel.URL, "https://") {
+		return nil, KindInvalidField
+	}
+	if rel.ArchiveURL != "" && !strings.HasPrefix(rel.ArchiveURL, "https://") {
 		return nil, KindInvalidField
 	}
 	// digest 可选；给了就必须是合法摘要 —— 它是"清单 ↔ 镜像"唯一的强绑定，
