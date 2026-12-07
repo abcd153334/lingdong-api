@@ -67,7 +67,9 @@ export function AdminSidebar({ open, onClose }: AdminSidebarProps) {
   const version = release.data?.current.version ?? APP_VERSION;
   const phase = release.data?.phase;
   /** 需要引起注意的状态：可更新 / 被挡住但有新版 / 下载中 / 已就绪 / 正在重启。
-   *  判据在 useReleaseWatch.releaseAttention（与弹窗共用，避免两处漂移）。 */
+   *  判据在 useReleaseWatch.releaseAttention（与弹窗共用，避免两处漂移）。
+   *  更新发现也由 useReleaseWatch 在页面加载时自动发起 —— 刷新即可看到红点，
+   *  不再依赖用户先点开版本弹窗。 */
   const attention = releaseAttention(release.data);
   const verLabel =
     phase === "available"

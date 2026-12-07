@@ -120,17 +120,8 @@ export function ReleaseDialog({ open, onClose }: { open: boolean; onClose: () =>
     if (claimReload(APP_VERSION, serverVer)) window.location.reload();
   }, [serverVer, devExecutor]);
 
-  // 打开弹窗时若清单超过 60 秒没刷新，静默补一次（服务端有 15s 冷却）。
-  const autoTried = useRef(false);
-  useEffect(() => {
-    if (!open || autoTried.current) return;
-    if (!manifest?.configured) return;
-    const at = manifest.checked_at ? Date.parse(manifest.checked_at) : 0;
-    if (at && Date.now() - at < 60_000) return;
-    autoTried.current = true;
-    check.mutate();
-  }, [open, manifest?.configured, manifest?.checked_at, check]);
-
+  // 自动检查已统一由 useReleaseWatch 在页面加载/数据过期时发起；弹窗只保留
+  // blocked 状态下的手动「重新检查」，不再承担“让侧栏红点亮起来”的职责。
   useEffect(() => {
     if (!open) setForce(false);
   }, [open]);

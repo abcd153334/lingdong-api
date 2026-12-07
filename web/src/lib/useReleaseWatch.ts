@@ -1,17 +1,23 @@
+import { useEffect, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { apiClient } from "@/lib/apiClient";
-import { queryKeys } from "@/lib/api";
+import { queryKeys, useReleaseCheckMutation } from "@/lib/api";
 import type { ReleaseInfo, ReleasePhase } from "@/types";
 
 /**
- * 版本更新的**单点轮询**（方案 §4.5）。
+ * 版本更新的**单点轮询 + 单点检查**（方案 §4.5）。
  *
- * 侧栏与版本弹窗共用这一个 hook：两者挂的都是同一 queryKey，react-query 会把
+ * 侧栏与版本弹窗共用这一个 hook：两者挂的是同一 queryKey，react-query 会把
  * 观察者去重成一次请求 —— 无论页面里出现多少个消费点，对外只有一条轮询链。
  *
- * 轮询间隔由 phase 驱动（旧实现固定 60s，导致弹窗关着时
- * 侧栏最长 60 秒才跟上"下载完成/正在重启"，观感像更新没生效）：
+ * **更新发现也由本 hook 统一发起**：页面加载拿到 `unchecked` 或清单结论已过期时，
+ * 自动触发一次 `POST /admin/system/release/check`（服务端 15s 冷却 + fetchMu 去重）。
+ * 这样「刷新页面」本身就是一次发现动作，侧栏红点不再依赖用户点开更新弹窗；
+ * 之前的实现只在弹窗打开时检查，导致不点弹窗就永远看不到红点。
+ *
+ * 轮询间隔由 phase 驱动：
  *   - preparing / applying：2s —— 变化最快，也是用户最焦虑；
+ *   - unchecked：2s —— 刚重启/缓存为空，等第一次检查结论落地的窗口；
  *   - available：30s —— 清单可能被别的管理员处理；
  *   - ready：15s —— 等人点，版本可能已过时（stale）；
  *   - 其余（idle/failed/…）：60s —— 保持现状。
@@ -21,7 +27,10 @@ import type { ReleaseInfo, ReleasePhase } from "@/types";
  * 旧实现，否则会出现两条不同间隔的轮询在抢同一个 key。
  */
 export function useReleaseWatch() {
-  return useQuery({
+  const check = useReleaseCheckMutation();
+  // 同一实例内的重入闸：服务端还有 15s 冷却，这里只避免一次渲染风暴里连发。
+  const staleKicked = useRef(0);
+  const query = useQuery({
     queryKey: queryKeys.adminRelease,
     queryFn: () => apiClient.get<ReleaseInfo>("/admin/system/release"),
     staleTime: 0,
@@ -39,7 +48,32 @@ export function useReleaseWatch() {
     refetchOnWindowFocus: true,
     meta: { silent: true },
   });
+
+  // 页面加载/数据到达后的自动检查：只要清单结论缺失或过期，就主动推动一次。
+  // 结果会由 useReleaseCheckMutation 写回同一 queryKey，侧栏红点随即更新。
+  useEffect(() => {
+    const info = query.data;
+    if (!info || !info.manifest?.configured) return;
+    // 正在下载/重启：已有任务在跑，不再叠加清单检查；显式关闭也不查。
+    if (
+      info.phase === "off" ||
+      info.phase === "preparing" ||
+      info.phase === "applying"
+    ) {
+      return;
+    }
+    const at = info.manifest.checked_at ? Date.parse(info.manifest.checked_at) : 0;
+    if (at && Date.now() - at < releaseStaleMs) return;
+    if (Date.now() - staleKicked.current < releaseStaleMs) return;
+    staleKicked.current = Date.now();
+    check.mutate();
+  }, [query.data, check.mutate]);
+
+  return query;
 }
+
+/** 清单结论超过这么久没刷新，就认为需要重新检查（与弹窗原规则一致）。 */
+export const releaseStaleMs = 60_000;
 
 /** 超过这么久还没收到过一次成功响应，就认为"后端没起来"，而不是"还没连上"。 */
 export const releaseGiveUpMs = 3 * 60_000;
@@ -64,6 +98,9 @@ export function releasePollInterval(phase?: ReleasePhase): number {
   switch (phase) {
     case "preparing":
     case "applying":
+      return 2_000;
+    // 刚重启/缓存为空：快速等到"第一次检查结论"落地，避免红点等 60s。
+    case "unchecked":
       return 2_000;
     case "available":
       return 30_000;
@@ -93,15 +130,23 @@ export function isDevExecutor(info: ReleaseInfo | undefined): boolean {
  * 侧栏红点与弹窗必须共用这一个判据：两处各写一份白名单，迟早出现
  * "弹窗明确说有更新、侧栏却不亮"（blocked 就是这种：有新版但执行器离线）。
  *
+ * **唯一真相是 manifest.update_available**：available 与 blocked（执行器离线/过旧）
+ * 都只回答"清单里有没有比当前更新的版本"，不再依赖 phase 白名单 —— 后者在新增
+ * phase 时会静默漏判，正是本 bug 的温床。
+ *
  * 只表达"有新版 / 正在更新"。上次的成功或失败属于"结果"，
  * 在弹窗里看，不占用这个入口 —— 否则红点会长期亮着，反而被忽视。
  */
 export function releaseAttention(info: ReleaseInfo | undefined): boolean {
   const phase = info?.phase;
   if (!phase) return false;
-  if (phase === "available" || phase === "preparing" || phase === "ready" || phase === "applying") {
-    return true;
+  // 正在更新：下载中 / 已就绪 / 重启中，用户必须知道。
+  if (phase === "preparing" || phase === "ready" || phase === "applying") return true;
+  // 有新版：available 与 blocked 都用同一份清单事实表达。
+  if (phase === "available" || phase === "blocked") {
+    return info?.manifest?.update_available === true;
   }
-  // 有新版却被挡住（更新程序离线/过旧）：仍然要让人知道该处理了。
-  return phase === "blocked" && info?.manifest?.update_available === true;
+  // idle / unchecked：缓存没有"有新版"的结论；failed / rolled_back / manual_required：
+  // 结果在弹窗里看，不长期占用红点。
+  return false;
 }
