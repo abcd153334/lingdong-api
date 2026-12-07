@@ -103,6 +103,23 @@ if [ -n "$encoded" ]; then
 else
   printf '  \033[32m✓\033[0m 无 %%XX 编码文件名\n'
 fi
+# .sh 带 UTF-8 BOM 会让 shebang 失效：BOM 不是空白，`#!/usr/bin/env bash`
+# 不再被当作注释，`bash x.sh` 第一行报「#!/usr/bin/env: No such file or directory」，
+# 直接执行则内核找不到解释器。`bash -n` 检查不出这类问题，必须在门禁里拦住。
+bom_sh=""
+while IFS= read -r f; do
+  [ -n "$f" ] || continue
+  if [ "$(head -c 3 "$f" | od -An -tx1 | tr -d ' \n')" = "efbbbf" ]; then
+    bom_sh="${bom_sh}${f}"$'\n'
+  fi
+done <<< "$(git ls-files '*.sh')"
+if [ -n "$bom_sh" ]; then
+  while IFS= read -r f; do
+    [ -n "$f" ] && report "shell 脚本带 UTF-8 BOM（shebang 会失效）: $f"
+  done <<< "$bom_sh"
+else
+  printf '  \033[32m✓\033[0m shell 脚本无 UTF-8 BOM\n'
+fi
 
 # ---------- 结论 ----------
 printf '\n'

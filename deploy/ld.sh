@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env bash
+#!/usr/bin/env bash
 # 部署统一入口（v2.2.0）：日常只有一条命令 —— `bash deploy/ld.sh up`。
 #
 # 只做转发：任何"智能判断"都应该在具体脚本里，否则排障要读两处。
