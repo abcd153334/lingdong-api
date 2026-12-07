@@ -21,7 +21,12 @@ const migrateLockID int64 = 741923001
 // 迁移本身通常 <10s，但首次建库 + 索引 CONCURRENTLY 可能到分钟级。
 // 超时后**拒绝启动**而不是跳过迁移：跳过意味着带着旧表结构对外服务，
 // 表现是随机 500（列不存在），比启动失败难查得多。
-const migrateLockWait = 120 * time.Second
+//
+// 这里必须覆盖「另一个节点首启、且数据库跨机房」的最坏情况：
+// 实测外置库 RTT 55ms 时，首启的迁移+种子约 4–5 分钟。按 120s 等锁会让
+// 第二个节点在第一个节点还没跑完时就 FATAL 退出并进入重启循环 ——
+// 集群冷启动看起来像"起不来"。等锁上限与容器健康检查窗口（900s）对齐。
+const migrateLockWait = 600 * time.Second
 
 // DocsWarmLockID 是「文档预热」的 advisory lock 编号。
 //
