@@ -342,9 +342,10 @@ Redis 不可用且 `LD_LEADER_LOCK_STRICT=1`。修 Redis；单实例可临时设
 **部署停在「探测地址」**
 不是网络慢，是后端没起来（容器可能在重启循环）。`ld.sh up` 现在会自动打印后端
 最近日志；首行若是 `password authentication failed for user "lingdong" (SQLSTATE 28P01)`：
-`deploy/.env` 的 `POSTGRES_PASSWORD` 与已有 `pgdata` 卷不一致。`ld.sh up` 会在
-启动编排前自动认证并把数据库口令对齐到 `.env`（数据不动）；若提示无法自动修正，
+`deploy/.env` 的数据库凭据与已有 `pgdata` 卷不一致。`ld.sh up` 会在启动编排前按
+**后端实际使用的连接串**自动认证并对齐数据库口令（数据不动）。若提示无法自动修正，
 恢复原来的 `.env`，或按提示手工 `ALTER ROLE`。**不要 `down -v`**，那会清空数据。
+内置模式若同时存在 `DATABASE_URL`，它会覆盖 `POSTGRES_*`，建议删掉让口令只有一个来源。
 
 **容器反复重启**
 ```bash

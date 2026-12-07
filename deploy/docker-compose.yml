@@ -44,12 +44,12 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      # 必须**真正认证一次**，不能只用 pg_isready：
-      # pg_isready 走本地 socket，不校验口令，卷已存在时（POSTGRES_PASSWORD 被忽略）
-      # 即使口令与 deploy/.env 不一致也照样报 healthy。后果是后端 SASL 认证失败
-      # 无限重启（SQLSTATE 28P01），而部署脚本只看到"探测地址"一直不通过。
-      # 用 TCP + 真实口令跑一条查询，让这种不一致在 depends_on 处就失败。
-      test: ["CMD-SHELL", "PGPASSWORD=\"$$POSTGRES_PASSWORD\" psql -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\" -tAc 'select 1' >/dev/null 2>&1"]
+      # 这里只验证「服务能执行查询、角色/库存在」，**不校验口令**。
+      # 原因：内置编排允许 DATABASE_URL 覆盖派生连接串，而口令是否一致必须由
+      # ensure-db.sh 按"后端实际使用的 DSN"对账；健康检查若固定用 POSTGRES_PASSWORD
+      # 认证，会在 DATABASE_URL 口令与之不同时把库判成 unhealthy，反而卡住 depends_on。
+      # 本地 socket 在官方镜像里是 auth-local=trust，不需要口令。
+      test: ["CMD-SHELL", "psql -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\" -tAc 'select 1' >/dev/null 2>&1"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -130,7 +130,9 @@ services:
       # 这里只放两类：① 缺了必须让 compose 直接报错的；② 需要按本编排推导默认值的。
       # 其余一切（模式、时区、代理、指标、留痕口径）都在 .env 里，不再逐项抄一遍。
       APP_ENV: "${APP_ENV:-prod}"
-      DATABASE_URL: "${DATABASE_URL:-postgres://lingdong:${POSTGRES_PASSWORD:?}@postgres:5432/lingdong?sslmode=disable}"
+      # 派生连接串必须与 postgres 服务用同一组变量：写死 lingdong 时，
+      # 改了 POSTGRES_USER/POSTGRES_DB 的部署会出现"库建对了、后端连错角色"。
+      DATABASE_URL: "${DATABASE_URL:-postgres://${POSTGRES_USER:-lingdong}:${POSTGRES_PASSWORD:?}@postgres:5432/${POSTGRES_DB:-lingdong}?sslmode=disable}"
       REDIS_ADDR: "${REDIS_ADDR:-redis:6379}"
       REDIS_PASSWORD: "${REDIS_PASSWORD:?REDIS_PASSWORD 必须显式配置}"
       # APP_ENCRYPTION_KEY 没有默认值，故意用 `:?` 让 compose 直接报错退出：
