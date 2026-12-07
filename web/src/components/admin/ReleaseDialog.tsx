@@ -99,16 +99,39 @@ export function ReleaseDialog({ open, onClose }: { open: boolean; onClose: () =>
 
   const manifest = info?.manifest;
   const staged = info?.staged;
+  // ready 的主按钮依赖 active_job：它不是可从 staged 推断的字段，
+  // 读不到时禁用按钮，避免 onApply(null) 静默什么都不做。
+  const activeJob = info?.update.active_job ?? null;
   const curVer = info?.current.version ?? APP_VERSION;
   const latestVer = manifest?.latest?.version ?? "";
   const notes = manifest?.latest?.notes ?? "";
   const running = info?.running_tasks ?? 0;
+  // force 只对"当前这次被拒"生效：换版本或提交成功后必须清掉，
+  // 否则下一次正常下载会带着隐形 force，绕过服务端的安全闸。
+  useEffect(() => setForce(false), [latestVer]);
   // 进度**只有一个来源**（`/admin/system/release`）。
   //
   // 原来这里还有 `/update/current` 的轮询兜底：两个端点每 2 秒各打一次、
   // 各自都跑一次 Sweep（每条 4 个 UPDATE），而进度是同一份数据 —— 多源合并
   // 除了双倍写入没有任何收益，还会在两份数据短暂不一致时闪烁。
   const progress = info?.progress;
+
+  // ---- 任务记录对账（前端 only） ----
+  // 后端不再下发独立的 drift 字段：现有 current.version / agent.current_tag /
+  // last_job 已足够表达。只在两边都是正式版本号时比较，避免 dev 构建
+  // （dev+短提交号）与任务 tag 必然不同造成长期误报。
+  const TAG_RE = /^v\d+\.\d+\.\d+/;
+  const lastJob = info?.update.last_job ?? null;
+  const runningTag = devExecutor
+    ? (info?.current.version ?? "")
+    : (info?.agent.current_tag ?? "");
+  const drift =
+    !!lastJob &&
+    lastJob.status === "success" &&
+    TAG_RE.test(runningTag) &&
+    TAG_RE.test(lastJob.target_tag) &&
+    !runningTag.startsWith(lastJob.target_tag) &&
+    !lastJob.target_tag.startsWith(runningTag);
 
   // ---- 刷新判据：版本不等 + 每版一次 ----
   // 生产（agent 执行器）更新成功后自动整页刷新，换掉旧 JS chunk；每版只刷一次。
@@ -142,7 +165,10 @@ export function ReleaseDialog({ open, onClose }: { open: boolean; onClose: () =>
     prepare.mutate(
       { target_tag: tag, request_id: newRequestID(), force },
       {
-        onSuccess: () => toast.success("已开始下载"),
+        onSuccess: () => {
+          setForce(false);
+          toast.success("已开始下载");
+        },
         onError: (err) => {
           const e = err as ApiError;
           // 被"同版本刚失败过 / 降级"挡下时给一次显式强制机会；程序离线不给。
@@ -184,6 +210,24 @@ export function ReleaseDialog({ open, onClose }: { open: boolean; onClose: () =>
         onError: (err) => toast.error((err as ApiError)?.message || "提交失败"),
       },
     );
+  };
+
+  // 丢弃暂存：ready 的排他状态由它解除（stagedTTL 仍是产品策略，不缩短）。
+  const onDiscardStaged = async (jobId: number) => {
+    const ok = await confirmDialog({
+      title: "丢弃已下载的更新包？",
+      body: <div className="small">丢弃后需要重新下载（几十秒到几分钟不等）。</div>,
+      okText: "丢弃",
+      okVariant: "danger",
+    });
+    if (!ok) return;
+    discard.mutate(jobId, {
+      onSuccess: () => {
+        toast.success("已丢弃暂存更新包");
+        void release.refetch();
+      },
+      onError: (err) => toast.error((err as ApiError)?.message || "操作失败"),
+    });
   };
 
   const onDownloadNewer = async (jobId: number, tag: string) => {
@@ -232,8 +276,8 @@ export function ReleaseDialog({ open, onClose }: { open: boolean; onClose: () =>
       actions.push({
         label: apply.isPending ? "正在重启…" : "重启并更新",
         variant: "danger",
-        disabled: apply.isPending,
-        onClick: () => void onApply(info?.update.active_job ?? null),
+        disabled: apply.isPending || !activeJob,
+        onClick: () => void onApply(activeJob),
       });
     }
   } else if (phase === "preparing" || phase === "applying") {
@@ -249,7 +293,15 @@ export function ReleaseDialog({ open, onClose }: { open: boolean; onClose: () =>
       variant: "primary",
       onClick: () => window.location.reload(),
     });
-  } else if (term) {
+  } else if (phase === "manual_required") {
+    // 人工处理态**不给一键重试**：机器可能停在新旧之间或"旧代码 + 新数据"，
+    // 重试等于把事故再推一遍。只提供"重新读取状态"，不提交任何任务。
+    actions.push({
+      label: "重新读取状态",
+      variant: "primary",
+      onClick: () => void release.refetch(),
+    });
+  } else if (phase === "failed" || phase === "rolled_back") {
     actions.push({
       label: "重试",
       variant: "primary",
@@ -395,6 +447,16 @@ export function ReleaseDialog({ open, onClose }: { open: boolean; onClose: () =>
           latestLabel={manifest?.latest_stale ? "上次检查到" : "最新版本"}
         />
 
+        {/* 记录对账：任务说成功，但实际运行的版本不是它。只提示事实，不自动改库。 */}
+        {drift && lastJob ? (
+          <div className="rel-note">
+            实际运行版本（{runningTag}）与任务记录（{lastJob.target_tag}）不一致；可能是记录未刷新或机器被手工改过。
+            <button type="button" className="btn btn-sm" onClick={() => void release.refetch()}>
+              重新读取状态
+            </button>
+          </div>
+        ) : null}
+
         {phase === "available" ? (
           <div className="rel-hint">
             下载约需几十秒到几分钟（取决于镜像大小与网络），期间不影响使用。
@@ -406,9 +468,21 @@ export function ReleaseDialog({ open, onClose }: { open: boolean; onClose: () =>
         {phase === "ready" && staged ? (
           <div className="rel-hint">
             已下载 {staged.tag}
-            {staged.stale
-              ? `，清单已有更新版本 ${latestVer}，建议改为下载新版。`
-              : "，随时可以重启安装。"}
+            {staged.stale ? (
+              `，清单已有更新版本 ${latestVer}，建议改为下载新版。`
+            ) : (
+              <>
+                {activeJob ? "，随时可以重启安装。" : "，正在读取重启任务…"}
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={discard.isPending}
+                  onClick={() => void onDiscardStaged(staged.job_id)}
+                >
+                  {discard.isPending ? "丢弃中…" : "丢弃暂存"}
+                </button>
+              </>
+            )}
           </div>
         ) : null}
         {phase === "applying" ? (

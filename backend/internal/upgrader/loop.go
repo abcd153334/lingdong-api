@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"go.uber.org/zap"
@@ -27,6 +28,10 @@ type Runner struct {
 	svc  *releaseupdate.Service
 	plat Platform
 	host string
+	// lock 是"本机执行器席位"的 advisory lock 句柄。长任务期间由 keepLease
+	// 周期校验，丢失后重建；跨 goroutine 访问，必须加锁。
+	lockMu sync.Mutex
+	lock   *db.LockHandle
 }
 
 // NewRunner 装配主循环。
@@ -53,17 +58,25 @@ func NewRunner(p *Params, gdb *gorm.DB) (*Runner, error) {
 // 切换完成后**它自己也得换成新版**，否则就进入"新版产物 + 旧版执行逻辑"的漂移，
 // 而那正是这套方案要消灭的东西。本地由新后端从同一路径重新拉起，生产由 systemd 重拉。
 func (r *Runner) Run(ctx context.Context) error {
-	// 锁必须持有到 Run 返回：release 由这里 defer，不能放进 acquireLock ——
+	// 锁必须持有到 Run 返回：释放由这里 defer，不能放进 acquireLock ——
 	// 放在里面会在那个函数返回的瞬间解锁（一个真实发生过的缺陷），
 	// 于是 systemd 与手动各起一个时它们并不互斥，会并发切同一台机器。
-	release, err := r.acquireLock(ctx)
+	lock, err := r.acquireLock(ctx)
 	if err != nil {
 		return err
 	}
-	if release == nil {
+	if lock == nil {
 		return nil // ctx 在等锁期间结束
 	}
-	defer release()
+	r.setLock(lock)
+	defer r.releaseLock()
+
+	// 会话级锁可能被中间层断连静默释放，而主循环在构建/切换期间是阻塞的 ——
+	// 必须由独立 goroutine 周期校验；丢失且抢不回来就取消整个 runner，
+	// 让 systemd/supervisor 重启，避免两个执行器并发切同一台机器。
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go r.keepLease(ctx, cancel)
 
 	r.reportState(ctx) // 立刻报一次：否则启动后的 15s 内管理台显示"更新器离线"
 	nextState := time.Now().Add(agentSeenEvery)
@@ -110,20 +123,20 @@ func (r *Runner) Run(ctx context.Context) error {
 	}
 }
 
-// acquireLock 抢占本机执行器的唯一席位，成功时返回**释放函数**。
+// acquireLock 抢占本机执行器的唯一席位。
 //
 // 拿不到锁**不是错误**：另一个执行器正在跑（systemd 与手动各起了一个、或后端重复
 // 拉起），正确的反应是等着，而不是退出 —— 退出会让"谁在跑"取决于启动顺序。
 //
-// 返回 nil release 表示 ctx 在等锁期间结束，调用方直接收工。
-func (r *Runner) acquireLock(ctx context.Context) (func(), error) {
+// 返回 nil 表示 ctx 在等锁期间结束，调用方直接收工。
+func (r *Runner) acquireLock(ctx context.Context) (*db.LockHandle, error) {
 	for {
-		release, ok, err := db.TryAdvisoryLock(r.gdb, db.UpdaterLockID)
+		lock, ok, err := db.TryAdvisoryLock(r.gdb, db.UpdaterLockID)
 		if err != nil {
 			return nil, err
 		}
 		if ok {
-			return release, nil
+			return lock, nil
 		}
 		if r.p.Once {
 			// 排障场景必须**立刻**给出原因：静默等锁 120 秒会被误读成"执行器卡了"。
@@ -132,6 +145,70 @@ func (r *Runner) acquireLock(ctx context.Context) (func(), error) {
 		logger.L().Warn("已有另一个更新执行器在运行，等待其退出")
 		if !sleepCtx(ctx, 10*time.Second) {
 			return nil, nil
+		}
+	}
+}
+
+// setLock 替换当前锁句柄并释放旧句柄。
+func (r *Runner) setLock(h *db.LockHandle) {
+	r.lockMu.Lock()
+	old := r.lock
+	r.lock = h
+	r.lockMu.Unlock()
+	if old != nil && old != h {
+		old.Release()
+	}
+}
+
+// currentLock 取当前锁句柄。
+func (r *Runner) currentLock() *db.LockHandle {
+	r.lockMu.Lock()
+	defer r.lockMu.Unlock()
+	return r.lock
+}
+
+// releaseLock 释放当前锁（幂等）。
+func (r *Runner) releaseLock() {
+	r.lockMu.Lock()
+	h := r.lock
+	r.lock = nil
+	r.lockMu.Unlock()
+	h.Release()
+}
+
+// keepLease 周期校验 advisory lock 仍在本连接上。
+//
+// 为什么需要它：advisory lock 是会话级的，PgBouncer/LB/网络抖动断开连接时锁会
+// 静默释放，而进程仍以为独占；若此时另一个执行器启动，两者会并发切同一台机器。
+func (r *Runner) keepLease(ctx context.Context, stop context.CancelFunc) {
+	t := time.NewTicker(leaseEvery)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			if ctx.Err() != nil {
+				return
+			}
+			if h := r.currentLock(); h != nil && h.Alive(ctx) {
+				continue
+			}
+			logger.L().Warn("执行器租约已丢失，尝试用新连接重新获取")
+			next, ok, err := db.TryAdvisoryLock(r.gdb, db.UpdaterLockID)
+			switch {
+			case err != nil:
+				logger.L().Error("执行器租约丢失后重新获取失败，停止执行器", zap.Error(err))
+				stop()
+				return
+			case !ok:
+				logger.L().Error("执行器租约已被另一个执行器持有，停止本进程")
+				stop()
+				return
+			default:
+				r.setLock(next)
+				logger.L().Warn("执行器租约已重建")
+			}
 		}
 	}
 }

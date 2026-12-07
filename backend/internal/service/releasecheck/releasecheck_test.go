@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -436,5 +437,62 @@ func TestChainFallsBackOnRateLimit(t *testing.T) {
 	}
 	if n := atomic.LoadInt32(goodHits); n != 1 {
 		t.Fatalf("第二源应只被请求一次，实际 %d", n)
+	}
+}
+
+// memCache 是 Cache 的进程内实现，用来模拟"两个副本共享同一个 Redis"。
+type memCache struct {
+	mu sync.Mutex
+	m  map[string][]byte
+}
+
+func newMemCache() *memCache { return &memCache{m: map[string][]byte{}} }
+
+func (c *memCache) Load(_ context.Context, key string) ([]byte, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	raw, ok := c.m[key]
+	return raw, ok
+}
+
+func (c *memCache) Store(_ context.Context, key string, data []byte, _ time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.m[key] = data
+}
+
+// TestStatusSharedAcrossReplicas 守住"非 leader 副本也能回答同一份清单结论"。
+//
+// 同时守住脱敏边界：共享缓存里不得出现自定义清单地址 / 逐源 Attempts 的原始 URL。
+func TestStatusSharedAcrossReplicas(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"schema":1,"latest":{"version":"v2.2.0","notes":"修了一处计费"}}`))
+	}))
+	defer srv.Close()
+	setManifestURL(t, srv.URL)
+
+	cache := newMemCache()
+	a := newTestService(srv)
+	a.SetCache(cache)
+	if st := a.Check(context.Background(), true); !st.OK() {
+		t.Fatalf("副本 A 检查应成功，实际 kind=%q", st.ErrorKind)
+	}
+
+	// 副本 B 从未检查过：Status 必须从共享缓存读到同一结论，且不发起请求。
+	b := newTestService(srv)
+	b.SetCache(cache)
+	st := b.Status()
+	if !st.OK() || st.Latest == nil || st.Latest.Version != "v2.2.0" {
+		t.Fatalf("副本 B 应从共享缓存拿到 v2.2.0，实际 %+v", st)
+	}
+	if st.Source != "" || len(st.Attempts) != 0 {
+		t.Fatalf("共享缓存不得包含原始源地址/Attempts，实际 source=%q attempts=%d", st.Source, len(st.Attempts))
+	}
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
+	for k, raw := range cache.m {
+		if strings.Contains(string(raw), srv.URL) {
+			t.Fatalf("缓存值泄露了自定义清单地址（key=%s）", k)
+		}
 	}
 }

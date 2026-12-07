@@ -2,7 +2,9 @@ package db
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
+	"sync"
 	"time"
 
 	"gorm.io/gorm"
@@ -38,12 +40,54 @@ const DocsWarmLockID int64 = 741923002
 // 共号会把后端启动卡在执行器后面。
 const UpdaterLockID int64 = 741923003
 
+// LockHandle 是 TryAdvisoryLock 返回的锁句柄。
+//
+// 为什么不是裸的 release 函数：advisory lock 是**会话级**的，连接被中间层
+// （PgBouncer / LB / 网络抖动）断开时锁会静默释放，而进程仍以为独占。
+// 长任务（分钟级的构建/切换）必须能周期性确认"锁还在这条连接上"。
+type LockHandle struct {
+	conn *sql.Conn
+	id   int64
+	once sync.Once
+}
+
+// Alive 校验锁是否仍由本连接持有。
+//
+// 查询走**持锁的同一条连接**，因此 pid = pg_backend_pid() 就是锁的持有者；
+// 这条连接只用于持锁，不会混入其它 advisory lock。查询失败（连接已断）即视为丢失。
+func (h *LockHandle) Alive(ctx context.Context) bool {
+	if h == nil || h.conn == nil {
+		return false
+	}
+	qctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	var n int
+	err := h.conn.QueryRowContext(qctx,
+		`SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid()`).Scan(&n)
+	return err == nil && n > 0
+}
+
+// Release 解锁并归还连接；可重复调用（defer 与丢失重建同时发生也安全）。
+func (h *LockHandle) Release() {
+	if h == nil {
+		return
+	}
+	h.once.Do(func() {
+		if h.conn == nil {
+			return
+		}
+		_, _ = h.conn.ExecContext(context.Background(), "SELECT pg_advisory_unlock($1)", h.id)
+		_ = h.conn.Close()
+	})
+}
+
 // TryAdvisoryLock 尝试获取一个会话级 advisory lock；拿不到立即返回 ok=false（不阻塞）。
 //
-// 用途：只允许一个实例做「全表重算」这类一次性工作（main.warmDocs）。
+// 用途：只允许一个实例做「全表重算」这类一次性工作（main.warmDocs），
+// 以及一台机器只允许一个更新执行器（UpdaterLockID）。
 // 与 WithMigrationLock 的区别：迁移必须**等到**锁（跳过迁移会带着旧表结构对外），
 // 而预热是幂等增强，等锁只会把启动拖慢、把容器探针拖过 timeout，所以 try + 跳过。
-func TryAdvisoryLock(gdb *gorm.DB, id int64) (release func(), ok bool, err error) {
+func TryAdvisoryLock(gdb *gorm.DB, id int64) (*LockHandle, bool, error) {
 	sqlDB, err := gdb.DB()
 	if err != nil {
 		return nil, false, fmt.Errorf("db: 取连接池失败: %w", err)
@@ -64,10 +108,7 @@ func TryAdvisoryLock(gdb *gorm.DB, id int64) (release func(), ok bool, err error
 		_ = conn.Close()
 		return nil, false, nil
 	}
-	return func() {
-		_, _ = conn.ExecContext(context.Background(), "SELECT pg_advisory_unlock($1)", id)
-		_ = conn.Close()
-	}, true, nil
+	return &LockHandle{conn: conn, id: id}, true, nil
 }
 
 // WithMigrationLock 在会话级 advisory lock 内执行 fn。

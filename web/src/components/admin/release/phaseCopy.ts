@@ -20,8 +20,9 @@ export const PHASE_COPY: Record<ReleasePhase, { title: string; sub: string }> = 
   unchecked: {
     // 不能写"已是最新"：这三种情况（刚启动 / 非 leader 副本 / 清单地址刚改）
     // 都只是"还没查到"，把它们显示成最新会让人以为不需要升级。
+    // 自动检查由 useReleaseWatch 在页面加载/数据过期时发起，这里只表达"正在查"。
     title: "尚未检查更新",
-    sub: "还没有拿到发布清单。点「检查更新」获取一次结果。",
+    sub: "正在自动检查更新…稍候即可看到结果。",
   },
   publishing: {
     // 发布窗口：镜像可能还没推完。既不能点更新，也不该说"已是最新"。
@@ -172,6 +173,15 @@ export function terminalView(job: ReleaseJob): { tone: Tone; title: string; note
       };
     }
     if (code === "interrupted_during_switch") {
+      // step 区分"切换中断"与"回滚中断"：后者机器可能停在新旧之间，
+      // 与前者动作相同（人工确认），但标题必须说清楚当前在退。
+      if (job.step === "interrupted_rollback") {
+        return {
+          tone: "danger",
+          title: "回滚中断",
+          note: "回滚过程中失去联系，容器可能停在新旧之间；请先确认服务状态",
+        };
+      }
       return {
         tone: "danger",
         title: "更新中断",

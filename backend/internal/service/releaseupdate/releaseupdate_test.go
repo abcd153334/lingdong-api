@@ -222,6 +222,69 @@ func TestSweepSwitchInterruptedNeedsManual(t *testing.T) {
 	}
 }
 
+// TestSweepRollingBackHeartbeatTimeoutNeedsManual 锁死"回滚中断不能一键重试"。
+//
+// 这条路径上容器**已经**换成新版（正在往回退），失联时可能停在新旧之间。
+// 记为 failed 会放出"重试"主按钮，等于在一台状态不明的机器上再切一遍。
+func TestSweepRollingBackHeartbeatTimeoutNeedsManual(t *testing.T) {
+	gdb := withDB(t)
+	svc := New(gdb)
+	ctx := context.Background()
+
+	job, err := svc.Submit(ctx, in("v2.2.0"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-5 * time.Minute)
+	if err := gdb.Model(&model.ReleaseUpdateJob{}).Where("id = ?", job.ID).Updates(map[string]any{
+		"status": StatusRollingBack, "started_at": &old, "last_heartbeat_at": &old, "step_at": &old,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Sweep(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := svc.Get(ctx, job.ID)
+	if got.Status != StatusManualNeeded || got.FailureCode != CodeInterruptedDuringSwitch ||
+		got.Step != "interrupted_rollback" {
+		t.Fatalf("回滚中断应转 manual_required/interrupted_rollback，实际 %q/%q/%q",
+			got.Status, got.FailureCode, got.Step)
+	}
+}
+
+// TestSubmitManualRequiredNeedsForce 锁死"危险的人工终态不允许自动重试"。
+//
+// data_epoch_changed / interrupted_during_switch 意味着机器可能停在
+// "旧代码 + 新数据"或"新旧之间"；必须有显式 force 才放行。
+func TestSubmitManualRequiredNeedsForce(t *testing.T) {
+	gdb := withDB(t)
+	svc := New(gdb)
+	ctx := context.Background()
+
+	first, err := svc.Submit(ctx, in("v2.2.0"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	if err := gdb.Model(&model.ReleaseUpdateJob{}).Where("id = ?", first.ID).Updates(map[string]any{
+		"status": StatusManualNeeded, "step": "epoch_changed", "progress": ProgDone,
+		"failure_code": CodeDataEpochChanged, "finished_at": &now,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	next := in("v2.2.0")
+	next.RequestID = "req-v2.2.0-0002"
+	if _, err := svc.Submit(ctx, next); !errors.Is(err, ErrManualRequired) {
+		t.Fatalf("危险 manual_required 后无 force 提交应被拒，实际 %v", err)
+	}
+	next.RequestID = "req-v2.2.0-0003"
+	next.Force = true
+	if _, err := svc.Submit(ctx, next); err != nil {
+		t.Fatalf("force 提交应通过: %v", err)
+	}
+}
+
 // TestCancelOnlyQueued 锁死"执行中不能取消"。
 func TestCancelOnlyQueued(t *testing.T) {
 	gdb := withDB(t)

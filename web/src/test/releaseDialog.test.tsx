@@ -144,6 +144,63 @@ describe("ReleaseDialog · 按 phase 渲染", () => {
     expect(screen.getByRole("button", { name: "重启并更新" })).toBeTruthy();
     expect(screen.getByText(/请先完成正在进行的任务/)).toBeTruthy();
     expect(screen.getByText(/已下载 v2\.3\.12/)).toBeTruthy();
+    // ready 占着唯一更新位，必须能主动丢弃（不需要等 7 天 TTL）。
+    expect(screen.getByRole("button", { name: "丢弃暂存" })).toBeTruthy();
+  });
+
+  it("manual_required：不给一键重试，只提供重新读取状态", async () => {
+    renderDialog(
+      info({
+        phase: "manual_required",
+        update: {
+          can_update: false,
+          blocked_reason: "",
+          active_job: null,
+          last_job: {
+            id: 9,
+            target_tag: "v2.3.12",
+            status: "manual_required",
+            step: "interrupted",
+            progress: 100,
+            message: "",
+            failure_code: "interrupted_during_switch",
+            attempt: 1,
+            requested_at: "",
+            finished_at: new Date().toISOString(),
+          },
+        },
+      }),
+    );
+    expect(await screen.findByText("需要人工处理")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "重试" })).toBeNull();
+    expect(screen.getByRole("button", { name: "重新读取状态" })).toBeTruthy();
+  });
+
+  it("记录对账：成功任务的 tag 与实际运行版本不一致时提示", async () => {
+    renderDialog(
+      info({
+        phase: "idle",
+        agent: { online: true, host: "prod-1", version: "2", current_tag: "v2.3.11" },
+        update: {
+          can_update: false,
+          blocked_reason: "",
+          active_job: null,
+          last_job: {
+            id: 9,
+            target_tag: "v2.3.12",
+            status: "success",
+            step: "success",
+            progress: 100,
+            message: "",
+            attempt: 1,
+            requested_at: "",
+            finished_at: new Date().toISOString(),
+          },
+        },
+      }),
+    );
+    expect(await screen.findByText(/实际运行版本/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "重新读取状态" })).toBeTruthy();
   });
 
   it("ready + stale：提示清单已有更新版本，主按钮变成下载新版本", async () => {
@@ -271,6 +328,16 @@ describe("terminalView · 失败分档", () => {
     const v = terminalView({ ...base, status: "manual_required", failure_code: "data_epoch_changed" });
     expect(v.tone).toBe("danger");
     expect(v.note).toMatch(/服务|确认|日志/);
+  });
+
+  it("manual_required + interrupted_rollback = 回滚中断（不是更新中断）", () => {
+    const v = terminalView({
+      ...base,
+      status: "manual_required",
+      failure_code: "interrupted_during_switch",
+      step: "interrupted_rollback",
+    });
+    expect(v.title).toBe("回滚中断");
   });
 
   it("rolled_back + rollback_result=ok 是警告而不是危险", () => {

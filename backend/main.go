@@ -39,6 +39,7 @@ import (
 	"lingdong-api/internal/service/docdocs"
 	"lingdong-api/internal/service/presets"
 	"lingdong-api/internal/service/pricing"
+	"lingdong-api/internal/service/releasecheck"
 	specsvc "lingdong-api/internal/service/spec"
 	"lingdong-api/internal/service/stats"
 	"lingdong-api/internal/service/storage"
@@ -304,6 +305,9 @@ func main() {
 
 	// Redis 不可用仅降级（限流与 leader 锁跳过），不阻断启动
 	db.InitRedis(env.RedisAddr, env.RedisPassword, env.RedisDB)
+	// 清单结论跨副本共享：非 leader 副本也能回答"有没有更新"。
+	// Redis 不可用时 Load/Store 静默降级，行为退回进程内缓存。
+	releasecheck.Shared().SetCache(releasecheck.RedisCache{Client: db.RDB})
 	// Worker 运行态与 Redis 可用性指标：读既有快照/标志，不引入第二套状态。
 	worker.RegisterMetrics()
 	metrics.RegisterGaugeFunc(metrics.NameRedisReady, func() float64 {
@@ -496,7 +500,7 @@ func prepareDocs(gdb *gorm.DB) {
 
 	// 只允许一个实例做这套重算：双副本同时冷启动时，两份同样的 INSERT 只会互相等锁。
 	// 拿不到锁直接跳过 —— 这些动作幂等，另一个实例做完效果完全一样。
-	release, ok, err := db.TryAdvisoryLock(gdb, db.DocsWarmLockID)
+	lock, ok, err := db.TryAdvisoryLock(gdb, db.DocsWarmLockID)
 	if err != nil {
 		log.Warn("文档准备：获取单实例锁失败，本机跳过", zap.Error(err))
 		return
@@ -505,7 +509,7 @@ func prepareDocs(gdb *gorm.DB) {
 		log.Info("文档准备：另一实例正在执行，本机跳过")
 		return
 	}
-	defer release()
+	defer lock.Release()
 
 	if rep, err := docdocs.SeedDocs(); err != nil {
 		log.Error("写入文档出厂种子失败（文档站会缺页）", zap.Error(err))

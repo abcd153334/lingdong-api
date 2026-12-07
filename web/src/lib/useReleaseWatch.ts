@@ -30,6 +30,9 @@ export function useReleaseWatch() {
   const check = useReleaseCheckMutation();
   // 同一实例内的重入闸：服务端还有 15s 冷却，这里只避免一次渲染风暴里连发。
   const staleKicked = useRef(0);
+  // 首次挂载时刻：首帧 dataUpdatedAt 恒为 0，若直接拿它算"多久没成功"，
+  // 会从第一秒就判定"挂了 3 分钟"并降到 5s，永远走不到 1s 的快速探测。
+  const mountedAt = useRef(Date.now());
   const query = useQuery({
     queryKey: queryKeys.adminRelease,
     queryFn: () => apiClient.get<ReleaseInfo>("/admin/system/release"),
@@ -41,7 +44,9 @@ export function useReleaseWatch() {
     refetchInterval: (query) => {
       const { error, dataUpdatedAt } = query.state;
       if (error) {
-        return Date.now() - dataUpdatedAt > releaseGiveUpMs ? 5_000 : 1_000;
+        // 从"最后一次成功"或"本次挂载"起算，避免首帧 dataUpdatedAt=0 的误判。
+        const since = Math.max(dataUpdatedAt || 0, mountedAt.current);
+        return Date.now() - since > releaseGiveUpMs ? 5_000 : 1_000;
       }
       return releasePollInterval(query.state.data?.phase);
     },

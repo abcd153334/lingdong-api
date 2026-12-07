@@ -3,7 +3,9 @@ package releasecheck
 import (
 	"bytes"
 	"context"
+	"crypto/sha1"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -12,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/redis/go-redis/v9"
 
 	"lingdong-api/internal/conf"
 	"lingdong-api/internal/pkg/ssrf"
@@ -138,6 +142,83 @@ func (s Status) Age() time.Duration {
 	return time.Since(s.CheckedAt)
 }
 
+// Cache 是跨副本共享检查结论的最小接口。
+//
+// 为什么是接口而不是直接依赖 db.RDB：db 包已经依赖本包（seed 用到了版本校验），
+// 反向依赖会形成循环。实现由 main 装配注入；任何读写错误都必须静默降级。
+type Cache interface {
+	Load(ctx context.Context, key string) ([]byte, bool)
+	Store(ctx context.Context, key string, data []byte, ttl time.Duration)
+}
+
+// RedisCache 是 Cache 的 Redis 实现。
+//
+// 失败一律当作"没命中/没写入"：清单结论只是提示性信息，Redis 抖动不该让
+// 管理台 GET 变慢或报错，更不该阻断检查本身。
+type RedisCache struct{ Client *redis.Client }
+
+func (r RedisCache) Load(ctx context.Context, key string) ([]byte, bool) {
+	if r.Client == nil {
+		return nil, false
+	}
+	cctx, cancel := context.WithTimeout(ctx, cacheOpTimeout)
+	defer cancel()
+	raw, err := r.Client.Get(cctx, key).Bytes()
+	if err != nil {
+		return nil, false
+	}
+	return raw, true
+}
+
+func (r RedisCache) Store(ctx context.Context, key string, data []byte, ttl time.Duration) {
+	if r.Client == nil {
+		return
+	}
+	cctx, cancel := context.WithTimeout(ctx, cacheOpTimeout)
+	defer cancel()
+	_ = r.Client.Set(cctx, key, data, ttl).Err()
+}
+
+// cachedStatus 是写入共享缓存的**脱敏副本**。
+//
+// 刻意不含 Source / Attempts：自定义清单地址可能带 token，跨副本落 Redis
+// 等于把它们扩散到所有节点。远端副本上会少一层逐源诊断，这比泄露便宜。
+type cachedStatus struct {
+	CheckedAt  time.Time `json:"checked_at"`
+	ErrorKind  string    `json:"error_kind"`
+	HTTPStatus int       `json:"http_status,omitempty"`
+	Latest     *Release  `json:"latest,omitempty"`
+	LastGood   *Release  `json:"last_good,omitempty"`
+	LastGoodAt time.Time `json:"last_good_at,omitempty"`
+}
+
+func (c cachedStatus) status() Status {
+	return Status{
+		Configured: true,
+		CheckedAt:  c.CheckedAt,
+		ErrorKind:  c.ErrorKind,
+		HTTPStatus: c.HTTPStatus,
+		Latest:     c.Latest,
+		LastGood:   c.LastGood,
+		LastGoodAt: c.LastGoodAt,
+	}
+}
+
+// cacheOpTimeout 是共享缓存的单次操作预算。它是**加速器**不是依赖：
+// 慢到 500ms 就不值得让管理台 GET 继续等。
+const cacheOpTimeout = 500 * time.Millisecond
+
+// cacheTTL 是共享结论的存活时间。比进程重启间隔长，又短到不会长期展示旧结论。
+const cacheTTL = time.Hour
+
+// cacheKey 把候选链压成稳定短键。
+//
+// 用 sha1 而不是明文：地址可能带查询参数/令牌，键名同样是泄露面。
+func cacheKey(chain string) string {
+	sum := sha1.Sum([]byte(chain))
+	return "release:manifest:" + hex.EncodeToString(sum[:])
+}
+
 // Service 是版本检查的唯一实例（进程内缓存）。
 //
 // 为什么缓存只有进程内：清单是"提示性"信息，两个副本在 15 秒窗口里可能看到
@@ -154,6 +235,9 @@ type Service struct {
 	// fetchMu 把并发抓取串行化（同一时刻只有一次出站）。
 	fetchMu sync.Mutex
 
+	// cache 是跨副本共享结论；nil = 只用进程内缓存（单机/测试默认）。
+	cache Cache
+
 	client *http.Client
 	// validate 默认是 ssrf.ValidatePublicURLResolved；测试注入空实现，
 	// 否则任何本地 httptest 服务都会被"私网地址"规则拒掉，解析逻辑就没法测。
@@ -166,6 +250,13 @@ func New() *Service {
 		client:   ssrf.SafeClient(fetchTimout),
 		validate: ssrf.ValidatePublicURLResolved,
 	}
+}
+
+// SetCache 注入跨副本缓存。必须在开始服务前调用（main 装配阶段）。
+func (s *Service) SetCache(c Cache) {
+	s.mu.Lock()
+	s.cache = c
+	s.mu.Unlock()
 }
 
 // DefaultManifestURLs 是出厂候选清单地址，**按优先级排列**。
@@ -274,14 +365,33 @@ func (s *Service) Status() Status {
 	}
 	key := strings.Join(urls, " ")
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	// 地址换了 ⇒ 旧结果对新地址没有意义。返回"已配置但未检查"。
-	if s.cachedURL != key {
-		return Status{Configured: true, ErrorKind: KindNone}
+	if s.cachedURL == key {
+		st := s.st
+		s.mu.Unlock()
+		st.Configured = true
+		return st
 	}
-	st := s.st
-	st.Configured = true
-	return st
+	cache := s.cache
+	s.mu.Unlock()
+
+	// 本进程还没检查过：用共享结论兜底，让"非 leader 副本"也能回答同一份结果。
+	if cache != nil {
+		if raw, ok := cache.Load(context.Background(), cacheKey(key)); ok {
+			var cs cachedStatus
+			if json.Unmarshal(raw, &cs) == nil && !cs.CheckedAt.IsZero() {
+				st := cs.status()
+				// 写回进程内缓存，下一次 GET 不再走 Redis。
+				s.mu.Lock()
+				if s.cachedURL != key {
+					s.cachedURL, s.st = key, st
+				}
+				s.mu.Unlock()
+				return st
+			}
+		}
+	}
+	return Status{Configured: true, ErrorKind: KindNone}
 }
 
 // Check 抓一次清单。allowCached=false 时忽略"结果新鲜"这一条（但仍遵守冷却）。
@@ -330,7 +440,23 @@ func (s *Service) Check(ctx context.Context, allowCached bool) Status {
 	s.st = st
 	// 失败也刷新 lastAttempt：冷却的目的之一是"别把目标站点打成靶子"。
 	s.lastAttempt = time.Now()
+	cache := s.cache
 	s.mu.Unlock()
+
+	// 共享给其它副本：只写脱敏字段（不含 Source/Attempts 的原始地址）。
+	if cache != nil {
+		cs := cachedStatus{
+			CheckedAt:  st.CheckedAt,
+			ErrorKind:  st.ErrorKind,
+			HTTPStatus: st.HTTPStatus,
+			Latest:     st.Latest,
+			LastGood:   st.LastGood,
+			LastGoodAt: st.LastGoodAt,
+		}
+		if raw, err := json.Marshal(cs); err == nil {
+			cache.Store(context.Background(), cacheKey(key), raw, cacheTTL)
+		}
+	}
 
 	st.Configured = true
 	return st

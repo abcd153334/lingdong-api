@@ -128,7 +128,20 @@ var (
 	ErrFailedRecently = errors.New("releaseupdate: 同一版本刚失败过")
 	ErrNotCancellable = errors.New("releaseupdate: 当前状态不可取消")
 	ErrNotFound       = errors.New("releaseupdate: 任务不存在")
+	// ErrManualRequired：同版本最近一次终态是"需人工处理"的危险码（数据已迁移 /
+	// 切换中断）。这类状态意味着机器可能停在新旧之间或"旧代码 + 新数据"，
+	// 自动重试会把事故再推一遍，必须由人确认后显式 force。
+	ErrManualRequired = errors.New("releaseupdate: 上次更新停在需人工处理的状态")
 )
+
+// dangerousManual 判断 manual_required 是否属于"不允许自动重试"的危险码。
+//
+// 只有这两个：data_epoch_changed（回滚会得到旧代码+新数据）、
+// interrupted_during_switch（可能停在新旧之间）。rollback_failed 另有界面动作，
+// 不在这里重复定义语义。
+func dangerousManual(code string) bool {
+	return code == CodeDataEpochChanged || code == CodeInterruptedDuringSwitch
+}
 
 // SubmitInput 是一次更新提交（已完成格式与策略校验）。
 type SubmitInput struct {
@@ -181,6 +194,23 @@ func (s *Service) Submit(ctx context.Context, in SubmitInput) (*model.ReleaseUpd
 		}
 		if n > 0 {
 			return nil, ErrFailedRecently
+		}
+		// 最近一次终态若是危险的人工状态，必须由人确认后 force 重试：
+		// data_epoch_changed / interrupted_during_switch 都意味着机器可能停在
+		// "旧代码 + 新数据"或"新旧之间"，自动重试会把事故再推一遍。
+		var last model.ReleaseUpdateJob
+		err = s.gdb.WithContext(ctx).
+			Model(&model.ReleaseUpdateJob{}).
+			Where("target_tag = ? AND status IN ?", in.TargetTag, []string{
+				StatusSuccess, StatusFailed, StatusRolledBack, StatusManualNeeded, StatusCancelled,
+			}).
+			Order("COALESCE(finished_at, requested_at) DESC").
+			Limit(1).Find(&last).Error
+		if err != nil {
+			return nil, err
+		}
+		if last.ID != 0 && last.Status == StatusManualNeeded && dangerousManual(last.FailureCode) {
+			return nil, ErrManualRequired
 		}
 	}
 
@@ -268,14 +298,17 @@ func (s *Service) Sweep(ctx context.Context) error {
 	// rolling_back 必须单独判：这条路径上容器**已经**换成新版了（正在往回退）。
 	// 原来它与上面共用一句"容器未被切换 + 可再点一次"，会让人在一台
 	// "回滚死在半路"的机器上再跑一次更新。
+	//
+	// 现在落 manual_required 而不是 failed：failed 允许一键重试，而这里的机器
+	// 可能停在新旧之间，重试等于再切一遍。step 用独立值，前端据此显示"回滚中断"。
 	if err := db.Model(&model.ReleaseUpdateJob{}).
 		Where("status = ? AND COALESCE(last_heartbeat_at, started_at, requested_at) < ?",
 			StatusRollingBack, now.Add(-heartbeatTimeout)).
 		Updates(map[string]any{
-			"status":       StatusFailed,
-			"step":         "failed",
+			"status":       StatusManualNeeded,
+			"step":         "interrupted_rollback",
 			"progress":     ProgDone,
-			"failure_code": CodeAgentLost,
+			"failure_code": CodeInterruptedDuringSwitch,
 			"message":      "回滚过程中失去联系：容器可能停在新旧之间，请先确认服务状态再操作",
 			"finished_at":  now,
 		}).Error; err != nil {

@@ -37,10 +37,16 @@ powershell -File scripts/verify.ps1  # 本地全量（run.sh + Playwright）
    是它自己。2026-12-02 的生产崩溃循环就是这么来的。
 
 2. **三层超时之间有不平等约束**（`backend/internal/upgrader/budget_test.go`）：
-   后端判死阈值必须**大于**单条命令预算，心跳判死必须大于 3 个心跳间隔。
+   后端判死阈值必须**大于**单条命令预算，心跳判死必须大于 3 个心跳间隔，
+   停滞判定必须晚于所有单阶段预算（build 900s / backup 1200s / upgrade 900s）。
    曾经它更短，结果是"脚本还在正常跑，库已经判切换中断"。
 
-3. **切换/校验阶段没有可信百分比**（`StageIndeterminate`）。
+3. **健康等待只有一条路径**：自动更新调 `upgrade.sh --no-health`，由 Go 的
+   `healthWait`（300s）唯一判定；`ld.sh`/手工升级才用脚本内等待。
+   新增失败码必须同时改 `codes.go`、`phaseCopy.ts` 的 `FAIL_HINT` 与 `AllCodes`；
+   `manual_required` 的危险码（数据迁移 / 切换中断）只允许人工确认后 `force` 重试。
+
+4. **切换/校验阶段没有可信百分比**（`StageIndeterminate`）。
    不要为了让进度条"动起来"给它编数字：那段期间 API 自己就是被重启的对象，
    浏览器根本读不到后端。它只配"进行中"，不配百分比。
 

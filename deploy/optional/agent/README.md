@@ -33,6 +33,9 @@ sudo bash deploy/ld.sh updater status     # systemd 状态 + 库里最近心跳
 sudo bash deploy/ld.sh updater uninstall  # 卸载（任务表与备份不受影响）
 ```
 
+直接调用 `install.sh` 时必须显式传 `--repo`（它的默认路径与部署目录不是同一套布局）；
+`deploy/ld.sh updater` 已自动带上当前部署目录，日常安装不需要记这个参数。
+
 **升级应用后通常不需要重装执行器**：切换成功后它会用新镜像里的 `/app/server` 原子替换自己（`rename`，不是"哈希比较"），再由 systemd 拉起。启动时只修一件事：上次替换中断留下的 `.next` / `.prev`。
 
 **只有一种情况必须重装**：`AgentModeVersion` 上调（协议版本变了）。此时旧执行器会被永久判成 `agent_outdated` —— 因为自升级的前提是"它认得新协议"。判据：

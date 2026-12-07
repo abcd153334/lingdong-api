@@ -189,6 +189,10 @@ func submitRelease(c *gin.Context, mode string) {
 		response.FailDefMsg(c, errs.ReleaseUpdateBlocked,
 			"同一版本在 10 分钟内失败过；排查后如仍要重试请强制提交")
 		return
+	case err == releaseupdate.ErrManualRequired:
+		response.FailDefMsg(c, errs.ReleaseUpdateBlocked,
+			"上次更新停在需人工处理的状态（切换中断或数据已迁移）；确认服务已恢复后如仍要重试，请显式强制提交")
+		return
 	default:
 		response.FailDef(c, errs.Internal)
 		return
