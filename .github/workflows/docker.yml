@@ -169,6 +169,21 @@ jobs:
           git remote add origin "https://github.com/${{ github.repository }}.git"
           # 用 header 传凭据，避免 token 出现在 URL 里（会进 git 的报错与 reflog）
           AUTH="$(printf 'x-access-token:%s' "${{ secrets.GITHUB_TOKEN }}" | base64 -w0)"
+
+          # 单调水位：并发或晚到的旧 tag 流水线会把清单强制回写成更旧版本
+          # （实测 v2.9.9 的流水线在 v2.10.9 之后完成，部署端随即显示"清单回旧"）。
+          # 推送前先读远端清单：不低于本次 TAG 时跳过，保证清单只增不减。
+          if git -c http.extraheader="AUTHORIZATION: basic $AUTH" \
+               fetch -q --depth=1 origin release-manifest 2>/dev/null; then
+            PREV_VERSION="$(git show FETCH_HEAD:release.json 2>/dev/null \
+              | python3 -c 'import json,sys; print(json.load(sys.stdin)["latest"]["version"])' 2>/dev/null || true)"
+            if [ -n "$PREV_VERSION" ] && \
+               [ "$(printf '%s\n%s\n' "${TAG#v}" "${PREV_VERSION#v}" | sort -V | tail -n 1)" != "${TAG#v}" ]; then
+              echo "远端清单 $PREV_VERSION 不低于本次 $TAG，跳过推送（保持单调）"
+              exit 0
+            fi
+          fi
+
           git -c http.extraheader="AUTHORIZATION: basic $AUTH" \
               push -q --force origin HEAD:release-manifest
 
