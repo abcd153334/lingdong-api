@@ -682,12 +682,13 @@ Add-Check -Id 'X11' -Name '滚动条声明出现在 app.css 之外（唯一实�
 # 现在唯一实现是 lib/scrollLock.ts（引用计数 + 按布局实测补偿），
 # 任何组件要用锁只能调 lockScroll()，不许自己碰 body 样式。
 $x12 = New-Object System.Collections.ArrayList
-$lockAllowed = Join-Path $SrcDir 'lib\scrollLock.ts'
+$lockAllowed = Join-Path $SrcDir 'lib/scrollLock.ts'
 $lockRx = 'body\.style\.(overflow|paddingRight)\s*='
 foreach ($f in @(Get-ChildItem -LiteralPath $SrcDir -Recurse -File -Include *.ts, *.tsx)) {
   if ($f.FullName -eq $lockAllowed) { continue }
-  # 单测要直接读写这两个属性来观察锁的效果，它不是第二套实现
-  if ($f.FullName -match '\\test\\') { continue }
+  # 单测要直接读写这两个属性来观察锁的效果，它不是第二套实现。
+  # 必须同时认 / 与 \：CI 在 Linux（/），本地在 Windows（\）。
+  if ($f.FullName -match '[\\/]test[\\/]') { continue }
   $code = Get-CodeLines $f
   for ($i = 0; $i -lt $code.Count; $i++) {
     if ($code[$i] -match $lockRx) { [void]$x12.Add("$($f.Name):$($i + 1): $($code[$i].Trim())") }

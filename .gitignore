@@ -87,7 +87,10 @@ __pycache__/
 # 注意：.gitignore **不支持行尾注释**。写成 `docs/  # 说明` 时整行会被当成一条
 # 匹配不到的规则，表现为「明明加了忽略，文件还是全变成未跟踪」。
 # 注释只能独占一行。
-docs/
+# 必须带前导斜杠：写成 `docs/` 会连带忽略 web/src/docs、
+# web/src/components/admin/docs 这类**前端源码目录**，纯 clone 下 tsc/vite 会报
+# "Cannot find module '@/docs/...'"。前面的 .workbuddy/、node_modules/ 仍各自忽略。
+/docs/
 API文档/
 prototype/
 xunhupay-master/

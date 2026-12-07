@@ -2,6 +2,7 @@ package contract
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -18,6 +19,11 @@ func TestSchemaFixturesPassGoValidation(t *testing.T) {
 	path := filepath.Join("..", "..", "..", "..", "..", "docs", "impl", "model-contract", "fixtures", "all.json")
 	raw, err := os.ReadFile(path)
 	if err != nil {
+		// 公开仓不携带 docs/（见 .gitignore 的公开仓白名单），纯 clone/CI 下 fixtures 必然缺失。
+		// 与 apicontract/reference_doc_test.go 同口径：目录不存在就跳过，存在但读不到才算失败。
+		if errors.Is(err, os.ErrNotExist) {
+			t.Skip("未找到 docs fixtures（公开仓不携带 docs/），跳过")
+		}
 		t.Fatalf("读取 fixtures 失败: %v", err)
 	}
 	var contract modelcontract.ModelContract

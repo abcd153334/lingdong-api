@@ -35,6 +35,14 @@ REDIS_ADDR=redis:6379
 LD_NODE_MODE=api
 EOF
 
+# compose 的 service 里有 `env_file: .env`，而 deploy/.env 被 .gitignore 排除（含密钥）。
+# 纯 clone / CI 下它不存在，`config` 会直接报 "env file ... not found"。
+# 这里临时造一份再删，绝不触碰使用者真实的 .env。
+if [ ! -f .env ]; then
+  cp "$TMP_ENV" .env
+  trap 'rm -f .env' EXIT
+fi
+
 echo "== 正向：单机"
 if docker compose --env-file "$TMP_ENV" -f docker-compose.yml config -q 2>/tmp/ld-c1.err; then
   echo "PASS docker-compose.yml 可解析"
