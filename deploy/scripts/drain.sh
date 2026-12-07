@@ -4,7 +4,14 @@
 # 用法：bash deploy/scripts/drain.sh [--wait 60] [--base URL] [--allow-missing]
 #
 # 为什么用深探：inflight 只在 /api/health?deep=1 下发（浅探保持匿名最小字段）。
-# 旧版本没有该字段：默认失败并提示人工确认；--allow-missing 仅用于首次上线兼容。
+#
+# 旧版本没有该字段：默认按「上一版后端」处理 —— 固定等待 WAIT 秒后放行并告警。
+# 为什么不能直接失败：updater 会先把源码 checkout 到**目标版本**再切换，于是新的
+# drain.sh 面对的仍然是**上一版后端**（它没有 inflight）。硬失败会让「从没有 inflight
+# 的版本升级」必然失败（2026-12-07 v2.9.0→v2.9.3 事故）。切到新版本后自动恢复精确排空。
+#
+# 只有连不上后端（HTTP 000）才判失败：那说明容器没起来，继续切换只会更糟。
+# --allow-missing 保留给「明确知道自己在做什么」的人工路径（不等兜底时间）。
 set -uo pipefail
 
 source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
@@ -47,7 +54,14 @@ while :; do
       warn "health 未返回 inflight（旧版本或端点异常，HTTP $code）：按 --allow-missing 放行"
       exit 0
     fi
-    die "health 未返回 inflight（HTTP $code）：旧版本不支持排空。请人工确认无长请求后加 --allow-missing 重试"
+    if [ "$code" = "000" ] || [ -z "$code" ]; then
+      die "排空探测连不上后端（HTTP ${code:-000}）：容器可能未启动。先看 docker compose logs backend"
+    fi
+    # 旧版本后端：无法精确排空，固定等待兜底。切到新版本后下次升级自动恢复精确排空。
+    warn "health 未返回 inflight（HTTP $code）：当前是旧版本后端，无法精确排空；固定等待 ${WAIT}s 兜底后继续"
+    sleep "$WAIT"
+    ok "旧版本兼容排空完成（固定等待 ${WAIT}s）"
+    exit 0
   fi
 
   last="$inflight"

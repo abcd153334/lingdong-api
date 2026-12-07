@@ -69,4 +69,14 @@ fi
 if [ "$fail" -eq 0 ]; then
   printf 'upgrade.sh 契约检查通过\n'
 fi
+
+# 6) drain.sh 必须兼容「上一版后端没有 inflight」。
+#    升级时源码先 checkout 到目标版本、旧后端还在跑；缺这条兼容会让此类升级在排空处必然失败。
+if grep -q '旧版本后端' deploy/scripts/drain.sh; then
+  printf '  \033[32m✓\033[0m drain.sh 兼容没有 inflight 的旧后端（固定等待兜底）\n'
+else
+  printf '  \033[31m✗\033[0m drain.sh 缺少旧后端兼容：从没有 inflight 的版本升级会在排空处必然失败\n'
+  fail=1
+fi
+
 exit "$fail"
