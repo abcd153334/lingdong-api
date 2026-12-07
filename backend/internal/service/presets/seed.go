@@ -10,6 +10,7 @@ import (
 	channelsvc "lingdong-api/internal/service/channel"
 	"lingdong-api/internal/service/contractderive"
 	"lingdong-api/internal/service/modelcfg"
+	"reflect"
 	"strings"
 	"time"
 
@@ -182,6 +183,7 @@ func seedGroup(gdb *gorm.DB, g presetGroup) error {
 			// 这里把本组声明的覆盖项合并进既有规则，未声明的部分原样保留。
 			// Ark 的 Caps 是逐条对照官方文档维护的完整集合，共享模型（Seedance 2.0）
 			// 必须由它补齐 first_last / video_audio / native，否则契约会缺能力。
+			orig, _ := json.Marshal(existing)
 			if g.MarkerKey == arkPresetMarkerKey {
 				existing = contractderive.ApplyCaps(existing, preset.Caps)
 			}
@@ -189,6 +191,11 @@ func seedGroup(gdb *gorm.DB, g presetGroup) error {
 			merged, merr := json.Marshal(existing)
 			if merr != nil {
 				continue
+			}
+			// 合并结果与原值等价时不写：每次启动都写一遍会让几十个模型各多一次
+			// 跨机房往返，而内容一个字节都没变。
+			if jsonSame(merged, orig) && jsonSame(extra, existingExtra) {
+				break
 			}
 			if _, serr := contractderive.SaveConfig(gdb, m.ID, merged, existingExtra, 0, nil); serr != nil {
 				logger.L().Warn("合并内置模型能力规则失败", zap.String("model", m.ID), zap.Error(serr))
@@ -200,6 +207,18 @@ func seedGroup(gdb *gorm.DB, g presetGroup) error {
 		}
 	}
 	return nil
+}
+
+// jsonSame 比较两段 JSON 的语义（键序、空白、nil 与空集合的差异都不算变化）。
+//
+// 用于「这次重启要不要重写配置」：解析失败时退回字节比较，宁可多写一次，
+// 也不能把「其实是同一份配置」误判成已变化。
+func jsonSame(a, b []byte) bool {
+	var av, bv any
+	if json.Unmarshal(a, &av) != nil || json.Unmarshal(b, &bv) != nil {
+		return string(a) == string(b)
+	}
+	return reflect.DeepEqual(av, bv)
 }
 
 // nextMarkerOnSkip 决定「渠道没匹配上」时标记该怎么写（纯函数，可单测）。

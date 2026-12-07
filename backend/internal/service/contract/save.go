@@ -106,6 +106,22 @@ func Save(db *gorm.DB, modelID string, raw []byte, userID uint64, base *uint64) 
 			}
 		}
 	} else {
+		// 内容没变就不写。
+		//
+		// 这条路径（base=nil）是 Rebuild 用的：每次启动都会为全部内置模型重编译一遍
+		// 契约。无条件 upsert 的代价是每次重启都把几十份大 JSON 重写一次、version
+		// 无意义地 +1，并让定价缓存失效；跨机房数据库单条写入约 300ms，几十个模型
+		// 就是几十秒的启动时间。hash 覆盖契约的全部语义内容，相同即无需落库。
+		var current model.ModelContract
+		curErr := db.First(&current, "model_id = ?", modelID).Error
+		switch {
+		case curErr == nil && current.ContractHash == hash:
+			return &current, nil
+		case errors.Is(curErr, gorm.ErrRecordNotFound):
+			// 新建：走下面的 upsert
+		case curErr != nil:
+			return nil, curErr
+		}
 		row := model.ModelContract{
 			ModelID: modelID, Version: 1, ContractHash: hash,
 			Payload: model.JSON(stored), UpdatedBy: userID, UpdatedAt: now,

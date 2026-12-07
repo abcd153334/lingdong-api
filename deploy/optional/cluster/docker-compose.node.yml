@@ -1,4 +1,4 @@
-# 灵动 API · 多机节点编排（一主站 + N 线路，共用一个库与一个 Redis）—— 可选组件
+﻿# 灵动 API · 多机节点编排（一主站 + N 线路，共用一个库与一个 Redis）—— 可选组件
 #
 # 单机用户不需要本文件：用 deploy/docker-compose.yml 就够了。
 #
@@ -56,7 +56,7 @@ services:
       timeout: 6s
       retries: 6
       # 首启要跑迁移与种子；多节点同时启动时后到的节点还要等 advisory lock。
-      start_period: 600s
+      start_period: 900s
     # 先停 HTTP 再停 Worker；长请求按断连处理（不结算）。
     stop_grace_period: 120s
     logging:

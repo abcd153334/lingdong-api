@@ -147,11 +147,11 @@ func seedOneNode(spec seedSpec, rep *SeedReport) error {
 				rep.Skipped++
 				continue
 			}
-			rec, err := insertEndpoint(tx, node, s, i*10, rep)
+			rec, bundle, err := insertEndpoint(tx, node, s, i*10, rep)
 			if err != nil {
 				return err
 			}
-			if err := settleSeededEndpoint(tx, node, rec, rep); err != nil {
+			if err := settleSeededEndpoint(tx, node, rec, bundle, rep); err != nil {
 				return err
 			}
 		}
@@ -252,7 +252,10 @@ func seededEndpoints(tx *gorm.DB, nodeID uint64) (map[string]model.DocEndpoint, 
 }
 
 // insertEndpoint 写一个接口与它的全部子行（状态先草稿，由 settleSeededEndpoint 定稿）。
-func insertEndpoint(tx *gorm.DB, node model.DocNode, s apidoc.SeedEndpoint, sort int, rep *SeedReport) (*model.DocEndpoint, error) {
+//
+// 返回的 bundle 直接交给体检用：子行刚写完时整篇内容就在手里，
+// 再回库读一遍等于为一个接口多付一次跨机房往返。
+func insertEndpoint(tx *gorm.DB, node model.DocNode, s apidoc.SeedEndpoint, sort int, rep *SeedReport) (*model.DocEndpoint, *EndpointBundle, error) {
 	docID := s.DocID
 	tr, _ := apidoc.TransportOfDocID(docID)
 	rec := model.DocEndpoint{
@@ -268,11 +271,11 @@ func insertEndpoint(tx *gorm.DB, node model.DocNode, s apidoc.SeedEndpoint, sort
 		Sort:  sort, Status: model.DocDraft, Origin: model.DocOriginSeed, Version: 1,
 	}
 	if err := tx.Create(&rec).Error; err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	rep.Endpoints++
 	if err := insertEndpointChildren(tx, node, rec.ID, s, rep); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	// 示例代码**在这里生成一次，之后就是内容**。
 	//
@@ -281,7 +284,20 @@ func insertEndpoint(tx *gorm.DB, node model.DocNode, s apidoc.SeedEndpoint, sort
 	// 写进去的是 `{{base_url}}` 占位符，域名在投影期替换。
 	b, err := loadBundleTx(tx, node, rec)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
+	}
+	// 每个预设的示例代码同样生成一次（用该预设自己的 body），
+	// 与主示例共用同一份 bundle，不再二次回库。
+	for pi := range b.Presets {
+		pr := &b.Presets[pi]
+		sv, ok := BuildPresetSamples(pr, b)
+		if !ok {
+			continue
+		}
+		if err := tx.Model(&model.DocPreset{}).Where("id = ?", pr.ID).
+			Update("samples", samplesJSON(&sv)).Error; err != nil {
+			return nil, nil, err
+		}
 	}
 	// 主示例没有标题（页面上就写"请求示例"），第二段有场景名。
 	upd := map[string]any{"example_title2": s.Doc.ExampleTitle2}
@@ -294,7 +310,7 @@ func insertEndpoint(tx *gorm.DB, node model.DocNode, s apidoc.SeedEndpoint, sort
 		}
 	}
 	if err := tx.Model(&model.DocEndpoint{}).Where("id = ?", rec.ID).Updates(upd).Error; err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	rec.ExampleTitle2 = s.Doc.ExampleTitle2
 	if j, ok := upd["samples"].(model.JSON); ok {
@@ -303,7 +319,7 @@ func insertEndpoint(tx *gorm.DB, node model.DocNode, s apidoc.SeedEndpoint, sort
 	if j, ok := upd["samples2"].(model.JSON); ok {
 		rec.Samples2 = j
 	}
-	return &rec, nil
+	return &rec, b, nil
 }
 
 // settleSeededEndpoint 给新插入的接口定状态：体检通过即发布，否则留草稿。
@@ -311,11 +327,7 @@ func insertEndpoint(tx *gorm.DB, node model.DocNode, s apidoc.SeedEndpoint, sort
 // 不走 `PublishEndpoint`：那个函数会顺带把节点也发布掉（一个动作上线一整页），
 // 而种子必须先让全部接口定稿、再统一判节点状态，否则节点在只插了第一篇接口时
 // 就被发布，随后又被第二次判定的结果改回去 —— 两次写状态没有必要。
-func settleSeededEndpoint(tx *gorm.DB, node model.DocNode, ep *model.DocEndpoint, rep *SeedReport) error {
-	b, err := loadBundleTx(tx, node, *ep)
-	if err != nil {
-		return err
-	}
+func settleSeededEndpoint(tx *gorm.DB, node model.DocNode, ep *model.DocEndpoint, b *EndpointBundle, rep *SeedReport) error {
 	probs := BlockingProblems(CheckEndpoint(b))
 	if len(probs) > 0 {
 		rep.Damaged = append(rep.Damaged, node.Key+"/"+ep.Key)
@@ -379,73 +391,71 @@ func insertEndpointChildren(tx *gorm.DB, node model.DocNode, epID uint64, s apid
 	if len(variants) == 0 && len(s.Doc.Returns) > 0 {
 		variants = []apidoc.ResponseVariant{{Status: 200, Label: "成功"}}
 	}
-	for vi, v := range variants {
-		notes := v.Notes
-		// 整篇响应的公共说明并进第一条变体：它是读者唯一能看见的地方
-		// （页面上没有"响应级说明"这一块，丢在契约里等于没写）。
-		if vi == 0 && len(s.Doc.Response.Notes) > 0 {
-			notes = append(append([]string{}, s.Doc.Response.Notes...), notes...)
-		}
-		rec := model.DocResponseVariant{
-			EndpointID: epID, StatusCode: v.Status, Label: v.Label,
-			Kind: string(s.Doc.Response.Kind), ContentType: v.ContentType,
-			Envelope: s.Doc.Response.Envelope, Example: objJSON(v.Example),
-			Raw: v.Raw, Notes: strJSON(notes), Sort: vi * 10,
-		}
-		if rec.Kind == "" {
-			rec.Kind = string(apidoc.ResponseJSON)
-		}
-		if err := tx.Create(&rec).Error; err != nil {
-			return err
-		}
-		returns := v.Returns
-		if len(returns) == 0 {
-			returns = s.Doc.Returns
-		}
-		if err := createFields(tx, epID, &rec.ID, returns, nil, rep); err != nil {
-			return err
-		}
-	}
-	// 预设（调用方式）：`$model` 在这里一次性换成 model 字段的示例值，
-	// 之后库里就是字面量 —— 投影期不再做任何占位符解析。
-	modelVal := modelExampleOf(s.Doc)
-	for i, p := range s.Presets {
-		rec := model.DocPreset{
-			EndpointID: epID, Key: p.Key, Label: p.Label, Summary: p.Summary,
-			Body:   objJSON(resolvePresetModel(p.Body, modelVal)),
-			Fields: strJSON(p.Fields), Uploads: strJSON(p.Uploads),
-			Note: p.Note, Sort: i * 10,
-		}
-		if err := tx.Create(&rec).Error; err != nil {
-			return err
-		}
-	}
-
-	// 每个预设的示例代码同样生成一次（用该预设自己的 body）。
-	// 放在新建完预设之后单独走一遍：需要预设行上的 Body 与整篇 bundle。
-	if len(s.Presets) > 0 {
-		b, err := loadBundleTx(tx, node, model.DocEndpoint{ID: epID})
-		if err != nil {
-			return err
-		}
-		for pi := range b.Presets {
-			pr := &b.Presets[pi]
-			sv, ok := BuildPresetSamples(pr, b)
-			if !ok {
-				continue
+	if len(variants) > 0 {
+		vrows := make([]model.DocResponseVariant, 0, len(variants))
+		vreturns := make([][]apidoc.Field, len(variants))
+		for vi, v := range variants {
+			notes := v.Notes
+			// 整篇响应的公共说明并进第一条变体：它是读者唯一能看见的地方
+			// （页面上没有"响应级说明"这一块，丢在契约里等于没写）。
+			if vi == 0 && len(s.Doc.Response.Notes) > 0 {
+				notes = append(append([]string{}, s.Doc.Response.Notes...), notes...)
 			}
-			if err := tx.Model(&model.DocPreset{}).Where("id = ?", pr.ID).
-				Update("samples", samplesJSON(&sv)).Error; err != nil {
+			rec := model.DocResponseVariant{
+				EndpointID: epID, StatusCode: v.Status, Label: v.Label,
+				Kind: string(s.Doc.Response.Kind), ContentType: v.ContentType,
+				Envelope: s.Doc.Response.Envelope, Example: objJSON(v.Example),
+				Raw: v.Raw, Notes: strJSON(notes), Sort: vi * 10,
+			}
+			if rec.Kind == "" {
+				rec.Kind = string(apidoc.ResponseJSON)
+			}
+			vrows = append(vrows, rec)
+			returns := v.Returns
+			if len(returns) == 0 {
+				returns = s.Doc.Returns
+			}
+			vreturns[vi] = returns
+		}
+		// 变体也是逐接口多行（一个接口通常 1–2 条）：批量写，避免逐条往返。
+		if err := tx.CreateInBatches(&vrows, 100).Error; err != nil {
+			return err
+		}
+		for vi := range vrows {
+			if err := createFields(tx, epID, &vrows[vi].ID, vreturns[vi], nil, rep); err != nil {
 				return err
 			}
 		}
 	}
-	// 错误码
-	for i, e := range s.Errors {
-		if err := tx.Create(&model.DocEndpointError{
-			EndpointID: epID, StatusCode: e.Status, Code: e.Code, Message: e.Desc,
-			Source: model.DocOriginSeed, Sort: i * 10,
-		}).Error; err != nil {
+	// 预设（调用方式）：`$model` 在这里一次性换成 model 字段的示例值，
+	// 之后库里就是字面量 —— 投影期不再做任何占位符解析。
+	if len(s.Presets) > 0 {
+		modelVal := modelExampleOf(s.Doc)
+		prows := make([]model.DocPreset, 0, len(s.Presets))
+		for i, p := range s.Presets {
+			prows = append(prows, model.DocPreset{
+				EndpointID: epID, Key: p.Key, Label: p.Label, Summary: p.Summary,
+				Body:   objJSON(resolvePresetModel(p.Body, modelVal)),
+				Fields: strJSON(p.Fields), Uploads: strJSON(p.Uploads),
+				Note: p.Note, Sort: i * 10,
+			})
+		}
+		if err := tx.CreateInBatches(&prows, 100).Error; err != nil {
+			return err
+		}
+	}
+
+	// 预设的示例代码在 insertEndpoint 里用同一份 bundle 生成（不在这里重复回库）。
+	// 错误码同样批量写：一个接口通常带 3–6 条（401/402/429/500…）。
+	if len(s.Errors) > 0 {
+		erows := make([]model.DocEndpointError, 0, len(s.Errors))
+		for i, e := range s.Errors {
+			erows = append(erows, model.DocEndpointError{
+				EndpointID: epID, StatusCode: e.Status, Code: e.Code, Message: e.Desc,
+				Source: model.DocOriginSeed, Sort: i * 10,
+			})
+		}
+		if err := tx.CreateInBatches(&erows, 200).Error; err != nil {
 			return err
 		}
 	}

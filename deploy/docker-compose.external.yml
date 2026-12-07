@@ -1,4 +1,4 @@
-# 灵动 API · 单机外部依赖编排（PostgreSQL / Redis 在其它服务器）
+﻿# 灵动 API · 单机外部依赖编排（PostgreSQL / Redis 在其它服务器）
 #
 # 用法：
 #   bash deploy/ld.sh init --external
@@ -48,7 +48,7 @@ services:
       interval: 10s
       timeout: 6s
       retries: 6
-      start_period: 600s
+      start_period: 900s
     logging:
       driver: json-file
       options:

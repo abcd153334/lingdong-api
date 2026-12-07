@@ -1,4 +1,4 @@
-# 灵动 API · 单机部署编排（v2.2.0）
+﻿# 灵动 API · 单机部署编排（v2.2.0）
 #
 #   bash deploy/ld.sh up        # 一条命令：生成配置 → 起 3 个容器 → 等健康
 #
@@ -158,10 +158,10 @@ services:
       interval: 10s
       timeout: 6s
       retries: 6
-      # 启动期要跑迁移/种子/文档对账；与集群保持同一档（600s）。
+      # 启动期要跑迁移/种子/文档对账；与集群保持同一档（900s）。
       # 外置数据库跨机房时首启播种可能长达数分钟，不够会被反复 kill
       # 形成启动循环。
-      start_period: 600s
+      start_period: 900s
     logging:
       driver: json-file
       options:
