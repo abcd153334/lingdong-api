@@ -496,7 +496,8 @@ test("确认应用要过二次确认，并回传 plan_hash 与 confirm", async (
 
   await expect.poll(() => applyBody).not.toBeNull();
   expect(applyBody).toMatchObject({ plan_hash: "abc123", confirm: true });
-  await expect(page.getByTestId("agent-proposal-11")).toContainText("已生效");
+  // 时间线里的历史摘要与输入框上方的「待处理」浮动卡共用同一张卡；动作与结果提示在浮动卡上。
+  await expect(page.getByTestId("agent-dock").getByTestId("agent-proposal-11")).toContainText("已生效");
 });
 
 test("取消二次确认时不会写库", async ({ page }) => {
@@ -984,7 +985,8 @@ test("待答问题：选一项提交后卡片切成已回答，后续内容接�
   });
   await page.goto("/admin/agent");
 
-  const card = page.getByTestId("agent-ask");
+  // 可操作的那张在「待处理」浮动卡里；时间线里保留的是收起摘要，两者 testid 相同。
+  const card = page.getByTestId("agent-dock").getByTestId("agent-ask");
   await expect(card).toHaveCount(1);
   await expect(card).toContainText("这个模型按次还是按规格计费？");
   await expect(card).toContainText("决定 quota_type");
@@ -997,7 +999,9 @@ test("待答问题：选一项提交后卡片切成已回答，后续内容接�
   expect(bodies).toHaveLength(1);
   expect(bodies[0]).toMatchObject({ selected: ["per_spec"], skipped: false });
 
-  // 重取消息后卡片变终态：按钮消失、答案留痕。
+  // 重取消息后提问卡变终态：浮动卡里的提问先消失，时间线里的卡切成已回答（按钮消失、答案留痕）。
+  // 只等「浮动卡里的提问」消失，不要等整个 dock：同页还有一条无关的 draft 提案。
+  await expect(page.getByTestId("agent-dock").getByTestId("agent-ask")).toHaveCount(0);
   await expect(page.getByTestId("agent-ask")).toContainText("已回答：按规格");
   await expect(page.getByTestId("agent-ask-submit")).toHaveCount(0);
   await expect(page.getByText("按规格计费，已据此配置 spec_prices。")).toBeVisible();

@@ -228,6 +228,13 @@ export function AgentProposalCard({
             展开提案卡
           </button>
         </div>
+        {/* 折叠摘要同样要给出 stale 原因：收起态没有动作块，原因若只在展开态，
+            运营看到的会是一张「没有按钮也没有解释」的卡。 */}
+        {proposal.status === "stale" ? (
+          <div className="agent-prop__hint" data-testid={`agent-stale-${proposal.id}`}>
+            数据已变化，请让助手重新生成提案
+          </div>
+        ) : null}
       </div>
     );
   }

@@ -104,12 +104,24 @@ const LOGS = {
   page_size: 5,
 };
 
+/** ② 长期存储（GET /admin/users/:id/storage）。 */
+const STORAGE = {
+  enabled: true,
+  group: "default",
+  quota_mb: 2048,
+  retention_days: 30,
+  used_bytes: 10 * 1024 * 1024,
+  remaining_bytes: 2048 * 1024 * 1024 - 10 * 1024 * 1024,
+  file_count: 3,
+};
+
 /** 用户管理桩件：按 pathname 分流列表 / 流水 / 密钥 / 调用日志 */
 async function stubAdminUsers(page: Page): Promise<void> {
   await page.route("**/api/admin/users**", (route) => {
     const { pathname } = new URL(route.request().url());
     if (pathname.endsWith("/transactions")) return route.fulfill({ json: envelope(TRANSACTIONS) });
     if (pathname.endsWith("/keys")) return route.fulfill({ json: envelope(KEYS) });
+    if (pathname.endsWith("/storage")) return route.fulfill({ json: envelope(STORAGE) });
     return route.fulfill({ json: envelope({ items: USERS, total: USERS.length, page: 1, page_size: 20 }) });
   });
   // 只拦列表（带查询串）：`/admin/logs/:id` 若也被这个 glob 吃掉，
@@ -189,23 +201,28 @@ test.describe("S17 用户管理 · 详情抽屉与调账入口", () => {
 
     const drawer = page.locator(".drawer.open");
     await expect(drawer).toContainText("① 基本信息");
-    await expect(drawer).toContainText("② 余额流水");
-    await expect(drawer).toContainText("③ 密钥列表");
-    await expect(drawer).toContainText("④ 最近调用");
+    await expect(drawer).toContainText("② 长期存储");
+    await expect(drawer).toContainText("③ 余额流水");
+    await expect(drawer).toContainText("④ 密钥列表");
+    await expect(drawer).toContainText("⑤ 最近调用");
     // 已彻底移除「待 S9 / S3 / S5 接入」桩文案
     await expect(drawer).not.toContainText("待 S9");
 
-    // ② 余额流水
+    // ② 长期存储
+    await expect(drawer).toContainText("文件数");
+    await expect(drawer).toContainText("30 天");
+
+    // ③ 余额流水
     await expect(drawer).toContainText("调账");
     await expect(drawer).toContainText("内测补偿");
-    // ③ 密钥列表：仅索引前缀
+    // ④ 密钥列表：仅索引前缀
     await expect(drawer).toContainText("生产密钥");
     await expect(drawer).toContainText("sk-abcd");
-    // ④ 最近调用
+    // ⑤ 最近调用
     await expect(drawer).toContainText("gpt-4o");
     await expect(drawer).toContainText("150");
 
-    // 抽屉内三块各自成表（基本信息为 kv-grid，不计入）
+    // 抽屉内余额流水 / 密钥 / 调用三块各自成表（长期存储为 kv-grid，不计入）
     await expect(drawer.locator(".tbl")).toHaveCount(3);
 
     await drawer.getByRole("button", { name: "关闭" }).click();

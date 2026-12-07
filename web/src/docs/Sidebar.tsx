@@ -263,8 +263,11 @@ export function Sidebar({
             }}
             onKeyDown={(e) => {
               if (e.key === "Escape") {
-                // 只清词、不关抽屉：抽屉的 Esc 由 useOverlayBehavior 挂在 document 上，
-                // 这里必须截断冒泡，否则一次 Esc 会同时清词和关抽屉。
+                // 没有可清的搜索词时不要截断冒泡：抽屉打开后初始焦点就落在这个输入框，
+                // 如果无条件 stopPropagation，useOverlayBehavior 的 document 级 Esc 永远收不到，
+                // 表现为「按 Esc 抽屉关不掉」。
+                if (!q.trim()) return;
+                // 有词时只清词、不关抽屉。
                 e.stopPropagation();
                 setQ("");
                 setResOpen(false);

@@ -82,7 +82,9 @@ export function AgentAskCard({
 
   // 时间线里的原始卡默认收起：先让运营看到“有一张卡在这里”，
   // 真正的操作入口固定在输入框上方的悬浮卡里，不会被后续对话滚走。
-  if (collapsible && !open) {
+  // 只折叠 pending：终态卡一旦收起就会把答案和「按钮已禁用」的留痕一起藏掉，
+  // 而这两样正是事后复核要看的。
+  if (collapsible && !open && pending) {
     return (
       <div className="agent-ask agent-ask--collapsed" data-testid="agent-ask" data-state={ask.status}>
         <div className="agent-ask__head">

@@ -650,6 +650,7 @@
    图标左边界才会与导航图标对齐到同一列（10+12）。 */
 .a-side .foot {
   flex: none;
+  padding: 0 10px;
   border-top: 1px solid var(--border);
 }
 /* 与 .nav-row 同高同字号：它是「一级跳转入口」，不是脚注 */
