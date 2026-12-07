@@ -444,8 +444,16 @@ func (m *Manager) acquire(ctx context.Context) bool {
 			InstanceID: m.instanceID, Leader: true, RedisReady: true,
 			PollingPaused: false, Jobs: len(m.jobs),
 		})
+		return true
 	}
-	return ok
+	// 没抢到锁 = 另一实例是 leader。必须刷新一次快照：
+	// 否则本机会永远停在上一次发布的状态（例如「redis_unavailable」），
+	// 管理台看到的是「Redis 挂了、任务暂停」，而实际上 Redis 正常、只是自己在 standby。
+	publishStatus(Status{
+		InstanceID: m.instanceID, Leader: false, RedisReady: db.RedisReady(),
+		PollingPaused: true, Reason: "standby", Jobs: len(m.jobs),
+	})
+	return false
 }
 
 // renew 续期并返回是否仍持有 leader。

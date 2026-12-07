@@ -2,13 +2,41 @@ package db
 
 import (
 	"fmt"
+	"time"
 
 	"go.uber.org/zap"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"lingdong-api/internal/model"
 	"lingdong-api/internal/pkg/logger"
 )
+
+// MarkDocsReplaysApplied 把「文档重播」类迁移标记为已完成。
+//
+// 调用时机：本次启动**新建了出厂文档节点**（说明这些内容就是当前代码产出的）。
+// 那些重播迁移只对「旧版本播下的行」有意义：新库在迁移阶段表还是空的，
+// 它们按设计跳过且不打标记；若不在播种成功后补标记，就会在之后每次启动逐个
+// 补跑 —— 表现为「第二次、第三次重启又冒出几十个新接口页」，而且运营在这些
+// 页面上做的编辑会被下一次启动的删除+重建覆盖。
+//
+// 只在 rep.Nodes > 0（确实新建了节点）时调用：老库升级时节点已存在，
+// 待重播的旧内容仍需要按原流程处理，不能在这里提前标记掉。
+func MarkDocsReplaysApplied(gdb *gorm.DB) error {
+	names := []string{
+		migrationDocsMuseCompat,
+		migrationDocsImagesReplay,
+		migrationDocsImagesReplay2,
+		migrationDocsVideosReplay,
+		migrationDocsSeedream55,
+	}
+	now := time.Now()
+	rows := make([]model.DataMigration, 0, len(names))
+	for _, n := range names {
+		rows = append(rows, model.DataMigration{Name: n, AppliedAt: now})
+	}
+	return gdb.Clauses(clause.OnConflict{DoNothing: true}).Create(&rows).Error
+}
 
 // AutoMigrate 迁移全部业务表（step-00 §6.2 + S10 announcement_reads + S11 usages_archive
 // + C1 call_io + 文档站 model_docs + L2 adapter_specs）；失败即阻断启动。

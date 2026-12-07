@@ -524,6 +524,14 @@ func prepareDocs(gdb *gorm.DB) {
 			zap.Int("new_nodes", rep.Nodes), zap.Int("new_endpoints", rep.Endpoints),
 			zap.Int("fields", rep.Fields), zap.Int("skipped", rep.Skipped),
 			zap.Int("damaged_drafts", len(rep.Damaged)))
+		// 本次新建了节点 = 内容来自当前代码，旧版本的重播迁移不必再补跑。
+		// 不标记的话，全新部署会在后续每次启动逐个补跑重播（删掉并重建页面），
+		// 运营在这期间对这些页面的编辑会被覆盖。
+		if rep.Nodes > 0 {
+			if err := db.MarkDocsReplaysApplied(gdb); err != nil {
+				log.Warn("标记文档重播迁移失败（下次启动会补跑一次）", zap.Error(err))
+			}
+		}
 	}
 	// 全站体检：0 阻断也打一行 —— 否则「全绿」与「没跑」在日志上无法区分。
 	probs := docdocs.CheckAll()
