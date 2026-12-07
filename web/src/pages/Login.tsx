@@ -166,7 +166,7 @@ export function Login() {
     // 否则会走成「登录 → /home → 403 → 回登录」。
     const open = await loadPortalMode(true);
 
-    // dev/test 出厂口令（admin123）必须先改；生产初始口令来自 LD_BOOTSTRAP_ADMIN_PASSWORD：
+    // 出厂口令 admin123 必须先改（所有环境一致）：
     // 后端对所有业务端点返 403 password_change_required，这里直接送去改密页，
     // 免得用户登录后看到一片"接口报错"。
     if (me?.must_change_password) {
@@ -390,6 +390,7 @@ export function Login() {
           {!portalEnabled && !challenge ? (
             <div className="small muted">当前为纯服务端模式，仅管理员可登录</div>
           ) : null}
+          <div className="small muted">首次部署默认账号 admin / admin123，登录后强制改密</div>
 
           {challenge ? (
             /* 第二步：密码已通过，等第二因素。此时没有任何 Cookie —— 刷新页面等于放弃这次登录。 */

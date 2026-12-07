@@ -81,7 +81,7 @@ ghost="$(comm -13 <(printf '%s\n' "$code_vars") <(printf '%s\n' "$tpl_vars") | w
   # 构建期镜像源：compose build args 用，Go 不读
   case "$v" in APK_MIRROR|NPM_REGISTRY|GOPROXY) continue ;; esac
   # 通过常量间接读取的变量
-  case "$v" in LD_BOOTSTRAP_ADMIN_PASSWORD|LD_DB_MAX_OPEN|LD_DB_MAX_IDLE) continue ;; esac
+  case "$v" in LD_DB_MAX_OPEN|LD_DB_MAX_IDLE) continue ;; esac
   echo "$v"
 done)"
 

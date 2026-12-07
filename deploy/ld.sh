@@ -96,15 +96,9 @@ case "${1-}" in
       bash "$DIR/scripts/tag-release.sh" "$TAG" --record-only >/dev/null 2>&1 \
         || echo "⚠ 写 deploy/.release 失败（不影响运行；自动回退点会缺失）" >&2
     fi
-    # 生产初始口令只在 .env 里，不打印明文；dev/test 才提示公开的出厂口令。
+    # 所有环境统一出厂口令，直接提示，避免部署后不知道去哪找密码。
     port="$(sed -n 's/^APP_PORT=//p' "$ENV_FILE" 2>/dev/null | tail -1)"
-    app_env="$(sed -n 's/^APP_ENV=//p' "$ENV_FILE" 2>/dev/null | tail -1)"
-    if [ "$app_env" = "prod" ]; then
-      echo "  管理台: http://127.0.0.1:${port:-8088}   账号 admin"
-      echo "  初始口令见 deploy/.env 的 LD_BOOTSTRAP_ADMIN_PASSWORD（权限 600，仅首次建号生效）"
-    else
-      echo "  管理台: http://127.0.0.1:${port:-8088}   账号 admin / admin123（dev/test 出厂口令，首个登录强制改密）"
-    fi
+    echo "  管理台: http://127.0.0.1:${port:-8088}   账号 admin / admin123（首次登录强制改密）"
     ;;
   init)        shift; bash "$DIR/scripts/init-env.sh" "$@" ;;
   down)

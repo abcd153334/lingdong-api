@@ -42,10 +42,9 @@ curl -fsS http://127.0.0.1:8088/api/health
 使用外部 PostgreSQL/Redis：`bash deploy/ld.sh init --external`，再按
 [`deploy/README.md`](deploy/README.md)「使用外部 PostgreSQL + Redis」填写 3 个地址。
 
-初始管理员账号是 `admin`。生产（`APP_ENV=prod`）的初始口令由 `ld.sh init` 生成并写入
-`deploy/.env` 的 `LD_BOOTSTRAP_ADMIN_PASSWORD`（权限 600），`ld.sh up` 只提示位置，不打印明文；
-未设置且尚未建号时后端会拒绝启动。dev/test 使用出厂口令 `admin123`，首次登录强制改密。
-显式设置 `LD_BOOTSTRAP_ADMIN_PASSWORD` 时必须 ≥12 位且至少含 3 类字符（仅首次建号生效）。
+初始管理员账号是 `admin`，所有环境统一使用出厂口令 `admin123`，首次登录强制改密。
+该口令只在首次建号时生效，已有管理员不会被重置；`ld.sh up` 会直接提示这组账号口令。
+旧版本的 `LD_BOOTSTRAP_ADMIN_PASSWORD` 已废弃；即使 `deploy/.env` 里还留着也会被忽略。
 
 本机 `http://127.0.0.1:8088` 即可打开站点（管理员登录 → 首次强制改密 → 建渠道 → 建 KEY）。
 **这个 8088 是整套系统唯一的公网入口端口**，且只绑回环（仅内置模式下宿主回环另有 PG 55432，仅供更新执行器）；

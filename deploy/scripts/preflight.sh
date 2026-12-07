@@ -320,9 +320,7 @@ esac
 mode_node="$(read_env LD_NODE_MODE 'full')"
 case "$mode_node" in full|api) pass "LD_NODE_MODE=$mode_node" ;; *) fail "LD_NODE_MODE=$mode_node 非法（full|api）" ;; esac
 
-if [ "$app_env" = "prod" ] && [ -z "$(read_env LD_BOOTSTRAP_ADMIN_PASSWORD '')" ]; then
-  warn "APP_ENV=prod 且 LD_BOOTSTRAP_ADMIN_PASSWORD 为空：若库还没有管理员，首次启动会拒绝建号"
-fi
+# 管理员初始口令统一 admin123（所有环境一致），不需要额外变量。
 
 # ---------- 6. 编排可解析 ----------
 if [ "${SKIP_DOCKER:-0}" = "1" ]; then

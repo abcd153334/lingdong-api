@@ -40,12 +40,6 @@ rand_hex() {
   fi
 }
 
-# 生产初始管理员口令：固定前缀保证同时含大写/小写/数字三类，
-# 后面接 32 位随机十六进制；总长度 35，满足后端 ≥12 位 + ≥3 类字符。
-rand_password() {
-  printf 'Aa1%s' "$(rand_hex 16)"
-}
-
 has_key() { sed '1s/^\xEF\xBB\xBF//' "$ENV_FILE" 2>/dev/null | grep -qE "^[[:space:]]*$1="; }
 value_of() { read_env "$1" ''; }
 
@@ -145,19 +139,13 @@ else
   ensure_key REDIS_PASSWORD    "$(rand_hex 16)"
 fi
 
-# 生产首次建号不能再用公开的 admin123：没有显式口令时生成强随机值。
-# dev/test 保留 admin123（并由后端强制首登改密），方便本地/CI。
-if [ "$(value_of APP_ENV)" = "prod" ] && ! has_key LD_BOOTSTRAP_ADMIN_PASSWORD; then
-  ensure_key LD_BOOTSTRAP_ADMIN_PASSWORD "$(rand_password)"
-fi
-
 chmod 600 "$ENV_FILE"
 
 if [ "$fresh" = "1" ]; then
   if [ "$mode" = "external" ]; then
     ok "已生成 $ENV_FILE（外部库模式；请填写 DATABASE_URL / REDIS_ADDR / REDIS_PASSWORD）"
   else
-    ok "已生成 $ENV_FILE（权限 600，含 3 个随机密钥与生产初始管理员口令）"
+    ok "已生成 $ENV_FILE（权限 600，含 3 个随机密钥；管理员初始口令统一 admin123）"
   fi
 elif [ -n "$created" ]; then
   ok "已补全 $ENV_FILE 的缺失键：$created（已有值未改动）"

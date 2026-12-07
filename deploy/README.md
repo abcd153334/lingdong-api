@@ -15,12 +15,12 @@ cd lingdong-api
 bash deploy/ld.sh up
 ```
 
-看到 `PASS 深探通过` 即完成。打开 `http://127.0.0.1:8088`，账号 `admin`。
+看到 `PASS 深探通过` 即完成。打开 `http://127.0.0.1:8088`，账号 `admin` / `admin123`。
 
-- 生产（`APP_ENV=prod`）初始口令由 `ld.sh init` 自动生成，写在 `deploy/.env` 的
-  `LD_BOOTSTRAP_ADMIN_PASSWORD`（权限 600）。`ld.sh up` 只提示位置，不打印明文。
-- `dev/test` 使用 `admin123`，首次登录强制改密。
-- 初始口令只在**第一次建号**时生效；库已有管理员时改它不会重置密码。
+- **所有环境统一**使用出厂口令 `admin123`，首次登录强制改密。
+- `ld.sh up` 结束时会直接打印这组账号口令，不需要翻日志或 `.env`。
+- 初始口令只在**第一次建号**时生效；库已有管理员时不会重置密码。
+- 旧版本的 `LD_BOOTSTRAP_ADMIN_PASSWORD` 已废弃；即使 `.env` 里还留着也会被忽略。
 
 ### 1.1 国内网络 / 构建失败
 
@@ -212,7 +212,7 @@ Redis 不需要迁移：它只存限流计数与 leader 锁，换新实例后计
 ## 5. 首次登录与初始化
 
 1. 浏览器打开 `https://<域名>/`（或本机 `http://127.0.0.1:8088`）。
-2. 用 `admin` 与初始口令登录；首次强制改密。
+2. 用 `admin` / `admin123` 登录；首次强制改密。
 3. 管理台 → 渠道：填上游地址与密钥，或启用一个内置预设。
 4. 管理台 → 模型：确认至少一个模型在售（没有在售模型时网关回 503）。
 5. 管理台 → 应用/密钥：创建 API KEY。
@@ -352,7 +352,6 @@ docker compose logs --tail=80 backend | head -20
 | `LD_COOKIE_SECURE` | Cookie Secure | auto |
 | `LD_TRUSTED_PROXIES` | 反代网段 | `172.29.0.0/24,127.0.0.1/32` |
 | `LD_DB_MAX_OPEN` | 数据库连接池 | 内置 100，外部 30 |
-| `LD_BOOTSTRAP_ADMIN_PASSWORD` | 首次管理员口令 | init 自动生成 |
 | `LD_CLUSTER_MODE` | 多机共库 | 0 |
 
 完整字典见 `deploy/.env.example`。

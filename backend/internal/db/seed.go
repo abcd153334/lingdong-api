@@ -4,11 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"strings"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"go.uber.org/zap"
 	"golang.org/x/crypto/bcrypt"
@@ -23,27 +19,11 @@ import (
 	"lingdong-api/internal/pkg/uploadcfg"
 )
 
-// 初始超管口令**不再写死**。
+// 初始超管口令统一为 admin123（所有环境一致），首次登录强制改密。
 //
-// 历史上这里是 "123456" 的 bcrypt 摘要，而且没有任何开关能拦住它 ——
-// 每一个全新库（含生产）开箱即带一个口令公开的超管。现在改为：
-//   - 配了 LD_BOOTSTRAP_ADMIN_PASSWORD 就用它（运维显式选择，不强制改密，避免打断脚本）；
-//     仅在**首次建号**时生效；生产环境还会校验长度与字符类别，弱口令拒绝启动。
-//   - 没配就用内置出厂值 admin123，并置 must_change_password（首登强制改密）。
-//
-// 无论哪种来源，口令都不落仓库、不进镜像。
-const bootstrapAdminEnv = "LD_BOOTSTRAP_ADMIN_PASSWORD"
-
-// defaultBootstrapPassword 是出厂内置的管理员口令。
-//
-// 为什么要内置而不是随机生成：随机口令必须"被人拿到"，于是要么翻首启日志（一行，
-// 极易被构建输出刷走），要么再落一个交接文件、再写一个抓取脚本、再在文档里教两遍
-// 怎么找 —— 一条部署链上多出四个活动件，只为了传一个字符串。克隆即部署的代价
-// 不该花在这里。
-//
-// 代价是"出厂口令是公开的"，用 must_change_password=true 兜住：这个口令只够进门，
-// 进门第一件事就是改密（见 seedAdmin 里 must_change_password 的来源）。想跳过强制
-// 改密（例如给 CI 建静态环境）就显式设 LD_BOOTSTRAP_ADMIN_PASSWORD。
+// 不再根据环境生成随机初始口令，也不支持 LD_BOOTSTRAP_ADMIN_PASSWORD 覆盖：
+// 部署后任何人打开管理台都能用同一组公开凭据进门，再由系统强制改密。
+// 旧的 LD_BOOTSTRAP_ADMIN_PASSWORD 即使还留在 .env 里也会被忽略。
 const defaultBootstrapPassword = "admin123"
 
 // Seed 写入**基础设施层**的幂等种子（ON CONFLICT DO NOTHING / 空表才写）。
@@ -201,27 +181,15 @@ func SeedModalityDefaults(gdb *gorm.DB) error {
 
 func seedAdmin(gdb *gorm.DB) error {
 	now := time.Now()
-	password, isFactoryDefault := bootstrapAdminPassword()
+	password := defaultBootstrapPassword
 
-	// 先查存在：ON CONFLICT 的语义是"已存在就不动"，因此已有 admin 时
-	// LD_BOOTSTRAP_ADMIN_PASSWORD 根本不生效，不能拿它去卡重启。
+	// ON CONFLICT 的语义是"已存在就不动"：已有 admin 的密码不会被重置。
 	var existing int64
 	if err := gdb.Table("users").Where("username = ?", "admin").Count(&existing).Error; err != nil {
 		return fmt.Errorf("db: 查询管理员是否存在失败: %w", err)
 	}
 	if existing > 0 {
-		if !isFactoryDefault {
-			logger.L().Warn("LD_BOOTSTRAP_ADMIN_PASSWORD 已设置但管理员已存在；该变量仅首次建号生效")
-		}
 		return nil
-	}
-	if err := bootstrapAdminPolicy(existing, isFactoryDefault, isProdEnv()); err != nil {
-		return err
-	}
-	if !isFactoryDefault && isProdEnv() {
-		if err := validateBootstrapAdminPassword(password); err != nil {
-			return fmt.Errorf("LD_BOOTSTRAP_ADMIN_PASSWORD 不满足生产强度: %w", err)
-		}
 	}
 
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
@@ -237,7 +205,7 @@ func seedAdmin(gdb *gorm.DB) error {
 		"role":                 int16(0),
 		"status":               int16(1),
 		"group":                "default",
-		"must_change_password": isFactoryDefault,
+		"must_change_password": true,
 		"created_at":           now,
 		"updated_at":           now,
 	}
@@ -245,17 +213,10 @@ func seedAdmin(gdb *gorm.DB) error {
 	if res.Error != nil {
 		return fmt.Errorf("db: 种子默认管理员失败: %w", res.Error)
 	}
-	// 只在"真的新建了这一行"时打印。已存在时 OnConflict 不动行 —— 每次启动都报一次
-	// "账号 admin 已就绪"属于噪音。出厂口令本身不进日志：它是文档里的公开值，
-	// 写进日志只会在别人的 log 里多留一处"看起来像凭据"的东西。
+	// 只在"真的新建了这一行"时打印，避免每次启动都刷一遍。
+	// 出厂口令是公开值，明确写进日志是为了让部署者不用再翻文档或 .env。
 	if res.RowsAffected > 0 {
-		msg := "已创建管理员账号 admin"
-		if isFactoryDefault {
-			msg += "（dev/test 出厂口令，首个登录会被强制改密）"
-		} else {
-			msg += "（初始口令来自 LD_BOOTSTRAP_ADMIN_PASSWORD，仅首次建号生效）"
-		}
-		logger.L().Info(msg, zap.String("username", "admin"))
+		logger.L().Info("已创建管理员账号 admin（出厂口令 admin123，首个登录会被强制改密）", zap.String("username", "admin"))
 	}
 	return nil
 }
@@ -303,71 +264,6 @@ func seedDefaultApp(gdb *gorm.DB) error {
 	}
 	if res.RowsAffected > 0 {
 		logger.L().Info("已创建默认接入应用", zap.String("slug", defaultAppSlug))
-	}
-	return nil
-}
-
-// bootstrapAdminPassword 返回初始超管口令，以及它是否取的是 dev/test 出厂默认值。
-//
-// 第二个返回值直接决定 must_change_password：出厂口令写在本仓库文档里、人人可见，
-// 只够进门，进门必须先改密；运维显式指定的口令视为有意选择（CI、自动化建环境），不拦。
-// 生产环境不允许落到出厂默认值，由 bootstrapAdminPolicy 在 seedAdmin 里拒绝。
-func bootstrapAdminPassword() (string, bool) {
-	if v := strings.TrimSpace(os.Getenv(bootstrapAdminEnv)); v != "" {
-		return v, false
-	}
-	return defaultBootstrapPassword, true
-}
-
-// isProdEnv 与 conf 的 APP_ENV 口径一致：只认 prod（大小写/空白容错）。
-func isProdEnv() bool {
-	return strings.EqualFold(strings.TrimSpace(os.Getenv("APP_ENV")), "prod")
-}
-
-// bootstrapAdminPolicy 是生产首次建号的安全闸门：
-// 空库 + APP_ENV=prod + 未设置 LD_BOOTSTRAP_ADMIN_PASSWORD 时，
-// 拒绝把公开的 admin123 写进生产库。dev/test 保持原行为（并强制首登改密）。
-func bootstrapAdminPolicy(existing int64, isFactoryDefault, prod bool) error {
-	if existing == 0 && prod && isFactoryDefault {
-		return fmt.Errorf("APP_ENV=prod 必须设置 LD_BOOTSTRAP_ADMIN_PASSWORD（≥12 位、3 类字符）；先执行 bash deploy/ld.sh init 生成，或显式设置环境变量")
-	}
-	return nil
-}
-
-// validateBootstrapAdminPassword 是生产显式口令的强度门槛。
-//
-// 只约束"运维显式指定且本次会建号"的路径：dev/test 出厂 admin123 有强制改密兜底，
-// 不在本函数里处理；已有 admin 时 env 不生效，也不应因此阻断重启。
-func validateBootstrapAdminPassword(pw string) error {
-	if utf8.RuneCountInString(pw) < 12 {
-		return fmt.Errorf("至少 12 位（当前 %d 位）", utf8.RuneCountInString(pw))
-	}
-	if pw == defaultBootstrapPassword {
-		return fmt.Errorf("不能使用出厂默认口令")
-	}
-	var lower, upper, digit, symbol bool
-	for _, r := range pw {
-		switch {
-		case unicode.IsSpace(r):
-			return fmt.Errorf("不能包含空白字符")
-		case unicode.IsLower(r):
-			lower = true
-		case unicode.IsUpper(r):
-			upper = true
-		case unicode.IsDigit(r):
-			digit = true
-		default:
-			symbol = true
-		}
-	}
-	classes := 0
-	for _, ok := range []bool{lower, upper, digit, symbol} {
-		if ok {
-			classes++
-		}
-	}
-	if classes < 3 {
-		return fmt.Errorf("至少包含 3 类字符（小写/大写/数字/符号），当前 %d 类", classes)
 	}
 	return nil
 }
