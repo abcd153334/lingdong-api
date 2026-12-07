@@ -86,20 +86,21 @@ const (
 	//
 	// 依据（此前这里是 180s，比脚本预算还短，判死会先到）：
 	//   upgrade.sh 最坏路径 = 备份(pg_dump，大库几十秒) + 短排空(≤120s)
-	//   + compose up(几十秒) + 内部健康校验 180s ≈ 360–480s；
-	//   upgrader 给 bash 的命令超时是 600s。
+	//   + compose up(几十秒) + 记账；自动更新路径的健康等待在 Go 侧另算 300s；
+	//   upgrader 给 bash 的命令超时是 900s。
 	//   阈值短于命令预算的唯一后果就是：脚本还在正常跑，库已经判"切换中断"并写
 	//   manual_required —— 而这正是"库说中断、机器已是新版"的来源之一。
-	// 取 720s：600s 预算 + 两分钟余量。宁可晚发现真卡死，也不能误判。
-	switchTimeout = 720 * time.Second
+	// 取 1200s：900s 预算 + 5 分钟余量。宁可晚发现真卡死，也不能误判。
+	switchTimeout = 1200 * time.Second
 	// recentFailureWindow：同一个 tag 连续失败时的防抖窗口。
 	recentFailureWindow = 10 * time.Minute
 	// retention：任务表只留最近 200 条（每次提交时顺手清理）。
 	retention = 200
 	// stallTimeout：状态超过这么久没变，就认为执行器卡住了（心跳仍新鲜）。
-	// 15 分钟的依据：tag-release.sh 拉不到镜像时要本地构建，实测 3–8 分钟，
-	// 留一倍余量；再长就把"卡死"的发现时间拖到用户无法接受。
-	stallTimeout = 15 * time.Minute
+	// 必须**大于所有单阶段预算**：本地 go build 900s、生产 tag-release 900s、
+	// backup.sh 1200s（大库 dump）、upgrade.sh 900s。取 30 分钟留出明确余量；
+	// 再长就把"卡死"的发现时间拖到用户无法接受。
+	stallTimeout = 30 * time.Minute
 	// retentionWindow：终态记录至少保留这么久才允许被 trim 回收。
 	// 依据：排障通常在一周内发生；30 天足够覆盖"更新后隔几天才发现问题"。
 	retentionWindow = 30 * 24 * time.Hour

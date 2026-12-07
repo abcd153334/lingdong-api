@@ -42,6 +42,7 @@ POSTGRES_PASSWORD        编排层库口令（compose 用，Go 读 DATABASE_URL�
 REDIS_PASSWORD           编排层 Redis 口令（compose 用，Go 读同名变量时也用它）
 LD_BACKEND_ADDR          父进程注入的实际监听地址（执行器等健康检查用，不是部署配置）
 LD_BACKEND_PID           父进程注入的后端进程号（执行器据此停旧进程，不是部署配置）
+LD_BUILD_VERSION         进程启动时由 main.go 注入的构建号（执行器上报用，不是部署配置）
 LD_TOOLS                 本地工具链目录（scripts/dev.ps1 定义，执行器继承同一个值）
 LD_UPDATER               仅本地开发：auto（默认，后端自动拉起执行器）/ external（由外部进程管）
 LD_CLOUD_MANIFEST       运行时由 system_config.cloud_manifest_enabled 控制；env 仅为未配置时的兼容 fallback

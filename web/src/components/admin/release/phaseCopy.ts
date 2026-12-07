@@ -95,12 +95,13 @@ export const BLOCKED_HINT: Record<string, string> = {
   no_update: "已经是最新版本",
 };
 
-/** 更新程序过旧时的一句话（按 executor 分流）。 */
-export function updaterOutdatedHint(executor: string | undefined): string {
+/** 更新程序过旧时的一句话（按 executor 分流，带上实际构建号）。 */
+export function updaterOutdatedHint(executor: string | undefined, buildVersion?: string): string {
+  const at = buildVersion ? `（当前构建 ${buildVersion}）` : "";
   if (executor === "dev") {
-    return "本地更新器版本过旧：重启 scripts/dev.ps1（它会用最新二进制重新拉起执行器）";
+    return `本地更新器版本过旧${at}：重启 scripts/dev.ps1（它会用最新二进制重新拉起执行器）`;
   }
-  return "更新程序版本过旧：在部署机执行 sudo bash deploy/ld.sh updater 升级后再试";
+  return `更新程序版本过旧${at}：在部署机执行 sudo bash deploy/ld.sh updater 升级后再试`;
 }
 
 /** 失败码 → 一句人话。技术细节留给服务器日志。 */
@@ -113,6 +114,7 @@ export const FAIL_HINT: Record<string, string> = {
   checkout_failed: "切换代码版本失败",
   preflight_failed: "环境检查没通过，按提示处理后再试",
   build_failed: "下载或构建更新包失败（检查服务器到镜像仓库的网络）",
+  build_timeout: "构建超时（机器太慢或网络太慢），可重试",
   deps_failed: "安装依赖失败（检查网络或镜像源）",
   backup_failed: "数据库备份失败，已中止（没有备份不升级）",
   disk_low: "磁盘空间不足（需要 12GB 以上），先清理旧镜像",

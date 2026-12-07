@@ -39,11 +39,25 @@ const (
 	// leaseEvery 是父进程租约的刷新间隔（见 Supervise）。
 	leaseEvery = 10 * time.Second
 	// healthTimeout 是切换后等新版本健康的预算。冷启动要建连接池、加载配置，
-	// 120s 足够；再长就把"新版起不来"的发现时间拖到用户无法接受。
-	healthTimeout = 180 * time.Second
-	// portFreeTimeout 是等旧进程释放监听端口的预算。
-	portFreeTimeout = 15 * time.Second
+	// 大库迁移也可能落在这段窗口里；300s 与 upgrade.sh 的手工路径同口径。
+	//
+	// 自动更新路径上这是**唯一**一次健康等待：upgrade.sh 以 --no-health 调用，
+	// 脚本只在"容器建出来就崩"时快速失败，版本/DB/依赖由这里统一判定。
+	healthTimeout = 300 * time.Second
 )
+
+// portFreeTimeout 是等旧进程释放监听端口的预算。
+//
+// 按平台取值而不是全局一个数：
+//   - Windows 用 taskkill /F 强杀，15s 足够；
+//   - Unix 的后端有 65s 优雅停机预算（在途请求排空 + 连接池关闭），
+//     只等 15s 会把"正在正常退出"误判成"端口被占用"，进而让切换失败。
+func portFreeTimeout() time.Duration {
+	if runtime.GOOS == "windows" {
+		return 15 * time.Second
+	}
+	return 65 * time.Second
+}
 
 // Stage 是"已就绪、重启即生效"的产物描述。
 //

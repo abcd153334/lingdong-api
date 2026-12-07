@@ -95,6 +95,12 @@ func main() {
 	// 为什么执行器是同一个二进制的一个子命令而不是第二个程序：它必须与后端**同源**。
 	// 拆开就会出现"执行器 v2.4 + 后端 v2.6"的组合，而更新协议本身在变
 	// （两段式 prepare/apply、失败码、进度刻度）—— 版本错配的表现是"更新卡住"。
+	//
+	// 构建号在分发之前注入：后端拉起的执行器与 systemd 直接拉起的执行器都要上报
+	// 自己的真实版本，界面的"更新程序过旧"才能说出旧在哪一版。
+	if os.Getenv("LD_BUILD_VERSION") == "" {
+		_ = os.Setenv("LD_BUILD_VERSION", controller.Version)
+	}
 	if len(os.Args) > 1 && os.Args[1] == "updater" {
 		os.Exit(upgrader.Main(os.Args[2:]))
 	}

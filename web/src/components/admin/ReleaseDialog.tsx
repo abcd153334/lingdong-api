@@ -423,7 +423,17 @@ export function ReleaseDialog({ open, onClose }: { open: boolean; onClose: () =>
           )
         ) : null}
         {phase === "blocked" && info?.update.blocked_reason === "agent_outdated" ? (
-          <div className="rel-note">{updaterOutdatedHint(info?.agent.executor)}</div>
+          <div className="rel-note">
+            {updaterOutdatedHint(info?.agent.executor, info?.agent.build_version)}
+          </div>
+        ) : null}
+        {/* 过旧提示已经带了构建号，这里不重复；正常时把它显示出来，便于确认执行器版本。 */}
+        {info?.agent.online &&
+        info.agent.build_version &&
+        info.update.blocked_reason !== "agent_outdated" ? (
+          <div className="rel-sub">
+            更新程序构建：<span className="mono">{info.agent.build_version}</span>
+          </div>
         ) : null}
         {force ? <div className="rel-warn">上次提交被拒绝了，再点一次将以「强制」提交。</div> : null}
       </div>

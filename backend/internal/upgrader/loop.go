@@ -143,9 +143,12 @@ func (r *Runner) reportState(ctx context.Context) {
 		Host:     r.host,
 		// 协议版本，不是二进制版本：后端用 Atoi(version) >= AgentModeVersion 判断
 		// 执行器懂不懂两段式，写成 "v2.5.0" 会让它解析失败并永久判成 agent_outdated。
-		Version:    protocolVersion(),
-		RepoPath:   r.p.RepoRoot,
-		CurrentTag: r.p.currentTag(),
+		Version: protocolVersion(),
+		// 执行器二进制的真实构建号：界面的"更新程序过旧"要能说出到底旧在哪一版。
+		// 由 main.go 在进程启动时注入，systemd 直接拉起 updater 也拿得到。
+		BuildVersion: os.Getenv("LD_BUILD_VERSION"),
+		RepoPath:     r.p.RepoRoot,
+		CurrentTag:   r.p.currentTag(),
 	})
 	if err != nil {
 		logger.L().Warn("上报执行器心跳失败", zap.Error(err))

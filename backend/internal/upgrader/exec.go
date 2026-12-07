@@ -23,12 +23,14 @@ import (
 // 前端 2 秒轮询没有终点。旧 shell 实现有 `timeout 180`，这条保护不能在重写时丢掉。
 //
 // 数值来源：`git fetch` 慢链路实测 <30s，120s 是 4 倍余量；`tag-release.sh`
-// 拉不到镜像就本地构建，实测 3–8 分钟，900s 覆盖冷缓存 + QEMU；其余脚本
-// （preflight/backup/upgrade/healthcheck）内部已有自己的等待预算，300s 足够。
+// 拉不到镜像就本地构建，实测 3–8 分钟，900s 覆盖冷缓存 + QEMU；`backup.sh`
+// 对大库 dump 可能超过 15 分钟，1200s 是安全上限；`upgrade.sh` 在自动更新路径
+// 传 `--no-health`（健康由 Go 侧唯一等待），仍需覆盖短排空 + compose + 记账。
 const (
 	gitTimeout     = 120 * time.Second
 	buildTimeout   = 900 * time.Second
-	upgradeTimeout = 600 * time.Second
+	backupTimeout  = 1200 * time.Second
+	upgradeTimeout = 900 * time.Second
 	defaultTimeout = 300 * time.Second
 )
 
@@ -51,8 +53,11 @@ func (p *Params) timeoutFor(name string, args []string) time.Duration {
 			if strings.HasSuffix(a, "tag-release.sh") {
 				return buildTimeout
 			}
-			// upgrade.sh 内含备份 + 短排空 + compose + 180s 健康等待，
-			// 300s 不够；600s 与 switchTimeout 720s 保持安全间距。
+			if strings.HasSuffix(a, "backup.sh") {
+				return backupTimeout
+			}
+			// 自动更新路径传 --no-health（健康由 Go 侧等），脚本内仍要做
+			// 短排空 + compose + 记账；900s 与 switchTimeout 1200s 保持安全间距。
 			if strings.HasSuffix(a, "upgrade.sh") {
 				return upgradeTimeout
 			}
@@ -83,9 +88,8 @@ func (p *Params) run(ctx context.Context, dir, name string, args ...string) erro
 	}
 	logger.L().Info("执行命令", zap.String("dir", dir), zap.String("cmd", formatCmd(name, args)))
 
-	ctx, cancel := p.withTimeout(ctx, name, args)
+	ctx, cmd, cancel := p.newCommand(ctx, name, args)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, name, args...)
 	if dir != "" {
 		cmd.Dir = dir
 	}
@@ -97,6 +101,23 @@ func (p *Params) run(ctx context.Context, dir, name string, args ...string) erro
 	return nil
 }
 
+// newCommand 构造一条带命令预算、且超时后连**整棵进程树**一起结束的命令。
+//
+// 保留 exec.CommandContext 而不是换成裸 exec.Command：命令预算是这里唯一的
+// "卡住就放弃"兜底（见文件头注释）。只覆盖 Cmd.Cancel —— 默认行为是先杀父进程，
+// 而 go build 会派生 compile/link、bash 会派生 docker/git；父进程死了它们还在，
+// 下一次构建会被残留进程/文件锁拖住，正是"本地更新卡死"的成因之一。
+//
+// WaitDelay 是最后一道保险：Cancel 返回后若仍有子孙握着管道，Wait 也不会无限等待。
+func (p *Params) newCommand(ctx context.Context, name string, args []string) (context.Context, *exec.Cmd, context.CancelFunc) {
+	ctx, cancel := p.withTimeout(ctx, name, args)
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.SysProcAttr = commandSysProcAttr()
+	cmd.Cancel = func() error { return killTree(cmd) }
+	cmd.WaitDelay = 5 * time.Second
+	return ctx, cmd, cancel
+}
+
 // output 执行命令并返回 stdout（用于取 commit、镜像 ID 这类短输出）。
 //
 // stderr 仍进日志：git / docker 的诊断信息都在 stderr，丢了就只能靠猜。
@@ -105,9 +126,8 @@ func (p *Params) output(ctx context.Context, dir, name string, args ...string) (
 		logger.L().Info("DRY-RUN 将读取", zap.String("dir", dir), zap.String("cmd", formatCmd(name, args)))
 		return "", nil
 	}
-	ctx, cancel := p.withTimeout(ctx, name, args)
+	ctx, cmd, cancel := p.newCommand(ctx, name, args)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, name, args...)
 	if dir != "" {
 		cmd.Dir = dir
 	}

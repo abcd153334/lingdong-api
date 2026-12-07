@@ -3461,6 +3461,8 @@ export interface ReleaseInfo {
     outdated?: boolean;
     /** 执行器种类：agent（生产 Docker）或 dev（本地脚本） */
     executor?: string;
+    /** 执行器二进制自己的构建号（controller.Version），与协议版本 version 不同 */
+    build_version?: string;
   };
   manifest: ReleaseManifest;
   update: {

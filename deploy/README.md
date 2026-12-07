@@ -189,8 +189,12 @@ bash deploy/scripts/upgrade.sh <TAG> --app-only
 ```
 
 `upgrade.sh` 的顺序是：**preflight（体检）→ 备份（失败即中止）→ 短排空（默认 60s，最长 120s）
-→ 切换应用容器 → 等健康（180s）并核对版本 + 深探 DB**。
+→ 切换应用容器 → 等健康（默认 300s，`--health-wait` 可调）并核对版本 + 深探 DB**。
 失败会直接打印可执行的回滚命令。
+
+管理台自动更新路径会传 `--no-health`：脚本只做"容器建出来是否在运行"的即时判定，
+版本与 DB 由 Go 执行器统一等待（300s），避免脚本与执行器各等一次把超时翻倍。
+直接手工执行 `upgrade.sh` 时不要传 `--no-health`。
 
 **图像密集型发布**：同步出图最长等 780–900s，短排空等不到它。此时先手动排空，再切换：
 
@@ -199,7 +203,7 @@ bash deploy/scripts/drain.sh --wait 960
 bash deploy/scripts/upgrade.sh <TAG> --app-only --no-drain
 ```
 
-不要把 900s 长排空塞进一键更新：执行器给 `upgrade.sh` 的命令预算是 600s，
+不要把 900s 长排空塞进一键更新：执行器给 `upgrade.sh` 的命令预算是 900s，
 超时会被判为切换中断。`drain.sh` 默认在旧版本没有 `inflight` 字段时失败；
 首次上线该功能时人工确认无长请求，再加 `--allow-missing`。
 
@@ -261,8 +265,9 @@ Prepare（下载段）
   → 只写 .release.staged → 还原工作区
 
 Apply（切换段，用户点「重启并更新」后）
-  backup.sh → 再次 checkout → upgrade.sh --from-staged --app-only --no-backup --no-preflight
-  → 健康校验（版本 + 深探 DB）→ 比对 data_epoch → 回收旧镜像 → 自升级执行器
+  backup.sh → 再次 checkout
+  → upgrade.sh --from-staged --app-only --no-backup --no-preflight --no-health
+  → Go 侧唯一健康等待（300s：版本 + 深探 DB）→ 比对 data_epoch → 回收旧镜像 → 自升级执行器
 ```
 
 ### C. 版本号与发布
@@ -305,8 +310,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev.ps1
 
 约束：
 - `APP_ENV` 必须是 `dev`/`test`；生产形态（agent）不做本地 `.env` 兜底，避免误读开发配置；
-- 脏工作区拒绝更新，**不自动 stash**；构建在独立 `git worktree`（`.dev/build/<tag>`）里做，
-  失败时主工作区一个字节都不动；
+- 脏工作区拒绝更新，**不自动 stash**；构建在独立 `git worktree`（`.dev/build/<tag>-<jobID>`）里做，
+  失败时主工作区一个字节都不动；构建前会 `git worktree prune` 并清理同名目录；
+  异常残留可手工清：`git worktree prune && rm -rf .dev/build/<tag>-<jobID>`；
 - 切换只能 `rename`（Windows 允许给运行中的 exe 改名，但不允许覆盖），`.prev` 是唯一备份；
 - 回滚用 `.prev` 里的旧二进制 + `checkout` 回切换前的 commit，不重新编译。
 

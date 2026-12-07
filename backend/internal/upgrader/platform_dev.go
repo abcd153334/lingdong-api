@@ -2,6 +2,7 @@ package upgrader
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -106,7 +107,7 @@ func (d *devPlatform) Prepare(ctx context.Context, job *model.ReleaseUpdateJob) 
 	// `git checkout` 目标 tag，构建失败就停在"代码是新版、跑的是旧版"，
 	// 而且 git 上没有任何痕迹说明这件事发生过；几小时后用户点重启，
 	// 用的还是那份被改过的工作区。
-	out, err := d.buildInWorktree(ctx, job.TargetTag)
+	out, err := d.buildInWorktree(ctx, job.TargetTag, job.ID)
 	if err != nil {
 		return Stage{}, err
 	}
@@ -121,13 +122,22 @@ func (d *devPlatform) Prepare(ctx context.Context, job *model.ReleaseUpdateJob) 
 //
 // 只编译不切换：主工作区要等到 Switch（真正换二进制）之后才跟上目标版本 ——
 // 那时"工作区 = 运行版本"这条不变式才重新成立。
-func (d *devPlatform) buildInWorktree(ctx context.Context, tag string) (string, error) {
+func (d *devPlatform) buildInWorktree(ctx context.Context, tag string, jobID uint64) (string, error) {
 	if err := os.MkdirAll(d.p.StageDir(), 0o755); err != nil {
 		return "", failStage(releaseupdate.CodeBuildFailed, "创建暂存目录失败", err)
 	}
-	wt := filepath.Join(d.p.DevDir, "build", tag)
-	// 上一次失败的残留会挡住 worktree add。
-	_ = os.RemoveAll(wt)
+	wt := worktreeDir(d.p.DevDir, tag, jobID)
+	// 残留目录必须删掉。删不掉时**明确报错并带上路径**，不继续 add：
+	// 继续下去只会在 git 层得到一个更难读懂的错误，且路径信息丢失。
+	if err := os.RemoveAll(wt); err != nil {
+		return "", failStage(releaseupdate.CodeBuildFailed,
+			"清理上次构建目录失败（请手工删除后重试）："+wt, err)
+	}
+	// 目录已经删掉，此时 prune 才能回收指向它的失效记录；
+	// 顺序反过来会让 `worktree add` 撞上"已注册"。
+	if err := d.p.git(ctx, "worktree", "prune"); err != nil {
+		logger.L().Warn("清理失效构建工作树记录失败（继续尝试）", zap.Error(err))
+	}
 	if err := os.MkdirAll(filepath.Dir(wt), 0o755); err != nil {
 		return "", failStage(releaseupdate.CodeBuildFailed, "创建构建目录失败", err)
 	}
@@ -136,11 +146,15 @@ func (d *devPlatform) buildInWorktree(ctx context.Context, tag string) (string, 
 			"创建构建工作树失败（git worktree add）", err)
 	}
 	// 清理必须用 WithoutCancel：编译超时会把 ctx 取消，而那条路径上恰恰最需要清理，
-	// 否则 .dev/build/<tag> 会一直留着并挡住下一次同名构建。
+	// 否则构建目录会一直留着并挡住下一次同名构建。
 	defer func() {
 		cleanup := context.WithoutCancel(ctx)
 		if err := d.p.git(cleanup, "worktree", "remove", "--force", wt); err != nil {
 			logger.L().Warn("清理构建工作树失败（可手工 rm -rf）", zap.String("dir", wt), zap.Error(err))
+		}
+		// worktree remove 之后仍可能有锁文件/残留文件占着目录，补一次删除。
+		if err := os.RemoveAll(wt); err != nil {
+			logger.L().Warn("清理构建目录残留失败（可手工 rm -rf）", zap.String("dir", wt), zap.Error(err))
 		}
 	}()
 
@@ -148,8 +162,15 @@ func (d *devPlatform) buildInWorktree(ctx context.Context, tag string) (string, 
 	ld := fmt.Sprintf("-X 'lingdong-api/internal/controller.Version=%s'", tag)
 	err := d.p.run(ctx, filepath.Join(wt, "backend"), d.goExe(), "build", "-trimpath", "-ldflags", ld, "-o", out, ".")
 	if err != nil {
-		return "", failStage(releaseupdate.CodeBuildFailed,
-			"编译失败（编译输出见 .dev/logs/updater.log 或终端）", err)
+		// 超时与真正的编译失败必须分开：前者换个时间重试有意义，后者要看编译输出。
+		// 文案也要分开 —— 界面上 message 优先于 FAIL_HINT，写错会让人去翻编译日志。
+		code := releaseupdate.CodeBuildFailed
+		msg := "编译失败（编译输出见 .dev/logs/updater.log 或终端）"
+		if errors.Is(err, context.DeadlineExceeded) {
+			code = releaseupdate.CodeBuildTimeout
+			msg = "编译超时（机器太慢或网络太慢），可重试"
+		}
+		return "", failStage(code, msg, err)
 	}
 	if !d.p.DryRun {
 		if _, statErr := os.Stat(out); statErr != nil {
@@ -157,6 +178,14 @@ func (d *devPlatform) buildInWorktree(ctx context.Context, tag string) (string, 
 		}
 	}
 	return out, nil
+}
+
+// worktreeDir 是"一次性构建工作树"的路径。
+//
+// 带 jobID：同一个 tag 重试（失败重下、模拟超时）时不会复用上一次的残留目录，
+// 排障时也能从目录名对上"是哪一次更新留下的现场"。
+func worktreeDir(devDir, tag string, jobID uint64) string {
+	return filepath.Join(devDir, "build", fmt.Sprintf("%s-%d", tag, jobID))
 }
 
 // goExe 定位 go。优先 PATH，其次 LD_TOOLS 下的固定位置。
@@ -252,7 +281,7 @@ func (d *devPlatform) stopAndWait() error {
 				zap.Int("pid", pid), zap.Error(err))
 		}
 	}
-	return waitPortFree(healthAddr(d.p), portFreeTimeout)
+	return waitPortFree(healthAddr(d.p), portFreeTimeout())
 }
 
 // swapExe 原子替换：exe → exe.prev，stage/<tag> → exe。

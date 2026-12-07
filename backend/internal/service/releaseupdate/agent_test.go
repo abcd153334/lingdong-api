@@ -151,7 +151,8 @@ func TestUpsertAgentStateIsPerHost(t *testing.T) {
 	}
 	// 再报一次 host-a：必须更新而不是新增（否则表会随重启次数增长）。
 	if err := svc.UpsertAgentState(ctx, AgentState{
-		Executor: ExecutorAgent, Host: "host-a", Version: protocolOf(), RepoPath: "/app", CurrentTag: "v2.6.0",
+		Executor: ExecutorAgent, Host: "host-a", Version: protocolOf(), BuildVersion: "v2.9.6",
+		RepoPath: "/app", CurrentTag: "v2.6.0",
 	}); err != nil {
 		t.Fatalf("重复上报失败: %v", err)
 	}
@@ -165,6 +166,10 @@ func TestUpsertAgentStateIsPerHost(t *testing.T) {
 	}
 	if got, _ := svc.AgentStateOf(ctx, ExecutorAgent, "host-a"); got == nil || got.CurrentTag != "v2.6.0" {
 		t.Errorf("host-a 的心跳没有被更新: %+v", got)
+	}
+	// 构建号必须落库：界面的"更新程序过旧"要说出旧在哪一版。
+	if got, _ := svc.AgentStateOf(ctx, ExecutorAgent, "host-a"); got == nil || got.BuildVersion != "v2.9.6" {
+		t.Errorf("host-a 的构建号没有落库: %+v", got)
 	}
 	// 不传 host 时取该种类最新一条（生产后端在容器里，hostname 对不上宿主机名）。
 	if got, _ := svc.AgentStateOf(ctx, ExecutorAgent, ""); got == nil {

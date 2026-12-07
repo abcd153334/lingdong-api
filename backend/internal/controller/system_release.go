@@ -455,6 +455,8 @@ func buildReleasePayload(ctx context.Context, check bool) (gin.H, error) {
 		agentView["host"] = agent.Host
 		agentView["current_tag"] = agent.CurrentTag
 		agentView["version"] = agent.Version
+		// 执行器二进制自己的构建号（不是协议版本）：界面用它说明"旧在哪一版"。
+		agentView["build_version"] = agent.BuildVersion
 		agentView["seen_ago_sec"] = int64(time.Since(agent.SeenAt).Seconds())
 	}
 	// 太旧的更新程序不认识 prepare/apply：它会按老流程一路切到底。

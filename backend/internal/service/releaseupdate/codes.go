@@ -35,6 +35,9 @@ const (
 	CodeDiskLow = "disk_low"
 	// CodeBuildFailed 准备新版本产物失败（本地编译 / 生产构建或拉取镜像）。 [dev,agent]
 	CodeBuildFailed = "build_failed"
+	// CodeBuildTimeout 准备产物因命令预算耗尽而超时（机器太慢或网络太慢）。
+	// 与 build_failed 分开：超时换个时间重试有意义，编译错误要看构建输出。 [dev,agent]
+	CodeBuildTimeout = "build_timeout"
 	// CodeBackupFailed 破坏性动作前的备份失败。"没有备份就不升级"。 [dev,agent]
 	CodeBackupFailed = "backup_failed"
 	// CodeSwitchFailed 切换失败，且已确认服务仍停在旧版本（无需回滚）。 [dev,agent]
@@ -82,7 +85,7 @@ func AllCodes() []string {
 	return []string{
 		CodeTagInvalid, CodeTagNotFound, CodeCommitMismatch, CodeDirtyWorktree,
 		CodeFetchFailed, CodeCheckoutFailed, CodePreflightFailed, CodeDiskLow,
-		CodeBuildFailed, CodeBackupFailed, CodeSwitchFailed, CodeVerifyFailed,
+		CodeBuildFailed, CodeBuildTimeout, CodeBackupFailed, CodeSwitchFailed, CodeVerifyFailed,
 		CodeRollbackUnavailable, CodeRollbackFailed, CodeDataEpochChanged,
 		CodeDepsFailed,
 		CodeAgentOffline, CodeAgentLost, CodeInterruptedDuringSwitch,

@@ -7,9 +7,9 @@ import "time"
 // 为什么不再建一份"所有超时的单一常量表"：
 // 三层预算解的是三个不同问题 ——
 //
-//	exec.CommandContext 的单条命令预算   upgrader/exec.go（git 120s / build 900s / upgrade 600s / 其余 300s）
-//	执行器自己的节拍                     upgrader/platform.go（心跳 10s / 健康 180s / 端口 15s）
-//	后端判死阈值                         本包（心跳 90s / 切换 720s / 停滞 15min）
+//	exec.CommandContext 的单条命令预算   upgrader/exec.go（git 120s / build 900s / backup 1200s / upgrade 900s / 其余 300s）
+//	执行器自己的节拍                     upgrader/platform.go（心跳 10s / 健康 300s / 端口 15s/65s）
+//	后端判死阈值                         本包（心跳 90s / 切换 1200s / 停滞 30min）
 //
 // 把它们塞进一个文件并不会减少真相源，只会破坏内聚（服务层不该管执行器多久发一次心跳）。
 // 真正的风险是**它们之间的不等式没有任何人保证**：

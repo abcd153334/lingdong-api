@@ -7,9 +7,12 @@
 #
 # 用法：bash deploy/scripts/upgrade.sh <TAG> [--no-backup] [--no-preflight] [--app-only]
 #                                          [--drain-wait N] [--no-drain]
+#                                          [--no-health] [--health-wait N]
 #
 # 默认会在备份之后、切换之前做一次短排空（60s）。图像密集型发布请先手动
-# `bash deploy/scripts/drain.sh --wait 960`，再用 `--no-drain` 切换（避免击穿 600s 命令预算）。
+# `bash deploy/scripts/drain.sh --wait 960`，再用 `--no-drain` 切换（避免击穿命令预算）。
+#
+# --no-health 只给自动更新执行器用：它随后由 Go 侧做唯一一次健康校验。
 
 source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/lib/compose.sh"
@@ -34,6 +37,11 @@ APP_ONLY=0
 FROM_STAGED=0
 DO_DRAIN=1
 DRAIN_WAIT=60
+# 脚本内健康等待。默认与 Go 侧 healthWait 同口径（300s）。
+# --no-health 只允许自动更新执行器使用：它随后由 Go 做唯一一次校验，
+# 两处都等会把超时翻倍，还会把"起来了但不健康"统一报成 switch_failed。
+DO_HEALTH=1
+HEALTH_WAIT=300
 # 期望版本号默认等于 TAG。回滚时必须能分开：回退镜像的 tag 是 revert-<job>，
 # 而它跑出来的 /api/health.version 是 PREV_TAG（v2.2.6）。以前两者绑死，
 # 结果是"回滚切换成功、健康校验必失败"——回滚成了必然报错的一条路。
@@ -47,9 +55,13 @@ while [ $# -gt 0 ]; do
     # 备份仍然照做（默认 DO_BACKUP=1）：回滚必须恢复到"刚刚"，不是几小时前的下载时刻。
     --from-staged) FROM_STAGED=1; shift ;;
     --expect-version) EXPECT_VER="${2-}"; shift 2 ;;
-    # 默认 60s 短排空；超过 120s 会与 600s 命令预算冲突，长排空请手动执行 drain.sh。
+    # 默认 60s 短排空；超过 120s 会与命令预算冲突，长排空请手动执行 drain.sh。
     --drain-wait) DRAIN_WAIT="${2-}"; shift 2 ;;
     --no-drain) DO_DRAIN=0; shift ;;
+    # 由调用方（自动更新执行器）负责健康校验。手工执行时不要用它：
+    # 脚本会立刻返回成功，而容器可能刚建出来就崩。
+    --no-health) DO_HEALTH=0; shift ;;
+    --health-wait) HEALTH_WAIT="${2-}"; shift 2 ;;
     # 只切应用容器：`up -d` 不带服务名会重新评估 postgres/redis。
     # 新 tag 一旦改动了这两个服务的编排段落（加环境变量、换镜像），
     # docker 就会**重建数据库容器** —— 在有连接的情况下重建 PG 是纯风险，
@@ -126,7 +138,7 @@ case "$DRAIN_WAIT" in
   ''|*[!0-9]*) die "--drain-wait 必须是整数秒（收到：$DRAIN_WAIT）" ;;
 esac
 if [ "$DRAIN_WAIT" -gt 120 ]; then
-  die "--drain-wait 上限 120s（避免击穿 600s 命令预算）；长排空请先手动执行：bash deploy/scripts/drain.sh --wait $DRAIN_WAIT"
+  die "--drain-wait 上限 120s（避免击穿命令预算）；长排空请先手动执行：bash deploy/scripts/drain.sh --wait $DRAIN_WAIT"
 fi
 if [ "$DO_DRAIN" = "1" ]; then
   log "排空在途请求（最多 ${DRAIN_WAIT}s）"
@@ -157,17 +169,21 @@ if [ "$(docker inspect -f '{{.State.Running}}' lingdong-backend 2>/dev/null)" !=
   die "后端容器未处于运行态（建出来即退出）—— 先看 docker logs lingdong-backend"
 fi
 
-log "等待健康（最多 120s）"
-# 必须带 --expect-version 与 --require-db —— 这是 healthcheck.sh 头部写明的约定，
-# 而调用点此前一直没传，等于把门禁做成了摆设：
-#   - 不带 --expect-version：`up -d` 没真正换掉镜像（或被同名旧镜像顶替）时旧进程照样 200，
-#     于是「已切到 vX」是个谎；真机上 v2.1.2 后端一直在崩溃重启，检查却报 PASS；
-#   - 不带 --require-db：把「能返回 200」当成「DB 真能用」。
-if bash "$SCRIPT_DIR/healthcheck.sh" --wait 180 --expect-version "$EXPECT_VER" --require-db; then
-  ok "已切到 $TAG_ARG"
-else
-  warn "新版本未通过健康检查"
-  cat <<EOF
+case "$HEALTH_WAIT" in
+  ''|*[!0-9]*) die "--health-wait 必须是整数秒（收到：$HEALTH_WAIT）" ;;
+esac
+if [ "$DO_HEALTH" = "1" ]; then
+  log "等待健康（最多 ${HEALTH_WAIT}s）"
+  # 必须带 --expect-version 与 --require-db —— 这是 healthcheck.sh 头部写明的约定，
+  # 而调用点此前一直没传，等于把门禁做成了摆设：
+  #   - 不带 --expect-version：`up -d` 没真正换掉镜像（或被同名旧镜像顶替）时旧进程照样 200，
+  #     于是「已切到 vX」是个谎；真机上 v2.1.2 后端一直在崩溃重启，检查却报 PASS；
+  #   - 不带 --require-db：把「能返回 200」当成「DB 真能用」。
+  if bash "$SCRIPT_DIR/healthcheck.sh" --wait "$HEALTH_WAIT" --expect-version "$EXPECT_VER" --require-db; then
+    ok "已切到 $TAG_ARG"
+  else
+    warn "新版本未通过健康检查"
+    cat <<EOF
 
 立即回滚（二选一）：
   A. data_epoch 未变（本次只改了代码）：
@@ -176,7 +192,10 @@ else
      仅回退镜像不够，必须连带恢复升级前的备份（restore.sh 走 upgrade 前的快照）
 当前记录：data_epoch=${epoch_now:-unknown}
 EOF
-  exit 1
+    exit 1
+  fi
+else
+  warn "--no-health：跳过脚本内健康校验（调用方必须自行校验版本与数据库）"
 fi
 
 # 记账：upgrade 以前只切镜像、不写 .release，于是**窗口期最长的两条路**（手工升级与

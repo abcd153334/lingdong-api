@@ -209,11 +209,13 @@ func (s *Service) Finish(ctx context.Context, id uint64, in FinishInput) error {
 
 // AgentState 是一次节点心跳的内容。
 type AgentState struct {
-	Executor   string
-	Host       string
-	Version    string
-	RepoPath   string
-	CurrentTag string
+	Executor string
+	Host     string
+	// Version 是协议版本（AgentModeVersion）；BuildVersion 是二进制构建号。
+	Version      string
+	BuildVersion string
+	RepoPath     string
+	CurrentTag   string
 }
 
 // UpsertAgentState 写一条节点心跳（按 executor + host 唯一）。
@@ -226,10 +228,11 @@ func (s *Service) UpsertAgentState(ctx context.Context, st AgentState) error {
 	executor := NormalizeExecutor(st.Executor)
 	now := time.Now()
 	patch := map[string]any{
-		"version":     st.Version,
-		"repo_path":   st.RepoPath,
-		"current_tag": st.CurrentTag,
-		"seen_at":     now,
+		"version":       st.Version,
+		"build_version": st.BuildVersion,
+		"repo_path":     st.RepoPath,
+		"current_tag":   st.CurrentTag,
+		"seen_at":       now,
 	}
 	db := s.gdb.WithContext(ctx)
 	res := db.Model(&model.ReleaseAgentState{}).
@@ -243,10 +246,10 @@ func (s *Service) UpsertAgentState(ctx context.Context, st AgentState) error {
 	}
 	// 首次见到的节点：id 用 max+1（列是 int16，一台机器一行，不会溢出）。
 	const ins = `
-INSERT INTO release_agent_state (id, executor, host, version, repo_path, current_tag, seen_at)
-SELECT COALESCE(MAX(id), 0) + 1, ?, ?, ?, ?, ?, ?
+INSERT INTO release_agent_state (id, executor, host, version, build_version, repo_path, current_tag, seen_at)
+SELECT COALESCE(MAX(id), 0) + 1, ?, ?, ?, ?, ?, ?, ?
   FROM release_agent_state`
-	err := db.Exec(ins, executor, st.Host, st.Version, st.RepoPath, st.CurrentTag, now).Error
+	err := db.Exec(ins, executor, st.Host, st.Version, st.BuildVersion, st.RepoPath, st.CurrentTag, now).Error
 	if err == nil {
 		return nil
 	}

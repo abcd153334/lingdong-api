@@ -2,6 +2,7 @@ package upgrader
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -280,8 +281,15 @@ func (a *agentPlatform) Prepare(ctx context.Context, job *model.ReleaseUpdateJob
 	// --pull：优先用 GHCR 上的发布镜像（几十秒），拉不到才本地构建（3–8 分钟）。
 	// 生产的宿主通常没有 Go/pnpm 工具链，本地构建只是兜底。
 	if err := a.bash(ctx, "tag-release.sh", job.TargetTag, "--pull", "--stage"); err != nil {
-		return Stage{}, failStage(releaseupdate.CodeBuildFailed,
-			"更新包准备失败（拉取与本地构建都失败），未做任何切换", err)
+		// 超时与真正的构建失败必须分开：前者换个时间重试有意义，后者要看构建输出。
+		// 文案也要分开 —— 界面上 message 优先于 FAIL_HINT。
+		code := releaseupdate.CodeBuildFailed
+		msg := "更新包准备失败（拉取与本地构建都失败），未做任何切换"
+		if errors.Is(err, context.DeadlineExceeded) {
+			code = releaseupdate.CodeBuildTimeout
+			msg = "更新包准备超时（下载或构建超过 15 分钟），未做任何切换，可重试"
+		}
+		return Stage{}, failStage(code, msg, err)
 	}
 	done = true
 
@@ -325,13 +333,16 @@ func (a *agentPlatform) Backup(ctx context.Context, job *model.ReleaseUpdateJob)
 // --app-only：不带服务名的 `up -d` 会重新评估 postgres/redis，新 tag 一旦改了
 // 那两段编排就会**重建数据库容器** —— 在有连接的情况下重建 PG 是纯风险。
 // --no-preflight：preflight 已在 Prepare 里跑过（同一份 .env、同一台机器）。
+// --no-health：脚本内不再等健康，由 loop.go 的 healthWait 做**唯一**一次等待。
+// 两处都等会让自动更新路径变成双倍超时，且失败码被脚本统一成 switch_failed，
+// 丢掉"起来了但不健康（verify_failed）"这个关键区分。
 func (a *agentPlatform) Switch(ctx context.Context, st Stage) error {
 	// apply 是另一个进程的另一次执行：暂存期间工作区已被还原，这里要重新检出。
 	if err := a.checkout(ctx, st.Tag); err != nil {
 		return failSwitch(releaseupdate.CodeSwitchFailed, "检出 "+st.Tag+" 失败，未做任何切换", err)
 	}
 	if err := a.bash(ctx, "upgrade.sh", st.Tag,
-		"--from-staged", "--app-only", "--no-backup", "--no-preflight"); err != nil {
+		"--from-staged", "--app-only", "--no-backup", "--no-preflight", "--no-health"); err != nil {
 		return failSwitch(releaseupdate.CodeSwitchFailed, "新版本未能起来", err)
 	}
 	return nil

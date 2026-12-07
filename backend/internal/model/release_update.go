@@ -112,12 +112,16 @@ type ReleaseAgentState struct {
 	ID int16 `gorm:"primaryKey"`
 	// Executor 是这条心跳的**种类**：agent（生产）或 dev（本地）。
 	// 后端据此知道"在线的是谁"，并把新任务投给它 —— 不再靠 APP_ENV 猜。
-	Executor   string    `gorm:"size:8;not null;default:agent"`
-	Host       string    `gorm:"size:128"`
-	Version    string    `gorm:"size:64"`
-	RepoPath   string    `gorm:"size:512"`
-	CurrentTag string    `gorm:"size:64"`
-	SeenAt     time.Time `gorm:"type:timestamptz;not null"`
+	Executor string `gorm:"size:8;not null;default:agent"`
+	Host     string `gorm:"size:128"`
+	// Version 是**协议版本**（AgentModeVersion），不是二进制版本。
+	Version string `gorm:"size:64"`
+	// BuildVersion 是执行器二进制自己的构建号（controller.Version）。
+	// 与 Version 分开：协议版本决定"懂不懂两段式"，构建号决定"要不要先升级执行器"。
+	BuildVersion string    `gorm:"size:64"`
+	RepoPath     string    `gorm:"size:512"`
+	CurrentTag   string    `gorm:"size:64"`
+	SeenAt       time.Time `gorm:"type:timestamptz;not null"`
 }
 
 func (ReleaseAgentState) TableName() string { return "release_agent_state" }
