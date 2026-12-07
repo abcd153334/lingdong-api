@@ -46,6 +46,9 @@ LD_BUILD_VERSION         进程启动时由 main.go 注入的构建号（执行�
 LD_TOOLS                 本地工具链目录（scripts/dev.ps1 定义，执行器继承同一个值）
 LD_UPDATER               仅本地开发：auto（默认，后端自动拉起执行器）/ external（由外部进程管）
 LD_CLOUD_MANIFEST       运行时由 system_config.cloud_manifest_enabled 控制；env 仅为未配置时的兼容 fallback
+APK_MIRROR              compose 构建参数（Go 不读）
+NPM_REGISTRY            compose 构建参数（Go 不读）
+GOPROXY                compose 构建参数（Go 不读）
 "
 
 code_vars="$(cd "$ROOT_DIR/backend" && grep -rhoE '(os\.Getenv|getenv[A-Za-z]*)\("[A-Z0-9_]+"' \
@@ -75,6 +78,8 @@ ghost="$(comm -13 <(printf '%s\n' "$code_vars") <(printf '%s\n' "$tpl_vars") | w
   case "$v" in POSTGRES_*|LD_SUBNET|APP_PORT|LD_IMAGE) continue ;; esac
   # 宿主回环端口：compose 用它发布 PG，install.sh 用它拼执行器的 DSN，Go 不读
   case "$v" in PG_HOST_PORT) continue ;; esac
+  # 构建期镜像源：compose build args 用，Go 不读
+  case "$v" in APK_MIRROR|NPM_REGISTRY|GOPROXY) continue ;; esac
   # 通过常量间接读取的变量
   case "$v" in LD_BOOTSTRAP_ADMIN_PASSWORD|LD_DB_MAX_OPEN|LD_DB_MAX_IDLE) continue ;; esac
   echo "$v"

@@ -24,6 +24,9 @@ services:
       dockerfile: deploy/backend.Dockerfile
       args:
         VERSION: "${TAG:?}"
+        APK_MIRROR: "${APK_MIRROR:-https://mirrors.aliyun.com}"
+        NPM_REGISTRY: "${NPM_REGISTRY:-https://registry.npmmirror.com}"
+        GOPROXY: "${GOPROXY:-https://goproxy.cn,https://goproxy.io,direct}"
     restart: unless-stopped
     env_file:
       - ../../.env

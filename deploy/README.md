@@ -75,6 +75,57 @@ bash deploy/ld.sh preflight     # 部署前体检（可选）
 
 底层就是 `docker compose -f deploy/docker-compose.yml`，没有额外守护进程。
 
+### 2.1 国内网络 / 构建失败（Alpine APK、Docker Hub、GHCR）
+
+最常见的报错是：
+
+```
+ERROR: unable to select packages:
+  ca-certificates (no such package)
+  tzdata (no such package)
+  wget (no such package)
+```
+
+原因不是 Dockerfile 写错，而是构建期访问 `dl-cdn.alpinelinux.org` 超时/被限速，`apk add`
+拿不到包索引。当前 `backend.Dockerfile` 已默认切换到阿里云 APK 源，并在失败时自动尝试
+USTC / 清华源；仍失败时用 `--build-arg` 覆盖：
+
+```bash
+# 最快：直接用已发布镜像，完全跳过本地构建
+TAG=<TAG> bash deploy/ld.sh up --pull
+
+# 需要本地构建：指定可用 APK 源（也可写进 deploy/.env）
+APK_MIRROR=https://mirrors.ustc.edu.cn bash deploy/ld.sh up
+
+# 同时覆盖 npm / Go 代理
+NPM_REGISTRY=https://registry.npmmirror.com \
+GOPROXY=https://goproxy.cn,https://goproxy.io,direct \
+bash deploy/ld.sh up
+```
+
+Docker Hub 的 `node` / `golang` / `alpine` 基础镜像也可能慢。给 Docker 配镜像加速
+（地址用你自己的加速器，不是本仓能内置的）：
+
+写入 `/etc/docker/daemon.json`：
+
+```json
+{ "registry-mirrors": ["https://<你的镜像加速地址>"] }
+```
+
+```bash
+systemctl restart docker
+```
+
+GHCR 的预构建镜像慢时，用 `LD_IMAGE` 指向自己的镜像仓库（只写仓库名，不含 tag）：
+
+```bash
+# deploy/.env
+LD_IMAGE=registry.example.com/you/lingdong-api
+```
+
+> 生产 `--pull` 必须带明确 `TAG`（`ld.sh` 会拒绝无 TAG 的 `latest`）。
+> 预构建镜像拉不到时 `ld.sh up --pull` 会自动回退本地构建，本地构建再回退上面三个镜像源。
+
 ---
 
 ## 3. 配置

@@ -1,5 +1,7 @@
-# syntax=docker/dockerfile:1
 # 灵动 API · 应用镜像（v2.2.0）
+#
+# 不使用 `# syntax=docker/dockerfile:1`：本文件只用标准多阶段语法，
+# 去掉这行可少拉一个 Dockerfile frontend 镜像，减少国内网络失败点。
 #
 # 一个镜像 = 一个进程 = 前端页面 + API。前端产物在**构建期**被拷进
 # backend/internal/webui/dist，由 go:embed 打进二进制（见 internal/webui）。
@@ -10,9 +12,14 @@
 # ---------- 阶段 1：前端产物 ----------
 FROM node:22-alpine AS web
 
-# 国内 npm 镜像（构建期网络受限环境必需）
-ENV COREPACK_NPM_REGISTRY=https://registry.npmmirror.com
-ENV npm_config_registry=https://registry.npmmirror.com
+# 国内 npm 镜像（构建期网络受限环境必需）；可用 build-arg NPM_REGISTRY 覆盖
+ARG NPM_REGISTRY=https://registry.npmmirror.com
+ENV COREPACK_NPM_REGISTRY=$NPM_REGISTRY
+ENV npm_config_registry=$NPM_REGISTRY
+# npm/pnpm 的下载重试：国内链路抖动时不要一次失败就整次构建失败
+ENV npm_config_fetch_retries=5
+ENV npm_config_fetch_timeout=120000
+ENV npm_config_fetch_retry_maxtimeout=60000
 
 # pnpm 必须**锁版本**，不能用 `corepack enable` 放任它自己解析：
 # 没有 packageManager 字段时 corepack 取内置默认大版本，与写出 web/pnpm-lock.yaml 的
@@ -20,7 +27,7 @@ ENV npm_config_registry=https://registry.npmmirror.com
 # 反过来也**不要**在 web/package.json 里写 packageManager —— pnpm 12 会要求把该字段
 # 记进锁文件（ERR_PNPM_FROZEN_LOCKFILE_WITH_OUTDATED_LOCKFILE），而已发布的锁文件里没有。
 # 结论：版本只在这里定，一处。
-RUN npm install -g pnpm@12.14.0
+RUN npm install -g pnpm@12.14.0 --fetch-retries=5
 
 WORKDIR /web
 
@@ -34,7 +41,11 @@ COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
 # --frozen-lockfile：锁文件与 package.json 不一致时**直接失败**。
 # 不加这个参数，pnpm 会静默改写锁文件并装出"另一套依赖"——
 # 镜像与本地/CI 就不是同一棵依赖树了，而构建仍然"成功"。
-RUN pnpm install --frozen-lockfile
+RUN for i in 1 2 3; do \
+      pnpm install --frozen-lockfile && break; \
+      [ "$i" = "3" ] && exit 1; \
+      sleep $((i * 2)); \
+    done
 
 COPY web/ ./
 
@@ -55,13 +66,19 @@ ARG VERSION=dev
 
 WORKDIR /src
 
-# 国内 Go module 代理（构建期网络受限环境必需；goproxy.cn 镜像）
-ENV GOPROXY=https://goproxy.cn,direct
+# 国内 Go module 代理（构建期网络受限环境必需）；可用 build-arg GOPROXY 覆盖。
+# 逗号列表：主代理失败时自动尝试备用，最后才 direct。
+ARG GOPROXY=https://goproxy.cn,https://goproxy.io,direct
+ENV GOPROXY=$GOPROXY
 
 # 先取依赖清单以复用缓存；go.sum 缺失时也能构建（后续 go build 会补全）
 COPY backend/go.mod ./
 COPY backend/go.sum* ./
-RUN go mod download
+RUN for i in 1 2 3; do \
+      go mod download && break; \
+      [ "$i" = "3" ] && exit 1; \
+      sleep $((i * 2)); \
+    done
 
 COPY backend/ ./
 # 前端产物落在 go:embed 的路径上。仓库里只有一个 .keep 占位，
@@ -87,8 +104,20 @@ RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -tags nodynamic \
 # ---------- 阶段 3：运行镜像 ----------
 FROM alpine:3.21
 
+# apk 包源：默认阿里云；首个源失败时自动尝试 USTC / 清华，避免
+# dl-cdn.alpinelinux.org 在国内网络下偶发不可达导致整次构建失败。
+# 可用 build-arg APK_MIRROR 覆盖（必须是 https:// 开头的镜像根）。
+ARG APK_MIRROR=https://mirrors.aliyun.com
+
 # ca-certificates（出站 HTTPS）、tzdata（TIMESTAMPTZ 展示）、wget（健康检查）
-RUN apk add --no-cache ca-certificates tzdata wget
+RUN set -e; \
+    orig="$(cat /etc/apk/repositories)"; \
+    for m in "$APK_MIRROR" "https://mirrors.ustc.edu.cn" "https://mirrors.tuna.tsinghua.edu.cn"; do \
+      printf '%s\n' "$orig" | sed -E "s|https?://[^/]+|$m|g" > /etc/apk/repositories; \
+      if apk add --no-cache ca-certificates tzdata wget; then exit 0; fi; \
+    done; \
+    echo "所有 APK 镜像均不可达，请用 --build-arg APK_MIRROR=<镜像根> 指定可用源" >&2; \
+    exit 1
 
 WORKDIR /app
 COPY --from=builder /out/server /app/server

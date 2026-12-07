@@ -35,6 +35,10 @@ bash deploy/ld.sh up        # 自动生成配置 → 起 3 个容器 → 等健�
 curl -fsS http://127.0.0.1:8088/api/health
 ```
 
+> 国内网络首次本地构建若卡在 Alpine APK / Docker Hub，优先用预构建镜像：
+> `TAG=<TAG> bash deploy/ld.sh up --pull`；或按
+> [`deploy/README.md`](deploy/README.md) §2.1 覆盖 `APK_MIRROR` / Docker 镜像加速。
+
 初始管理员账号是 `admin`。生产（`APP_ENV=prod`）的初始口令由 `ld.sh init` 生成并写入
 `deploy/.env` 的 `LD_BOOTSTRAP_ADMIN_PASSWORD`（权限 600），`ld.sh up` 只提示位置，不打印明文；
 未设置且尚未建号时后端会拒绝启动。dev/test 使用出厂口令 `admin123`，首次登录强制改密。

@@ -97,6 +97,10 @@ services:
       args:
         # 版本号注入（-X 只认 var，见 backend.Dockerfile）
         VERSION: "${TAG:-dev}"
+        # 国内链路可覆盖的构建源；不写则用镜像内的阿里云/npmmirror/goproxy.cn 默认值
+        APK_MIRROR: "${APK_MIRROR:-https://mirrors.aliyun.com}"
+        NPM_REGISTRY: "${NPM_REGISTRY:-https://registry.npmmirror.com}"
+        GOPROXY: "${GOPROXY:-https://goproxy.cn,https://goproxy.io,direct}"
     container_name: lingdong-backend
     restart: unless-stopped
     # 优雅退出的最坏路径：HTTP 30s + worker drain 30s + calllog 5s ≈ 65s（见 main.go 关闭段）。
