@@ -21,6 +21,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib/version.sh"
 # 兼容旧 .env：引入 LD_IMAGE 后，旧文件可能缺键；幂等补齐，不覆盖已有值。
 if [ -f "$ENV_FILE" ]; then
   bash "$SCRIPT_DIR/init-env.sh" >/dev/null 2>&1 || true
+  refresh_dependency_mode
 fi
 
 TAG_ARG=""
@@ -76,7 +77,7 @@ elif [ "$PULL" = "1" ] && docker image inspect "$IMG" >/dev/null 2>&1; then
   pulled=1
 elif [ "$PULL" = "1" ]; then
   log "拉取发布镜像 $IMG"
-  if ( cd "$DEPLOY_DIR" && TAG="$TAG_ARG" docker compose -f "$(basename "$COMPOSE_FILE")" pull backend ); then
+  if TAG="$TAG_ARG" compose pull backend; then
     pulled=1
   else
     warn "拉不到 $IMG（网络或仓库权限），改用本地构建"
@@ -84,7 +85,7 @@ elif [ "$PULL" = "1" ]; then
 fi
 if [ "$pulled" = "0" ]; then
   log "构建镜像 tag=$TAG_ARG"
-  ( cd "$DEPLOY_DIR" && TAG="$TAG_ARG" docker compose -f "$(basename "$COMPOSE_FILE")" build )
+  TAG="$TAG_ARG" compose build
 fi
 
 backend_id="$(docker image inspect -f '{{.Id}}' "$IMG" 2>/dev/null || true)"
@@ -97,23 +98,42 @@ backend_id="$(docker image inspect -f '{{.Id}}' "$IMG" 2>/dev/null || true)"
 # 于是 .release 里的 data_epoch 从上线起永远是 unknown，"数据迁移变了必须连带恢复数据"
 # 这条保护也就从未生效。改成「条数/名称哈希」：它同时能发现"多了一条"和"换了一条"。
 epoch="unknown"
-# 用 compose 服务名判断本地 PG；cluster/外部库没有 postgres 服务，不能写死单机容器名。
-pg_cid="$(compose ps -q postgres 2>/dev/null | head -n1 | tr -d '\r' || true)"
-if [ -n "$pg_cid" ] && [ "$(docker inspect -f '{{.State.Running}}' "$pg_cid" 2>/dev/null)" = "true" ]; then
-  dsn="$(resolve_dsn)"
-  epoch_err="$(mktemp)"
-  row="$(compose exec -T postgres psql "$dsn" --no-psqlrc --tuples-only --no-align \
-    -c "select count(*) || '/' || md5(coalesce(string_agg(name, ',' order by name), '')) from data_migrations" \
-    2>"$epoch_err" | tr -d '\r' || true)"
-  if [ -n "$row" ]; then
-    epoch="$row"
+query_epoch="select count(*) || '/' || md5(coalesce(string_agg(name, ',' order by name), '')) from data_migrations"
+if [ "$DEPENDENCY_MODE" = "external" ]; then
+  # 外部库：只有宿主有 psql 才读得到；读不到不能中止发布，但要明确告警。
+  dsn="$(read_env DATABASE_URL '')"
+  if [ -z "$dsn" ]; then
+    warn "external 模式缺 DATABASE_URL：data_epoch 记为 unknown；升级/回滚请手工核对数据迁移"
+  elif ! command -v psql >/dev/null 2>&1; then
+    warn "external 模式但宿主机没有 psql：data_epoch 记为 unknown；升级/回滚请手工核对数据迁移（安装 postgresql-client 可自动记录）"
   else
-    # 不吞错：算不出来必须让人看见原因，而不是悄悄写 unknown 让回滚保护失效。
-    warn "无法读取 data_epoch（将写 unknown）：$(tr -d '\r' < "$epoch_err" | head -3 | tr '\n' ' ')"
+    epoch_err="$(mktemp)"
+    row="$(PGCONNECT_TIMEOUT=5 psql "$dsn" --no-psqlrc --tuples-only --no-align \
+      -c "$query_epoch" 2>"$epoch_err" | tr -d '\r' || true)"
+    if [ -n "$row" ]; then
+      epoch="$row"
+    else
+      warn "无法读取 data_epoch（将写 unknown）：$(tr -d '\r' < "$epoch_err" | head -3 | tr '\n' ' ')"
+    fi
+    rm -f "$epoch_err"
   fi
-  rm -f "$epoch_err"
 else
-  warn "当前编排没有本地 postgres 服务（cluster/外部库）：data_epoch 记为 unknown；升级/回滚请手工核对数据迁移"
+  # 内置库：用 compose 服务名判断本地 PG，不写死容器名。
+  pg_cid="$(compose ps -q postgres 2>/dev/null | head -n1 | tr -d '\r' || true)"
+  if [ -n "$pg_cid" ] && [ "$(docker inspect -f '{{.State.Running}}' "$pg_cid" 2>/dev/null)" = "true" ]; then
+    dsn="$(resolve_dsn)"
+    epoch_err="$(mktemp)"
+    row="$(compose exec -T postgres psql "$dsn" --no-psqlrc --tuples-only --no-align \
+      -c "$query_epoch" 2>"$epoch_err" | tr -d '\r' || true)"
+    if [ -n "$row" ]; then
+      epoch="$row"
+    else
+      warn "无法读取 data_epoch（将写 unknown）：$(tr -d '\r' < "$epoch_err" | head -3 | tr '\n' ' ')"
+    fi
+    rm -f "$epoch_err"
+  else
+    warn "当前编排没有本地 postgres 服务（cluster/外部库）：data_epoch 记为 unknown；升级/回滚请手工核对数据迁移"
+  fi
 fi
 
 previous=""

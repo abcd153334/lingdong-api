@@ -21,7 +21,6 @@ SCRIPT_DIR="$(cd "$LIB_DIR/.." && pwd)"
 DEPLOY_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 ROOT_DIR="$(cd "$DEPLOY_DIR/.." && pwd)"
 ENV_FILE="${ENV_FILE:-$DEPLOY_DIR/.env}"
-COMPOSE_FILE="${COMPOSE_FILE:-$DEPLOY_DIR/docker-compose.yml}"
 
 log()  { printf '[%s] %s\n' "$(date +%H:%M:%S)" "$*"; }
 ok()   { printf '  \033[32mPASS\033[0m %s\n' "$*"; }
@@ -32,7 +31,7 @@ die()  { printf '  \033[31mFAIL\033[0m %s\n' "$*" >&2; exit 1; }
 read_env() {
   local key="$1" default="${2-}" line
   [ -f "$ENV_FILE" ] || { printf '%s' "$default"; return 0; }
-  line="$(grep -E "^[[:space:]]*${key}=" "$ENV_FILE" | tail -n 1 || true)"
+  line="$(sed '1s/^\xEF\xBB\xBF//' "$ENV_FILE" | grep -aE "^[[:space:]]*${key}=" | tail -n 1 || true)"
   [ -n "$line" ] || { printf '%s' "$default"; return 0; }
   line="${line#*=}"
   line="${line%$'\r'}"
@@ -43,7 +42,54 @@ read_env() {
   printf '%s' "$line"
 }
 
-env_has() { grep -qE "^[[:space:]]*$1=" "$ENV_FILE" 2>/dev/null; }
+# ---------- 依赖形态：builtin=本机 PG/Redis；external=外部 PG/Redis ----------
+# 这里的值可能在本次命令执行中被 init-env.sh 补写，所以提供 refresh_dependency_mode()
+# 供调用方在 init 之后重新选择编排文件。
+DEPENDENCY_MODE_EXPLICIT="${DEPENDENCY_MODE:-}"
+COMPOSE_FILE_EXPLICIT="${COMPOSE_FILE:-}"
+
+resolve_dependency_mode() {
+  if [ -n "$DEPENDENCY_MODE_EXPLICIT" ]; then
+    DEPENDENCY_MODE="$DEPENDENCY_MODE_EXPLICIT"
+    return 0
+  fi
+  DEPENDENCY_MODE="$(read_env DEPENDENCY_MODE '')"
+  if [ -z "$DEPENDENCY_MODE" ]; then
+    # 兼容旧配置：有 DATABASE_URL、没有本机库口令 → 按外部库处理。
+    if [ -n "$(read_env DATABASE_URL '')" ] && [ -z "$(read_env POSTGRES_PASSWORD '')" ]; then
+      DEPENDENCY_MODE="external"
+      warn "未配置 DEPENDENCY_MODE，但检测到 DATABASE_URL 且没有 POSTGRES_PASSWORD：按 external 处理；建议在 deploy/.env 补上 DEPENDENCY_MODE=external"
+    else
+      DEPENDENCY_MODE="builtin"
+    fi
+  fi
+  case "$DEPENDENCY_MODE" in
+    builtin|external) ;;
+    *) die "DEPENDENCY_MODE 只能是 builtin 或 external（当前：$DEPENDENCY_MODE）" ;;
+  esac
+}
+
+resolve_compose_file() {
+  if [ -n "$COMPOSE_FILE_EXPLICIT" ]; then
+    COMPOSE_FILE="$COMPOSE_FILE_EXPLICIT"
+    return 0
+  fi
+  case "$DEPENDENCY_MODE" in
+    external) COMPOSE_FILE="$DEPLOY_DIR/docker-compose.external.yml" ;;
+    *)        COMPOSE_FILE="$DEPLOY_DIR/docker-compose.yml" ;;
+  esac
+}
+
+# init-env.sh 可能补写 DEPENDENCY_MODE：调用方在 init 之后必须刷新一次。
+refresh_dependency_mode() {
+  resolve_dependency_mode
+  resolve_compose_file
+}
+
+resolve_dependency_mode
+resolve_compose_file
+
+env_has() { sed '1s/^\xEF\xBB\xBF//' "$ENV_FILE" 2>/dev/null | grep -qE "^[[:space:]]*$1="; }
 
 require_cmd() { command -v "$1" >/dev/null 2>&1 || die "缺少命令：$1（未安装或不在 PATH）"; }
 
@@ -57,6 +103,10 @@ require_docker() {
 # 解析出后端实际使用的 DSN：显式 DATABASE_URL 优先，否则按 POSTGRES_PASSWORD 派生。
 resolve_dsn() {
   local explicit; explicit="$(read_env DATABASE_URL '')"
+  if [ "$DEPENDENCY_MODE" = "external" ]; then
+    [ -n "$explicit" ] || die "external 模式必须配置 DATABASE_URL（deploy/.env）"
+    printf '%s' "$explicit"; return 0
+  fi
   if [ -n "$explicit" ]; then printf '%s' "$explicit"; return 0; fi
   local pw user db
   pw="$(read_env POSTGRES_PASSWORD '')"

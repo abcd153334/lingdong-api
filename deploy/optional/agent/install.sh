@@ -58,11 +58,8 @@ source "$REPO_PATH/deploy/scripts/lib/common.sh"
 # shellcheck source=/dev/null
 source "$REPO_PATH/deploy/scripts/lib/compose.sh"
 
-[ -f "$REPO_PATH/deploy/.env" ] || { echo "缺 $REPO_PATH/deploy/.env：先按 deploy/.env.example 生成" >&2; exit 1; }
-compose_ps_running | grep -qx postgres || {
-  echo "当前编排没有本地 postgres 容器（cluster/外部库）：执行器请手工配置 /etc/lingdong/updater.conf" >&2
-  exit 1
-}
+[ -f "$ENV_FILE" ] || { echo "缺 $ENV_FILE：先执行 bash deploy/ld.sh init" >&2; exit 1; }
+
 
 # 取当前发布镜像：显式 --image > deploy/.release 的 version > 直接 die。
 # 不猜 "latest"：那会把执行器装成"某个不属于这台机器的版本"。
@@ -99,13 +96,23 @@ install -m 0755 "$tmp" "$BIN"
 rm -f "$tmp"
 "$BIN" --version >/dev/null 2>&1 || { echo "抽出的二进制无法执行：$BIN" >&2; exit 1; }
 
-# 执行器直连数据库（回环 55432）：它要读任务表、写进度、算迁移指纹。
+# 执行器直连数据库：内置模式走宿主回环 55432，外部模式直接用 DATABASE_URL。
 # 走 `docker compose exec psql` 也能做，但 docker 出问题时连"把失败原因写回去"都做不到。
-pg_user="$(read_env POSTGRES_USER lingdong)"
-pg_pass="$(read_env POSTGRES_PASSWORD '')"
-pg_db="$(read_env POSTGRES_DB lingdong)"
-pg_port="$(read_env PG_HOST_PORT 55432)"
-[ -n "$pg_pass" ] || { echo "deploy/.env 缺 POSTGRES_PASSWORD" >&2; exit 1; }
+if [ "$DEPENDENCY_MODE" = "external" ]; then
+  dsn="$(read_env DATABASE_URL '')"
+  [ -n "$dsn" ] || { echo "外部库模式缺 DATABASE_URL：先执行 bash deploy/ld.sh init --external 并填写" >&2; exit 1; }
+else
+  compose_ps_running | grep -qx postgres || {
+    echo "当前编排没有本地 postgres 容器：内置模式请先 bash deploy/ld.sh up；外部模式请设 DEPENDENCY_MODE=external" >&2
+    exit 1
+  }
+  pg_user="$(read_env POSTGRES_USER lingdong)"
+  pg_pass="$(read_env POSTGRES_PASSWORD '')"
+  pg_db="$(read_env POSTGRES_DB lingdong)"
+  pg_port="$(read_env PG_HOST_PORT 55432)"
+  [ -n "$pg_pass" ] || { echo "deploy/.env 缺 POSTGRES_PASSWORD" >&2; exit 1; }
+  dsn="postgres://$pg_user:$pg_pass@127.0.0.1:$pg_port/$pg_db?sslmode=disable"
+fi
 
 # 健康检查端口是**宿主发布端口**（compose 的 127.0.0.1:${APP_PORT:-8088}），
 # 不是容器内的 8080 —— 写错会让每次更新都在 120s 后自我回滚，症状是"更新永远失败"。
@@ -113,13 +120,14 @@ pg_port="$(read_env PG_HOST_PORT 55432)"
 # 必须在 heredoc **之前**取值：写进 heredoc 的赋值语句只会变成配置文件里的一行文本，
 # 而 `$app_port` 在展开时仍未定义 —— `set -u` 会让整个安装在那一行直接退出。
 app_port="$(read_env APP_PORT 8088)"
+app_env="$(read_env APP_ENV prod)"
 
 cat > "$CONF" <<EOF
 # 更新执行器配置（由 install.sh 生成；改完 systemctl restart lingdong-updater）
 # 含数据库口令 → 权限 600，只给 root 读。
-APP_ENV=prod
+APP_ENV=$app_env
 LOG_LEVEL=info
-DATABASE_URL=postgres://$pg_user:$pg_pass@127.0.0.1:$pg_port/$pg_db?sslmode=disable
+DATABASE_URL=$dsn
 LD_BACKEND_ADDR=127.0.0.1:$app_port
 EOF
 chmod 600 "$CONF"

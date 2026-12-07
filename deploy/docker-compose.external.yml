@@ -1,0 +1,68 @@
+# 灵动 API · 单机外部依赖编排（PostgreSQL / Redis 在其它服务器）
+#
+# 用法：
+#   bash deploy/ld.sh init --external
+#   # 只改 deploy/.env 的 DATABASE_URL / REDIS_ADDR / REDIS_PASSWORD
+#   bash deploy/ld.sh up
+#
+# 本文件只启动 backend，不启动 postgres/redis；版本由 TAG 决定。
+# 多机部署请用 deploy/optional/cluster/docker-compose.node.yml。
+name: lingdong-api
+
+services:
+  backend:
+    image: "${LD_IMAGE:?LD_IMAGE 必须配置为镜像仓库名（不含 tag）}:${TAG:-latest}"
+    build:
+      context: ..
+      dockerfile: deploy/backend.Dockerfile
+      args:
+        VERSION: "${TAG:-dev}"
+        APK_MIRROR: "${APK_MIRROR:-https://mirrors.aliyun.com}"
+        NPM_REGISTRY: "${NPM_REGISTRY:-https://registry.npmmirror.com}"
+        GOPROXY: "${GOPROXY:-https://goproxy.cn,https://goproxy.io,direct}"
+    container_name: lingdong-backend
+    restart: unless-stopped
+    stop_grace_period: 90s
+    env_file:
+      - .env
+    environment:
+      APP_ENV: "${APP_ENV:-prod}"
+      # 外部依赖必须显式给出：缺了让 compose 直接报错，不回落本机 localhost。
+      DATABASE_URL: "${DATABASE_URL:?DATABASE_URL 必须指向外部 PostgreSQL}"
+      REDIS_ADDR: "${REDIS_ADDR:?REDIS_ADDR 必须指向外部 Redis}"
+      REDIS_PASSWORD: "${REDIS_PASSWORD:-}"
+      APP_ENCRYPTION_KEY: "${APP_ENCRYPTION_KEY:?APP_ENCRYPTION_KEY 必须显式配置，ld.sh init 会自动生成}"
+      LD_COOKIE_SECURE: "${LD_COOKIE_SECURE:-auto}"
+      LD_TRUSTED_PROXIES: "${LD_TRUSTED_PROXIES:-172.29.0.0/24,127.0.0.1/32}"
+      STORAGE_DIR: "/app/data"
+      LD_BUILTIN_PRESETS: "${LD_BUILTIN_PRESETS:-1}"
+      # 外部库默认 30/10：很多托管库 max_connections 只有 100，默认 100 会直接占满。
+      LD_DB_MAX_OPEN: "${LD_DB_MAX_OPEN:-30}"
+      LD_DB_MAX_IDLE: "${LD_DB_MAX_IDLE:-10}"
+    ports:
+      - "127.0.0.1:${APP_PORT:-8088}:8080"
+    volumes:
+      - storagedata:/app/data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- 'http://127.0.0.1:8080/api/health?deep=1' >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 6s
+      retries: 6
+      start_period: 180s
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "5"
+    networks:
+      - lingdong
+
+volumes:
+  storagedata:
+
+networks:
+  lingdong:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: "${LD_SUBNET:-172.29.0.0/24}"

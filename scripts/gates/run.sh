@@ -77,7 +77,7 @@ if [ "$MODE" != "fast" ]; then
 fi
 
 step "部署脚本语法"
-run bash -c 'for f in deploy/scripts/*.sh deploy/ld.sh; do [ -f "$f" ] && { bash -n "$f" || exit 1; }; done'
+run bash -c 'for f in deploy/scripts/*.sh deploy/scripts/lib/*.sh deploy/ld.sh; do [ -f "$f" ] && { bash -n "$f" || exit 1; }; done'
 
 step "upgrade.sh 契约（unset / 健康参数 / 运行态 / 备份顺序）"
 run bash deploy/scripts/check-upgrade-contract.sh

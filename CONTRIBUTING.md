@@ -54,5 +54,5 @@ powershell -File scripts/verify.ps1  # 本地全量（run.sh + Playwright）
 
 ## 发布
 
-见 `deploy/README.md` §6C。一句话版本：`vX.Y.Z` → 打 tag → CI 构建多架构镜像并推送 →
-按 §6C 的 5 项验收确认。
+见 `deploy/README.md`「升级与回滚」。一句话版本：`vX.Y.Z` → 打 tag → CI 构建多架构镜像并推送 →
+按该节的 5 项验收确认。

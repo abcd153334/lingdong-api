@@ -6,10 +6,11 @@
 set -euo pipefail
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-# 编排文件：默认 docker-compose.yml。
-# 同一台机器要跑多套、或端口/网段要换时，用 COMPOSE_FILE 指到自己的文件；
-# scripts/*.sh 与 common.sh 都认这个变量（以前只有部分脚本认，最常用的 up/down 反而不认）。
-COMPOSE_FILE="${COMPOSE_FILE:-$DIR/docker-compose.yml}"
+# 统一从 common/compose 读取部署形态与编排文件：
+#   DEPENDENCY_MODE=builtin（默认）→ docker-compose.yml
+#   DEPENDENCY_MODE=external        → docker-compose.external.yml
+source "$DIR/scripts/lib/common.sh"
+source "$DIR/scripts/lib/compose.sh"
 
 usage() {
   cat <<'EOF'
@@ -44,6 +45,12 @@ case "${1-}" in
     done
     # 没有 .env 就先造一个：3 个密钥自动生成，用户不需要手填任何值。
     bash "$DIR/scripts/init-env.sh"
+    # init 可能补写 DEPENDENCY_MODE；重新选择编排文件（显式 COMPOSE_FILE 不会被覆盖）。
+    refresh_dependency_mode
+    # 外部库占位配置没填时，直接启动只会得到崩溃循环；先体检，失败即停。
+    if [ "$DEPENDENCY_MODE" = "external" ]; then
+      bash "$DIR/scripts/preflight.sh" || exit 1
+    fi
     # 版本号：环境里给了 TAG 就用它，否则取当前 checkout 的**精确 tag**。
     # 为什么必须做这一步：VERSION 经 -ldflags -X 注入二进制，/api/health.version
     # 是「跑的是哪一版」的唯一判据。clone 到 tag 是标准部署姿势，若这里不推导，
@@ -57,7 +64,7 @@ case "${1-}" in
     fi
     # --pull 不带 TAG = 拉 latest，无法回答“回滚到哪一版”。生产直接拒绝。
     if [ "$pull" = "1" ] && [ -z "${TAG:-}" ]; then
-      app_env="$(sed -n 's/^APP_ENV=//p' "$DIR/.env" 2>/dev/null | tail -1)"
+      app_env="$(sed -n 's/^APP_ENV=//p' "$ENV_FILE" 2>/dev/null | tail -1)"
       case "$app_env" in
         prod)
           echo "FAIL APP_ENV=prod 时 --pull 必须指定 TAG（禁止 latest）：先 git checkout <TAG> 或 export TAG=<TAG>" >&2
@@ -71,15 +78,15 @@ case "${1-}" in
     if [ "$pull" = "1" ]; then
       # --pull 拉预构建镜像（几十秒）。拉不到就**自动退回本地构建**：
       # 国内服务器访问 ghcr.io 时通时不通，在这里硬失败等于把用户堵在门外。
-      if ( cd "$DIR" && docker compose -f "$COMPOSE_FILE" pull backend ); then
-        ( cd "$DIR" && docker compose -f "$COMPOSE_FILE" up -d "${args[@]}" )
+      if compose pull backend; then
+        compose up -d --remove-orphans "${args[@]}"
       else
         echo "⚠ 拉取预构建镜像失败（网络或仓库权限），改用本地构建" >&2
-        ( cd "$DIR" && docker compose -f "$COMPOSE_FILE" up -d --build "${args[@]}" )
+        compose up -d --build --remove-orphans "${args[@]}"
       fi
     else
       # 默认构建：验的是"这份 checkout 能不能跑"。镜像已存在时 Docker 会复用层缓存。
-      ( cd "$DIR" && docker compose -f "$COMPOSE_FILE" up -d --build "${args[@]}" )
+      compose up -d --build --remove-orphans "${args[@]}"
     fi
     bash "$DIR/scripts/healthcheck.sh" --wait 180 --require-db
     # 记账：让 deploy/.release 与"正在跑的版本"一致。
@@ -90,8 +97,8 @@ case "${1-}" in
         || echo "⚠ 写 deploy/.release 失败（不影响运行；自动回退点会缺失）" >&2
     fi
     # 生产初始口令只在 .env 里，不打印明文；dev/test 才提示公开的出厂口令。
-    port="$(sed -n 's/^APP_PORT=//p' "$DIR/.env" 2>/dev/null | tail -1)"
-    app_env="$(sed -n 's/^APP_ENV=//p' "$DIR/.env" 2>/dev/null | tail -1)"
+    port="$(sed -n 's/^APP_PORT=//p' "$ENV_FILE" 2>/dev/null | tail -1)"
+    app_env="$(sed -n 's/^APP_ENV=//p' "$ENV_FILE" 2>/dev/null | tail -1)"
     if [ "$app_env" = "prod" ]; then
       echo "  管理台: http://127.0.0.1:${port:-8088}   账号 admin"
       echo "  初始口令见 deploy/.env 的 LD_BOOTSTRAP_ADMIN_PASSWORD（权限 600，仅首次建号生效）"
@@ -99,17 +106,17 @@ case "${1-}" in
       echo "  管理台: http://127.0.0.1:${port:-8088}   账号 admin / admin123（dev/test 出厂口令，首个登录强制改密）"
     fi
     ;;
-  init)        bash "$DIR/scripts/init-env.sh" ;;
+  init)        shift; bash "$DIR/scripts/init-env.sh" "$@" ;;
   down)
     shift
     # 不加 -t：让 compose 使用各服务的 stop_grace_period（默认 10s 会硬切在途请求）
-    ( cd "$DIR" && docker compose -f "$COMPOSE_FILE" down "$@" )
+    compose down "$@"
     ;;
-  restart)     ( cd "$DIR" && docker compose -f "$COMPOSE_FILE" restart backend ) ;;
-  ps)          ( cd "$DIR" && docker compose -f "$COMPOSE_FILE" ps ) ;;
+  restart)     compose restart backend ;;
+  ps)          compose ps ;;
   logs)
     svc="${2:-backend}"
-    ( cd "$DIR" && docker compose -f "$COMPOSE_FILE" logs -f --tail=200 "$svc" )
+    compose logs -f --tail=200 "$svc"
     ;;
   health)      bash "$DIR/scripts/healthcheck.sh" "${@:2}" ;;
   preflight)   bash "$DIR/scripts/preflight.sh" ;;
@@ -132,11 +139,22 @@ case "${1-}" in
         systemctl --no-pager --lines=6 status lingdong-updater || true
         echo
         echo "最近心跳（release_agent_state，最多 5 条）："
-        # 在容器内用容器自己的 POSTGRES_USER/DB 连本地 socket，不需要宿主有 psql，
-        # 也不需要把口令拼进命令行（拼了就会出现在 ps 里）。
-        ( cd "$DIR" && docker compose -f "$COMPOSE_FILE" exec -T postgres \
-            sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" --no-psqlrc -tA -c "select executor, host, version, seen_at from release_agent_state order by seen_at desc limit 5"' ) \
-          || echo "（读不到：数据库未运行或无权限）"
+        if [ "$DEPENDENCY_MODE" = "external" ]; then
+          if command -v psql >/dev/null 2>&1; then
+            dsn="$(resolve_dsn)"
+            psql "$dsn" --no-psqlrc -tA \
+              -c "select executor, host, version, seen_at from release_agent_state order by seen_at desc limit 5" \
+              || echo "（读不到：外部数据库不可达或无权限）"
+          else
+            echo "（外部库模式：宿主机未安装 psql，跳过心跳查询）"
+          fi
+        else
+          # 在容器内用容器自己的 POSTGRES_USER/DB 连本地 socket，不需要宿主有 psql，
+          # 也不需要把口令拼进命令行（拼了就会出现在 ps 里）。
+          ( cd "$DIR" && compose exec -T postgres \
+              sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" --no-psqlrc -tA -c "select executor, host, version, seen_at from release_agent_state order by seen_at desc limit 5"' ) \
+            || echo "（读不到：数据库未运行或无权限）"
+        fi
         ;;
       ""|install) bash "$DIR/optional/agent/install.sh" --repo "$repo" ;;
       # 其余参数原样透传（--image 等）；用户自己给 --repo 会覆盖前面那个。
@@ -144,7 +162,7 @@ case "${1-}" in
     esac
     ;;
   config)
-    ( cd "$DIR" && docker compose -f "$COMPOSE_FILE" config -q && echo "compose OK" )
+    compose config -q && echo "compose OK"
     ;;
   ""|-h|--help) usage ;;
   *) usage; exit 1 ;;

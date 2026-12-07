@@ -1,5 +1,7 @@
 # 一键更新执行器（`lingdong-api updater`）
 
+> 部署主流程见 [`deploy/README.md`](../../README.md)；本文只说明执行器的安装与原理。
+
 后端只写一条任务行，执行器领取后按固定顺序执行：拉代码 → 体检 → 构建 → 备份 → 切换 → 校验，失败自动回滚。
 
 ## 它是什么
@@ -48,7 +50,9 @@ sudo bash deploy/ld.sh updater status    # 心跳里的协议版本应等于当�
 
 ## 它怎么连数据库
 
-直连宿主回环端口（compose 把 PG 发布到 `127.0.0.1:${PG_HOST_PORT:-55432}`），配置在 `/etc/lingdong/updater.conf`（权限 600，含口令）。
+- 内置库模式：直连宿主回环端口（compose 把 PG 发布到 `127.0.0.1:${PG_HOST_PORT:-55432}`）。
+- 外部库模式：`deploy/.env` 的 `DATABASE_URL` 会写进 `/etc/lingdong/updater.conf`。
+- 配置在 `/etc/lingdong/updater.conf`（权限 600，含口令）。
 
 不走 `docker compose exec postgres psql` 的原因：docker 出问题时，那条路连"把失败原因写回任务表"都做不到，而那时最需要它。
 

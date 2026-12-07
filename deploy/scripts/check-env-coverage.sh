@@ -74,8 +74,8 @@ fi
 
 ghost="$(comm -13 <(printf '%s\n' "$code_vars") <(printf '%s\n' "$tpl_vars") | while read -r v; do
   [ -n "$v" ] || continue
-  # compose 层变量（PG/网络）由编排读取，Go 不读属正常
-  case "$v" in POSTGRES_*|LD_SUBNET|APP_PORT|LD_IMAGE) continue ;; esac
+  # compose/脚本层变量（PG/网络/依赖形态）由编排或部署脚本读取，Go 不读属正常
+  case "$v" in POSTGRES_*|LD_SUBNET|APP_PORT|LD_IMAGE|DEPENDENCY_MODE) continue ;; esac
   # 宿主回环端口：compose 用它发布 PG，install.sh 用它拼执行器的 DSN，Go 不读
   case "$v" in PG_HOST_PORT) continue ;; esac
   # 构建期镜像源：compose build args 用，Go 不读

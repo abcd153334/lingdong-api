@@ -38,8 +38,6 @@ while [ $# -gt 0 ]; do
 done
 
 require_docker
-pg_cid="$(compose ps -q postgres 2>/dev/null | head -n1 | tr -d '\r' || true)"
-[ -n "$pg_cid" ] || die "当前编排没有本地 postgres 服务（cluster/外部库）：backup.sh 只支持单机内置 PG；请用宿主 pg_dump/psql 手工备份"
 [ -n "$DSN" ] || DSN="$(resolve_dsn)"
 
 mkdir -p "$OUT_DIR"
@@ -50,9 +48,9 @@ meta="$OUT_DIR/lingdong-$ts.verify.txt"
 
 log "备份数据库 → $dump"
 # 容器内的 pg_dump 与库同版本；-Fc 便于 pg_restore --clean 且支持并行
-if ! compose exec -T postgres pg_dump "$DSN" --format=custom --no-owner --no-acl > "$dump"; then
+if ! pg_exec pg_dump "$DSN" --format=custom --no-owner --no-acl > "$dump"; then
   rm -f "$dump"
-  die "pg_dump 失败（检查 DATABASE_URL 与 postgres 容器状态）"
+  die "pg_dump 失败（检查 DATABASE_URL、网络与数据库权限）"
 fi
 [ -s "$dump" ] || die "dump 为空：$dump"
 chmod 600 "$dump"
@@ -65,11 +63,11 @@ log "采集账务指纹"
 # 为什么必须区分「空库」与「采集失败」：v2.1.3 之前两者都走 die，结果是**第一次部署
 # 永远过不去**（upgrade 要求"无备份不升级"，而空库上备份必失败），运维只能 --no-backup
 # 硬闯，正好绕开了唯一的那道保护。
-has_core="$(compose exec -T postgres psql "$DSN" --no-psqlrc --tuples-only --no-align \
+has_core="$(pg_exec psql "$DSN" --no-psqlrc --tuples-only --no-align \
   -c "select count(*) from information_schema.tables where table_schema='public' and table_name in ('users','transactions','usages')" \
   2>/dev/null | tr -d '\r' | head -n1)"
 if [ "${has_core:-0}" -ge 3 ] 2>/dev/null; then
-  fingerprint="$(compose exec -T postgres psql "$DSN" --no-psqlrc --tuples-only --no-align \
+  fingerprint="$(pg_exec psql "$DSN" --no-psqlrc --tuples-only --no-align \
     < "$SCRIPT_DIR/lib/fingerprint.sql" | tr -d '\r')"
   [ -n "$fingerprint" ] || die "指纹采集失败：备份文件已生成但**未校验**，不要把它当成可用备份"
 else
@@ -82,9 +80,9 @@ fi
 
 log "判定对象存储位置"
 # active 为空或 none 都表示本地卷（registry.go 把两者都归到 localStore）。
-storage_active="$(compose exec -T postgres psql "$DSN" --no-psqlrc --tuples-only --no-align \
+storage_active="$(pg_exec psql "$DSN" --no-psqlrc --tuples-only --no-align \
   -c "select coalesce(value->>'active','') from system_config where key='storage'" 2>/dev/null \
-  | tr -d '\r' | head -n1)"
+  | tr -d '\r' | head -n1 || true)"
 [ -n "$storage_active" ] || storage_active="none"
 
 if [ "$WITH_STORAGE" = "auto" ]; then

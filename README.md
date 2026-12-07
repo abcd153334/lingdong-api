@@ -37,7 +37,10 @@ curl -fsS http://127.0.0.1:8088/api/health
 
 > 国内网络首次本地构建若卡在 Alpine APK / Docker Hub，优先用预构建镜像：
 > `TAG=<TAG> bash deploy/ld.sh up --pull`；或按
-> [`deploy/README.md`](deploy/README.md) §2.1 覆盖 `APK_MIRROR` / Docker 镜像加速。
+> [`deploy/README.md`](deploy/README.md)「国内网络 / 构建失败」覆盖 `APK_MIRROR` / Docker 镜像加速。
+
+使用外部 PostgreSQL/Redis：`bash deploy/ld.sh init --external`，再按
+[`deploy/README.md`](deploy/README.md)「使用外部 PostgreSQL + Redis」填写 3 个地址。
 
 初始管理员账号是 `admin`。生产（`APP_ENV=prod`）的初始口令由 `ld.sh init` 生成并写入
 `deploy/.env` 的 `LD_BOOTSTRAP_ADMIN_PASSWORD`（权限 600），`ld.sh up` 只提示位置，不打印明文；
@@ -45,7 +48,7 @@ curl -fsS http://127.0.0.1:8088/api/health
 显式设置 `LD_BOOTSTRAP_ADMIN_PASSWORD` 时必须 ≥12 位且至少含 3 类字符（仅首次建号生效）。
 
 本机 `http://127.0.0.1:8088` 即可打开站点（管理员登录 → 首次强制改密 → 建渠道 → 建 KEY）。
-**这个 8088 是整套系统唯一的公网入口端口**，且只绑回环（宿主回环另有 PG 55432，仅供更新执行器）；
+**这个 8088 是整套系统唯一的公网入口端口**，且只绑回环（仅内置模式下宿主回环另有 PG 55432，仅供更新执行器）；
 对外服务要在它前面放一层终止 TLS 的入口，
 两种都随仓提供 —— 宝塔面板反代见 [`deploy/edge/bt/`](deploy/edge/bt/README.md)，
 独立 nginx 见 [`deploy/edge/`](deploy/edge/README.md)。完整步骤见

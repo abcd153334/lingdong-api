@@ -38,8 +38,6 @@ done
 [ "$CONFIRM" = "1" ] || die "这是破坏性操作：必须显式加 --i-know（并在非生产库上先演练）"
 [ -n "$TARGET_DSN" ] || die "必须指定 --target-dsn（不要把备份直接覆盖到生产库）"
 require_docker
-pg_cid="$(compose ps -q postgres 2>/dev/null | head -n1 | tr -d '\r' || true)"
-[ -n "$pg_cid" ] || die "当前编排没有本地 postgres 服务（cluster/外部库）：restore.sh 只支持单机内置 PG；请用宿主 pg_restore/psql 手工恢复"
 
 # 默认找同名 verify 文件
 if [ -z "$VERIFY_FILE" ]; then
@@ -50,7 +48,7 @@ fi
 log "目标库：$(printf '%s' "$TARGET_DSN" | sed -E 's#(://[^:]+:)[^@]+@#\1***@#')"
 
 # ---------- 1. 目标库非空则拒绝 ----------
-tables="$(compose exec -T postgres psql "$TARGET_DSN" --no-psqlrc --tuples-only --no-align \
+tables="$(pg_exec psql "$TARGET_DSN" --no-psqlrc --tuples-only --no-align \
   -c "select count(*) from information_schema.tables where table_schema='public'" 2>/dev/null | tr -d '\r' || true)"
 if [ -z "$tables" ]; then
   die "连不上目标库（检查 --target-dsn；容器内可达性也要确认）"
@@ -61,13 +59,13 @@ fi
 
 # ---------- 2. 恢复 ----------
 log "开始恢复（pg_restore --clean --if-exists）"
-if ! compose exec -T postgres pg_restore --clean --if-exists --no-owner --no-acl \
+if ! pg_exec pg_restore --clean --if-exists --no-owner --no-acl \
       -d "$TARGET_DSN" < "$DUMP"; then
   warn "pg_restore 返回非 0：常见于「对象已存在」类告警，需看上面的具体报错再判断是否成功"
 fi
 
 # ---------- 3. 指纹比对 ----------
-actual="$(compose exec -T postgres psql "$TARGET_DSN" --no-psqlrc --tuples-only --no-align \
+actual="$(pg_exec psql "$TARGET_DSN" --no-psqlrc --tuples-only --no-align \
   < "$SCRIPT_DIR/lib/fingerprint.sql" | tr -d '\r')"
 log "恢复后指纹："
 printf '%s\n' "$actual"
@@ -77,7 +75,7 @@ if [ -n "$VERIFY_FILE" ] && [ -f "$VERIFY_FILE" ]; then
   if [ "$expected" = "empty" ]; then
     # 备份时库还是空的（全新实例，业务表都没建）：没有账务可对，逐项比会假红。
     # 仍然要求"恢复后确实有表"，否则说明这份 dump 根本没东西。
-    tables_now="$(compose exec -T postgres psql "$TARGET_DSN" --no-psqlrc --tuples-only --no-align \
+    tables_now="$(pg_exec psql "$TARGET_DSN" --no-psqlrc --tuples-only --no-align \
       -c "select count(*) from information_schema.tables where table_schema='public'" 2>/dev/null | tr -d '\r' | head -n1)"
     [ "${tables_now:-0}" -gt 0 ] 2>/dev/null \
       || die "备份记为 empty，恢复后目标库却是 0 张表：这份 dump 不可用"
@@ -107,7 +105,7 @@ if [ -n "$STORAGE_TGZ" ]; then
     die "产物解包失败（backend 容器是否在运行？）"
   fi
   # 只解不验等于没验：从 files 表抽 10 条 storage_key，逐个确认文件在盘上。
-  sample="$(compose exec -T postgres psql "$TARGET_DSN" --no-psqlrc --tuples-only --no-align \
+  sample="$(pg_exec psql "$TARGET_DSN" --no-psqlrc --tuples-only --no-align \
     -c "select storage_key from files where coalesce(storage_key,'') <> '' order by id limit 10" 2>/dev/null | tr -d '\r' || true)"
   missing=0
   checked=0

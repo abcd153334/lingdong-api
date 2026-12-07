@@ -62,6 +62,7 @@ check_stop() {
 }
 
 check_stop "$ROOT_DIR/deploy/docker-compose.yml" "单机"
+check_stop "$ROOT_DIR/deploy/docker-compose.external.yml" "外部库"
 check_stop "$ROOT_DIR/deploy/optional/cluster/docker-compose.node.yml" "集群"
 
 exit "$fail"

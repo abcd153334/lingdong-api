@@ -20,6 +20,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib/compose.sh"
 # 兼容旧 .env：升级到引入 LD_IMAGE 的版本时，幂等补齐缺失键（不覆盖已有值）。
 if [ -f "$ENV_FILE" ]; then
   bash "$SCRIPT_DIR/init-env.sh" >/dev/null 2>&1 || true
+  refresh_dependency_mode
 fi
 
 # 清掉执行器带过来的数据库连接串。
@@ -122,7 +123,7 @@ if [ "$FROM_STAGED" = "1" ]; then
   log "应用暂存：$IMG"
 elif ! docker image inspect "$IMG" >/dev/null 2>&1; then
   log "本地没有 $IMG，尝试从镜像仓库拉取"
-  if ( cd "$DEPLOY_DIR" && TAG="$TAG_ARG" docker compose -f "$COMPOSE_FILE" pull backend ); then
+  if TAG="$TAG_ARG" compose pull backend; then
     docker image inspect "$IMG" >/dev/null 2>&1 \
       || die "已执行 pull，但镜像 $IMG 仍不存在（检查编排里的 LD_IMAGE 与 TAG 是否与本次一致）"
   else

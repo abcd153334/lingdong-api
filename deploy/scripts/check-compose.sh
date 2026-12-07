@@ -34,14 +34,21 @@ LD_IMAGE=ghcr.io/abcd153334/lingdong-api
 DATABASE_URL=postgres://postgres:postgres@db:5432/ld?sslmode=disable
 REDIS_ADDR=redis:6379
 LD_NODE_MODE=api
+DEPENDENCY_MODE=external
 EOF
 
 # compose 的 service 里有 `env_file: .env`，而 deploy/.env 被 .gitignore 排除（含密钥）。
 # 纯 clone / CI 下它不存在，`config` 会直接报 "env file ... not found"。
 # 这里临时造一份再删，绝不触碰使用者真实的 .env。
+CREATED_ENV=0
+cleanup() {
+  rm -f "$TMP_ENV" "$TMP_ENV.nodsn" "$TMP_ENV.noredis" "$TMP_ENV.nokey" "$TMP_ENV.nokey-ext"
+  if [ "$CREATED_ENV" = "1" ]; then rm -f .env; fi
+}
+trap cleanup EXIT
 if [ ! -f .env ]; then
   cp "$TMP_ENV" .env
-  trap 'rm -f .env' EXIT
+  CREATED_ENV=1
 fi
 
 echo "== 正向：单机"
@@ -60,6 +67,14 @@ if TAG=v0.0.0 docker compose --env-file "$TMP_ENV" -f optional/cluster/docker-co
   echo "PASS cluster 可解析"
 else
   echo "FAIL cluster 无法解析：$(head -2 /tmp/ld-c2.err | tr '\n' ' ')"
+  fail=1
+fi
+
+echo "== 正向：外部依赖编排"
+if docker compose --env-file "$TMP_ENV" -f docker-compose.external.yml config -q 2>/tmp/ld-c-ext.err; then
+  echo "PASS docker-compose.external.yml 可解析"
+else
+  echo "FAIL docker-compose.external.yml 无法解析：$(head -2 /tmp/ld-c-ext.err | tr '\n' ' ')"
   fail=1
 fi
 
@@ -90,6 +105,83 @@ if docker compose --env-file "$TMP_ENV.nokey" -f docker-compose.yml config -q >/
   fail=1
 else
   echo "PASS 缺 APP_ENCRYPTION_KEY 被拒绝"
+fi
+
+echo "== 负向：外部编排缺 DATABASE_URL 必须失败"
+sed '/^DATABASE_URL=/d' "$TMP_ENV" > "$TMP_ENV.nodsn"
+if docker compose --env-file "$TMP_ENV.nodsn" -f docker-compose.external.yml config -q >/dev/null 2>&1; then
+  echo "FAIL 外部编排缺 DATABASE_URL 仍然解析成功"
+  fail=1
+else
+  echo "PASS 外部编排缺 DATABASE_URL 被拒绝"
+fi
+
+echo "== 负向：外部编排缺 REDIS_ADDR 必须失败"
+sed '/^REDIS_ADDR=/d' "$TMP_ENV" > "$TMP_ENV.noredis"
+if docker compose --env-file "$TMP_ENV.noredis" -f docker-compose.external.yml config -q >/dev/null 2>&1; then
+  echo "FAIL 外部编排缺 REDIS_ADDR 仍然解析成功"
+  fail=1
+else
+  echo "PASS 外部编排缺 REDIS_ADDR 被拒绝"
+fi
+
+echo "== 负向：外部编排缺 APP_ENCRYPTION_KEY 必须失败"
+cp "$TMP_ENV.nokey" "$TMP_ENV.nokey-ext"
+if docker compose --env-file "$TMP_ENV.nokey-ext" -f docker-compose.external.yml config -q >/dev/null 2>&1; then
+  echo "FAIL 外部编排缺 APP_ENCRYPTION_KEY 仍然解析成功"
+  fail=1
+else
+  echo "PASS 外部编排缺 APP_ENCRYPTION_KEY 被拒绝"
+fi
+
+echo "== 一致性：内置/外部 backend 公共字段"
+py=""
+if python3 -c 'import sys' >/dev/null 2>&1; then py="python3"
+elif python -c 'import sys' >/dev/null 2>&1; then py="python"
+fi
+if [ -z "$py" ]; then
+  echo "WARN 未安装 python3/python：backend 段一致性未验证（不得计为通过）"
+elif ! docker compose --env-file "$TMP_ENV" -f docker-compose.yml config --format json > /tmp/ld-c-base.json 2>/tmp/ld-c-base.err; then
+  echo "WARN 当前 Compose 不支持 config --format json：backend 段一致性未验证（不得计为通过）"
+elif ! docker compose --env-file "$TMP_ENV" -f docker-compose.external.yml config --format json > /tmp/ld-c-ext.json 2>/tmp/ld-c-ext2.err; then
+  echo "FAIL 外部编排 JSON 导出失败：$(head -2 /tmp/ld-c-ext2.err | tr '\n' ' ')"
+  fail=1
+elif "$py" - /tmp/ld-c-base.json /tmp/ld-c-ext.json <<'PY'
+import json, sys
+base = json.load(open(sys.argv[1], encoding="utf-8"))["services"]["backend"]
+ext = json.load(open(sys.argv[2], encoding="utf-8"))["services"]["backend"]
+paths = [
+    ["image"], ["container_name"], ["ports"], ["volumes"],
+    ["healthcheck"], ["stop_grace_period"], ["restart"], ["logging"],
+    ["build", "context"], ["build", "dockerfile"],
+]
+def pick(d, path):
+    cur = d
+    for k in path:
+        if not isinstance(cur, dict) or k not in cur:
+            return object()
+        cur = cur[k]
+    return cur
+diffs = []
+for path in paths:
+    if pick(base, path) != pick(ext, path):
+        diffs.append(".".join(path))
+# environment 只比公共键；DATABASE_URL/REDIS_* 与连接池默认值允许不同。
+ea = base.get("environment") or {}
+eb = ext.get("environment") or {}
+if isinstance(ea, dict) and isinstance(eb, dict):
+    for k in sorted(set(ea) & set(eb)):
+        if ea[k] != eb[k]:
+            diffs.append("environment." + k)
+if diffs:
+    print("FAIL backend 段不一致：" + ", ".join(diffs))
+    sys.exit(1)
+print("PASS backend 公共字段一致")
+PY
+then
+  :
+else
+  fail=1
 fi
 
 exit "$fail"
