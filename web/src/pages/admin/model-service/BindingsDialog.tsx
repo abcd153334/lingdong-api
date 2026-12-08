@@ -6,6 +6,7 @@ import { Dialog } from "@/components/common/Dialog";
 import { EmptyState } from "@/components/common/EmptyState";
 import { EntityCell } from "@/components/common/EntityCell";
 import { Field } from "@/components/common/Field";
+import { Select } from "@/components/common/Select";
 import { Tag } from "@/components/common/StatusTag";
 import { useModelBindingsQuery, useApplyModelBindingsMutation } from "@/lib/api";
 import { ApiError } from "@/lib/apiClient";
@@ -16,7 +17,7 @@ import type { ChannelItem, ModelBindingRow } from "@/types";
  *  - FieldOp：该渠道行的期望字段值（勾选新增 / 字段修改）；
  *  - "removed"：用户解除了 base 里存在的绑定（保存后即删除）。
  */
-type FieldOp = { upstream_model: string; weight: number; priority: number };
+type FieldOp = { adapter_id: string; upstream_model: string; weight: number; priority: number };
 type EditOp = FieldOp | "removed";
 
 /** 组件里唯一的本地状态：用户意图 + 409 横幅。服务端真相只在 query 缓存里。 */
@@ -42,7 +43,7 @@ function overlayReducer(state: OverlayState, action: OverlayAction): OverlayStat
     case "add":
       return {
         ...state,
-        edits: new Map(state.edits).set(action.ch, { upstream_model: "", weight: 1, priority: 1 }),
+        edits: new Map(state.edits).set(action.ch, { adapter_id: "", upstream_model: "", weight: 1, priority: 1 }),
       };
     case "revert": {
       if (!state.edits.has(action.ch)) return state;
@@ -148,6 +149,7 @@ export function BindingsDialog({
       else
         map.set(ch, {
           channel_id: ch,
+          adapter_id: op.adapter_id,
           upstream_model: op.upstream_model,
           weight: op.weight,
           priority: op.priority,
@@ -179,11 +181,14 @@ export function BindingsDialog({
     const missing: string[] = [];
     for (const ep of endpoints) {
       let covered = false;
-      for (const [ch] of draftRows) {
+      for (const [ch, binding] of draftRows) {
         const c = channelById.get(ch);
         if (!c || c.status !== 1) continue;
-        const f = fit[c.adapter_id];
-        if (f && f.modality_ok && !(f.missing_endpoints ?? []).includes(ep)) {
+        const f = fit[String(c.id)];
+        const selected = binding.adapter_id || f?.default_adapter_id;
+        const opt = f?.adapter_options?.find((o) => o.id === selected);
+        const missing = opt?.missing_endpoints ?? f?.missing_endpoints ?? [];
+        if ((opt?.modality_ok ?? f?.modality_ok) && !missing.includes(ep)) {
           covered = true;
           break;
         }
@@ -264,22 +269,17 @@ export function BindingsDialog({
     for (const c of channels) {
       if (listed.has(c.id)) continue;
       if (c.status !== 1) continue;
-      const f = fit[c.adapter_id];
-      if (!f || !f.modality_ok) continue;
+      // 绑定级适配器后，所有启用渠道都可选：原生不支持时由 OpenAI 兜底，
+      // 两者都不支持也只告警、不隐藏（管理员负责）。
       out.push(c);
     }
     return out;
-  }, [draftRows, channelById, channels, fit]);
+  }, [draftRows, channelById, channels]);
 
-  // "没列出来的"（§4.5 底部汇总）：停用/不承接模态的渠道数（算法不变）。
+  // "没列出来的"只剩停用渠道：不承接模态的渠道现在也要展示（可保存 + 告警）。
   const hiddenCount = useMemo(() => {
-    return channels.filter((c) => {
-      if (draftRows.has(c.id)) return false;
-      if (c.status !== 1) return true;
-      const f = fit[c.adapter_id];
-      return !f || !f.modality_ok;
-    }).length;
-  }, [channels, draftRows, fit]);
+    return channels.filter((c) => !draftRows.has(c.id) && c.status !== 1).length;
+  }, [channels, draftRows]);
 
   /** 勾选/取消勾选（§4 事件表：四次分派对应四种 base×effective 组合）。 */
   const toggleBound = (ch: number) => {
@@ -305,6 +305,7 @@ export function BindingsDialog({
       type: "field",
       ch,
       op: {
+        adapter_id: cur.adapter_id ?? "",
         upstream_model: cur.upstream_model,
         weight: cur.weight,
         priority: cur.priority,
@@ -316,10 +317,16 @@ export function BindingsDialog({
   /** 全取消勾选（§4.8）：在售模型禁用保存 + 指引先停用；停用模型允许清空。 */
   const inSale = model?.enabled ?? true;
   const allUnchecked = q.data != null && draftRows.size === 0;
+  const anyModalityOK = [...draftRows].some(([ch, b]) => {
+    const f = fit[String(ch)];
+    const selected = b.adapter_id || f?.default_adapter_id;
+    const opt = f?.adapter_options?.find((o) => o.id === selected);
+    return opt?.modality_ok ?? f?.modality_ok ?? false;
+  });
   const saveBlocked =
     allUnchecked && inSale
       ? "要全部解绑，请先在列表的状态列停用该模型"
-      : coverageGap.length > 0 && usableCount > 0
+      : coverageGap.length > 0 && usableCount > 0 && anyModalityOK
         ? `端点无承接：${coverageGap.join("、")}`
         : "";
 
@@ -375,9 +382,22 @@ export function BindingsDialog({
     const b = draftRows.get(ch.id);
     const bound = !!b;
     const chanDisabled = ch.status !== 1;
-    const f = fit[ch.adapter_id];
+    const f = fit[String(ch.id)];
     const highlight = highlightChannelId != null && highlightChannelId === ch.id;
     const share = b ? weightShare(ch.id, b.weight, b.priority) : null;
+    const currentAdapter = b?.adapter_id || f?.default_adapter_id || ch.adapter_id;
+    const adapterOptions = (() => {
+      const opts = (f?.adapter_options ?? []).map((o) => ({ ...o }));
+      if (currentAdapter && !opts.some((o) => o.id === currentAdapter)) {
+        opts.push({ id: currentAdapter, label: currentAdapter, modality_ok: true, missing_endpoints: [] });
+      }
+      return opts;
+    })();
+    const adapterBad = adapterOptions.some((o) => o.id === currentAdapter && !o.modality_ok);
+    const missingEndpoints =
+      adapterOptions.find((o) => o.id === currentAdapter)?.missing_endpoints ??
+      f?.missing_endpoints ??
+      [];
 
     // 行状态机（§4.4）。
     const stateTag = !bound ? null : chanDisabled ? (
@@ -426,6 +446,19 @@ export function BindingsDialog({
                 onChange={(e) => updateField(ch.id, { upstream_model: e.target.value })}
               />
             </Field>
+            {adapterOptions.length > 0 ? (
+              <Field
+                label="接入协议"
+                hint={adapterBad ? "该协议不支持此模态，调用可能失败" : undefined}
+                hintWarn={adapterBad}
+              >
+                <Select
+                  items={adapterOptions.map((o) => [o.id, o.label] as [string, string])}
+                  value={currentAdapter}
+                  onChange={(e) => updateField(ch.id, { adapter_id: e.target.value })}
+                />
+              </Field>
+            ) : null}
             <div className="form-grid">
               <Field
                 label="权重"
@@ -455,8 +488,8 @@ export function BindingsDialog({
             </div>
             {chanDisabled ? (
               <p className="muted small">渠道已停用，不参与选路（存量绑定仍可改、可解绑）。</p>
-            ) : f && (f.missing_endpoints ?? []).length > 0 ? (
-              <p className="muted small">该渠道不承接：{(f.missing_endpoints ?? []).join("、")}</p>
+            ) : missingEndpoints.length > 0 ? (
+              <p className="muted small">该协议不承接：{missingEndpoints.join("、")}</p>
             ) : null}
           </div>
         ) : null}

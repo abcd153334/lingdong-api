@@ -61,7 +61,19 @@ function bindingsPayload(version: number, bindings: ModelBindingRow[]) {
   return {
     model: { id: "gpt-x", enabled: true, modality: "text", endpoints: ["/v1/chat/completions"], version },
     bindings,
-    fit: { openai: { modality_ok: true, missing_endpoints: [] } },
+    fit: Object.fromEntries(
+      [7, 9, 11, 12].map((id) => [
+        String(id),
+        {
+          default_adapter_id: "openai",
+          adapter_options: [{ id: "openai", label: "OpenAI 兼容", modality_ok: true, missing_endpoints: [] }],
+          modality_ok: true,
+          native_ok: false,
+          openai_ok: true,
+          missing_endpoints: [],
+        },
+      ]),
+    ),
   };
 }
 

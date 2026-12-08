@@ -205,8 +205,8 @@ func ListAdminModels(c *gin.Context) {
 		}
 		for _, b := range rows {
 			onChannel[b.ModelID] = adminModelBindingView{
-				UpstreamModel: b.UpstreamModel, Weight: b.Weight,
-				Priority: b.Priority, Enabled: b.Enabled,
+				AdapterID: b.AdapterID, UpstreamModel: b.UpstreamModel,
+				Weight: b.Weight, Priority: b.Priority, Enabled: b.Enabled,
 			}
 		}
 	}
@@ -270,7 +270,7 @@ func toAdminModelItem(m *model.Model, v pricing.VendorItem, stat modelcfg.Bindin
 		VendorName: v.Name, VendorColor: v.Color,
 		Icon: icon, IconOwn: m.Icon, IconURL: iconref.URL(base, icon),
 		Modality: m.Modality, BillingMode: m.BillingMode,
-		Enabled: m.Enabled, IsDefault: m.IsDefault, IsFree: m.IsFree,
+		Enabled: m.Enabled, IsDefault: m.IsDefault, IsFree: m.IsFree, PriceReady: modelcfg.PricingReady(m),
 		Prices: m.Prices, SpecPrices: m.SpecPrices,
 		Tags:          adminTagsOf(m),
 		ContextWindow: m.ContextWindow, MaxOutputTokens: m.MaxOutputTokens,

@@ -16,13 +16,6 @@ import {
 } from "@/lib/api";
 import { ApiError } from "@/lib/apiClient";
 import {
-  ADAPTER_PRESETS,
-  EMPTY_ADAPTER_FORM,
-  buildConfig,
-  configToForm,
-  type AdapterConfigForm,
-} from "@/lib/adapterConfig";
-import {
   AUTODL_MODE_LABELS,
   AUTODL_MODE_ORDER,
   AUTODL_MODE_TIPS,
@@ -73,11 +66,6 @@ import {
 } from "@/lib/metasoOptions";
 import type { AdapterInfo, ChannelItem, ChannelPayload, MultiKeyMode } from "@/types";
 
-const PREFIX_TIP = '默认 "Bearer "（尾随空格自动补齐）；填 none = 不加前缀（x-api-key 场景）';
-const PATHS_TIP = '键取标准端点、值以 / 开头。注意 /v1/models 也用于连通测试与健康探测，覆盖后要确保新路径可用';
-const PATCH_TIP = '点分路径 → 值；null = 删掉该键；"$model" 引用上游模型名。不能改 model/stream/messages，仅 JSON 端点生效';
-const RESP_TIP = '仅非流式 chat 生效。content 必填（如 data.answer）；配了 token 才按上游 usage 计费，否则按估算';
-
 const MODE_ITEMS = [
   { key: "polling", label: "轮询" },
   { key: "random", label: "随机" },
@@ -113,8 +101,6 @@ interface ChannelForm {
   cc: string;
   weight: string;
   priority: string;
-  /** 声明式适配配置（三个 JSON 字段以文本承载，提交前统一校验） */
-  decl: AdapterConfigForm;
   /**
    * 适配器私有配置（仅 supports_options 的适配器使用）。
    *
@@ -144,7 +130,6 @@ const emptyForm = (mode: MultiKeyMode = "random"): ChannelForm => ({
   cc: "10",
   weight: "5",
   priority: "1",
-  decl: { ...EMPTY_ADAPTER_FORM },
   opts: emptyAutoDLForm(),
   metaso: emptyMetasoForm(),
   duomi: emptyDuomiForm(),
@@ -169,8 +154,6 @@ const formFromChannel = (ch: ChannelItem): ChannelForm => ({
   cc: String(ch.max_concurrency),
   weight: String(ch.weight),
   priority: String(ch.priority),
-  // 必须兜底：旧接口/桩件的响应里可能没有该字段
-  decl: configToForm(ch.adapter_config),
   // 同上：未配置（null）时回填内置默认，运营能看到真实生效的工作流 ID
   opts: autodlOptionsToForm(ch.adapter_options),
   // 两份回填都跑：读不出自己那份键时落各自默认，只有当前适配器那份会被提交
@@ -218,6 +201,8 @@ export function ChannelForm({
   onCreated?: (ch: ChannelItem) => void;
 }) {
   const [form, setForm] = useState<ChannelForm>(() => emptyForm());
+  // 历史特殊配置只读保留；该开关只影响保存时是否提交 null。
+  const [clearHistoricalConfig, setClearHistoricalConfig] = useState(false);
 
   // 打开时按目标重建表单。用 ref 记住"这次打开是为谁"，而不是把 channel 放进依赖：
   // 列表失效重取会换掉对象引用，依赖它会**在编辑中途把草稿重置**。
@@ -225,11 +210,13 @@ export function ChannelForm({
   useEffect(() => {
     if (!open) {
       openedFor.current = "";
+      setClearHistoricalConfig(false);
       return;
     }
     const key = channel ? `e:${channel.id}` : `n:${defaultAdapterId ?? ""}`;
     if (openedFor.current === key) return;
     openedFor.current = key;
+    setClearHistoricalConfig(false);
     setForm(
       channel
         ? formFromChannel(channel)
@@ -263,9 +250,6 @@ export function ChannelForm({
       return { ...f, adapterId: nextId, baseUrl: replace ? nextDefault : f.baseUrl };
     });
   };
-
-  const setDecl = (key: keyof AdapterConfigForm, value: string) =>
-    setForm((f) => ({ ...f, decl: { ...f.decl, [key]: value } }));
 
   // 嵌套对象必须逐层展开：直接把 f.opts.workflows 改掉会让 setForm 认为状态未变
   const setWorkflow = (mode: AutoDLMode, value: string) =>
@@ -316,7 +300,6 @@ export function ChannelForm({
     }));
 
   // 实时校验（纯函数）：错误就地显示在对应字段下，保存时再兜一道。
-  const decl = useMemo(() => buildConfig(form.decl), [form.decl]);
   const optsBuild = useMemo(() => buildAutoDLOptions(form.opts), [form.opts]);
   const metasoBuild = useMemo(() => buildMetasoOptions(form.metaso), [form.metaso]);
   const duomiBuild = useMemo(() => buildDuomiOptions(form.duomi), [form.duomi]);
@@ -348,8 +331,6 @@ export function ChannelForm({
     if (/^https?:\/\/[^\s]+$/i.test(typed)) return typed;
     return channel?.website_url || adapterMeta?.website || "";
   })();
-  // 桩件/旧接口可能不下发该字段：按前缀兜底（规格渠道的鉴权与路径由规格 JSON 管理）。
-  const declDisabled = !(adapterMeta?.supports_declarative ?? !form.adapterId.startsWith("spec:"));
   // 私有配置**不做兜底推断**：形状由适配器定义，猜错就是"配了没人读"。
   const optionsEnabled = adapterMeta?.supports_options === true;
   /**
@@ -424,11 +405,6 @@ export function ChannelForm({
     const priority = Number(form.priority) || 0;
     if (weight < 0 || priority < 1) return toast.error("权重需 ≥0，优先级需 ≥1");
 
-    const firstDeclError = Object.values(decl.errors)[0];
-    if (firstDeclError) {
-      toast.error(firstDeclError);
-      return;
-    }
     // 私有配置同理：后端会拒，但它的 400 只有一句话，运营不知道该改哪一项。
     if (optionsEnabled && optionsKnown) {
       const firstOptError = Object.values(optionsErrors)[0];
@@ -438,6 +414,7 @@ export function ChannelForm({
       }
     }
 
+    const adapterChanged = channel ? form.adapterId.trim() !== channel.adapter_id : false;
     const payload: ChannelPayload = {
       name,
       // 恒提交（含空串 = 清空）：省略等于「保持不变」，清除图标就永远不生效。
@@ -456,8 +433,11 @@ export function ChannelForm({
       max_concurrency: Number(form.cc) || 0,
       // keys 只在新建时提交：PUT 不受理（后端 400），已有渠道的密钥池走面板。
       ...(channel ? {} : { keys }),
-      // 编辑时总是显式带上（null = 清空）；新建时全空不带，保证请求体与改造前一致。
-      ...(channel ? { adapter_config: decl.config } : decl.config ? { adapter_config: decl.config } : {}),
+      // 历史特殊配置：适配器未变化且支持声明式时原样保留；清空则显式传 null。
+      // 适配器变化或非声明式时省略，由后端在适配器变化时清空、未变化时保留。
+      ...(channel && !adapterChanged && (adapterMeta?.supports_declarative ?? false)
+        ? { adapter_config: clearHistoricalConfig ? null : channel.adapter_config }
+        : {}),
       // 私有配置只在「适配器支持 + 管理台认识其形状」时下发：
       //   支持但形状未知时**不传**（后端语义：不传 = 不修改），避免用别的适配器的默认文档覆盖它。
       ...(optionsValue ? { adapter_options: optionsValue } : {}),
@@ -524,7 +504,7 @@ export function ChannelForm({
             label="Base URL"
             req
             htmlFor="chz-url"
-            tip="填到域名或版本前缀（如 /api/v3）。带上具体接口路径会让所有请求拼出双前缀，直接 404"
+            tip="直接填厂商文档里的 Base URL，可带 /v1、/api/v3；平台会自动处理版本前缀"
           >
             {/* 官网跳转与 Base URL 并排：运营看到上游地址的那一刻，最可能想核对
                 上游是谁。有效官网为空时整块不渲染（不留一个点了没反应的灰按钮）。 */}
@@ -1008,49 +988,35 @@ export function ChannelForm({
           </div>
         ) : null}
 
-        <div className="blk-title">非标准上游适配（可选）</div>
-        {declDisabled ? (
-          <div className="small muted">
-            当前适配器不支持渠道级声明式配置（插件渠道的鉴权头与出网路径由插件清单管理）。
-          </div>
-        ) : (
-          <>
-            <div className="row-acts">
-              {ADAPTER_PRESETS.map((p) => (
+        {channel && Object.keys(channel.adapter_config ?? {}).length > 0 ? (
+          <Field label="历史特殊配置（已保留）" htmlFor="chz-historical-config">
+            <div className="small muted">
+              该渠道包含历史特殊适配配置，已原样保留；新建渠道不再提供该配置。
+            </div>
+            <details>
+              <summary className="small muted">查看配置</summary>
+              <pre id="chz-historical-config" className="mono small">
+                {JSON.stringify(channel.adapter_config, null, 2)}
+              </pre>
+            </details>
+            {adapterMeta?.supports_declarative && form.adapterId === channel.adapter_id ? (
+              <div className="row-acts">
                 <button
-                  key={p.key}
                   type="button"
                   className="btn btn-sm"
-                  title={p.hint}
-                  onClick={() => setForm((f) => ({ ...f, decl: { ...p.form } }))}
+                  onClick={() => setClearHistoricalConfig((v) => !v)}
                 >
-                  {p.label}
+                  {clearHistoricalConfig ? "恢复保留" : "清空历史配置"}
                 </button>
-              ))}
-            </div>
-
-            <div className="form-grid">
-              <Field label="鉴权头名" htmlFor="chz-auth-header" tip="默认 Authorization；需要 x-api-key 的上游选右侧预设" hint={decl.errors.authHeader} hintWarn={!!decl.errors.authHeader}>
-                <input id="chz-auth-header" type="text" maxLength={64} placeholder="Authorization" value={form.decl.authHeader} onChange={(e) => setDecl("authHeader", e.target.value)} />
-              </Field>
-              <Field label="鉴权前缀" htmlFor="chz-auth-prefix" tip={PREFIX_TIP}>
-                <input id="chz-auth-prefix" type="text" maxLength={32} placeholder="Bearer" value={form.decl.authPrefix} onChange={(e) => setDecl("authPrefix", e.target.value)} />
-              </Field>
-            </div>
-
-            <Field label="路径覆盖" htmlFor="chz-paths" tip={PATHS_TIP} hint={decl.errors.pathOverrides} hintWarn={!!decl.errors.pathOverrides}>
-              <textarea id="chz-paths" className="mono" rows={4} placeholder={'{\n  "/v1/chat/completions": "/v4/chat/completions"\n}'} value={form.decl.pathOverrides} onChange={(e) => setDecl("pathOverrides", e.target.value)} />
-            </Field>
-
-            <Field label="请求体改写" htmlFor="chz-patch" tip={PATCH_TIP} hint={decl.errors.requestPatch} hintWarn={!!decl.errors.requestPatch}>
-              <textarea id="chz-patch" className="mono" rows={4} placeholder={'{\n  "temperature": null,\n  "thinking": { "type": "enabled" }\n}'} value={form.decl.requestPatch} onChange={(e) => setDecl("requestPatch", e.target.value)} />
-            </Field>
-
-            <Field label="响应字段映射" htmlFor="chz-resp-path" tip={RESP_TIP} hint={decl.errors.responsePath} hintWarn={!!decl.errors.responsePath}>
-              <textarea id="chz-resp-path" className="mono" rows={4} placeholder={'{\n  "content": "data.answer"\n}'} value={form.decl.responsePath} onChange={(e) => setDecl("responsePath", e.target.value)} />
-            </Field>
-          </>
-        )}
+                {clearHistoricalConfig ? <span className="small muted">保存后将清空</span> : null}
+              </div>
+            ) : (
+              <div className="small muted">
+                当前适配器不支持声明式配置，历史配置仅保留，无法在管理台清空。
+              </div>
+            )}
+          </Field>
+        ) : null}
 
 
         {channel ? (

@@ -83,6 +83,39 @@ async function stub(page: Page, captured: string[] = []) {
       captured.push(`GET ${p}?${u.searchParams.toString()}`);
       return route.fulfill({ json: envelope({ items: CHANNELS, adapters: ADAPTERS, groups: ["default"], total: 3 }) });
     }
+    if (/^\/api\/admin\/channels\/\d+\/upstream-models$/.test(p)) {
+      return route.fulfill({
+        json: envelope({
+          items: [
+            {
+              id: "gpt-4o", name: "GPT-4o", owned_by: "openai", created_at: 0,
+              suggested_model_id: "gpt-4o", suggested_modality: "chat", suggested_billing_mode: "tokens",
+              suggested_adapter_id: "openai", suggested_adapter_label: "OpenAI 兼容", adapter_fallback: true,
+              model_exists: false, model_enabled: false, binding_exists: false, binding_enabled: false,
+              supported: true, unsupported_reason: "",
+            },
+            {
+              id: "gpt-image-1", name: "GPT Image", owned_by: "openai", created_at: 0,
+              suggested_model_id: "gpt-image-1", suggested_modality: "image", suggested_billing_mode: "spec",
+              suggested_adapter_id: "openai", suggested_adapter_label: "OpenAI 兼容", adapter_fallback: true,
+              model_exists: false, model_enabled: false, binding_exists: false, binding_enabled: false,
+              supported: false, unsupported_reason: "OpenAI 兼容适配器不支持该模态，绑定已保存但调用可能失败",
+            },
+          ],
+          total: 2, truncated: false, fetched_at: "2026-12-08T00:00:00Z",
+          via_adapter: "openai", fallback: true, supported_modalities: ["chat", "image"],
+        }),
+      });
+    }
+    if (/^\/api\/admin\/channels\/\d+\/upstream-models\/import$/.test(p)) {
+      captured.push(`POST ${p}`);
+      return route.fulfill({
+        json: envelope({
+          created: [{ upstream_model: "gpt-4o", model_id: "gpt-4o", adapter_id: "openai" }],
+          bound: [], skipped: [], failed: [], warnings: [],
+        }),
+      });
+    }
     if (p === "/api/admin/models") {
       captured.push(`GET ${p}?${u.searchParams.toString()}`);
       // 只有带 channel_id 时才回 binding —— 与后端行为一致（没有渠道上下文就没有 binding）
@@ -318,6 +351,72 @@ test.describe("模型服务", () => {
     await page.locator(".ms-flych", { hasText: "网关主线路" }).click();
     await expect(page.locator(".ms-ws")).not.toHaveAttribute("data-rail", "open");
     await expect(page).toHaveURL(/[?&]c=11/);
+  });
+
+  test("渠道视图可拉取上游模型并多选导入（所有渠道都有入口）", async ({ page }) => {
+    await seedAdmin(page);
+    const captured: string[] = [];
+    await stub(page, captured);
+    await page.goto("/admin/model-service");
+
+    await openFlyout(page, "我的网关");
+    await page.locator(".ms-flych", { hasText: "网关主线路" }).click();
+
+    // 所有渠道都显示入口（不按 adapter_id 过滤）
+    await page.getByRole("button", { name: "拉取上游模型" }).click();
+    const dialog = page.getByRole("dialog", { name: /从上游导入模型/ });
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toContainText("gpt-4o");
+    await expect(dialog).toContainText("gpt-image-1");
+
+    await dialog.getByRole("checkbox", { name: "选择 gpt-4o" }).check();
+    await dialog.getByRole("button", { name: /导入选中（1）/ }).click();
+
+    await expect.poll(() => captured.some((c) => c.startsWith("POST /api/admin/channels/"))).toBe(true);
+    await expect(dialog).toHaveCount(0);
+  });
+
+  test("供应商按 owned_by 精确匹配；全部跳过时弹窗不关闭并提示", async ({ page }) => {
+    await seedAdmin(page);
+    await stub(page);
+    // 第一项故意不是 openai：修复前会被默认选中，修复后应精确匹配到 openai。
+    await page.route(/\/api\/admin\/models(\?.*)?$/, async (route, req) => {
+      const ch = new URL(req.url()).searchParams.get("channel_id");
+      return route.fulfill({
+        json: envelope({
+          items: ch ? [MODEL] : [{ ...MODEL, binding: undefined }],
+          vendors: [
+            { id: "other", name: "其他供应商", icon_url: "", color: "#000000" },
+            { id: "openai", name: "OpenAI", icon_url: "", color: "#10a37f" },
+          ],
+          tag_palette: [],
+          total: 1,
+        }),
+      });
+    });
+    // 全部命中「已绑定本渠道」：弹窗必须保留并展示跳过原因。
+    await page.route(/\/api\/admin\/channels\/\d+\/upstream-models\/import$/, (route) =>
+      route.fulfill({
+        json: envelope({
+          created: [], bound: [], failed: [], warnings: [],
+          skipped: [{ upstream_model: "gpt-4o", reason: "已绑定本渠道" }],
+        }),
+      }),
+    );
+    await page.goto("/admin/model-service");
+
+    await openFlyout(page, "我的网关");
+    await page.locator(".ms-flych", { hasText: "网关主线路" }).click();
+    await page.getByRole("button", { name: "拉取上游模型" }).click();
+    const dialog = page.getByRole("dialog", { name: /从上游导入模型/ });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole("combobox", { name: "供应商" })).toHaveValue("openai");
+
+    await dialog.getByRole("checkbox", { name: "选择 gpt-4o" }).check();
+    await dialog.getByRole("button", { name: /导入选中（1）/ }).click();
+
+    await expect(dialog.getByText(/1 条已绑定本渠道，已跳过/)).toBeVisible();
+    await expect(dialog).toBeVisible();
   });
 
   test("375px：表格卡片态、无横向滚动，浮层不出现在移动端", async ({ page }) => {

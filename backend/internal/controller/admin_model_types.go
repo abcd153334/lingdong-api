@@ -34,6 +34,9 @@ type adminModelItem struct {
 	IsDefault   bool   `json:"is_default"`
 	// IsFree 是「价格为 0」的派生事实（保存期由价格唯一派生），管理台回显只读展示。
 	IsFree bool `json:"is_free"`
+	// PriceReady 是「价格是否完整」的派生事实：false = 导入草稿/缺价，不能启用。
+	// 不落库，唯一判定是 modelcfg.PricingReady。
+	PriceReady bool `json:"price_ready"`
 	// Prices 是 9 条 token lane + 按次价（微），SpecPrice 是按规格价目。
 	Prices     model.Prices     `json:"prices"`
 	SpecPrices model.SpecPrices `json:"spec_prices"`
@@ -67,6 +70,7 @@ type adminModelItem struct {
 
 // adminModelBindingView 是列表项里附带的那一条绑定（联表条件见 ListAdminModels）。
 type adminModelBindingView struct {
+	AdapterID     string `json:"adapter_id"`
 	UpstreamModel string `json:"upstream_model"`
 	Weight        int    `json:"weight"`
 	Priority      int    `json:"priority"`
@@ -165,6 +169,20 @@ type adminModelReq struct {
 //
 // 只按 adapter_id 聚合：能力只跟适配器有关，与渠道实例（哪条渠道、几条密钥）无关。
 type bindingFit struct {
+	// DefaultAdapterID 是服务端按“原生优先、OpenAI 兜底”解析出的默认协议。
+	DefaultAdapterID string `json:"default_adapter_id"`
+	// AdapterOptions 是该渠道可选的协议；modality_ok=false 表示选了也可能跑不通。
+	AdapterOptions []bindingAdapterOption `json:"adapter_options"`
+	ModalityOK     bool                   `json:"modality_ok"`
+	// NativeOK / OpenAIOK 只用于前端展示解释，不参与决策。
+	NativeOK         bool     `json:"native_ok"`
+	OpenAIOK         bool     `json:"openai_ok"`
+	MissingEndpoints []string `json:"missing_endpoints"`
+}
+
+type bindingAdapterOption struct {
+	ID               string   `json:"id"`
+	Label            string   `json:"label"`
 	ModalityOK       bool     `json:"modality_ok"`
 	MissingEndpoints []string `json:"missing_endpoints"`
 }
@@ -182,6 +200,7 @@ type applyBindingsReq struct {
 
 type applyBindingInput struct {
 	ChannelID     uint64 `json:"channel_id"`
+	AdapterID     string `json:"adapter_id,omitempty"`
 	UpstreamModel string `json:"upstream_model"`
 	Weight        int    `json:"weight"`
 	Priority      int    `json:"priority"`
@@ -197,6 +216,7 @@ type applyBindingInput struct {
 func (in applyBindingInput) toModelBinding() modelcfg.Binding {
 	return modelcfg.Binding{
 		ChannelID:     in.ChannelID,
+		AdapterID:     in.AdapterID,
 		UpstreamModel: in.UpstreamModel,
 		Weight:        in.Weight,
 		Priority:      in.Priority,
@@ -217,6 +237,7 @@ type bindingsDiffOf struct {
 // 运营在界面上填了也没用。零值 = 未设置，落库归一为 1。
 type bindingInput struct {
 	ChannelID     uint64 `json:"channel_id"`
+	AdapterID     string `json:"adapter_id,omitempty"`
 	Weight        int    `json:"weight"`
 	Priority      int    `json:"priority"`
 	UpstreamModel string `json:"upstream_model"`

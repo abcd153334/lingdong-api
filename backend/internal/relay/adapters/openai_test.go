@@ -3,6 +3,7 @@ package adapters
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -29,6 +30,40 @@ func TestTestSuccess(t *testing.T) {
 	a := OpenAI{}
 	if err := a.Test(context.Background(), &relay.ChannelConfig{BaseURL: srv.URL, APIKey: "sk-test"}); err != nil {
 		t.Fatalf("连通测试应成功，实际: %v", err)
+	}
+}
+
+// TestTestMissingModelsIsProbeUnsupported 校验上游没有 /models 时返回独立错误类型。
+//
+// 400/404/405 表示“主机可达、但没有模型列表”；必须与 401/5xx 区分，
+// 否则熔断恢复 Worker 会把未验证鉴权的渠道当成健康渠道恢复。
+func TestTestMissingModelsIsProbeUnsupported(t *testing.T) {
+	for _, status := range []int{http.StatusBadRequest, http.StatusNotFound, http.StatusMethodNotAllowed} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(status)
+		}))
+		err := (OpenAI{}).Test(context.Background(), &relay.ChannelConfig{BaseURL: srv.URL, APIKey: "sk-1"})
+		srv.Close()
+		var probeErr *relay.ProbeUnsupportedError
+		if !errors.As(err, &probeErr) {
+			t.Fatalf("状态 %d 应返回 ProbeUnsupportedError，实际 %v", status, err)
+		}
+		if probeErr.StatusCode != status {
+			t.Fatalf("状态码 = %d，期望 %d", probeErr.StatusCode, status)
+		}
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+	err := (OpenAI{}).Test(context.Background(), &relay.ChannelConfig{BaseURL: srv.URL, APIKey: "sk-1"})
+	var probeErr *relay.ProbeUnsupportedError
+	if errors.As(err, &probeErr) {
+		t.Fatal("500 不应被当成 ProbeUnsupported")
+	}
+	if err == nil {
+		t.Fatal("500 应判定为失败")
 	}
 }
 

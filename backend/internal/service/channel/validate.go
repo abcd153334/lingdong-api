@@ -139,6 +139,13 @@ func (r Req) validateWith(gdb *gorm.DB, isCreate bool) error {
 	if err := netguard.ValidateURL(r.BaseURL, netguard.PolicyFromEnv()); err != nil {
 		return errors.New("channel: Base URL 不合法（需为 http/https 公网地址；自建内网需开启 LD_UPSTREAM_ALLOW_PRIVATE）")
 	}
+	// Base URL 的新校验只对「新建 / 本次真的改了 Base URL」生效：
+	// 存量渠道可能因为历史原因带着 ?# 或完整接口路径，不能因为改个名字就锁死保存。
+	if isCreate || r.baseURLChanged {
+		if err := validateBaseURLNew(r.BaseURL); err != nil {
+			return err
+		}
+	}
 	// 官网是**展示链接**，不是出站地址：不能走 netguard（它会拒私网/回环），
 	// 但必须拦住 javascript:/data: 这类可执行 scheme 与带凭据的 URL。
 	if err := validateWebsite(r.Website); err != nil {
@@ -288,6 +295,19 @@ func NormalizeBaseURL(raw string) string {
 	u.RawQuery = ""
 	u.Fragment = ""
 	return u.String()
+}
+
+// validateBaseURLNew 是 Base URL 的新增校验（唯一实现）。
+//
+// 只允许对「新建 / 本次改了 Base URL」调用：存量脏数据不能因为改个名字被锁死。
+func validateBaseURLNew(raw string) error {
+	if strings.ContainsAny(raw, "?#") {
+		return errors.New("channel: Base URL 不能包含 ? 或 #")
+	}
+	if relay.BaseURLLooksLikeEndpoint(raw) {
+		return errors.New("channel: Base URL 不能包含具体接口路径，请填到版本前缀（如 /v1、/api/v3）")
+	}
+	return nil
 }
 
 // isClearingJSON 判断原始 JSON 是否表示「清空」（null 或空对象）。

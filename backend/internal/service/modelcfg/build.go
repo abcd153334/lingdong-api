@@ -79,6 +79,9 @@ func Build(in Input) (*model.Model, error) {
 		BillingMode: in.BillingMode,
 	}
 	in.fillEnabled(true)
+	if in.AllowUnpriced && *in.Enabled {
+		return nil, fe("enabled", "未定价草稿不能直接启用，请先填写价格并保存")
+	}
 	m.Enabled = *in.Enabled
 	// 上下文窗口与输出上限：nil 已在 FillMissing 里补成库内值；新建时 nil 视为 0（继承全局）。
 	//
@@ -187,6 +190,11 @@ func applyPrices(m *model.Model, in Input) error {
 	// 「按次」模型显示 ¥/秒 的价目。显式清空 = 把这条不变量钉在本地。
 	switch in.BillingMode {
 	case model.BillingModeTokens:
+		if in.AllowUnpriced && in.Prices.Input == nil {
+			m.Prices = in.Prices
+			m.SpecPrices = model.SpecPrices{}
+			return nil
+		}
 		if in.Prices.Input == nil {
 			return fe("input", "按 token 计费必须提供输入单价")
 		}
@@ -200,6 +208,11 @@ func applyPrices(m *model.Model, in Input) error {
 		m.SpecPrices = model.SpecPrices{}
 		return nil
 	case model.BillingModeCall:
+		if in.AllowUnpriced && in.Prices.Call == nil {
+			m.Prices = in.Prices
+			m.SpecPrices = model.SpecPrices{}
+			return nil
+		}
 		if in.Prices.Call == nil {
 			return fe("call", "按次计费必须提供单次价格")
 		}
@@ -207,6 +220,16 @@ func applyPrices(m *model.Model, in Input) error {
 		m.SpecPrices = model.SpecPrices{}
 		return nil
 	case model.BillingModeSpec:
+		if in.AllowUnpriced {
+			kind := in.SpecPrices.Kind
+			if kind == "" {
+				if kinds := billing.ModalityKinds(in.Modality); len(kinds) > 0 {
+					kind = kinds[0]
+				}
+			}
+			m.SpecPrices = model.SpecPrices{Kind: kind}
+			return nil
+		}
 		normalized, _, err := ValidateSpecPrices(in.Modality, in.SpecPrices)
 		if err != nil {
 			return err

@@ -139,9 +139,9 @@ func StreamChat(ctx context.Context, modelID string, messages []Message, tools [
 			break
 		}
 		cand := cands[i]
-		adapter, ok := relay.GetAdapter(cand.Channel.AdapterID)
+		adapter, ok := relay.GetAdapter(cand.AdapterID)
 		if !ok {
-			lastErr = fmt.Errorf("agent: 渠道 %d 的适配器 %s 未注册", cand.Channel.ID, cand.Channel.AdapterID)
+			lastErr = fmt.Errorf("agent: 渠道 %d 的适配器 %s 未注册", cand.Channel.ID, cand.AdapterID)
 			continue
 		}
 		// 能力判定不能省：duomiapi 这类适配器存在但没有对话实现，

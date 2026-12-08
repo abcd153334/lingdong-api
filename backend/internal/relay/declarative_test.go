@@ -357,6 +357,81 @@ func TestBuildURL(t *testing.T) {
 	}
 }
 
+func TestBuildURLVersionSegment(t *testing.T) {
+	cases := []struct {
+		name      string
+		base      string
+		canonical string
+		override  map[string]string
+		want      string
+	}{
+		{"无版本段", "https://api.openai.com", PathChatCompletions, nil, "https://api.openai.com/v1/chat/completions"},
+		{"v1 去重", "https://api.deepseek.com/v1", PathChatCompletions, nil, "https://api.deepseek.com/v1/chat/completions"},
+		{"api/v3 去重", "https://ark.cn-beijing.volces.com/api/v3", PathChatCompletions, nil, "https://ark.cn-beijing.volces.com/api/v3/chat/completions"},
+		{"paas/v4 去重", "https://open.bigmodel.cn/api/paas/v4", PathChatCompletions, nil, "https://open.bigmodel.cn/api/paas/v4/chat/completions"},
+		{"compatible-mode/v1 去重", "https://dashscope.aliyuncs.com/compatible-mode/v1", PathChatCompletions, nil, "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions"},
+		{"v1beta/openai 去重", "https://generativelanguage.googleapis.com/v1beta/openai", PathChatCompletions, nil, "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"},
+		{"显式覆盖优先", "https://host/api/v3", PathChatCompletions, map[string]string{PathChatCompletions: "/v1/chat/completions"}, "https://host/api/v3/v1/chat/completions"},
+		{"v1 + 覆盖", "https://host/v1", PathChatCompletions, map[string]string{PathChatCompletions: "/chat/completions"}, "https://host/v1/chat/completions"},
+		{"无版本段不变", "https://host/openai/deployments/foo", PathChatCompletions, nil, "https://host/openai/deployments/foo/v1/chat/completions"},
+		{"视频轮询占位符", "https://host/api/v3", PathVideoPoll, nil, "https://host/api/v3/video/generations/{id}"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			cfg := &ChannelConfig{BaseURL: c.base, Decl: AdapterConfig{PathOverrides: c.override}}
+			pathID := ""
+			if c.canonical == PathVideoPoll {
+				pathID = "{id}"
+			}
+			got, err := BuildURL(cfg, c.canonical, pathID)
+			if err != nil {
+				t.Fatalf("BuildURL 失败：%v", err)
+			}
+			if got != c.want {
+				t.Fatalf("BuildURL = %q，期望 %q", got, c.want)
+			}
+		})
+	}
+}
+
+func TestBaseURLVersionAndEndpointDetection(t *testing.T) {
+	for _, base := range []string{
+		"https://api.deepseek.com/v1",
+		"https://ark.cn-beijing.volces.com/api/v3",
+		"https://open.bigmodel.cn/api/paas/v4",
+		"https://generativelanguage.googleapis.com/v1beta/openai",
+	} {
+		if !BaseURLHasVersionSegment(base) {
+			t.Fatalf("%q 应识别为含版本段", base)
+		}
+	}
+	for _, base := range []string{
+		"https://api.openai.com",
+		"https://host/openai/deployments/foo",
+	} {
+		if BaseURLHasVersionSegment(base) {
+			t.Fatalf("%q 不应识别为含版本段", base)
+		}
+	}
+	for _, base := range []string{
+		"https://host/v1/chat/completions",
+		"https://host/api/v3/embeddings",
+		"https://host/models",
+	} {
+		if !BaseURLLooksLikeEndpoint(base) {
+			t.Fatalf("%q 应识别为完整接口地址", base)
+		}
+	}
+	for _, base := range []string{
+		"https://api.openai.com",
+		"https://ark.cn-beijing.volces.com/api/v3",
+	} {
+		if BaseURLLooksLikeEndpoint(base) {
+			t.Fatalf("%q 不应识别为完整接口地址", base)
+		}
+	}
+}
+
 func TestBuildURLPropagatesDeclErr(t *testing.T) {
 	cfg := &ChannelConfig{BaseURL: "https://api.example.com", DeclErr: &ConfigError{Field: "adapter_config", Msg: "脏数据"}}
 	if _, err := BuildURL(cfg, PathModels, ""); err == nil {

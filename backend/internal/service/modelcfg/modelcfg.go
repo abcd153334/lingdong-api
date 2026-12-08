@@ -117,11 +117,21 @@ type Input struct {
 	//
 	// 非法 lane 名由 Build 直接拒绝（拼错不该静默不生效）。
 	ClearPrices []string
+
+	// AllowUnpriced 只给“导入草稿”使用：允许停用模型先落库、后补价格。
+	//
+	// 不进入 HTTP DTO / AI schema；Build 会拒绝 enabled=true 的草稿，
+	// 且 SetEnabledTx 还有 PricingReady 闸门，双保险。
+	AllowUnpriced bool
 }
 
 // Binding 是一条模型绑定（替换集合的元素）。
 type Binding struct {
-	ChannelID     uint64 `json:"channel_id"`
+	ChannelID uint64 `json:"channel_id"`
+	// AdapterID 是该绑定实际出站的适配器（空 = 由服务端按渠道/模态解析）。
+	//
+	// 落库后运行期只认这一列：渠道适配器只在“新建绑定时优先”和渠道自身连通测试里使用。
+	AdapterID     string `json:"adapter_id,omitempty"`
 	UpstreamModel string `json:"upstream_model"`
 	Weight        int    `json:"weight"`
 	Priority      int    `json:"priority"`

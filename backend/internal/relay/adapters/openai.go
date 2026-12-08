@@ -92,11 +92,17 @@ func (OpenAI) Test(ctx context.Context, cfg *relay.ChannelConfig) error {
 	}
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+	switch {
+	case resp.StatusCode >= 200 && resp.StatusCode < 300:
+		return nil
+	case resp.StatusCode == 400 || resp.StatusCode == 404 || resp.StatusCode == 405:
+		// 上游可达，但没有实现模型列表：主流厂商（如方舟 /api/v3）属于此类。
+		// 用独立错误类型交给调用方决定：手动测试可警告放行，熔断恢复探测必须严格失败。
+		return &relay.ProbeUnsupportedError{StatusCode: resp.StatusCode, Target: target}
+	default:
 		// 带上实际请求路径：覆盖 /v1/models 后失败时，运维要能一眼看出打的是哪个地址。
 		return fmt.Errorf("上游返回 %d（GET %s）", resp.StatusCode, target)
 	}
-	return nil
 }
 
 // Chat 透传对话请求到 /v1/chat/completions。

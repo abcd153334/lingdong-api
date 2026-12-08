@@ -45,6 +45,9 @@ import type {
   ChannelKeysResult,
   ChannelPayload,
   ChannelTestResult,
+  ChannelUpstreamModelsResult,
+  ImportUpstreamModelItem,
+  ImportUpstreamModelsResult,
   CreateKeyResult,
   KeyPayload,
   KeySecretResult,
@@ -181,6 +184,7 @@ export const queryKeys = {
   /* S4 */
   adminChannels: (params: AdminChannelsParams) => ["admin", "channels", params] as const,
   adminChannelKeys: (id: number) => ["admin", "channels", id, "keys"] as const,
+  adminChannelUpstreamModels: (id: number) => ["admin", "channels", id, "upstream-models"] as const,
   adminChannelsAll: ["admin", "channels"] as const,
   adminAdapters: ["admin", "adapters"] as const,
   adminAdapterSpecs: ["admin", "adapter-specs"] as const,
@@ -1001,10 +1005,27 @@ function useInvalidateBindings() {
  * 删除，整组 PUT 用**差量落库**（未变化行不动），不再有"两人同时改互相覆盖"的
  * 硬删重建问题；版本 CAS（409 model_conflict）负责并发。
  */
+export interface BindingAdapterOption {
+  id: string;
+  label: string;
+  modality_ok: boolean;
+  missing_endpoints: string[];
+}
+
+export interface ChannelBindingFit {
+  default_adapter_id: string;
+  adapter_options: BindingAdapterOption[];
+  modality_ok: boolean;
+  native_ok: boolean;
+  openai_ok: boolean;
+  missing_endpoints: string[];
+}
+
 export interface ModelBindingsData {
   model: { id: string; enabled: boolean; modality: string; endpoints: string[]; version: number };
   bindings: ModelBindingRow[];
-  fit: Record<string, { modality_ok: boolean; missing_endpoints: string[] }>;
+  /** 键是 channel_id（JSON 数字键序列化为字符串） */
+  fit: Record<string, ChannelBindingFit>;
 }
 
 export function useModelBindingsQuery(modelId: string | null) {
@@ -1344,6 +1365,45 @@ export function useTestChannelMutation() {
   const invalidate = useInvalidateChannels();
   return useMutation({
     mutationFn: (id: number) => apiClient.post<{ result: ChannelTestResult }>("/admin/channel/test", { id }),
+    onSuccess: invalidate,
+  });
+}
+
+/**
+ * 拉取渠道上游模型（原生优先，OpenAI 兼容兜底）。
+ *
+ * 用 POST 而不是 GET：它会真的出站请求上游，属于有副作用的读，
+ * 必须走 CSRF 双提交（仓库规则：副作用 GET 禁止）。
+ * 也正因为它慢且会打上游，失败不自动重试，由用户点「刷新」决定。
+ */
+export function useChannelUpstreamModelsQuery(channelId: number | null, enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.adminChannelUpstreamModels(channelId ?? 0),
+    enabled: enabled && !!channelId,
+    staleTime: 60_000,
+    retry: false,
+    queryFn: () =>
+      apiClient.post<ChannelUpstreamModelsResult>(`/admin/channels/${channelId}/upstream-models`, {}),
+  });
+}
+
+/** 从上游批量导入模型（新模型默认停用待定价） */
+export function useImportChannelUpstreamModelsMutation() {
+  const invalidate = useInvalidateCatalogAndChannels();
+  return useMutation({
+    mutationFn: ({
+      channelId,
+      vendor,
+      items,
+    }: {
+      channelId: number;
+      vendor: string;
+      items: ImportUpstreamModelItem[];
+    }) =>
+      apiClient.post<ImportUpstreamModelsResult>(
+        `/admin/channels/${channelId}/upstream-models/import`,
+        { vendor, items },
+      ),
     onSuccess: invalidate,
   });
 }

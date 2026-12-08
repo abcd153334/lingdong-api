@@ -223,8 +223,10 @@ type BindingData struct {
 // ChannelKey 指向**同一提案内** create channel 的 Key；ChannelID 指向已存在的渠道。
 // 两者必须给一个且只能给一个：都给会让"到底绑到哪个渠道"变成歧义。
 type BindingItem struct {
-	ChannelKey    string `json:"channel_key,omitempty"`
-	ChannelID     uint64 `json:"channel_id,omitempty"`
+	ChannelKey string `json:"channel_key,omitempty"`
+	ChannelID  uint64 `json:"channel_id,omitempty"`
+	// AdapterID 为空 = 服务端按“原生优先、OpenAI 兜底”解析。
+	AdapterID     string `json:"adapter_id,omitempty"`
 	UpstreamModel string `json:"upstream_model"`
 	Weight        *int   `json:"weight,omitempty"`
 	Priority      *int   `json:"priority,omitempty"`

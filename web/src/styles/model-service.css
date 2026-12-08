@@ -602,39 +602,6 @@
 }
 
 /* ---------------- 右栏内的附属块 ---------------- */
-/* 「绑定已有模型」的选择列表：一行一个按钮，整行可点。 */
-.bd-list {
-  display: flex;
-  flex-direction: column;
-  max-height: 42vh;
-  overflow-y: auto;
-  margin-top: 8px;
-  border: 1px solid var(--border);
-  border-radius: var(--r-sm);
-}
-.bd-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  width: 100%;
-  padding: 8px 10px;
-  border: 0;
-  border-bottom: 1px solid var(--border);
-  background: transparent;
-  text-align: left;
-  cursor: pointer;
-}
-.bd-item:last-child {
-  border-bottom: 0;
-}
-.bd-item:hover:not(:disabled) {
-  background: var(--row-hover);
-}
-.bd-item:disabled {
-  cursor: not-allowed;
-  opacity: 0.55;
-}
 
 /* ---------------- 编辑渠道抽屉 · 密钥池（平铺，不再开二级抽屉） ----------------
    为什么是行列表而不是表格：抽屉内容宽只有 516px，4 列紧凑表也顶到 500+；
@@ -1013,6 +980,13 @@
   background: var(--card);
   overflow: hidden;
 }
+/* 外框统一表达焦点，内层 input 不再画自己的边框/光环。
+   这是「复合控件」的固定契约：只写类名会被全局 input[type=text]（0,1,1）
+   与 input:focus 反杀，叠出双框。 */
+.cap-tag-input:focus-within {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px var(--primary-bg);
+}
 .cap-tag-input .cap-tag-input__field {
   width: 150px;
   height: 100%;
@@ -1021,6 +995,14 @@
   border-radius: 0;
   background: transparent;
   font-size: 12.5px;
+}
+.cap-tag-input .cap-tag-input__field:focus,
+.cap-tag-input .cap-tag-input__field:focus-visible {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  outline: none;
 }
 .cap-tag-input__btn {
   height: 100%;
@@ -1151,4 +1133,98 @@
 
 .ms-spec-impact__off {
   color: var(--warning);
+}
+
+/* ---------- 上游模型拉取/导入 ---------- */
+.ms-pull {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-md);
+}
+
+/* 工具栏固定一行：刷新 / 搜索 / 供应商 / 全选 / 已选数。
+   搜索框吃掉剩余宽度，其余控件保持自身宽度（窄屏在文件末尾改为换行）。 */
+.ms-pull__tools {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: nowrap;
+}
+
+.ms-pull__refresh,
+.ms-pull__vendor,
+.ms-pull__tools .checkbox-row,
+.ms-pull__count {
+  flex: 0 0 auto;
+}
+
+.ms-pull__vendor {
+  width: 140px;
+}
+
+.ms-pull__search {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.ms-pull__count {
+  white-space: nowrap;
+}
+
+/* 列表只负责排版，滚动统一交给弹窗的 .dl-body。
+   这里再设 max-height/overflow 就会出现内外两层滚动条。 */
+.ms-pull__list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ms-pull-row {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) 120px minmax(120px, 0.8fr) 130px auto;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--card);
+}
+
+.ms-pull-row--done {
+  opacity: 0.72;
+}
+
+.ms-pull-row__model {
+  min-width: 0;
+}
+
+.ms-pull-row__model > div {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ms-pull-row__tag {
+  display: flex;
+  justify-content: flex-start;
+}
+
+@media (max-width: 767px) {
+  /* 窄屏一行放不下：搜索独占首行，其余控件在第二行，仍然只有弹窗一个滚动条。 */
+  .ms-pull__tools {
+    flex-wrap: wrap;
+  }
+
+  .ms-pull__search {
+    order: -1;
+    flex: 1 1 100%;
+  }
+
+  .ms-pull-row {
+    grid-template-columns: 24px minmax(0, 1fr);
+  }
+
+  .ms-pull-row > :not(.checkbox-row):not(.ms-pull-row__model) {
+    grid-column: 2;
+  }
 }

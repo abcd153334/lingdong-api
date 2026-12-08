@@ -27,6 +27,7 @@ import type { AdminModelItem, ChannelItem, TagColorOption } from "@/types";
 import { BindingsDialog } from "./BindingsDialog";
 import { CapabilityDialog } from "./capability/CapabilityDialog";
 import { ModelDialog } from "./ModelDialog";
+import { UpstreamModelsDialog } from "./UpstreamModelsDialog";
 import { priceSummary } from "./modelForm";
 import { channelStatusLabel } from "./grouping";
 
@@ -126,6 +127,7 @@ export function ModelPanel({
   const [vendorOpen, setVendorOpen] = useState(false);
   const [contractModel, setContractModel] = useState<AdminModelItem | null>(null);
   const [testingId, setTestingId] = useState<number | null>(null);
+  const [pullOpen, setPullOpen] = useState(false);
 
   const params = useMemo(
     () => ({
@@ -183,8 +185,14 @@ export function ModelPanel({
     testMut.mutate(ch.id, {
       onSuccess: (data) => {
         const r = data.result;
-        if (r.ok) toast.success(`${ch.name}：${r.message}（${r.latency_ms}ms）`);
-        else toast.error(`${ch.name} 连通失败：${r.message}`);
+        if (r.ok) {
+          const msg = `${ch.name}：${r.message}（${r.latency_ms}ms）`;
+          // 上游没有 /models 时是“可达但未验证鉴权”，必须与完整成功区分展示。
+          if (r.warning) toast.warning(`${msg}；${r.warning}`);
+          else toast.success(msg);
+        } else {
+          toast.error(`${ch.name} 连通失败：${r.message}`);
+        }
       },
       onError: (e) => toast.error(e instanceof ApiError ? e.message : "测试失败，请稍后重试"),
       onSettled: () => setTestingId(null),
@@ -343,8 +351,14 @@ export function ModelPanel({
         meta: { label: "计费", priority: 3 },
         cell: ({ row }) => (
           <span className="small">
-            {priceSummary(row.original)}
-            {row.original.is_free ? <Tag tone="success">免费</Tag> : null}
+            {row.original.price_ready === false ? (
+              <Tag tone="warning" title="先填写完整价格再启用">待定价</Tag>
+            ) : (
+              <>
+                {priceSummary(row.original)}
+                {row.original.is_free ? <Tag tone="success">免费</Tag> : null}
+              </>
+            )}
           </span>
         ),
       },
@@ -375,6 +389,12 @@ export function ModelPanel({
                   {upstream}
                   {b.upstream_model ? null : <span className="muted">（同名）</span>}
                   {b.weight !== 1 ? <span className="muted"> · 权重 {b.weight}</span> : null}
+                  {b.adapter_id && channel && b.adapter_id !== channel.adapter_id ? (
+                    <span className="muted small" title="该绑定的出站适配器">
+                      {" "}
+                      · {b.adapter_id}
+                    </span>
+                  ) : null}
                   {b.enabled ? null : <Tag tone="warning">已停用</Tag>}
                 </span>
               ) : (
@@ -457,7 +477,7 @@ export function ModelPanel({
           ariaLabel={row.original.enabled ? `停用 ${row.original.id}` : `启用 ${row.original.id}`}
           testId={`model-toggle-${row.original.id}`}
           checked={row.original.enabled}
-          disabled={toggleModel.isPending}
+          disabled={toggleModel.isPending || row.original.price_ready === false}
           onChange={() => void requestToggle(row.original)}
         />
       ),
@@ -648,6 +668,15 @@ export function ModelPanel({
               <button
                 type="button"
                 className="icon-btn"
+                aria-label="拉取上游模型"
+                title="拉取上游模型（原生优先，OpenAI 兼容兜底）"
+                onClick={() => setPullOpen(true)}
+              >
+                <Icon name="download" size={16} />
+              </button>
+              <button
+                type="button"
+                className="icon-btn"
                 aria-label={testingId === channel.id ? "测试中" : "测试连通"}
                 title={testingId === channel.id ? "测试中…" : "测试连通（用第一把可用密钥打一次上游）"}
                 disabled={testingId === channel.id}
@@ -776,6 +805,14 @@ export function ModelPanel({
         channels={channels}
         highlightChannelId={channel?.id ?? null}
         onClose={() => setBindOpen((b) => ({ ...b, open: false }))}
+      />
+
+      <UpstreamModelsDialog
+        open={pullOpen}
+        channel={channel}
+        vendors={vendors}
+        onClose={() => setPullOpen(false)}
+        onImported={() => void q.refetch()}
       />
 
       <VendorManagerDialog open={vendorOpen} onClose={() => setVendorOpen(false)} />

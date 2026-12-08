@@ -92,7 +92,10 @@ func (e *AllKeysCoolingError) Error() string {
 
 // Candidate 是一次可用的转发目标（渠道 + 生效上游模型 + 层内权重 + 绑定层优先级）。
 type Candidate struct {
-	Channel       *model.Channel
+	Channel *model.Channel
+	// AdapterID 是该绑定实际出站的适配器（来自 model_bindings.adapter_id）。
+	// 空值只兼容历史行：回落到渠道 adapter_id。
+	AdapterID     string
 	UpstreamModel string
 	Weight        int
 	// Priority 是 model_bindings.priority（P3-02）。语义与 channels.priority 一致：**小者优先**。
@@ -157,8 +160,10 @@ func selectCandidates(modelID, group string, ignoreGroup bool) ([]Candidate, err
 		if upstream == "" {
 			upstream = modelID
 		}
+		adapterID := model.EffectiveAdapterID(b.AdapterID, ch.AdapterID)
 		out = append(out, Candidate{
-			Channel: ch, UpstreamModel: upstream, Weight: b.Weight, Priority: b.Priority,
+			Channel: ch, AdapterID: adapterID,
+			UpstreamModel: upstream, Weight: b.Weight, Priority: b.Priority,
 		})
 	}
 

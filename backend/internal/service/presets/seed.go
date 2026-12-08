@@ -414,7 +414,7 @@ func createPresetModels(tx *gorm.DB, g presetGroup, ch *model.Channel, vendorIDs
 		//     补的绑定按渠道运行时事实决定启停；运营可随时删掉。
 		if operatorOwned[m.ID] || presetOwned[m.ID] {
 			if ch != nil {
-				if err := addPresetBinding(tx, m.ID, ch.ID, upstream, bw, bp, enableFactoryBinding); err != nil {
+				if err := addPresetBinding(tx, m.ID, ch.ID, ch.AdapterID, upstream, bw, bp, enableFactoryBinding); err != nil {
 					return nil, err
 				}
 			}
@@ -435,7 +435,7 @@ func createPresetModels(tx *gorm.DB, g presetGroup, ch *model.Channel, vendorIDs
 			return nil, fmt.Errorf("db: 标记内置模型 %s 失败: %w", m.ID, err)
 		}
 		if ch != nil {
-			if err := addPresetBinding(tx, m.ID, ch.ID, upstream, bw, bp, enableFactoryBinding); err != nil {
+			if err := addPresetBinding(tx, m.ID, ch.ID, ch.AdapterID, upstream, bw, bp, enableFactoryBinding); err != nil {
 				return nil, err
 			}
 		}
@@ -509,9 +509,9 @@ func shouldEnableFactoryBinding(ch *model.Channel, g presetGroup, adopted bool) 
 // 结构体里的 false 写成 true（`isZero && DefaultValueInterface != nil`）。
 // 但 UPDATE 只在"本次真的插入"时执行——无条件 UPDATE 会把运营在复用渠道上
 // 已经改过的启停翻转回去。true 走结构体即可（非零值，不会被默认替换）。
-func addPresetBinding(tx *gorm.DB, modelID string, channelID uint64, upstream string, weight, priority int, enabled bool) error {
+func addPresetBinding(tx *gorm.DB, modelID string, channelID uint64, adapterID, upstream string, weight, priority int, enabled bool) error {
 	b := model.ModelBinding{
-		ModelID: modelID, ChannelID: channelID, UpstreamModel: upstream,
+		ModelID: modelID, ChannelID: channelID, AdapterID: adapterID, UpstreamModel: upstream,
 		Weight: weight, Priority: priority, Enabled: enabled,
 	}
 	res := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&b)

@@ -679,7 +679,7 @@ func bindingItemsOf(d BindingData, createdChannels map[string]uint64) ([]modelcf
 			en = *b.Enabled
 		}
 		out = append(out, modelcfg.Binding{
-			ChannelID: chID, UpstreamModel: b.UpstreamModel,
+			ChannelID: chID, AdapterID: b.AdapterID, UpstreamModel: b.UpstreamModel,
 			Weight: w, Priority: pr, Enabled: en,
 		})
 	}

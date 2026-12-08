@@ -352,7 +352,7 @@ func toolModelGet(_ *toolEnv, args json.RawMessage) (any, error) {
 	bound := make([]map[string]any, 0, len(bindings))
 	for _, b := range bindings {
 		bound = append(bound, map[string]any{
-			"channel_id": b.ChannelID, "upstream_model": b.UpstreamModel,
+			"channel_id": b.ChannelID, "adapter_id": b.AdapterID, "upstream_model": b.UpstreamModel,
 			"enabled": b.Enabled, "weight": b.Weight, "priority": b.Priority,
 		})
 	}

@@ -133,6 +133,9 @@ type Req struct {
 	Icon      *string
 	AdapterID string
 	BaseURL   string
+	// baseURLChanged 仅 service 内部使用：标记本次是否真的改了 Base URL。
+	// 新校验（完整接口地址 / ?#）只对新建或变更生效，避免锁死历史脏数据。
+	baseURLChanged bool
 	// Website 为 nil 表示"本次不修改"；显式 `""` 表示清空（回到适配器默认官网）。
 	// 与 Icon 同一种三态，否则「清空官网」永远保存不进去。
 	Website        *string
@@ -165,6 +168,9 @@ type TestResult struct {
 	OK        bool   `json:"ok"`
 	Message   string `json:"message"`
 	LatencyMS int64  `json:"latency_ms"`
+	// Warning 用于「连通但不完整验证」：目前只有上游没有 /models 时出现。
+	// OK 仍为 true，但前端必须把它与完整成功区分展示。
+	Warning string `json:"warning,omitempty"`
 	// KeyIndex 是**原始数组下标**（不是"可用池里的第几个"）：面板按它定位到具体一行。
 	KeyIndex       int    `json:"key_index"`
 	KeyCount       int    `json:"key_count"`

@@ -71,15 +71,19 @@ func CreateAdminModel(c *gin.Context) {
 	var initial []modelcfg.Binding
 	if b := req.InitialBinding; b != nil {
 		initial = []modelcfg.Binding{{
-			ChannelID: b.ChannelID, UpstreamModel: strings.TrimSpace(b.UpstreamModel),
-			Weight: b.Weight, Priority: b.Priority,
+			ChannelID: b.ChannelID, AdapterID: strings.TrimSpace(b.AdapterID),
+			UpstreamModel: strings.TrimSpace(b.UpstreamModel),
+			Weight:        b.Weight, Priority: b.Priority,
 			Enabled: b.Enabled == nil || *b.Enabled,
 		}}
 	}
-	var created *model.Model
+	var (
+		created   *model.Model
+		bindNotes []modelcfg.BindingNote
+	)
 	if err := db.DB.Transaction(func(tx *gorm.DB) error {
 		var e error
-		created, e = modelcfg.CreateTx(tx, in, initial)
+		created, bindNotes, e = modelcfg.CreateTxWithNotes(tx, in, initial)
 		return e
 	}); err != nil {
 		respondModelErr(c, err)
@@ -93,9 +97,13 @@ func CreateAdminModel(c *gin.Context) {
 	snap, _ := pricing.Get()
 	// 绑定数用与列表同一个口径（`bindingCounts` = 启用绑定 ∩ 启用渠道）：
 	// 新建时带了 `initial_binding` 却回 0，前端刚建的模型立刻显示"未绑定"。
+	warnings := specPriceWarnings(created)
+	for _, n := range bindNotes {
+		warnings = append(warnings, n.Message)
+	}
 	response.OK(c, gin.H{
 		"item":     toAdminModelItem(created, vendorOf(snap, created.Vendor), bindingStatOf(created.ID), iconref.BrowserBase, contractVersionOf(created.ID)),
-		"warnings": specPriceWarnings(created),
+		"warnings": warnings,
 	})
 }
 
@@ -311,6 +319,8 @@ func respondModelErr(c *gin.Context, err error) {
 		response.FailDef(c, errs.ModelNotFound)
 	case errors.Is(err, modelcfg.ErrVersionConflict):
 		response.FailDef(c, errs.ModelConflict)
+	case errors.Is(err, modelcfg.ErrPriceMissing):
+		response.FailDef(c, errs.InvalidParam.WithMessage("模型尚未配置完整价格，请先在编辑页填写价格并保存"))
 	case errors.Is(err, modelcfg.ErrNoUsableBinding):
 		// 启用一致性是**配置**问题而不是服务端故障：必须 400 并把「怎么做」说出来，
 		// 否则运营只会看到"启用失败"，然后在模型页反复点。

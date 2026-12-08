@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"lingdong-api/internal/pkg/channelkeys"
+	"lingdong-api/internal/relay"
 )
 
 // TestApplyTestResultSuccess 校验成功时 success_count++ 且清空 last_error。
@@ -62,6 +63,47 @@ func TestScanEntries(t *testing.T) {
 		if !seen[e.Plain] {
 			t.Fatalf("random 打乱不得丢失或新增密钥: %v", got)
 		}
+	}
+}
+
+func TestValidateBaseURLNew(t *testing.T) {
+	for _, ok := range []string{
+		"https://api.openai.com",
+		"https://api.deepseek.com/v1",
+		"https://ark.cn-beijing.volces.com/api/v3",
+		"https://open.bigmodel.cn/api/paas/v4",
+	} {
+		if err := validateBaseURLNew(ok); err != nil {
+			t.Fatalf("合法 Base URL %q 被拒: %v", ok, err)
+		}
+	}
+	for _, bad := range []string{
+		"https://api.openai.com/chat/completions",
+		"https://api.deepseek.com/v1?x=1",
+		"https://api.deepseek.com/v1#x",
+	} {
+		if err := validateBaseURLNew(bad); err == nil {
+			t.Fatalf("非法 Base URL %q 应被拒", bad)
+		}
+	}
+}
+
+func TestClassifyProbeError(t *testing.T) {
+	if got := classifyProbeError(nil, false); !got.success || got.warning != "" || got.stop {
+		t.Fatalf("nil 应成功: %+v", got)
+	}
+	probeErr := &relay.ProbeUnsupportedError{StatusCode: 404}
+	got := classifyProbeError(probeErr, true)
+	if !got.success || got.warning == "" || !got.stop {
+		t.Fatalf("手动测试应成功+警告: %+v", got)
+	}
+	got = classifyProbeError(probeErr, false)
+	if got.success || got.stop != true {
+		t.Fatalf("严格探测应失败且停止: %+v", got)
+	}
+	got = classifyProbeError(errors.New("boom"), true)
+	if got.success || got.stop {
+		t.Fatalf("普通错误应继续尝试: %+v", got)
 	}
 }
 

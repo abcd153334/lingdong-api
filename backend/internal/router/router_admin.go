@@ -178,6 +178,10 @@ func mountAdmin(api *gin.RouterGroup) {
 	admin.PATCH("/channels/:id/keys", controller.PatchAdminChannelKeys)
 	admin.PUT("/channel/status", controller.SetChannelStatus)
 	admin.POST("/channel/test", controller.TestChannel)
+	// 上游模型拉取/导入：所有渠道都可用；原生适配器优先，OpenAI 兼容兜底。
+	// 拉取会真的出站，必须是 POST（与 /system/release/check 同一条规则）。
+	admin.POST("/channels/:id/upstream-models", controller.ListChannelUpstreamModels)
+	admin.POST("/channels/:id/upstream-models/import", controller.ImportChannelUpstreamModels)
 	admin.GET("/adapters", controller.ListAdminAdapters)
 
 	// 平台形状目录（单一真相源）：模态 / 计费方式矩阵 / 可声明端点 / 计价格字段 /

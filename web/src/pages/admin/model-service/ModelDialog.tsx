@@ -1046,21 +1046,16 @@ export function ModelDialog({
                         <tr>
                           <th>默认档（不传 size 时计费）</th>
                           <td>
-                            <select
+                            <Select
                               aria-label="默认档"
                               value={form.spec.resolution_fixed}
                               onChange={(e) => setSpecField("resolution_fixed", e.target.value)}
-                            >
-                              <option value="">未设置（不传 size 会被拒绝）</option>
-                              {Object.keys(form.spec.tier_price)
+                              allLabel="未设置（不传 size 会被拒绝）"
+                              items={Object.keys(form.spec.tier_price)
                                 .filter(Boolean)
                                 .sort((a, b) => tierRank(a) - tierRank(b))
-                                .map((t) => (
-                                  <option key={t} value={t}>
-                                    {t}
-                                  </option>
-                                ))}
-                            </select>
+                                .map((t) => [t, t] as [string, string])}
+                            />
                           </td>
                         </tr>
                       </tbody>
@@ -1114,6 +1109,7 @@ export function ModelDialog({
                 />
               </Field>
             </div>
+            <p className="muted small">接入协议默认优先本渠道适配器；不支持该模态时自动使用 OpenAI 兼容适配器。</p>
           </>
         ) : null}
 

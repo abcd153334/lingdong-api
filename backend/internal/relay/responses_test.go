@@ -79,9 +79,9 @@ func TestResponsesSpec(t *testing.T) {
 // TestFilterCandidatesByAdapter 覆盖渠道适配器过滤（仅保留 openai）。
 func TestFilterCandidatesByAdapter(t *testing.T) {
 	cands := []Candidate{
-		{Channel: &model.Channel{ID: 1, AdapterID: "openai"}},
-		{Channel: &model.Channel{ID: 2, AdapterID: "volcengine"}},
-		{Channel: &model.Channel{ID: 3, AdapterID: "openai"}},
+		{Channel: &model.Channel{ID: 1, AdapterID: "openai"}, AdapterID: "openai"},
+		{Channel: &model.Channel{ID: 2, AdapterID: "volcengine"}, AdapterID: "volcengine"},
+		{Channel: &model.Channel{ID: 3, AdapterID: "volcengine"}, AdapterID: "openai"},
 		{Channel: nil},
 	}
 	out := filterCandidatesByAdapter(cands, "openai")

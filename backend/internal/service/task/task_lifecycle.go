@@ -272,7 +272,7 @@ func Retry(ctx context.Context, taskID uint64, scope Scope) (*RetryReport, error
 	if p := strings.TrimSpace(t.Platform); p != "" {
 		kept := candidates[:0]
 		for _, c := range candidates {
-			if c.Channel.AdapterID == p {
+			if c.AdapterID == p {
 				kept = append(kept, c)
 			}
 		}
@@ -304,13 +304,13 @@ func Retry(ctx context.Context, taskID uint64, scope Scope) (*RetryReport, error
 	for _, cand := range candidates {
 		// 重试的候选已被限定为「首次受理这条任务的那个适配器」，端点能力在首次提交时
 		// 已经证明过，所以这里只要求「该适配器还能做异步」（key 为空）。
-		if !relay.TaskEndpointSupported(cand.Channel.AdapterID, "") {
-			lastErr = fmt.Sprintf("渠道未声明 %s 异步能力，跳过：%s", modality, cand.Channel.AdapterID)
+		if !relay.TaskEndpointSupported(cand.AdapterID, "") {
+			lastErr = fmt.Sprintf("渠道未声明 %s 异步能力，跳过：%s", modality, cand.AdapterID)
 			continue
 		}
-		ta, ok := relay.GetTaskAdapter(cand.Channel.AdapterID)
+		ta, ok := relay.GetTaskAdapter(cand.AdapterID)
 		if !ok {
-			lastErr = "适配器未实现异步任务能力：" + cand.Channel.AdapterID
+			lastErr = "适配器未实现异步任务能力：" + cand.AdapterID
 			continue
 		}
 		ref, err := relay.PickKey(cand.Channel, nil)
@@ -341,7 +341,7 @@ func Retry(ctx context.Context, taskID uint64, scope Scope) (*RetryReport, error
 		reachedUpstream++
 		upstreamID, err := func() (string, error) {
 			defer release()
-			return relay.SubmitTaskOf(netguard.WithBodyTap(ctx, tap), cand.Channel.AdapterID, ta,
+			return relay.SubmitTaskOf(netguard.WithBodyTap(ctx, tap), cand.AdapterID, ta,
 				relay.ChannelConfigFor(cand.Channel, ref.Key), submitReq)
 		}()
 		persistUpstreamIO(ctx, t.UsageID, t.UserID, tap)
@@ -360,7 +360,7 @@ func Retry(ctx context.Context, taskID uint64, scope Scope) (*RetryReport, error
 				logger.L().Error("重试提交结果不确定，已停止换渠道重投并全额退款",
 					zap.Bool("submit_ambiguous", true),
 					zap.Uint64("task_id", t.ID), zap.Uint64("channel_id", cand.Channel.ID),
-					zap.String("adapter", cand.Channel.AdapterID), zap.String("model", t.Model),
+					zap.String("adapter", cand.AdapterID), zap.String("model", t.Model),
 					zap.Error(err))
 				msg := "上游提交结果不确定（可能已受理），为避免重复计费未自动重试"
 				releaseFrozenMarked(ctx, t, 504, msg, "submit_ambiguous")
@@ -372,16 +372,16 @@ func Retry(ctx context.Context, taskID uint64, scope Scope) (*RetryReport, error
 		}
 		// 与首次提交同一契约：空任务号必须当失败（否则任务永远不被轮询选中）。
 		if strings.TrimSpace(upstreamID) == "" {
-			lastErr = "适配器未返回上游任务号：" + cand.Channel.AdapterID
+			lastErr = "适配器未返回上游任务号：" + cand.AdapterID
 			logger.L().Error("重试提交成功但未返回上游任务号",
 				zap.Bool("empty_upstream_id", true),
 				zap.Uint64("task_id", t.ID), zap.Uint64("channel_id", cand.Channel.ID),
-				zap.String("adapter", cand.Channel.AdapterID))
+				zap.String("adapter", cand.AdapterID))
 			continue
 		}
 		running := map[string]any{
 			"channel_id":       cand.Channel.ID,
-			"platform":         cand.Channel.AdapterID,
+			"platform":         cand.AdapterID,
 			"upstream_task_id": upstreamID,
 		}
 		// 重试换渠道可能换了子协议（同模型不同上游实现），必须跟着回写，否则轮询查错端点。

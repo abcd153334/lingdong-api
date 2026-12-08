@@ -166,7 +166,7 @@ func Submit(ctx context.Context, in SubmitInput) (*model.Task, error) {
 	if key := strings.TrimSpace(in.EndpointKey); key != "" {
 		supported := false
 		for _, c := range candidates {
-			if c.Channel != nil && relay.TaskEndpointSupported(c.Channel.AdapterID, key) {
+			if c.Channel != nil && relay.TaskEndpointSupported(c.AdapterID, key) {
 				supported = true
 				break
 			}
@@ -251,13 +251,13 @@ func Submit(ctx context.Context, in SubmitInput) (*model.Task, error) {
 	for _, cand := range candidates {
 		// 能力按**端点**判定：只做视频的渠道不该接下音乐任务 —— 提示词会被打到视频端点，
 		// 报错是 502 且与真实原因无关。EndpointKey 为空（重试路径）时只要求「能做异步」。
-		if !relay.TaskEndpointSupported(cand.Channel.AdapterID, in.EndpointKey) {
-			lastErr = fmt.Sprintf("渠道适配器不承接端点 %s，跳过：%s", endpointLabelOf(in.EndpointKey, modality), cand.Channel.AdapterID)
+		if !relay.TaskEndpointSupported(cand.AdapterID, in.EndpointKey) {
+			lastErr = fmt.Sprintf("渠道适配器不承接端点 %s，跳过：%s", endpointLabelOf(in.EndpointKey, modality), cand.AdapterID)
 			continue
 		}
-		ta, ok := relay.GetTaskAdapter(cand.Channel.AdapterID)
+		ta, ok := relay.GetTaskAdapter(cand.AdapterID)
 		if !ok {
-			lastErr = "适配器未实现异步任务能力：" + cand.Channel.AdapterID
+			lastErr = "适配器未实现异步任务能力：" + cand.AdapterID
 			continue
 		}
 		ref, err := relay.PickKey(cand.Channel, nil)
@@ -301,7 +301,7 @@ func Submit(ctx context.Context, in SubmitInput) (*model.Task, error) {
 			defer release()
 			// tap 挂在 ctx 上：适配器的 client 从 req.Context() 取它，
 			// 不消费请求体（读 GetBody，不改 req.Body）。
-			return relay.SubmitTaskOf(netguard.WithBodyTap(ctx, tap), cand.Channel.AdapterID, ta,
+			return relay.SubmitTaskOf(netguard.WithBodyTap(ctx, tap), cand.AdapterID, ta,
 				relay.ChannelConfigFor(cand.Channel, ref.Key), submitReq)
 		}()
 		// 每次尝试后补写一次（同一条 usage 的 upsert，最后一次为准）。
@@ -319,7 +319,7 @@ func Submit(ctx context.Context, in SubmitInput) (*model.Task, error) {
 				logger.L().Error("渠道配置错误，任务未出网（继续换下一渠道）",
 					zap.Uint64("task_id", row.ID),
 					zap.Uint64("channel_id", cand.Channel.ID),
-					zap.String("adapter", cand.Channel.AdapterID),
+					zap.String("adapter", cand.AdapterID),
 					zap.String("model", in.Req.Model),
 					zap.Error(cfgErr))
 			}
@@ -343,7 +343,7 @@ func Submit(ctx context.Context, in SubmitInput) (*model.Task, error) {
 				logger.L().Error("上游提交结果不确定，已停止换渠道重投并全额退款",
 					zap.Bool("submit_ambiguous", true),
 					zap.Uint64("task_id", row.ID), zap.Uint64("channel_id", cand.Channel.ID),
-					zap.String("adapter", cand.Channel.AdapterID), zap.String("model", in.Req.Model),
+					zap.String("adapter", cand.AdapterID), zap.String("model", in.Req.Model),
 					zap.Error(err))
 				msg := "上游提交结果不确定（可能已受理），为避免重复计费未自动重试；请用同一幂等键重试"
 				_ = failWithAnomaly(ctx, row, 504, msg, "submit_ambiguous")
@@ -364,16 +364,16 @@ func Submit(ctx context.Context, in SubmitInput) (*model.Task, error) {
 		// 本地拒绝走同一条终局，运维一眼能看出该查适配器而不是上游。
 		if strings.TrimSpace(upstreamID) == "" {
 			configOnly++
-			lastErr = "适配器未返回上游任务号：" + cand.Channel.AdapterID
+			lastErr = "适配器未返回上游任务号：" + cand.AdapterID
 			logger.L().Error("适配器提交成功但未返回上游任务号，视为配置错误",
 				zap.Bool("empty_upstream_id", true),
 				zap.Uint64("task_id", row.ID), zap.Uint64("channel_id", cand.Channel.ID),
-				zap.String("adapter", cand.Channel.AdapterID), zap.String("model", in.Req.Model))
+				zap.String("adapter", cand.AdapterID), zap.String("model", in.Req.Model))
 			continue
 		}
 		extra := map[string]any{
 			"channel_id":       cand.Channel.ID,
-			"platform":         cand.Channel.AdapterID,
+			"platform":         cand.AdapterID,
 			"upstream_task_id": upstreamID,
 		} // 适配器回写的「非致命事实」：只留痕，不改变任何行为。
 		//
@@ -403,7 +403,7 @@ func Submit(ctx context.Context, in SubmitInput) (*model.Task, error) {
 		ok, casErr := cas(ctx, row.ID, []string{StatusQueued}, StatusRunning, extra)
 		if casErr == nil && ok {
 			row.ChannelID = cand.Channel.ID
-			row.Platform = cand.Channel.AdapterID
+			row.Platform = cand.AdapterID
 			row.UpstreamTaskID = upstreamID
 			row.Status = StatusRunning
 			return row, nil
@@ -418,7 +418,7 @@ func Submit(ctx context.Context, in SubmitInput) (*model.Task, error) {
 			logger.L().Error("任务在提交期间被取消，上游已建单但平台已退款",
 				zap.Bool("cancel_race", true),
 				zap.Uint64("task_id", row.ID), zap.Uint64("usage_id", row.UsageID),
-				zap.Uint64("channel_id", cand.Channel.ID), zap.String("adapter", cand.Channel.AdapterID),
+				zap.Uint64("channel_id", cand.Channel.ID), zap.String("adapter", cand.AdapterID),
 				zap.String("upstream_task_id", upstreamID))
 			appendUsageAnomaly(ctx, row.UsageID, "cancel_race")
 			row.Status = StatusCanceled
@@ -439,7 +439,7 @@ func Submit(ctx context.Context, in SubmitInput) (*model.Task, error) {
 		patch := map[string]any{
 			"upstream_task_id": upstreamID,
 			"channel_id":       cand.Channel.ID,
-			"platform":         cand.Channel.AdapterID,
+			"platform":         cand.AdapterID,
 		}
 		if perr := db.DB.WithContext(ctx).Model(&model.Task{}).
 			Where("id = ? AND COALESCE(upstream_task_id, '') = ''", row.ID).
@@ -452,7 +452,7 @@ func Submit(ctx context.Context, in SubmitInput) (*model.Task, error) {
 			logger.L().Error("任务提交成功但状态推进失败：已补记上游单号",
 				zap.Bool("submit_orphaned", true),
 				zap.Uint64("task_id", row.ID), zap.Uint64("usage_id", row.UsageID),
-				zap.Uint64("channel_id", cand.Channel.ID), zap.String("adapter", cand.Channel.AdapterID),
+				zap.Uint64("channel_id", cand.Channel.ID), zap.String("adapter", cand.AdapterID),
 				zap.String("upstream_task_id", upstreamID), zap.Error(casErr))
 			// 只有任务已被推进到终态（usage 随之释放）时才追加标记：
 			// 仍是 queued 的话，后面的 Release/Settle 会用本次结算的 anomaly 整列覆盖，
@@ -463,7 +463,7 @@ func Submit(ctx context.Context, in SubmitInput) (*model.Task, error) {
 		}
 		row.UpstreamTaskID = upstreamID
 		row.ChannelID = cand.Channel.ID
-		row.Platform = cand.Channel.AdapterID
+		row.Platform = cand.AdapterID
 		row.Status = StatusQueued
 		return row, nil
 	}

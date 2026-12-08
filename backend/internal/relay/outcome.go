@@ -232,7 +232,7 @@ func recordAttempt(cand Candidate, ref KeyRef, o outcome, status int) {
 	case outcomeInternal:
 		// 适配层自身问题：只留痕，不动渠道健康与密钥冷却。
 		logger.L().Warn("适配层内部错误（不计渠道健康）",
-			zap.Uint64("channel_id", cand.Channel.ID), zap.String("adapter", cand.Channel.AdapterID),
+			zap.Uint64("channel_id", cand.Channel.ID), zap.String("adapter", cand.AdapterID),
 			zap.Int("http_status", status))
 	}
 }

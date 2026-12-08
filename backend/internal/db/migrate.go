@@ -409,6 +409,11 @@ func RunMigrations(gdb *gorm.DB) error {
 	if err := MigrateAppPluginDrop(gdb); err != nil {
 		return err
 	}
+	// M70：存量绑定回填实际适配器。必须在 presets 之后、业务启动之前：
+	// 新绑定已由解析器写入；老行在这里一次性对齐到渠道适配器，运行期不再出现空值。
+	if _, err := MigrateBindingAdapter(gdb); err != nil {
+		return err
+	}
 	return nil
 }
 

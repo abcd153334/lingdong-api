@@ -11,6 +11,7 @@ import (
 	"lingdong-api/internal/pkg/errs"
 	"lingdong-api/internal/pkg/response"
 	"lingdong-api/internal/pkg/textx"
+	"lingdong-api/internal/relay/adapters"
 	"lingdong-api/internal/service/audit"
 	"lingdong-api/internal/service/modelcfg"
 	"lingdong-api/internal/service/pricing"
@@ -59,27 +60,78 @@ func GetModelBindings(c *gin.Context) {
 		response.FailDef(c, errs.Internal)
 		return
 	}
-	// 对所有渠道涉及的适配器算承接能力（去重，按 adapter_id 聚合）。
-	var adapterIDs []string
-	if err := db.DB.Model(&model.Channel{}).
-		Where("deleted_at IS NULL").
-		Distinct("adapter_id").Order("adapter_id").Pluck("adapter_id", &adapterIDs).Error; err != nil {
+	endpoints := contractEndpointsOf(m.ID)
+	// 所有启用渠道 + 当前已有绑定的渠道（含停用渠道上的存量绑定）。
+	// 绑定面板只需要给“看得到的行”算 fit，不需要把全站渠道都算一遍。
+	ids := make([]uint64, 0, len(bindings)+8)
+	for _, b := range bindings {
+		ids = append(ids, b.ChannelID)
+	}
+	var enabledChannels []model.Channel
+	if err := db.DB.Select("id", "name", "adapter_id", "status").
+		Where("deleted_at IS NULL AND status = ?", model.ChannelStatusEnabled).
+		Find(&enabledChannels).Error; err != nil {
 		response.FailDef(c, errs.Internal)
 		return
 	}
-	endpoints := contractEndpointsOf(m.ID)
-	fit := make(map[string]bindingFit, len(adapterIDs))
-	for _, aid := range adapterIDs {
-		f := bindingFit{
-			ModalityOK:       modelcfg.AdapterSatisfiesModality(db.DB, aid, m.Modality),
-			MissingEndpoints: []string{},
+	for _, ch := range enabledChannels {
+		ids = append(ids, ch.ID)
+	}
+	var channels []model.Channel
+	if len(ids) > 0 {
+		if err := db.DB.Select("id", "name", "adapter_id", "status").
+			Where("id IN ? AND deleted_at IS NULL", ids).Find(&channels).Error; err != nil {
+			response.FailDef(c, errs.Internal)
+			return
+		}
+	}
+	// 适配器能力缓存：同一适配器在多条渠道上只算一次。
+	type adapterFit struct {
+		modalityOK bool
+		missing    []string
+	}
+	cache := map[string]adapterFit{}
+	fitOf := func(adapterID string) adapterFit {
+		if f, ok := cache[adapterID]; ok {
+			return f
+		}
+		f := adapterFit{
+			modalityOK: modelcfg.AdapterSatisfiesModality(db.DB, adapterID, m.Modality),
+			missing:    []string{},
 		}
 		for _, ep := range endpoints {
-			if !modelcfg.AdapterCoversEndpoint(db.DB, aid, ep) {
-				f.MissingEndpoints = append(f.MissingEndpoints, ep)
+			if !modelcfg.AdapterCoversEndpoint(db.DB, adapterID, ep) {
+				f.missing = append(f.missing, ep)
 			}
 		}
-		fit[aid] = f
+		cache[adapterID] = f
+		return f
+	}
+	fit := make(map[uint64]bindingFit, len(channels))
+	for _, ch := range channels {
+		native := fitOf(ch.AdapterID)
+		openai := fitOf("openai")
+		defaultAdapter, _, _ := modelcfg.ResolveBindingAdapter(db.DB, ch.AdapterID, "", m.Modality)
+		def := fitOf(defaultAdapter)
+		options := make([]bindingAdapterOption, 0, 2)
+		if ch.AdapterID != "openai" {
+			options = append(options, bindingAdapterOption{
+				ID: ch.AdapterID, Label: adapterLabelOf(ch.AdapterID), ModalityOK: native.modalityOK,
+				MissingEndpoints: native.missing,
+			})
+		}
+		options = append(options, bindingAdapterOption{
+			ID: "openai", Label: "OpenAI 兼容", ModalityOK: openai.modalityOK,
+			MissingEndpoints: openai.missing,
+		})
+		fit[ch.ID] = bindingFit{
+			DefaultAdapterID: defaultAdapter,
+			AdapterOptions:   options,
+			ModalityOK:       native.modalityOK || openai.modalityOK,
+			NativeOK:         native.modalityOK,
+			OpenAIOK:         openai.modalityOK,
+			MissingEndpoints: def.missing,
+		}
 	}
 	response.OK(c, gin.H{
 		"model": gin.H{
@@ -89,6 +141,13 @@ func GetModelBindings(c *gin.Context) {
 		"bindings": bindings,
 		"fit":      fit,
 	})
+}
+
+func adapterLabelOf(adapterID string) string {
+	if m, ok := adapters.MetaOf(adapterID); ok && m.Label != "" {
+		return m.Label
+	}
+	return adapterID
 }
 
 // ApplyModelBindings 处理 PUT /api/admin/models/{id}/bindings：整组保存（唯一写入口）。
@@ -169,18 +228,6 @@ func computeBindingsDiff(before, after []modelcfg.Binding) bindingsDiffOf {
 		}
 	}
 	return d
-}
-
-// countBindings 返回模型**可路由**的绑定数（保存绑定后回给抽屉做提示）。
-//
-// 直接复用 modelcfg.CountUsableBindings：这是「模型能不能被路由」的唯一判据，
-// 在这里另写一份 SQL 迟早会与启用闸门算出不同答案（列表说 1、启用说 0）。
-func countBindings(modelID string) int64 {
-	n, err := modelcfg.CountUsableBindings(db.DB, modelID)
-	if err != nil {
-		return 0
-	}
-	return n
 }
 
 // bindingStatOf 返回单个模型的绑定计数（与列表同一个 bindingStatsTx）。

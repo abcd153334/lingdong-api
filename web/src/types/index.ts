@@ -613,6 +613,8 @@ export interface KeyPayload {
 export interface AdminModelItem extends PricingModel {
   /** 管理台独占：启停状态与「该模型挂了几条渠道」（用户端不下发这两个字段）。 */
   enabled: boolean;
+  /** 价格是否完整；false = 导入草稿/缺价，不能启用。缺省按 true 兼容旧桩。 */
+  price_ready?: boolean;
   /**
    * 模型**自己设的**图标 token（不含回落）。
    *
@@ -666,6 +668,8 @@ export interface AdminModelItem extends PricingModel {
 
 /** 模型在某渠道上的绑定（渠道视角的差异配置）。 */
 export interface AdminModelBinding {
+  /** 实际出站适配器；空 = 历史行/由服务端解析 */
+  adapter_id?: string;
   upstream_model: string;
   weight: number;
   priority: number;
@@ -682,6 +686,8 @@ export interface AdminModelBinding {
  */
 export interface ModelBindingRow {
   channel_id: number;
+  /** 实际出站适配器；空 = 由服务端按渠道/模态解析 */
+  adapter_id?: string;
   upstream_model: string;
   weight: number;
   priority: number;
@@ -772,6 +778,8 @@ export interface AdminModelPayload {
    */
   initial_binding?: {
     channel_id: number;
+    /** 空 = 服务端按“原生优先、OpenAI 兜底”解析 */
+    adapter_id?: string;
     upstream_model: string;
     weight: number;
     enabled: boolean;
@@ -1120,6 +1128,8 @@ export interface ChannelTestResult {
   ok: boolean;
   message: string;
   latency_ms: number;
+  /** 连通但不完整验证时的提示（如上游没有 /models） */
+  warning?: string;
   /** 命中的是**原始数组下标**（第几把），不是"可用池里的第几个" */
   key_index: number;
   key_count: number;
@@ -3513,4 +3523,56 @@ export interface PresetRestoreResult {
   /** true = 预览（已回滚），库里没有任何变化 */
   dry_run: boolean;
   groups: PresetRestoreGroup[];
+}
+
+/** 拉取上游模型的一行（POST /admin/channels/:id/upstream-models） */
+export interface ChannelUpstreamModel {
+  id: string;
+  name: string;
+  owned_by: string;
+  created_at: number;
+  suggested_model_id: string;
+  suggested_modality: Modality;
+  suggested_billing_mode: BillingMode;
+  suggested_adapter_id: string;
+  suggested_adapter_label: string;
+  adapter_fallback: boolean;
+  model_exists: boolean;
+  model_modality?: Modality;
+  model_enabled: boolean;
+  binding_exists: boolean;
+  binding_enabled: boolean;
+  supported: boolean;
+  unsupported_reason?: string;
+}
+
+export interface ChannelUpstreamModelsResult {
+  items: ChannelUpstreamModel[];
+  total: number;
+  truncated: boolean;
+  fetched_at: string;
+  via_adapter: string;
+  fallback: boolean;
+  supported_modalities: Modality[];
+}
+
+export interface ImportUpstreamModelItem {
+  upstream_model: string;
+  model_id: string;
+  display_name?: string;
+  modality: Modality;
+}
+
+export interface ImportedUpstreamModel {
+  upstream_model: string;
+  model_id: string;
+  adapter_id: string;
+}
+
+export interface ImportUpstreamModelsResult {
+  created: ImportedUpstreamModel[];
+  bound: ImportedUpstreamModel[];
+  skipped: { upstream_model: string; reason: string }[];
+  failed: { upstream_model: string; reason: string }[];
+  warnings: string[];
 }

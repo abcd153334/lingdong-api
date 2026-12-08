@@ -33,6 +33,8 @@ const (
 	ActionModelBatchStatus    = "model.batch_status"
 	ActionModelRatioUpdate    = "model.ratio.update"
 	ActionModelBindingsUpdate = "model.bindings.update"
+	// ActionModelImport 是从上游批量导入模型（建模型 + 建绑定）的汇总动作。
+	ActionModelImport = "model.import"
 
 	// 接入应用（对外 API 的归属主体）。status 单独一个动作：
 	// 「停用应用」会让所有新接入被拒，属于运营开关，与改名分开审计更易追责。
@@ -201,7 +203,7 @@ var AllowedActions = []string{
 	ActionChannelCreate, ActionChannelUpdate, ActionChannelDelete, ActionChannelTest, ActionChannelBatchStatus,
 
 	ActionModelCreate, ActionModelUpdate, ActionModelDelete, ActionModelBatchStatus,
-	ActionModelRatioUpdate, ActionModelBindingsUpdate,
+	ActionModelRatioUpdate, ActionModelBindingsUpdate, ActionModelImport,
 
 	ActionAppCreate, ActionAppUpdate, ActionAppStatus,
 	ActionAppBrandUpdate,

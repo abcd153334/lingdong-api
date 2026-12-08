@@ -55,6 +55,12 @@ func NormalizeBindings(tx *gorm.DB, modality string, items []Binding) ([]Binding
 	return out, err
 }
 
+// NormalizeBindingsWithNotes 与 NormalizeBindings 相同，但把“绑定已保存但可能跑不通”
+// 的非阻断告警一并返回给调用方（创建模型时并入 warnings）。
+func NormalizeBindingsWithNotes(tx *gorm.DB, modality string, items []Binding) ([]Binding, []BindingNote, error) {
+	return normalizeBindings(tx, modality, nil, items)
+}
+
 // NormalizeReplace 是**替换已有模型绑定**的唯一校验入口（人工抽屉、AI apply 都走它）。
 //
 // 与 NormalizeBindings 的差别只有三处，都是「已有库内状态」才能判的：
@@ -170,10 +176,19 @@ func normalizeBindings(tx *gorm.DB, modality string, m *model.Model, items []Bin
 				return nil, nil, fe(fmt.Sprintf("bindings[%d].channel_id", i),
 					"渠道「%s」已停用，不能作为绑定目标", ch.Name)
 			}
-			if !adapterSatisfiesModality(tx, ch.AdapterID, modality) {
-				return nil, nil, fe(fmt.Sprintf("bindings[%d].channel_id", i),
-					"渠道「%s」的适配器 %s 不支持模态 %s", ch.Name, ch.AdapterID, modality)
-			}
+		}
+		// 绑定级适配器：显式值必须可解析；空值按“原生优先、OpenAI 兜底”解析。
+		// 不支持该模态只记告警，不阻断保存（管理员确认上游实际能力）。
+		adapterID, warn, rerr := ResolveBindingAdapter(tx, ch.AdapterID, b.AdapterID, modality)
+		if rerr != nil {
+			return nil, nil, rerr
+		}
+		b.AdapterID = adapterID
+		out[i] = b
+		if warn != "" {
+			notes = append(notes, BindingNote{
+				ChannelID: b.ChannelID, UpstreamModel: b.UpstreamModel, Message: warn,
+			})
 		}
 		// 存量绑定：渠道状态与模态都不重判（见函数注释的豁免说明）。
 		if b.Enabled {
@@ -181,7 +196,7 @@ func normalizeBindings(tx *gorm.DB, modality string, m *model.Model, items []Bin
 		}
 		// 预检只对「会真正路由」的绑定做：禁用绑定或停用渠道不产生告警噪音。
 		if m != nil && b.Enabled && ch.Status == model.ChannelStatusEnabled {
-			if pf, supported := relay.PreflightModel(ch.AdapterID, m.ID, []byte(ch.AdapterOptions)); supported {
+			if pf, supported := relay.PreflightModel(b.AdapterID, m.ID, []byte(ch.AdapterOptions)); supported {
 				switch {
 				case !pf.OK:
 					notes = append(notes, BindingNote{
@@ -217,7 +232,7 @@ func normalizeBindings(tx *gorm.DB, modality string, m *model.Model, items []Bin
 
 	// ⑦ 端点覆盖：契约声明的每个端点都要有启用绑定能承接。
 	if m != nil {
-		if err := checkCoverageOf(tx, byID, out, contractEndpoints(tx, m.ID)); err != nil {
+		if err := checkCoverageOf(tx, byID, out, contractEndpoints(tx, m.ID), m.Modality); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -242,7 +257,7 @@ func contractEndpoints(tx *gorm.DB, modelID string) []string {
 // CheckCoverage 校验"契约声明的端点"能否被至少一个启用绑定承接。
 //
 // 这是唯一实现：提案期的覆盖校验也走这里（试跑），不再另写一份规则。
-func CheckCoverage(tx *gorm.DB, items []Binding, endpoints []string) error {
+func CheckCoverage(tx *gorm.DB, items []Binding, endpoints []string, modality string) error {
 	ids := make([]uint64, 0, len(items))
 	for _, b := range items {
 		if b.Enabled {
@@ -261,7 +276,7 @@ func CheckCoverage(tx *gorm.DB, items []Binding, endpoints []string) error {
 	for _, ch := range chans {
 		byID[ch.ID] = ch
 	}
-	return checkCoverageOf(tx, byID, items, endpoints)
+	return checkCoverageOf(tx, byID, items, endpoints, modality)
 }
 
 // checkCoverageOf 用已查出的渠道快照做端点覆盖判定（避免逐条回表）。
@@ -270,7 +285,7 @@ func CheckCoverage(tx *gorm.DB, items []Binding, endpoints []string) error {
 // （CreateTx/UpdateTx 都走它），能走到这里的未知键只可能是**历史脏值**
 // （老库里的别名/运营备注），硬拒会让"只改个权重"都保存不了。真正不支持的
 // 端点会在运行期被模态/端点闸门拦住。
-func checkCoverageOf(tx *gorm.DB, byID map[uint64]channelRow, items []Binding, endpoints []string) error {
+func checkCoverageOf(tx *gorm.DB, byID map[uint64]channelRow, items []Binding, endpoints []string, modality string) error {
 	// 没声明端点 = 没有额外承诺，没什么可校验的。
 	//
 	// `models.endpoints` 是**增量声明**（在模态默认之外还支持哪些端点），不是白名单：
@@ -288,6 +303,7 @@ func checkCoverageOf(tx *gorm.DB, byID map[uint64]channelRow, items []Binding, e
 		return nil
 	}
 	adapters := make([]string, 0, len(items))
+	anyModality := modality == ""
 	for _, b := range items {
 		if !b.Enabled {
 			continue
@@ -302,7 +318,16 @@ func checkCoverageOf(tx *gorm.DB, byID map[uint64]channelRow, items []Binding, e
 		if ch.Status != model.ChannelStatusEnabled {
 			continue
 		}
-		adapters = append(adapters, ch.AdapterID)
+		adapterID := model.EffectiveAdapterID(b.AdapterID, ch.AdapterID)
+		if !anyModality && adapterSatisfiesModality(tx, adapterID, modality) {
+			anyModality = true
+		}
+		adapters = append(adapters, adapterID)
+	}
+	// 连一个能承接该模态的适配器都没有：覆盖校验只会把“管理员已确认上游能力”
+	// 的组合再次拦死。此时只保留绑定面板的黄色告警，不再报端点覆盖错误。
+	if !anyModality {
+		return nil
 	}
 	// 一条启用绑定都没有 → 端点覆盖无从谈起（那是「模型整体不可路由」，
 	// 由「在售模型不能改成零可用」那条规则负责），这里不能重复报同一个问题：
@@ -431,7 +456,8 @@ func ApplyBindingsTx(tx *gorm.DB, m *model.Model, expectVersion int, items []Bin
 
 // bindingEqual 判断两条绑定在业务字段上是否等价（不含 created_at / 自增 id）。
 func bindingEqual(a, b Binding) bool {
-	return a.ChannelID == b.ChannelID && a.UpstreamModel == b.UpstreamModel &&
+	return a.ChannelID == b.ChannelID && a.AdapterID == b.AdapterID &&
+		a.UpstreamModel == b.UpstreamModel &&
 		a.Weight == b.Weight && a.Priority == b.Priority && a.Enabled == b.Enabled
 }
 
@@ -473,10 +499,18 @@ func DiffBindingsTx(tx *gorm.DB, modelID string, want []Binding) error {
 		old, existed := curByCh[b.ChannelID]
 		switch {
 		case !existed:
+			// 软删行仍占 (model_id, channel_id) 唯一索引；先物理清掉同键墓碑，
+			// 否则导入/重建绑定时会撞 23505（`Bindings` 默认作用域看不到它）。
+			if err := tx.Unscoped().
+				Where("model_id = ? AND channel_id = ? AND deleted_at IS NOT NULL", modelID, b.ChannelID).
+				Delete(&model.ModelBinding{}).Error; err != nil {
+				return err
+			}
 			// 用 map 落库：GORM 对带 default 的列会丢 false/0。
 			row := map[string]any{
 				"model_id":       modelID,
 				"channel_id":     b.ChannelID,
+				"adapter_id":     b.AdapterID,
 				"upstream_model": b.UpstreamModel,
 				"weight":         b.Weight,
 				"priority":       b.Priority,
@@ -491,6 +525,7 @@ func DiffBindingsTx(tx *gorm.DB, modelID string, want []Binding) error {
 			if err := tx.Model(&model.ModelBinding{}).
 				Where("model_id = ? AND channel_id = ?", modelID, b.ChannelID).
 				Updates(map[string]any{
+					"adapter_id":     b.AdapterID,
 					"upstream_model": b.UpstreamModel,
 					"weight":         b.Weight,
 					"priority":       b.Priority,
@@ -523,6 +558,7 @@ func InsertBindingsTx(tx *gorm.DB, modelID string, items []Binding) error {
 		row := map[string]any{
 			"model_id":       modelID,
 			"channel_id":     b.ChannelID,
+			"adapter_id":     b.AdapterID,
 			"upstream_model": b.UpstreamModel,
 			"weight":         b.Weight,
 			"priority":       b.Priority,
@@ -673,7 +709,7 @@ func Bindings(tx *gorm.DB, modelID string) ([]Binding, error) {
 	out := make([]Binding, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, Binding{
-			ChannelID: r.ChannelID, UpstreamModel: r.UpstreamModel,
+			ChannelID: r.ChannelID, AdapterID: r.AdapterID, UpstreamModel: r.UpstreamModel,
 			Weight: r.Weight, Priority: r.Priority, Enabled: r.Enabled,
 		})
 	}
@@ -694,6 +730,7 @@ func checkImageAsyncBinding(tx *gorm.DB, m *model.Model, byID map[uint64]channel
 	if err != nil || payload.Capabilities.Async == nil || !*payload.Capabilities.Async {
 		return nil
 	}
+	anyImage := false
 	for _, b := range items {
 		if !b.Enabled {
 			continue
@@ -702,9 +739,19 @@ func checkImageAsyncBinding(tx *gorm.DB, m *model.Model, byID map[uint64]channel
 		if !ok || ch.Status != model.ChannelStatusEnabled {
 			continue
 		}
-		if relay.TaskEndpointSupported(ch.AdapterID, "images/generations") {
+		adapterID := model.EffectiveAdapterID(b.AdapterID, ch.AdapterID)
+		if !adapterSatisfiesModality(tx, adapterID, m.Modality) {
+			continue
+		}
+		anyImage = true
+		if relay.TaskEndpointSupported(adapterID, "images/generations") {
 			return nil
 		}
+	}
+	// 没有任何启用绑定能承接 image 模态：属于“管理员已确认”的不支持组合，
+	// 由绑定告警负责，不在 async 专属闸门再拦一次。
+	if !anyImage {
+		return nil
 	}
 	return fe("bindings", "该模型声明了图片 async，但没有启用的绑定渠道支持 images/generations；请先绑定支持异步的渠道")
 }

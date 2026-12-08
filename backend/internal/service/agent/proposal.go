@@ -373,7 +373,8 @@ func buildReversePlan(p *Plan, snap *applySnapshot) (*Plan, error) {
 				id := r.ChannelID
 				w, p, e := r.Weight, r.Priority, r.Enabled
 				items = append(items, BindingItem{
-					ChannelID: id, UpstreamModel: r.UpstreamModel, Weight: &w, Priority: &p, Enabled: &e,
+					ChannelID: id, AdapterID: r.AdapterID, UpstreamModel: r.UpstreamModel,
+					Weight: &w, Priority: &p, Enabled: &e,
 				})
 			}
 			data, err := json.Marshal(BindingData{Bindings: items})

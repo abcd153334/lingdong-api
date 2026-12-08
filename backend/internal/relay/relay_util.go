@@ -72,7 +72,7 @@ func displayModality(m string) string {
 func filterCandidatesByAdapter(cands []Candidate, adapterID string) []Candidate {
 	out := make([]Candidate, 0, len(cands))
 	for _, c := range cands {
-		if c.Channel != nil && c.Channel.AdapterID == adapterID {
+		if c.Channel != nil && c.AdapterID == adapterID {
 			out = append(out, c)
 		}
 	}

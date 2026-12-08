@@ -237,6 +237,37 @@ type Adapter interface {
 	Forward(ctx context.Context, cfg *ChannelConfig, req *RelayRequest, path string) (*RawResponse, error)
 }
 
+// UpstreamModel 是上游模型列表里的一项（标准 /v1/models 的最小投影）。
+type UpstreamModel struct {
+	ID        string
+	Name      string
+	OwnedBy   string
+	CreatedAt int64
+}
+
+// UpstreamModelList 是一次模型列表结果。
+type UpstreamModelList struct {
+	Models    []UpstreamModel
+	Truncated bool
+}
+
+// ModelLister 是可选能力：适配器能列出上游模型。
+//
+// 拉取入口不按适配器硬编码：原生实现了就用原生，否则用内置 openai 兜底。
+type ModelLister interface {
+	ListModels(ctx context.Context, cfg *ChannelConfig) (UpstreamModelList, error)
+}
+
+// GetModelLister 取适配器的模型列表能力（未实现返回 false）。
+func GetModelLister(adapterID string) (ModelLister, bool) {
+	a, ok := GetAdapter(adapterID)
+	if !ok {
+		return nil, false
+	}
+	l, ok := a.(ModelLister)
+	return l, ok
+}
+
 // TaskSubmitRequest 是异步任务提交入参（S7 视频等长任务）：上游模型名 + 原始请求体（model 字段由适配器重写）。
 type TaskSubmitRequest struct {
 	UpstreamModel string

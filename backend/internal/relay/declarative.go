@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"regexp"
 	"sort"
 	"strconv"
@@ -414,11 +415,79 @@ func BuildURL(cfg *ChannelConfig, canonical string, pathID string) (string, erro
 	path := canonical
 	if v, ok := cfg.Decl.PathOverrides[canonical]; ok {
 		path = v
+	} else if BaseURLHasVersionSegment(cfg.BaseURL) &&
+		strings.HasPrefix(canonical, apidoc.APIVersionPrefix+"/") {
+		// Base URL 已带版本段（/v1、/api/v3、/api/paas/v4…）：
+		// canonical 自带的 /v1 是重复的，去掉后再拼。
+		path = strings.TrimPrefix(canonical, apidoc.APIVersionPrefix)
 	}
 	if pathID != "" && strings.Contains(path, "{id}") {
 		path = strings.ReplaceAll(path, "{id}", urlEscapePath(pathID))
 	}
 	return strings.TrimRight(cfg.BaseURL, "/") + path, nil
+}
+
+// versionSegmentPattern 是 Base URL 中“版本段”的判据。
+//
+// 只认 v + 数字（可带 beta/alpha 后缀）：/v1、/v3、/v4、/v1beta。
+// 这样既能覆盖 /api/v3、/api/paas/v4、/compatible-mode/v1、/v1beta/openai，
+// 又不会把 /openai/deployments/foo 这类路径误判成版本前缀。
+var versionSegmentPattern = regexp.MustCompile(`(?i)^v[0-9]+(beta|alpha)?$`)
+
+// BaseURLHasVersionSegment 判断 Base URL 路径中是否已包含版本段。
+//
+// 唯一实现：BuildURL、审计命令都调它，禁止在各处再写一份版本判断。
+func BaseURLHasVersionSegment(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return false
+	}
+	p := strings.Trim(u.Path, "/")
+	if p == "" {
+		return false
+	}
+	for _, seg := range strings.Split(p, "/") {
+		if versionSegmentPattern.MatchString(seg) {
+			return true
+		}
+	}
+	return false
+}
+
+// BaseURLLooksLikeEndpoint 判断 Base URL 是否以某个标准端点后缀结尾。
+//
+// 用于保存期拦截「把完整接口地址填进 Base URL」：那种值再拼一次
+// /chat/completions 会变成双后缀，且从错误信息里很难看出原因。
+func BaseURLLooksLikeEndpoint(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return false
+	}
+	p := strings.TrimRight(u.Path, "/")
+	if p == "" {
+		return false
+	}
+	for _, canonical := range CanonicalPathList() {
+		suffix := strings.TrimPrefix(canonical, apidoc.APIVersionPrefix)
+		if suffix != "" && strings.HasSuffix(p, suffix) {
+			return true
+		}
+	}
+	return false
+}
+
+// ProbeUnsupportedError 表示上游可达、但没有实现模型列表端点。
+//
+// 它必须与普通错误分开：手动测试可以把它当成“可达但未验证鉴权”的警告；
+// 熔断恢复探测不能把它当成成功，否则会把鉴权已坏的渠道重新放回选路池。
+type ProbeUnsupportedError struct {
+	StatusCode int
+	// Target 是实际请求的地址：错误文案必须带它，否则运营不知道打到哪。
+	Target string
+}
+
+func (e *ProbeUnsupportedError) Error() string {
+	return fmt.Sprintf("上游返回 %d（GET %s，未提供模型列表）", e.StatusCode, e.Target)
 }
 
 // BuildRawURL 由渠道配置与「适配器自有的完整路径」构造上游 URL。

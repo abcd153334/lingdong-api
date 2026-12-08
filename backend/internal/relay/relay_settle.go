@@ -64,7 +64,7 @@ func settleSession(c *gin.Context, sess *billing.Session, cand Candidate, usage 
 		rec.success(cm.respBody, cm.respCType)
 	}
 	in := billing.SettleInput{
-		StatusCode: status, ChannelID: cand.Channel.ID, AdapterID: cand.Channel.AdapterID,
+		StatusCode: status, ChannelID: cand.Channel.ID, AdapterID: cand.AdapterID,
 		ChannelKeyID:      cm.keyID,
 		UpstreamRequestID: upstreamID,
 		UpstreamMs:        upstreamMsOf(start, cm),
@@ -160,7 +160,7 @@ func releaseSession(c *gin.Context, sess *billing.Session, status int, cand Cand
 	var channelID uint64
 	var adapterID string
 	if cand.Channel != nil {
-		channelID, adapterID = cand.Channel.ID, cand.Channel.AdapterID
+		channelID, adapterID = cand.Channel.ID, cand.AdapterID
 	}
 	if cm == nil {
 		cm = &callMeta{}

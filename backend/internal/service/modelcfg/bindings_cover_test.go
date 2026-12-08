@@ -10,7 +10,7 @@ import (
 
 // coverOf 是「替换绑定」语义下的端点覆盖（未知端点跳过，见 checkCoverageOf）。
 func coverOf(byID map[uint64]channelRow, items []Binding, endpoints []string) error {
-	return checkCoverageOf(nil, byID, items, endpoints)
+	return checkCoverageOf(nil, byID, items, endpoints, "")
 }
 
 // 端点覆盖是「模型声明的每个端点都要有启用绑定能承接」的唯一实现

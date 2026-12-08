@@ -69,55 +69,63 @@ func requireVendor(tx *gorm.DB, vendorID string) error {
 // 墓碑处理：models 的主键就是模型名，软删的行仍然占着主键。不物理清理的话，
 // "删掉再同名重建"永远失败，而错误只是主键冲突——运营看不出原因。
 func CreateTx(tx *gorm.DB, in Input, bindings []Binding) (*model.Model, error) {
+	m, _, err := CreateTxWithNotes(tx, in, bindings)
+	return m, err
+}
+
+// CreateTxWithNotes 与 CreateTx 相同，但把“绑定已保存、但适配器/渠道可能跑不通”的
+// 非阻断告警返回给调用方。人工创建与导入需要把它并入响应 warnings。
+func CreateTxWithNotes(tx *gorm.DB, in Input, bindings []Binding) (*model.Model, []BindingNote, error) {
 	in.ID = trimSpace(in.ID)
 	if in.ID == "" {
-		return nil, fe("id", "模型 ID 不能为空")
+		return nil, nil, fe("id", "模型 ID 不能为空")
 	}
 	if err := requireVendor(tx, in.Vendor); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	// 新建必须显式给计费方式：空串会让"忘了填"变成"按 token 计费"，
 	// 而音频/图像模型的正确口径是按次/按规格 —— 差别是"永久 0 元"。
 	if !in.BillingModeSet {
-		return nil, fe("billing_mode", "新建模型必须指定计费方式（按量 / 按次 / 按规格）")
+		return nil, nil, fe("billing_mode", "新建模型必须指定计费方式（按量 / 按次 / 按规格）")
 	}
 
 	var dead model.Model
 	if err := tx.Unscoped().Where("id = ? AND deleted_at IS NOT NULL", in.ID).
 		Limit(1).Find(&dead).Error; err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if dead.ID != "" {
 		if err := tx.Unscoped().Delete(&model.Model{}, "id = ?", in.ID).Error; err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	var live int64
 	if err := tx.Model(&model.Model{}).Where("id = ?", in.ID).Count(&live).Error; err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if live > 0 {
-		return nil, ErrModelExists
+		return nil, nil, ErrModelExists
 	}
 
 	// 绑定可以为空：提案是"建模型 + 建绑定"两条 op，第一条执行时绑定还不存在。
 	// 「新建模型必须有绑定」是**提案级**规则（plan.ValidateStructure 规则 9），
 	// 不是创建单行的规则。
 	nb := bindings
+	notes := []BindingNote{}
 	if len(bindings) > 0 {
 		var err error
-		nb, err = NormalizeBindings(tx, in.Modality, bindings)
+		nb, notes, err = NormalizeBindingsWithNotes(tx, in.Modality, bindings)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 
 	if err := checkIcon(tx, in.Icon); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	m, err := Build(in)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	row := Updates(m)
@@ -127,13 +135,13 @@ func CreateTx(tx *gorm.DB, in Input, bindings []Binding) (*model.Model, error) {
 	row["updated_at"] = nowFn()
 	// 用 map 落库：GORM 对 `default:true` 的 enabled 会丢 false。
 	if err := tx.Table("models").Create(row).Error; err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := InsertBindingsTx(tx, m.ID, nb); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	m.Version = 1
-	return m, nil
+	return m, notes, nil
 }
 
 // UpdateTx 更新模型（不含绑定）。expectVersion > 0 时做乐观锁。
@@ -154,6 +162,21 @@ func UpdateTx(tx *gorm.DB, in Input, expectVersion int) (*model.Model, error) {
 	if in.Icon != nil && (cur.Icon != *in.Icon) {
 		if err := checkIcon(tx, in.Icon); err != nil {
 			return nil, err
+		}
+	}
+	// 更新也能改 enabled：与 SetEnabledTx 共用同一道启用闸门，避免人工 PUT / AI apply
+	// 把「没有任何可用绑定」的模型直接置为启用（目录在售、调用必然失败）。
+	// 放在 Build 之前：未定价草稿要先得到 ErrPriceMissing，而不是 Build 的字段错误。
+	if !cur.Enabled && in.Enabled != nil && *in.Enabled {
+		if err := checkEnablePriceTx(tx, in.ID); err != nil {
+			return nil, err
+		}
+		n, err := CountUsableBindings(tx, in.ID)
+		if err != nil {
+			return nil, err
+		}
+		if n == 0 {
+			return nil, ErrNoUsableBinding
 		}
 	}
 	m, err := Build(in)
@@ -184,6 +207,21 @@ func UpdateTx(tx *gorm.DB, in Input, expectVersion int) (*model.Model, error) {
 	return m, nil
 }
 
+// checkEnablePriceTx 是「启用模型」的价格闸门。
+//
+// UpdateTx 与 SetEnabledTx 共用：两条入口都能把 enabled 改成 true，
+// 各写一份价格判断迟早会出现「PATCH 拦住、PUT 放行」的分叉。
+func checkEnablePriceTx(tx *gorm.DB, id string) error {
+	m, err := GetTx(tx, id)
+	if err != nil {
+		return err
+	}
+	if !PricingReady(m) {
+		return ErrPriceMissing
+	}
+	return nil
+}
+
 // SetEnabledTx 启停模型（绑定不变）。
 func SetEnabledTx(tx *gorm.DB, id string, enabled bool) error {
 	// 启用前必须有一条真能路由的绑定（P0-13）。
@@ -194,6 +232,11 @@ func SetEnabledTx(tx *gorm.DB, id string, enabled bool) error {
 	// 人工启停与 AI 提案 apply 都走这里 —— 两条入口共用一份判据，
 	// 否则"AI 能把模型改成不可用状态"这类不一致永远只在一条路径上暴露。
 	if enabled {
+		// 价格完整性先于绑定：未定价草稿即使有绑定也不能上架，
+		// 否则运行期会在预检阶段 400 price_not_configured，用户看到的是“模型坏了”。
+		if err := checkEnablePriceTx(tx, id); err != nil {
+			return err
+		}
 		n, err := CountUsableBindings(tx, id)
 		if err != nil {
 			return err

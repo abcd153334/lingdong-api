@@ -171,6 +171,38 @@ describe("渠道编辑抽屉的密钥区", () => {
   });
 });
 
+describe("渠道编辑抽屉的历史特殊配置", () => {
+  it("非空历史配置只读展示，保存时原样提交", async () => {
+    const cfg = {
+      auth_header: "x-api-key",
+      path_overrides: { "/v1/chat/completions": "/v4/chat" },
+    };
+    renderForm(channel({ adapter_config: cfg }));
+    const drawer = await screen.findByRole("dialog", { name: /编辑渠道/ });
+
+    expect(within(drawer).getByText("历史特殊配置（已保留）")).toBeTruthy();
+    fireEvent.click(within(drawer).getByRole("button", { name: "保存" }));
+
+    await waitFor(() => expect(h.updateCalls).toHaveLength(1));
+    expect(h.updateCalls[0].adapter_config).toEqual(cfg);
+  });
+
+  it("清空历史配置后保存提交 null", async () => {
+    renderForm(
+      channel({
+        adapter_config: { path_overrides: { "/v1/chat/completions": "/v4/chat" } },
+      }),
+    );
+    const drawer = await screen.findByRole("dialog", { name: /编辑渠道/ });
+
+    fireEvent.click(within(drawer).getByRole("button", { name: "清空历史配置" }));
+    fireEvent.click(within(drawer).getByRole("button", { name: "保存" }));
+
+    await waitFor(() => expect(h.updateCalls).toHaveLength(1));
+    expect(h.updateCalls[0].adapter_config).toBeNull();
+  });
+});
+
 describe("渠道编辑抽屉的官网区", () => {
   it("回填自己配置的官网，并在 Base URL 旁给出可跳转的外链", async () => {
     renderForm(channel({ website: "https://duomiapi.com", website_url: "https://duomiapi.com" }));

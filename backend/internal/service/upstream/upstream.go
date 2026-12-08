@@ -25,6 +25,7 @@ import (
 	"strings"
 	"time"
 
+	"lingdong-api/internal/pkg/modality"
 	"lingdong-api/internal/pkg/ssrf"
 )
 
@@ -38,8 +39,6 @@ const (
 	fetchTimeout = 30 * time.Second
 	// maxPayloadBytes 是拉取体积上限：实测约 6.8MB，留 4 倍余量防内存放大。
 	maxPayloadBytes = 32 << 20
-	// defaultModality 是名称无法归类时的兜底模态。
-	defaultModality = "chat"
 )
 
 // devCost 是 models.dev 的 cost 结构（实测 {"input":2.5,"output":10,"cache_read":1.25}，USD/1M）。
@@ -233,29 +232,7 @@ func fold(s string) string {
 }
 
 // guessModality 按名称归类模态（上游没有可靠的模态字段，名称是唯一线索）。
+// 唯一实现已下沉到 pkg/modality，避免与导入弹窗各维护一份词表。
 func guessModality(name string) string {
-	n := strings.ToLower(name)
-	switch {
-	case strings.Contains(n, "embed"):
-		return "embedding"
-	case strings.Contains(n, "rerank"), strings.Contains(n, "reranker"):
-		return "rerank"
-	case strings.Contains(n, "moderation"), strings.Contains(n, "guard"):
-		return "moderation"
-	case strings.Contains(n, "tts"), strings.Contains(n, "whisper"), strings.Contains(n, "speech"),
-		strings.Contains(n, "audio"), strings.Contains(n, "voice"):
-		return "audio"
-	case strings.Contains(n, "video"), strings.Contains(n, "sora"), strings.Contains(n, "kling"),
-		strings.Contains(n, "veo"), strings.Contains(n, "seedance"), strings.Contains(n, "wan2"):
-		return "video"
-	case strings.Contains(n, "image"), strings.Contains(n, "dall-e"), strings.Contains(n, "dalle"),
-		strings.Contains(n, "flux"), strings.Contains(n, "seedream"), strings.Contains(n, "imagen"),
-		strings.Contains(n, "midjourney"), strings.Contains(n, "sd3"),
-		// nano-banana 与 gemini-*-image 是同一族的两套命名：前者不含 image，
-		// 只按 "image" 判会让它在结果里被归成 chat。
-		strings.Contains(n, "nano"), strings.Contains(n, "banana"):
-		return "image"
-	default:
-		return defaultModality
-	}
+	return modality.GuessFromName(name)
 }

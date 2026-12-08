@@ -472,67 +472,34 @@ test.describe("S4 渠道与适配器 · 管理台", () => {
     expect("adapter_config" in body).toBe(false);
   });
 
-  test("声明式配置：新建时随 POST 提交请求改写", async ({ page }) => {
+  test("Base URL 带版本前缀时原样保存，不产生 adapter_config", async ({ page }) => {
     await seedAuth(page, { role: 0 });
     await stubAdmin(page);
 
     await openChannel(page);
     await openNewChannel(page);
     const drawer = page.getByRole("dialog", { name: "新建渠道" });
-    await drawer.locator("#chz-name").fill("声明式上游");
-    await drawer.locator("#chz-url").fill("https://api.example.com");
+    await drawer.locator("#chz-name").fill("DeepSeek");
+    await drawer.locator("#chz-url").fill("https://api.deepseek.com/v1");
     await drawer.locator("#chz-keys").fill("sk-aaa");
-    await drawer.locator("#chz-patch").fill('{"thinking":{"type":"enabled"}}');
 
     const reqPromise = page.waitForRequest(
       (r) => r.url().includes("/api/admin/channels") && r.method() === "POST",
     );
     await drawer.getByRole("button", { name: "保存" }).click();
-    const body = (await reqPromise).postDataJSON() as Record<string, any>;
-    expect(body.adapter_config.request_patch).toEqual({ thinking: { type: "enabled" } });
+    const body = (await reqPromise).postDataJSON() as Record<string, unknown>;
+    expect(body.base_url).toBe("https://api.deepseek.com/v1");
+    expect("adapter_config" in body).toBe(false);
   });
 
-  test("声明式配置：非法 JSON 就地报错且不发请求", async ({ page }) => {
-    await seedAuth(page, { role: 0 });
-    const calls = await stubAdmin(page);
-
-    await openChannel(page);
-    await openNewChannel(page);
-    const drawer = page.getByRole("dialog", { name: "新建渠道" });
-    await drawer.locator("#chz-name").fill("坏 JSON");
-    await drawer.locator("#chz-url").fill("https://api.example.com");
-    await drawer.locator("#chz-keys").fill("sk-aaa");
-    await drawer.locator("#chz-patch").fill("{");
-
-    // 实时校验：错误就地显示在该字段下，不必等保存
-    await expect(drawer.locator(".form-item", { hasText: "请求体改写" })).toContainText("不是合法 JSON");
-    await drawer.getByRole("button", { name: "保存" }).click();
-    expect(calls).not.toContain("POST /api/admin/channels");
-  });
-
-  test("声明式配置：场景预设一键填充", async ({ page }) => {
-    await seedAuth(page, { role: 0 });
-    await stubAdmin(page);
-
-    await openChannel(page);
-    await openNewChannel(page);
-    const drawer = page.getByRole("dialog", { name: "新建渠道" });
-    await drawer.getByRole("button", { name: "Azure 风格", exact: true }).click();
-
-    await expect(drawer.locator("#chz-auth-header")).toHaveValue("api-key");
-    await expect(drawer.locator("#chz-auth-prefix")).toHaveValue("none");
-  });
-
-  test("声明式配置：编辑回填且不改动时原样提交", async ({ page }) => {
+  test("编辑历史特殊配置：只读展示，保存时原样提交", async ({ page }) => {
     await seedAuth(page, { role: 0 });
     await stubAdmin(page);
 
     await openChannel(page, "OpenAI 官方");
     await page.getByRole("button", { name: "编辑渠道" }).click();
     const drawer = page.getByRole("dialog", { name: /编辑渠道 · OpenAI 官方/ });
-
-    await expect(drawer.locator("#chz-auth-header")).toHaveValue("x-api-key");
-    await expect(drawer.locator("#chz-paths")).toHaveValue(/\/v4\/chat/);
+    await expect(drawer.getByText("历史特殊配置（已保留）")).toBeVisible();
 
     const reqPromise = page.waitForRequest(
       (r) => r.url().includes("/api/admin/channels/1") && r.method() === "PUT",
@@ -543,16 +510,14 @@ test.describe("S4 渠道与适配器 · 管理台", () => {
     expect(body.adapter_config.path_overrides["/v1/chat/completions"]).toBe("/v4/chat");
   });
 
-  test("声明式配置：清空后显式提交 null（否则清不掉）", async ({ page }) => {
+  test("清空历史特殊配置：显式提交 null", async ({ page }) => {
     await seedAuth(page, { role: 0 });
     await stubAdmin(page);
 
     await openChannel(page, "OpenAI 官方");
     await page.getByRole("button", { name: "编辑渠道" }).click();
     const drawer = page.getByRole("dialog", { name: /编辑渠道 · OpenAI 官方/ });
-    await drawer.locator("#chz-auth-header").fill("");
-    await drawer.locator("#chz-auth-prefix").fill("");
-    await drawer.locator("#chz-paths").fill("");
+    await drawer.getByRole("button", { name: "清空历史配置" }).click();
 
     const reqPromise = page.waitForRequest(
       (r) => r.url().includes("/api/admin/channels/1") && r.method() === "PUT",

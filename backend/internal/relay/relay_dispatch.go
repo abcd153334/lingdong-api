@@ -95,16 +95,16 @@ func dispatch(c *gin.Context, kind endpointKind, sess *billing.Session, candidat
 			break
 		}
 		// 能力判定必须早于限流与取 key：否则会为一个注定失败的候选解密密钥、白占限流槽位。
-		adapter, ok := GetAdapter(cand.Channel.AdapterID)
+		adapter, ok := GetAdapter(cand.AdapterID)
 		if !ok {
 			// 必须说清是「不存在 / 已停用 / 内容非法」：三者要改的东西完全不同，
 			// 而这句话是运营在调用记录里唯一能看到的原因。
-			lastErr = adapterMissReason(cand.Channel.AdapterID)
+			lastErr = adapterMissReason(cand.AdapterID)
 			skippedNoAdapter++
 			continue
 		}
 		if !adapterSupports(adapter, ukind) {
-			lastErr = fmt.Sprintf("渠道 %d（%s）不支持端点 %s", cand.Channel.ID, cand.Channel.AdapterID, kindLabel(kind))
+			lastErr = fmt.Sprintf("渠道 %d（%s）不支持端点 %s", cand.Channel.ID, cand.AdapterID, kindLabel(kind))
 			skippedNoCap++
 			continue
 		}
@@ -206,7 +206,7 @@ func dispatch(c *gin.Context, kind endpointKind, sess *billing.Session, candidat
 		}
 		start := time.Now()
 		// 插件渠道的记录要能一眼认出来：插件失败与上游失败的责任方完全不同。
-		if strings.HasPrefix(cand.Channel.AdapterID, "plugin:") {
+		if strings.HasPrefix(cand.AdapterID, "plugin:") {
 			cm.callKind = CallKindPlugin
 		}
 
@@ -279,7 +279,7 @@ func dispatch(c *gin.Context, kind endpointKind, sess *billing.Session, candidat
 				// （2026-11-04 的真实表现：12 个模型全挂，面板看不出异常）。
 				logger.L().Error("渠道配置错误，请求未出网",
 					zap.String("channel", cand.Channel.Name),
-					zap.String("adapter", cand.Channel.AdapterID),
+					zap.String("adapter", cand.AdapterID),
 					zap.Error(cfgErr))
 			}
 			// 同步出图的超时不能按「上游故障」处理：换渠道 = 重新生成一次 =

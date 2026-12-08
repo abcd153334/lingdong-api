@@ -248,6 +248,12 @@ type Transport struct {
 // 是因为「路径只有一处定义」这条规则对上游路径同样成立。
 const UpstreamVideoPollPath = "/v1/video/generations/{id}"
 
+// APIVersionPrefix 是平台对外 API 的版本前缀。
+//
+// relay 需要用它判断 Base URL 是否已经带了版本段，并在拼接时去掉重复的 /v1。
+// 路径字面量只允许出现在 apidoc，relay 必须引用这里。
+const APIVersionPrefix = "/v1"
+
 type endpointEntry struct {
 	kind Kind
 	t    Transport

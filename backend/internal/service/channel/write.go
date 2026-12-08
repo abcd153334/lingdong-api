@@ -2,12 +2,14 @@ package channel
 
 import (
 	"fmt"
+	"strings"
 
 	"gorm.io/gorm"
 
 	"lingdong-api/internal/db"
 	"lingdong-api/internal/model"
 	"lingdong-api/internal/relay"
+	"lingdong-api/internal/service/modelcfg"
 )
 
 // Create 新建渠道（至少 1 个密钥 + 至少 1 个分组）。
@@ -149,6 +151,22 @@ func Update(id uint64, req Req, base string) (*Item, error) { return UpdateTx(db
 // expectVersion==0 表示"无条件更新"：人工编辑页不传版本号（前端表单可能已经打开很久），
 // 强行要求带版本会把"编辑十分钟后保存"变成一次失败的保存。
 func UpdateTx(gdb *gorm.DB, id uint64, req Req, expectVersion int, base string) (*Item, error) {
+	var item *Item
+	err := gdb.Transaction(func(tx *gorm.DB) error {
+		it, err := updateTxInner(tx, id, req, expectVersion, base)
+		if err != nil {
+			return err
+		}
+		item = it
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return item, nil
+}
+
+func updateTxInner(gdb *gorm.DB, id uint64, req Req, expectVersion int, base string) (*Item, error) {
 	c, err := getTx(gdb, id)
 	if err != nil {
 		return nil, err
@@ -156,6 +174,7 @@ func UpdateTx(gdb *gorm.DB, id uint64, req Req, expectVersion int, base string) 
 	if err := req.normalize(); err != nil {
 		return nil, err
 	}
+	req.baseURLChanged = req.BaseURL != c.BaseURL
 	if err := req.resolveIcon(gdb.Statement.Context); err != nil {
 		return nil, err
 	}
@@ -238,12 +257,50 @@ func UpdateTx(gdb *gorm.DB, id uint64, req Req, expectVersion int, base string) 
 		// 版本不符 = 期间被别人改过。必须明确报冲突，否则人工/AI 都以为保存成功。
 		return nil, ErrConflict
 	}
+	// 换了适配器：原来走“本渠道适配器”的绑定要按新适配器重新解析；
+	// 已经落到 openai 的兜底绑定保持不动（那是明确选择）。
+	if err := recalcBindingAdaptersTx(gdb, id, c.AdapterID, req.AdapterID); err != nil {
+		return nil, err
+	}
 	c, err = getTx(gdb, id)
 	if err != nil {
 		return nil, err
 	}
 	item := toItem(c, boundModelsByChannel(gdb, []uint64{id}, base)[id], base)
 	return &item, nil
+}
+
+// recalcBindingAdaptersTx 在渠道换适配器时重算“原来走本渠道适配器”的绑定。
+//
+// 只处理 adapter_id = 旧渠道适配器的行：显式选择 openai 兜底的绑定不动。
+// 失败返回错误，由 UpdateTx 的事务整体回滚，避免渠道已换、绑定还指向旧协议的半更新。
+func recalcBindingAdaptersTx(tx *gorm.DB, channelID uint64, oldAdapter, newAdapter string) error {
+	oldAdapter = strings.TrimSpace(oldAdapter)
+	newAdapter = strings.TrimSpace(newAdapter)
+	if oldAdapter == "" || oldAdapter == newAdapter {
+		return nil
+	}
+	var rows []model.ModelBinding
+	if err := tx.Where("channel_id = ? AND deleted_at IS NULL AND adapter_id = ?", channelID, oldAdapter).
+		Find(&rows).Error; err != nil {
+		return err
+	}
+	for _, b := range rows {
+		var m model.Model
+		if err := tx.Select("id", "modality").Where("id = ?", b.ModelID).First(&m).Error; err != nil {
+			// 模型已删除/不可见：绑定本身很快会被清理，无需阻断渠道保存。
+			continue
+		}
+		adapterID, _, err := modelcfg.ResolveBindingAdapter(tx, newAdapter, "", m.Modality)
+		if err != nil {
+			return err
+		}
+		if err := tx.Model(&model.ModelBinding{}).Where("id = ?", b.ID).
+			Update("adapter_id", adapterID).Error; err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Delete 删除渠道；仍被模型绑定时拒绝（对齐原型「有绑定模型拒绝删除」）。

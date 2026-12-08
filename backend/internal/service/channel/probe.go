@@ -2,6 +2,7 @@ package channel
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"math/rand"
@@ -29,16 +30,20 @@ func Test(ctx context.Context, id uint64) (*TestResult, error) {
 		return nil, err
 	}
 	// 手动测试保持原语义：整池逐把试，用请求自己的 ctx（HTTP 超时会兜住）。
-	return connectivity(ctx, c, 0, 0)
+	// allowProbeUnsupported=true：上游没有 /models 时按“可达但未验证鉴权”警告放行。
+	return connectivity(ctx, c, 0, 0, true)
 }
 
 // Probe 执行连通探测（供熔断恢复 Worker 使用）：不做启用态前置校验，其余同 Test。
+//
+// 必须严格：探测的唯一职责是判断“渠道是否真的能恢复”，
+// 不能把“404 未验证鉴权”当成成功，否则鉴权已坏的渠道会被重新放回选路池。
 func Probe(ctx context.Context, id uint64) (*TestResult, error) {
 	c, err := get(id)
 	if err != nil {
 		return nil, err
 	}
-	return connectivity(ctx, c, 0, 0)
+	return connectivity(ctx, c, 0, 0, false)
 }
 
 // probeMaxKeys 是一轮探测最多尝试的密钥数。
@@ -61,12 +66,43 @@ func ProbeOne(ctx context.Context, id uint64) (*TestResult, error) {
 	// 第一把超时就把整轮判死，剩下的 key 一次都没试过。
 	ctx, cancel := context.WithTimeout(ctx, probeKeyTimeout*probeMaxKeys)
 	defer cancel()
-	return connectivity(ctx, c, probeMaxKeys, probeKeyTimeout)
+	return connectivity(ctx, c, probeMaxKeys, probeKeyTimeout, false)
+}
+
+// probeOutcome 是单次探测结果的分类（纯函数输出，便于单测）。
+type probeOutcome struct {
+	success bool
+	warning string
+	// stop 表示“不是 key 的问题，本轮直接结束”：手动测试的 probe-unsupported
+	// 与严格探测的 probe-unsupported 都属于这一类，只是 success 不同。
+	stop bool
+}
+
+// classifyProbeError 区分「成功」「无模型列表」「普通错误」。
+//
+// 手动测试允许把 probe-unsupported 当成功 + 警告；
+// 熔断恢复探测必须把它当失败（stop=true, success=false），不能恢复渠道。
+func classifyProbeError(err error, allowProbeUnsupported bool) probeOutcome {
+	if err == nil {
+		return probeOutcome{success: true}
+	}
+	var probeErr *relay.ProbeUnsupportedError
+	if errors.As(err, &probeErr) {
+		if allowProbeUnsupported {
+			return probeOutcome{success: true, warning: "上游未提供模型列表，未验证鉴权", stop: true}
+		}
+		return probeOutcome{stop: true}
+	}
+	return probeOutcome{}
 }
 
 // connectivity 是 Test/Probe 共用主体：遍历密钥池测试并把结果落入 channels.health。
 // maxKeys>0 时最多尝试 maxKeys 枚；perKey>0 时每枚单独限时（0 = 共用调用方 ctx）。
-func connectivity(ctx context.Context, c *model.Channel, maxKeys int, perKey time.Duration) (*TestResult, error) {
+//
+// allowProbeUnsupported 区分两种调用方：
+//   - 手动 Test：true，上游没有 /models 时记成功 + Warning；
+//   - 熔断恢复 Probe/ProbeOne：false，同样响应必须记失败，不能恢复渠道。
+func connectivity(ctx context.Context, c *model.Channel, maxKeys int, perKey time.Duration, allowProbeUnsupported bool) (*TestResult, error) {
 	adapter, ok := relay.GetAdapter(c.AdapterID)
 	if !ok {
 		return nil, ErrNoAdapter
@@ -95,6 +131,7 @@ func connectivity(ctx context.Context, c *model.Channel, maxKeys int, perKey tim
 	}
 	start := time.Now()
 	var lastErr error
+	var warning string
 	hit := -1
 	var hitEntry channelkeys.Entry
 	for _, e := range order {
@@ -107,19 +144,27 @@ func connectivity(ctx context.Context, c *model.Channel, maxKeys int, perKey tim
 		}
 		err := adapter.Test(kctx, cfg)
 		kcancel()
-		if err != nil {
-			// 只有「上游明确说这枚 key 没权限」才冷它。
-			//
-			// 探活是熔断渠道唯一的观察者：不冷的话，一枚坏 key 会让每一轮都从它开始，
-			// 试满 probeMaxKeys 把就整轮判死，渠道永不自愈。
-			relay.CoolKeyIfAuth(c, relay.KeyRef{Key: e.Plain, Index: e.Index, ID: e.ID}, err)
-			lastErr = err
-			continue
+		out := classifyProbeError(err, allowProbeUnsupported)
+		if out.success {
+			// 探通（或手动测试允许的“无模型列表”）：清掉冷却，标记命中。
+			keyhealth.Clear(ctx, c.ID, e.ID)
+			hit, hitEntry = e.Index, e
+			warning = out.warning
+			lastErr = nil
+			break
 		}
-		// 探通 = 这枚 key 已被证明可用：清掉冷却与退避，让它立刻回到选路池。
-		keyhealth.Clear(ctx, c.ID, e.ID)
-		hit, hitEntry = e.Index, e
-		break
+		if out.stop {
+			// 上游没有模型列表且当前是严格探测：不是 key 的问题，直接判本轮失败。
+			lastErr = err
+			break
+		}
+		// 普通错误：只有「上游明确说这枚 key 没权限」才冷它。
+		//
+		// 探活是熔断渠道唯一的观察者：不冷的话，一枚坏 key 会让每一轮都从它开始，
+		// 试满 probeMaxKeys 把就整轮判死，渠道永不自愈。
+		relay.CoolKeyIfAuth(c, relay.KeyRef{Key: e.Plain, Index: e.Index, ID: e.ID}, err)
+		lastErr = err
+		continue
 	}
 
 	// P2-10：健康快照是「读-改-写」的 JSONB，原先没有任何并发保护：
@@ -137,7 +182,7 @@ func connectivity(ctx context.Context, c *model.Channel, maxKeys int, perKey tim
 	}
 
 	res := &TestResult{OK: hit >= 0, KeyIndex: hit, KeyCount: keyCount(c.Keys),
-		LatencyMS: time.Since(start).Milliseconds()}
+		LatencyMS: time.Since(start).Milliseconds(), Warning: warning}
 	if res.OK {
 		alias, _ := channelkeys.ParseMeta(c.KeyMeta).Effective(hitEntry.ID)
 		res.KeyID, res.KeyAlias, res.KeyFingerprint = hitEntry.ID, alias,

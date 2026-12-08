@@ -204,9 +204,11 @@ func ModelsBySpec(db *gorm.DB, slug string) ([]string, error) {
 		return nil, nil
 	}
 	var ids []string
+	adapterID := "spec:" + slug
 	err := db.Table("model_bindings b").
 		Joins("JOIN channels c ON c.id = b.channel_id").
-		Where("c.adapter_id = ? AND b.deleted_at IS NULL AND c.deleted_at IS NULL", "spec:"+slug).
+		Where("(b.adapter_id = ? OR (b.adapter_id = '' AND c.adapter_id = ?))"+
+			" AND b.deleted_at IS NULL AND c.deleted_at IS NULL", adapterID, adapterID).
 		Order("b.model_id ASC").
 		Select("DISTINCT b.model_id").
 		Scan(&ids).Error

@@ -567,7 +567,7 @@ func (j *TaskPollingJob) onPollFailure(ctx context.Context, t *model.Task, ch *m
 		logger.L().Warn("上游任务不存在，判定失败并全额退款",
 			zap.Bool("poll_not_found", true),
 			zap.Uint64("task_id", t.ID), zap.Uint64("channel_id", ch.ID),
-			zap.String("adapter", ch.AdapterID), zap.String("upstream_id", t.UpstreamTaskID), zap.Error(err))
+			zap.String("adapter", t.Platform), zap.String("upstream_id", t.UpstreamTaskID), zap.Error(err))
 		if e := task.Fail(ctx, t, "上游任务不存在（可能已被上游清理），无法继续查询"); e != nil {
 			logger.L().Warn("任务失败推进失败", zap.Uint64("task_id", t.ID), zap.Error(e))
 		}
@@ -604,7 +604,7 @@ func (j *TaskPollingJob) onPollFailure(ctx context.Context, t *model.Task, ch *m
 	logger.L().Warn("任务轮询连续失败超限，判定失败并全额退款",
 		zap.Bool("poll_give_up", true), zap.String("poll_class", pollClassName(class)),
 		zap.Uint64("task_id", t.ID), zap.Uint64("channel_id", ch.ID),
-		zap.String("adapter", ch.AdapterID), zap.Int("fails", n),
+		zap.String("adapter", t.Platform), zap.Int("fails", n),
 		zap.Duration("failed_for", time.Since(since)), zap.Error(err))
 	if e := task.FailTimeout(ctx, t, reason); e != nil {
 		logger.L().Warn("任务失败推进失败", zap.Uint64("task_id", t.ID), zap.Error(e))

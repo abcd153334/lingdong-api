@@ -39,7 +39,7 @@ func Collect(db *gorm.DB, modelID string) ([]BindingFacts, error) {
 		if !ok {
 			continue
 		}
-		out = append(out, factsOfChannel(c.AdapterID))
+		out = append(out, factsOfChannel(model.EffectiveAdapterID(b.AdapterID, c.AdapterID)))
 	}
 	return out, nil
 }
