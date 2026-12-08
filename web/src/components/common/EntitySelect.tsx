@@ -253,7 +253,17 @@ export function EntitySelect({
   if (searchable) {
     return (
       <>
-        <div className={cn("esel esel--search", open && "is-open", className)}>
+        <div
+          className={cn("esel esel--search", open && "is-open", className)}
+          // 整块都像输入框：点内边距/箭头也要把焦点交给输入框，
+          // 否则用户点右侧箭头时毫无反应。输入框已聚焦时不再重复 focus，
+          // 避免打断正在拖选文本。
+          onClick={() => {
+            if (!disabled && document.activeElement !== inputRef.current) {
+              inputRef.current?.focus();
+            }
+          }}
+        >
           <input
             id={id}
             ref={inputRef}
@@ -280,7 +290,7 @@ export function EntitySelect({
             }}
             onKeyDown={onKeyDown}
           />
-          <Icon name="chevronDown" size={14} className={cn("esel-caret", open && "is-open")} />
+          <Icon name="chevronDown" size={12} className={cn("esel-caret", open && "is-open")} />
         </div>
         {panel}
       </>
@@ -316,7 +326,7 @@ export function EntitySelect({
         ) : (
           <span className="esel-empty">{placeholder}</span>
         )}
-        <Icon name="chevronDown" size={14} className={cn("esel-caret", open && "is-open")} />
+        <Icon name="chevronDown" size={12} className={cn("esel-caret", open && "is-open")} />
       </button>
       {panel}
     </>

@@ -31,12 +31,16 @@
   background: var(--bg);
   color: var(--t1);
   font-size: 14px;
+  /* 文档站不加载 components.css，原生 select 弹层/滚动条/日期控件必须
+     在这里显式声明配色方案，否则暗色主题下会弹出亮色系统控件。 */
+  color-scheme: light;
   -webkit-font-smoothing: antialiased;
 }
 
 html[data-theme="dark"] .d-root {
   --d-code-bg: #0b0e16;
   --d-code-tx: #e5e7eb;
+  color-scheme: dark;
 }
 
 /* ── 移动顶栏 ── */
@@ -1497,6 +1501,16 @@ html[data-theme="dark"] .d-root {
   color: var(--t1);
   font-family: inherit;
   font-size: 12px;
+}
+/* 与 .d-tinput:focus 同一套焦点视觉：文档站不加载全局 select:focus。 */
+.d-tsel:focus {
+  outline: 0;
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px var(--primary-bg);
+}
+.d-tsel:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
 }
 
 /* 请求预览：默认折叠（右栏本来就在给表单让高度），展开后自身限高内滚，

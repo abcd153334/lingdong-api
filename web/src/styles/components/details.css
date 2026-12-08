@@ -706,13 +706,15 @@
 }
 /* 试运行的"密钥来源"下拉：与同排 .btn 同高，不写死宽度（列宽归容器） */
 .adx-sel {
+  width: auto;
   height: var(--ctl-h);
   min-width: 0;
   max-width: 260px;
-  padding: 0 8px;
+  /* 右侧给全局自绘箭头留位；background 简写会清掉箭头。 */
+  padding: 0 30px 0 8px;
   border: 1px solid var(--border);
   border-radius: var(--r-sm);
-  background: var(--card);
+  background-color: var(--card);
   color: var(--t1);
   font-family: inherit;
   font-size: 12.5px;

@@ -647,18 +647,25 @@ textarea {
 /* 原生部件（日期弹层、resize 手柄、select 弹层、滚动条）的配色由 tokens.css
    的 :root / [data-theme="dark"] 上的 color-scheme 统一决定 —— 它是继承属性，
    写一次全树生效。这里不再逐控件重复（那正是改造前「只有日期框变色」的来源）。 */
-/* 下拉：统一自绘箭头（消除各平台原生箭头差异） */
+/* 下拉：统一自绘箭头（消除各平台原生箭头差异）。
+   箭头用两层线性渐变 + var(--t3) 画出，明暗主题自动跟随，不再维护
+   两套 data-URI；这也避免自定义 select 用 background 简写时把箭头一并清掉。 */
 select {
   appearance: none;
   -webkit-appearance: none;
   padding-right: 34px;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%239ca3af' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--t3) 50%),
+    linear-gradient(135deg, var(--t3) 50%, transparent 50%);
+  background-position:
+    calc(100% - 16px) calc(50% - 2px),
+    calc(100% - 11px) calc(50% - 2px);
+  background-size: 5px 5px, 5px 5px;
   background-repeat: no-repeat;
-  background-position: right 11px center;
-  background-size: 12px;
 }
-[data-theme="dark"] select {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%236b7280' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+select:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
 }
 input:focus,
 select:focus,
@@ -727,6 +734,11 @@ textarea {
   min-height: 40px;
   background: var(--card);
 }
+/* 复合控件契约：焦点环归外框，内层 input 只负责输入。 */
+.tag-input:focus-within {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px var(--primary-bg);
+}
 .tag-input .tg {
   background: var(--primary-bg);
   color: var(--primary);
@@ -746,6 +758,13 @@ textarea {
   min-width: 110px;
   background: transparent;
   box-shadow: none;
+}
+.tag-input input:focus,
+.tag-input input:focus-visible {
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  outline: none;
 }
 .strength {
   display: flex;

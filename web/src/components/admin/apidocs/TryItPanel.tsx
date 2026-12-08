@@ -4,6 +4,7 @@ import { confirmDialog } from "@/components/common/ConfirmDialog";
 import { Field } from "@/components/common/Field";
 import { Input } from "@/components/common/Input";
 import { SegmentedChips } from "@/components/common/SegmentedChips";
+import { Select } from "@/components/common/Select";
 import { Textarea } from "@/components/common/Textarea";
 import { Tip } from "@/components/common/Tip";
 import { toastOk, toastErr } from "@/components/common/Toaster";
@@ -278,17 +279,15 @@ export function TryItPanel({ e }: { e: ApiDocEndpoint }) {
             <div className="adx-acts">
               {mine.length > 0 ? (
                 <>
-                  <select
+                  <Select
                     className="adx-sel"
+                    aria-label="选择密钥"
                     value={current ?? ""}
                     onChange={(ev) => setPickId(Number(ev.target.value))}
-                  >
-                    {mine.map((k) => (
-                      <option key={k.id} value={k.id}>
-                        {k.name}（{k.key_prefix}…）
-                      </option>
-                    ))}
-                  </select>
+                    items={mine.map(
+                      (k) => [String(k.id), `${k.name}（${k.key_prefix}…）`] as [string, string],
+                    )}
+                  />
                   <button
                     type="button"
                     className="btn"

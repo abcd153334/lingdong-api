@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import { confirmDialog } from "@/components/common/ConfirmDialog";
 import { SegmentedChips } from "@/components/common/SegmentedChips";
+import { Select } from "@/components/common/Select";
 import { Tip } from "@/components/common/Tip";
 import { toastErr } from "@/components/common/Toaster";
 import { probeRequest, type ProbeResult } from "@/lib/apidocs/probe";
@@ -286,17 +287,15 @@ export function TryPanel({
               （`useMyKey` 里 `enabled` 判断），所以这里只看列表有没有内容。 */}
           {myKeys.length > 0 ? (
             <div className="d-tkeyrow">
-              <select
+              <Select
                 className="d-tsel"
+                aria-label="选择密钥"
                 value={current ?? ""}
                 onChange={(e) => setPickId(Number(e.target.value))}
-              >
-                {myKeys.map((k) => (
-                  <option key={k.id} value={k.id}>
-                    {k.name}（{k.key_prefix}…）
-                  </option>
-                ))}
-              </select>
+                items={myKeys.map(
+                  (k) => [String(k.id), `${k.name}（${k.key_prefix}…）`] as [string, string],
+                )}
+              />
               <button
                 type="button"
                 className="d-iconbtn"
