@@ -16,7 +16,8 @@ func TestSetEnabledAutoEnablesPresetBinding(t *testing.T) {
 	modelID := "m-preset"
 	m := model.Model{
 		ID: modelID, DisplayName: modelID, Vendor: "openai", Modality: "image",
-		BillingMode: model.BillingModeSpec, PresetGroup: "builtin.volcengine_ark", Enabled: false,
+		BillingMode: model.BillingModeSpec, SpecPrices: pricedImageSpec(),
+		PresetGroup: "builtin.volcengine_ark", Enabled: false,
 	}
 	if err := gdb.Select("*").Create(&m).Error; err != nil {
 		t.Fatalf("造内置模型失败: %v", err)
@@ -66,7 +67,7 @@ func TestSetEnabledDoesNotAutoEnableOperatorModel(t *testing.T) {
 	modelID := "m-operator"
 	m := model.Model{
 		ID: modelID, DisplayName: modelID, Vendor: "openai", Modality: "image",
-		BillingMode: model.BillingModeSpec, Enabled: false,
+		BillingMode: model.BillingModeSpec, SpecPrices: pricedImageSpec(), Enabled: false,
 	}
 	if err := gdb.Select("*").Create(&m).Error; err != nil {
 		t.Fatalf("造模型失败: %v", err)
@@ -104,7 +105,8 @@ func TestSetEnabledPresetChannelDisabledStillFails(t *testing.T) {
 	modelID := "m-preset-off"
 	m := model.Model{
 		ID: modelID, DisplayName: modelID, Vendor: "openai", Modality: "image",
-		BillingMode: model.BillingModeSpec, PresetGroup: "builtin.volcengine_ark", Enabled: false,
+		BillingMode: model.BillingModeSpec, SpecPrices: pricedImageSpec(),
+		PresetGroup: "builtin.volcengine_ark", Enabled: false,
 	}
 	if err := gdb.Select("*").Create(&m).Error; err != nil {
 		t.Fatalf("造模型失败: %v", err)
@@ -136,4 +138,10 @@ func TestSetEnabledPresetChannelDisabledStillFails(t *testing.T) {
 	if err := SetEnabledTx(gdb, modelID, true); !errors.Is(err, ErrNoUsableBinding) {
 		t.Fatalf("渠道停用时应保持不可启用，期望 ErrNoUsableBinding，实际：%v", err)
 	}
+}
+
+// pricedImageSpec 给“启用预设绑定”用例一个价格完整的图片模型：
+// 价格闸门先于绑定自动启用，未定价模型会在更早一步被拒。
+func pricedImageSpec() model.SpecPrices {
+	return model.SpecPrices{Kind: "per_image", TierPrice: map[string]int64{"1K": 9000}, MaxN: i64p(4)}
 }

@@ -136,29 +136,26 @@ func mustCreateChannel(t *testing.T, gdb *gorm.DB, name, adapterID string, statu
 	return ch.ID
 }
 
-// TestBindingRejectsModalityMismatch 断言「适配器能力与模型模态不符」在保存期被拒。
+// TestBindingFallsBackToOpenAIWhenNativeUnsupported 断言「渠道原生不支持该模态」自动走 OpenAI 兜底。
 //
-// autodl 的 SupportsEndpoint 全 false、只做异步视频任务，因此它不能承接 chat 模型。
-func TestBindingRejectsModalityMismatch(t *testing.T) {
+// autodl 的 SupportsEndpoint 全 false、只做异步视频任务；chat 模型绑它时
+// 不应被拒绝，而是把绑定适配器解析成 openai（管理员仍可按显式选择覆盖）。
+func TestBindingFallsBackToOpenAIWhenNativeUnsupported(t *testing.T) {
 	gdb := withBindingDB(t)
 	mustCreateModel(t, gdb, model.Model{ID: "gpt-4o", Vendor: "openai", Modality: "chat", Enabled: true})
 	chID := mustCreateChannel(t, gdb, "视频渠道", "autodl", 1)
 
 	code, body := putBindings(t, "gpt-4o",
 		`{"bindings":[{"channel_id":`+strconv.FormatUint(chID, 10)+`,"weight":1,`+upstreamJSON+`}]}`)
-	if code != http.StatusBadRequest {
-		t.Fatalf("模态不匹配应 400，实际 %d：%s", code, body)
+	if code != http.StatusOK {
+		t.Fatalf("原生不支持时应走 OpenAI 兜底并保存，实际 %d：%s", code, body)
 	}
-	if !strings.Contains(body, "不支持") || !strings.Contains(body, "视频渠道") {
-		t.Fatalf("错误应点名渠道与模态，实际：%s", body)
+	var row model.ModelBinding
+	if err := gdb.Where("model_id = ? AND channel_id = ?", "gpt-4o", chID).Take(&row).Error; err != nil {
+		t.Fatalf("读取绑定失败: %v", err)
 	}
-	// 校验失败不得留下半条绑定。
-	var n int64
-	if err := gdb.Model(&model.ModelBinding{}).Where("model_id = ?", "gpt-4o").Count(&n).Error; err != nil {
-		t.Fatalf("统计绑定失败: %v", err)
-	}
-	if n != 0 {
-		t.Fatalf("校验失败不应落库任何绑定，实际 %d 条", n)
+	if row.AdapterID != "openai" {
+		t.Fatalf("绑定适配器应为 openai 兜底，实际 %q", row.AdapterID)
 	}
 }
 
@@ -248,20 +245,29 @@ func TestBindingEmbeddingModelOnOpenAIChannel(t *testing.T) {
 	}
 }
 
-// TestBindingUnknownEndpointNotBlocking 断言无法识别的端点写法不参与能力校验。
-//
-// 存量库里可能存在历史别名或运营备注（如 "openai-compat"）。硬拒会让「改个模型名」
-// 都保存不了，代价远大于收益；真正不支持的端点会在运行期被模态闸门拦住。
-func TestBindingUnknownEndpointNotBlocking(t *testing.T) {
+// TestBindingExplicitUnsupportedAdapterSavesWithWarning 断言显式选择不支持的协议时
+// **保存成功但返回告警**，由管理员确认上游实际能力；不再硬拒。
+func TestBindingExplicitUnsupportedAdapterSavesWithWarning(t *testing.T) {
 	gdb := withBindingDB(t)
 	mustCreateModel(t, gdb, model.Model{
 		ID: "gpt-4o", Vendor: "openai", Modality: "chat", Enabled: true,
 	})
 	chID := mustCreateChannel(t, gdb, "视频渠道", "autodl", 1)
-	// chat/completions 本身就无法被 autodl 承接 → 仍应 400（证明已知端点仍在校验）。
-	body := `{"bindings":[{"channel_id":` + strconv.FormatUint(chID, 10) + `,"weight":1,` + upstreamJSON + `}]}`
-	if code, resp := putBindings(t, "gpt-4o", body); code != http.StatusBadRequest {
-		t.Fatalf("已知端点不被承接应 400，实际 %d：%s", code, resp)
+	body := `{"bindings":[{"channel_id":` + strconv.FormatUint(chID, 10) +
+		`,"adapter_id":"autodl","weight":1,` + upstreamJSON + `}]}`
+	code, resp := putBindings(t, "gpt-4o", body)
+	if code != http.StatusOK {
+		t.Fatalf("显式不支持的协议应保存成功并告警，实际 %d：%s", code, resp)
+	}
+	if !strings.Contains(resp, "不支持模态") {
+		t.Fatalf("响应应包含非阻断告警，实际：%s", resp)
+	}
+	var row model.ModelBinding
+	if err := gdb.Where("model_id = ? AND channel_id = ?", "gpt-4o", chID).Take(&row).Error; err != nil {
+		t.Fatalf("读取绑定失败: %v", err)
+	}
+	if row.AdapterID != "autodl" {
+		t.Fatalf("显式协议应原样落库，实际 %q", row.AdapterID)
 	}
 }
 

@@ -39,7 +39,9 @@ func withChannelDB(t *testing.T) *gorm.DB {
 	if err != nil {
 		t.Fatalf("连接测试 schema 失败: %v", err)
 	}
-	if err := gdb.AutoMigrate(&model.Channel{}); err != nil {
+	// 渠道更新后会回显该渠道上的模型绑定，绑定表必须一起迁移；
+	// 缺表时事务内 SELECT 失败，表现为 "commit unexpectedly resulted in rollback"。
+	if err := gdb.AutoMigrate(&model.Channel{}, &model.ModelBinding{}); err != nil {
 		t.Fatalf("迁移测试表失败: %v", err)
 	}
 	prev := db.DB
