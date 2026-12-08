@@ -1,113 +1,94 @@
-# 入口层（TLS / 反代 / 证书 / 超时）
+# HTTPS 入口配置（附录）
 
-> 部署主流程见 [`deploy/README.md`](../README.md)；本文只说明入口模板的差异。
-> 部署时不需要先读本文，按主 README 的「对外 HTTPS」一节操作即可。
+> 主部署流程见 [`deploy/README.md`](../README.md)。这一层只做一件事：
+> 把明文 HTTP 变成 HTTPS，并且不在长请求上掐断连接。
 
-这一层只解决一件事：**把明文 HTTP 变成可信的 HTTPS，并且不在长请求上掐断连接**。
-它不在 `docker-compose.yml` 里，因为它取决于你把机器放在哪。
+## 先记住两个端口
 
-## 先记住两个数字
-
-| 数字 | 是什么 |
+| 端口 | 作用 |
 |---|---|
-| `8088` | 本系统**唯一对外端口**（宿主 `127.0.0.1:8088` → 应用的 8080），`deploy/.env` 的 `APP_PORT` 可改 |
+| `8088` | 应用在宿主机上的唯一端口，默认只监听 `127.0.0.1` |
 | `443` | 用户真正访问的端口，由下面两种入口之一提供 |
 
-**不要再给入口层配静态缓存、gzip、多余安全响应头**：这些由应用自己下发（`internal/webui`），
-入口层只做 TLS 与转发。唯一例外是 `X-Content-Type-Options: nosniff`（应用只在部分响应上设置，
-入口层补全更安全）；HSTS 按下面的上线顺序显式开启。配两遍只会出现两套真相源 ——
-以前那套 nginx 配置就因此同时存在"双份 Cache-Control"和"nosniff 被 `add_header` 中断"两个 bug。
+入口层**不要**再配静态缓存、gzip 或多套安全响应头——这些应用自己会下发。
+入口层只保留 `X-Content-Type-Options: nosniff`，HSTS 按下面的顺序单独开。
 
-## 两种正式入口，选一种
+## 两种入口，选一种
 
-| | **A. 宝塔面板反代** | **B. 独立 nginx（本仓模板）** |
+| | 宝塔面板反代 | 独立 nginx |
 |---|---|---|
-| 适用 | 机器上已经装了宝塔，站点点几下就能建 | 干净的云主机，不想装面板 |
-| 配置 | 面板「网站 → 反向代理」→ `http://127.0.0.1:8088`，再用本仓模板覆盖面板生成的文件 | `deploy/edge/nginx/*.template` + `certbot` |
-| 文件 | [`bt/`](bt/README.md)、[`bt/proxy.conf.template`](bt/proxy.conf.template) | [`nginx/lingdong.tls.conf.template`](nginx/lingdong.tls.conf.template)、[`nginx/snippets/`](nginx/snippets/) |
-| 证书 | 面板「SSL → Let's Encrypt」一键 | `certbot certonly --webroot` |
-| 谁管配置 | 面板会重写，改完要复核 | 你自己，副本即真相 |
+| 适合 | 机器上已经装了宝塔 | 干净云主机 |
+| 做法 | 建站 → 反向代理到 `http://127.0.0.1:8088` → 申请证书 | 用本目录模板 + certbot |
+| 配置文件 | [`bt/README.md`](bt/README.md) | [`nginx/`](nginx/) |
+| 证书 | 面板一键申请 | `certbot certonly --webroot` |
 
-**A 的关键动作只有一个**：把面板默认的四个值改掉（超时 960s、关 buffering、
-请求体 256m、透传 `X-Forwarded-Host $http_host`）。细节见 [`bt/README.md`](bt/README.md)，
-那里逐条写了"不改的后果"。
+宝塔入口请直接看 [`bt/README.md`](bt/README.md)。下面只讲独立 nginx。
 
-**B 的关键动作是替换三个占位符**：
+## 独立 nginx：4 步
 
 ```bash
-# __DOMAIN__   对外域名
-# __WEBROOT__  ACME webroot 目录（如 /var/www/letsencrypt）
-# __UPSTREAM__ http://127.0.0.1:8088        ← 就是本系统的入口
+# 1) 替换占位符：__DOMAIN__ 域名 / __WEBROOT__ 证书校验目录 / __UPSTREAM__ 应用地址
 sed -e 's|__DOMAIN__|api.example.com|g' \
     -e 's|__WEBROOT__|/var/www/letsencrypt|g' \
     -e 's|__UPSTREAM__|http://127.0.0.1:8088|g' \
     deploy/edge/nginx/lingdong.tls.conf.template > /etc/nginx/conf.d/lingdong.conf
+
+# 2) 复制公共片段
 cp deploy/edge/nginx/snippets/*.conf /etc/nginx/snippets/
-nginx -t && nginx -s reload
+
+# 3) 检查语法
+nginx -t
+
+# 4) 重载
+nginx -s reload
 ```
 
-> 两种入口都**不要**把 8088 直接对公网放开。它是明文口：没有证书，会话票据会明文过链路。
-> `127.0.0.1` 绑定已经保证了只有本机入口能访问它。
+### 必改的 4 个值
 
-## 文件说明
+不管用哪种入口，下面 4 项必须改，否则会出现用户可见的故障：
 
-```
-bt/                                 形态 A：宝塔面板（操作步骤 + proxy.conf 模板）
-nginx/snippets/timeouts.conf        超时与体积的唯一来源
-nginx/snippets/proxy-common.conf    反代头的唯一来源
-nginx/lingdong.tls.conf.template   完整节点（页面 + API）
-nginx/api.tls.conf.template        纯 API 节点（api 模式，域名根 404）
-```
+| 配置 | 改成 | 不改的后果 |
+|---|---|---|
+| `proxy_read_timeout` | `960s` | 出图等长请求固定第 60 秒收到 504 |
+| `proxy_send_timeout` | `960s` | 大响应或流式输出被中途掐断 |
+| `proxy_buffering` | `off` | 图片和流式输出被缓冲，首字节很慢 |
+| `client_max_body_size` | `256m` | 超过 1M 的参考图直接 413 |
 
-## 三条必须理解的规则
+还必须传：
 
-### 1. 超时是一个阶梯，不是一堆数字
+- `X-Forwarded-Host $http_host`：告诉后端用户实际访问的地址（含端口）。用 `$host` 会丢端口，
+  非 443 端口访问时登录可能 403。
+- `X-Forwarded-Proto $scheme`：后端据此判断是不是 HTTPS，决定 Cookie 是否加 `Secure`。
 
-```
-客户端 SDK ≥ 960s  >  本层 proxy_read_timeout 960s  >  应用同步等待 780s（上限 900s）  >  单次上游 60s
-```
+## HSTS 的上线顺序
 
-- 外层必须**严格大于**内层（相等都不行）：相等时两边同时超时，谁先写响应是不确定的。
-- 只改一层等于没改：外层 60s、内层 780s，用户仍然在第 60 秒收到一个 HTML 504。
-- 每层改哪里：SDK = 调用方代码；本层 = `snippets/timeouts.conf`（宝塔见 `bt/proxy.conf.template`）；
-  应用 = `LD_DUOMI_SYNC_IMAGE_WAIT_SEC`；上游 = 适配器。
+1. 先只开 80，确认 `/.well-known/acme-challenge/` 能访问，签下证书。
+2. 开 443，**先不要加 HSTS**，用浏览器和 `curl` 各验一遍。
+3. 确认没问题后，再打开 `Strict-Transport-Security`。
+4. 出问题时只能把 `max-age` 改成 0 撤回；浏览器已经记住的那一年撤不掉。
 
-应用进程本身**不设** `WriteTimeout`（`main.go` 里写明了原因：同步等图要 780s）。
+模板里 HSTS 默认是注释状态，按需取消注释。
 
-发布时先 `bash deploy/scripts/drain.sh --wait 960` 等在途请求归零，再切换容器；
-不要靠调大 `LD_HTTP_SHUTDOWN_SEC` 解决长请求（compose 的 stop_grace 会先到）。
+## 三条规则
 
-### 2. `Host` 与 `X-Forwarded-Host` 各管一件事
-
-- `Host`：告诉上游"请求发给谁"。直连本系统时传 `$http_host`。
-- `X-Forwarded-Host`：告诉后端"用户实际访问的是什么"。**一律 `$http_host`**，不能是 `$host`：
-  `$host` 会砍掉端口，非 443 端口访问时会话/CSRF 的完整 origin 比对必然失败（登录 403），
-  多线路部署下图标与产物直链也会指错线路。
-- `X-Forwarded-Proto` 必须传：`LD_COOKIE_SECURE=auto` 靠它判断是否给 Cookie 加 `Secure`；
-  对外地址推导也靠它判 scheme（不传就一律算成 http，https 页面里下发 http 图片地址会被浏览器拦）。
-
-### 3. HTTP/3 必须关
-
-nginx 的 QUIC 空闲超时固定 60s，**没有指令可以调大**。
-同步等图的 780s 里一个字节都不写，走 h3 的客户端会在第 60 秒被掐断。
-API 域名开 h3 零收益：关掉 `listen 443 quic` / `http3 on` / `Alt-Svc` 即可；
-已经缓存过 Alt-Svc 的客户端会自动回退 TCP。
-
-## 上线顺序（HSTS 尤其）
-
-1. 先只开 80，确认 ACME 能签发（`/.well-known/acme-challenge/` 可达）。
-2. 开 443 + `listen 443 ssl http2`（兼容 nginx 1.22/1.24），**先不加 HSTS**，用 `curl -I https://域名` 与浏览器各验一遍。
-3. 再加 `Strict-Transport-Security: max-age=31536000; includeSubDomains`。
-4. 出问题时只能 `max-age=0` 撤回——浏览器已经记住的那一年无法撤销，所以第 2 步不能省。
+1. **超时是阶梯**：客户端 ≥ 960s > 入口 960s > 应用同步等待 780s > 单次上游 60s。
+   只改一层等于没改。
+2. **`Host` 与 `X-Forwarded-Host` 各管一件事**：前者是“请求发给谁”，后者是
+   “用户实际访问的是什么”。后者必须用 `$http_host`。
+3. **必须关闭 HTTP/3**：QUIC 的空闲超时固定 60s，且没有配置项能调大；
+   同步等图会在第 60 秒被掐断。模板里不启用 `quic` / `http3` / `Alt-Svc`。
 
 ## 验证
 
 ```bash
-curl -sS http://127.0.0.1:8088/api/health        # 本机入口本身通（不经过 TLS 层）
-nginx -t                                         # 语法
-curl -sSI http://域名 | head -1                  # 301 → https
-curl -sSI https://域名 | grep -i strict-transport   # 仅在已开启 HSTS 后检查
-curl -sS  https://域名/api/health                # 200，version 与 deploy/.release 一致
-# 长请求不被掐断（需要 LD_DIAG_HOLD_TOKEN）
-curl -sS "https://域名/api/diag/hold?seconds=120"
+curl -sS http://127.0.0.1:8088/api/health          # 应用本身通
+nginx -t                                           # 配置语法
+curl -sSI http://<域名> | head -1                  # 301 → https
+curl -sS  https://<域名>/api/health                # 200，version 正确
+```
+
+需要验证长请求不被掐断时（先配置 `LD_DIAG_HOLD_TOKEN`）：
+
+```bash
+curl -sS -H "X-Diag-Token: <token>" "https://<域名>/api/diag/hold?seconds=120"
 ```

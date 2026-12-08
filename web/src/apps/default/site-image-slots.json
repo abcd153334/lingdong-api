@@ -1,0 +1,54 @@
+[
+  {
+    "key": "home.hero",
+    "label": "首屏主视觉（未配置产品图时展示）"
+  },
+  {
+    "key": "home.pipeline.01",
+    "label": "生产线 01 · 故事大纲"
+  },
+  {
+    "key": "home.pipeline.02",
+    "label": "生产线 02 / 04 · 制作手册与提取资产（共用一图）"
+  },
+  {
+    "key": "home.pipeline.03",
+    "label": "生产线 03 · 本集剧本"
+  },
+  {
+    "key": "home.pipeline.05",
+    "label": "生产线 05 · 生成分镜"
+  },
+  {
+    "key": "home.continuity",
+    "label": "人物与场景一致性"
+  },
+  {
+    "key": "home.modes",
+    "label": "五种分镜模式"
+  },
+  {
+    "key": "home.queue",
+    "label": "任务队列与时间线"
+  },
+  {
+    "key": "home.comfyui",
+    "label": "ComfyUI 本地视频生成"
+  },
+  {
+    "key": "home.local.01",
+    "label": "本地交付 · 密钥自持"
+  },
+  {
+    "key": "home.local.02",
+    "label": "本地交付 · 双入口建项"
+  },
+  {
+    "key": "home.local.03",
+    "label": "本地交付 · 时间线与导出（作品广场共用）"
+  },
+  {
+    "key": "home.get",
+    "label": "收尾下载区"
+  }
+]

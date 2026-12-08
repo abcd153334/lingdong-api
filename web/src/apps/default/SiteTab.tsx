@@ -11,6 +11,7 @@ import { SwitchRow } from "@/components/common/SwitchRow";
 import { Textarea } from "@/components/common/Textarea";
 import { toastOk } from "@/components/common/Toaster";
 import { toastApiError } from "@/lib/apiToast";
+import IMAGE_SLOTS from "./site-image-slots.json";
 import {
   useAdminAppSiteQuery,
   useSaveAppSiteMutation,
@@ -19,23 +20,6 @@ import {
 import type { AdminAppItem, AdminAppSite, AdminAppSiteAsset, AdminAppSitePayload } from "@/types";
 import type { PageTab } from "@/lib/pageTabs";
 import type { AppTabProps } from "../types";
-
-/** 页面图位的 key/文案。合法白名单最终由官网 normalizeSiteImages 收口。 */
-const IMAGE_SLOTS: { key: string; label: string }[] = [
-  { key: "home.hero", label: "首屏主视觉" },
-  { key: "home.pipeline.01", label: "生产线 01 · 故事大纲" },
-  { key: "home.pipeline.02", label: "生产线 02 / 04 · 制作手册与资产" },
-  { key: "home.pipeline.03", label: "生产线 03 · 本集剧本" },
-  { key: "home.pipeline.05", label: "生产线 05 · 生成分镜" },
-  { key: "home.continuity", label: "人物与场景一致性" },
-  { key: "home.modes", label: "五种分镜模式" },
-  { key: "home.queue", label: "任务队列与时间线" },
-  { key: "home.comfyui", label: "ComfyUI 本地视频生成" },
-  { key: "home.local.01", label: "本地交付 · 密钥自持" },
-  { key: "home.local.02", label: "本地交付 · 双入口建项" },
-  { key: "home.local.03", label: "本地交付 · 时间线与导出" },
-  { key: "home.get", label: "收尾下载区" },
-];
 
 type SiteTabKey = "general" | "hero" | "content" | "tutorials" | "download" | "images";
 
@@ -759,13 +743,9 @@ function SiteForm({
                           onChange={(e) => patch("download_windows_url", e.target.value)}
                         />
                       </Field>
-                      <Field label="macOS 下载地址" span>
-                        <Input
-                          value={form.download_mac_url}
-                          placeholder="https://..."
-                          onChange={(e) => patch("download_mac_url", e.target.value)}
-                        />
-                      </Field>
+                      <p className="small muted" style={{ gridColumn: "1 / -1" }}>
+                        当前仅提供 Windows 安装包，macOS 版本后续支持。
+                      </p>
                     </div>
                   </section>
                   {tabFooter("download")}

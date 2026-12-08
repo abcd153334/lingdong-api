@@ -22,7 +22,7 @@ const (
 	MaxGalleryItems = 12
 	MaxTutorials    = 20
 	MaxNavLinks     = 4
-	MaxImages       = 12
+	MaxImages       = 13
 	MaxTutorialName = 80
 	MaxNavLabel     = 10
 	MaxImageAlt     = 200
@@ -117,6 +117,23 @@ type ValidationError struct {
 func (e *ValidationError) Error() string { return e.Message }
 
 func invalid(field, msg string) error { return &ValidationError{Field: field, Message: msg} }
+
+// hasFilingDigits 要求备案号至少包含 6 位连续数字；纯文字/占位内容不能入库，
+// 否则官网页脚会生成无效的备案查询链接。
+func hasFilingDigits(s string) bool {
+	run := 0
+	for _, r := range s {
+		if r >= '0' && r <= '9' {
+			run++
+			if run >= 6 {
+				return true
+			}
+		} else {
+			run = 0
+		}
+	}
+	return false
+}
 
 // AdminView 是管理端 GET 的返回体。
 type AdminView struct {
@@ -313,6 +330,10 @@ type DisabledView struct {
 
 // Normalize 是全量校验的唯一实现。
 func Normalize(in SettingsInput) (SettingsInput, error) {
+	return normalizeSiteSettings(in, dm.SiteSettings{})
+}
+
+func normalizeSiteSettings(in SettingsInput, existing dm.SiteSettings) (SettingsInput, error) {
 	in.FaviconURL = strings.TrimSpace(in.FaviconURL)
 	in.Hero.VideoURL = strings.TrimSpace(in.Hero.VideoURL)
 	in.Hero.VideoPosterURL = strings.TrimSpace(in.Hero.VideoPosterURL)
@@ -342,6 +363,20 @@ func Normalize(in SettingsInput) (SettingsInput, error) {
 	}
 	if !maxRunes(in.Filing.ICP, 64) || !maxRunes(in.Filing.Police, 64) {
 		return in, invalid("icp_number", "备案号不超过 64 个字符")
+	}
+	if in.Filing.ICP != "" && !hasFilingDigits(in.Filing.ICP) {
+		if in.Filing.ICP == existing.ICPNumber {
+			in.Filing.ICP = ""
+		} else {
+			return in, invalid("icp_number", "ICP 备案号需包含至少 6 位连续数字")
+		}
+	}
+	if in.Filing.Police != "" && !hasFilingDigits(in.Filing.Police) {
+		if in.Filing.Police == existing.PoliceNumber {
+			in.Filing.Police = ""
+		} else {
+			return in, invalid("police_number", "公安备案号需包含至少 6 位连续数字")
+		}
 	}
 
 	if err := validateMedia("favicon_url", in.FaviconURL); err != nil {
@@ -490,14 +525,16 @@ func GetSettings(ctx context.Context, gdb *gorm.DB, appID uint64) (dm.SiteSettin
 
 // Save 全量替换官网配置（单事务）。
 func Save(ctx context.Context, gdb *gorm.DB, appID uint64, in SettingsInput) error {
-	in, err := Normalize(in)
-	if err != nil {
-		return err
-	}
 	return gdb.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		now := tx.NowFunc()
 		var existing dm.SiteSettings
 		err := tx.Where("app_id = ?", appID).Limit(1).Find(&existing).Error
+		if err != nil {
+			return err
+		}
+		// 兼容历史脏数据：未修改的旧备案号不阻断本次保存，并在落库时清空；
+		// 新提交的非法备案号仍然拒绝。
+		in, err = normalizeSiteSettings(in, existing)
 		if err != nil {
 			return err
 		}
