@@ -247,12 +247,6 @@ var modalitySet = map[string]bool{
 
 // validate 逐键语义校验（只校验本次提交的键，未提交的保持原值不动）。
 func validate(ctx context.Context, gdb *gorm.DB, adminID uint64, next, prev map[string]json.RawMessage) error {
-	if raw, ok := next["cloud_manifest_enabled"]; ok {
-		var enabled bool
-		if err := json.Unmarshal(raw, &enabled); err != nil {
-			return bad("云端模型目录开关必须是布尔值")
-		}
-	}
 	if raw, ok := next["site"]; ok {
 		var s sitecfg.Site
 		if err := json.Unmarshal(raw, &s); err != nil {

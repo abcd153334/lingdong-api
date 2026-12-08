@@ -8,7 +8,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"lingdong-api/internal/conf"
 	"lingdong-api/internal/db"
 	"lingdong-api/internal/model"
 	"lingdong-api/internal/modelcontract"
@@ -20,19 +19,14 @@ import (
 
 // 可在测试中替换的注入点，避免控制器用例必须连库。
 var (
-	contractPublic  = contract.Public
-	contractAuth    = apikey.AuthenticateWithUser
-	contractEnabled = conf.CloudManifestEnabled
+	contractPublic = contract.Public
+	contractAuth   = apikey.AuthenticateWithUser
 )
 
 // ModelContracts 直接返回 Schema 的完整 envelope。
 //
 // ETag = contract_hash；按 API key 过滤模型后重新计算 hash，保证 ETag 与 body 一致。
 func ModelContracts(c *gin.Context) {
-	if !contractEnabled() {
-		response.FailDef(c, errs.NotFound)
-		return
-	}
 	key, ok := contractRequestKey(c)
 	if !ok {
 		return
@@ -64,10 +58,6 @@ func ModelContracts(c *gin.Context) {
 
 // ModelContractByModel 返回 envelope.models[] 中的单个模型对象。
 func ModelContractByModel(c *gin.Context) {
-	if !contractEnabled() {
-		response.FailDef(c, errs.NotFound)
-		return
-	}
 	key, ok := contractRequestKey(c)
 	if !ok {
 		return
@@ -107,10 +97,6 @@ func ModelContractByModel(c *gin.Context) {
 
 // ModelContractStream 只发 changed 信号；客户端据此带 ETag 重取。
 func ModelContractStream(c *gin.Context) {
-	if !contractEnabled() {
-		response.FailDef(c, errs.NotFound)
-		return
-	}
 	ch, unsubscribe := contract.Subscribe()
 	defer unsubscribe()
 	c.Header("Content-Type", "text/event-stream")

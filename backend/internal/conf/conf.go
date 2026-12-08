@@ -13,12 +13,12 @@ import (
 
 // Env 是从环境变量加载的进程级配置。
 type Env struct {
-	AppEnv        string
-	ListenAddr    string
-	DatabaseURL   string
-	RedisAddr     string
-	RedisPassword string
-	RedisDB       int
+	AppEnv           string
+	ListenAddr       string
+	DatabaseURL      string
+	RedisAddr        string
+	RedisPassword    string
+	RedisDB          int
 	AppEncryptionKey string
 	LogLevel         string
 	// StorageDir 是本地文件存储根目录（storage.active=none|minio 时的本地副本根路径）。
@@ -121,8 +121,6 @@ type Env struct {
 	// 由此**不再有第二个"演示数据"开关**：历史上那个会把一条假密钥渠道写进启用态，
 	// 与出厂预设重复表达同一件事，且运营无法区分哪条是假的（已整体删除）。
 	BuiltinPresets bool
-	// CloudManifest 控制 /api/model-contracts 是否对外可见。
-	CloudManifest bool
 
 	// ---- 认证（Cookie 会话）----
 	//
@@ -242,8 +240,6 @@ func Load() Env {
 		DiagHoldToken: strings.TrimSpace(os.Getenv("LD_DIAG_HOLD_TOKEN")),
 
 		BuiltinPresets: getenvBool("LD_BUILTIN_PRESETS", true),
-		// CloudManifest 是云端模型 manifest 的总开关（默认关，灰度后打开）。
-		CloudManifest: getenvBool("LD_CLOUD_MANIFEST", false),
 
 		// CookieSecure 只作为粗粒度判断（prod 视为 true）；真正写 Cookie 用 CookieSecureMode。
 		CookieSecure:     csMode == "true" || (csMode == "auto" && defaultCookieSecure()),
@@ -504,10 +500,4 @@ func callIOBodyMode(raw string) string {
 	}
 	// 默认只留元信息：prompt/response 正文是隐私数据，必须显式开启才留存。
 	return "meta"
-}
-
-// CloudManifestEnabled 是云端模型目录的运行时开关。
-// env 只作默认值；system_config 可热改，避免“改开关必须重启”。
-func CloudManifestEnabled() bool {
-	return System().Bool("cloud_manifest_enabled", EnvConfig().CloudManifest)
 }

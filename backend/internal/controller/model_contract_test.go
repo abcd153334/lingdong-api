@@ -1,4 +1,4 @@
-﻿package controller
+package controller
 
 import (
 	"encoding/json"
@@ -41,11 +41,10 @@ func fakeContractSnapshot() *contract.Snapshot {
 
 func stubContract(t *testing.T, snap *contract.Snapshot) {
 	t.Helper()
-	oldPublic, oldAuth, oldEnabled := contractPublic, contractAuth, contractEnabled
+	oldPublic, oldAuth := contractPublic, contractAuth
 	t.Cleanup(func() {
-		contractPublic, contractAuth, contractEnabled = oldPublic, oldAuth, oldEnabled
+		contractPublic, contractAuth = oldPublic, oldAuth
 	})
-	contractEnabled = func() bool { return true }
 	contractPublic = func(*gorm.DB) (*contract.Snapshot, error) { return snap, nil }
 	contractAuth = func(string) (*model.APIKey, *model.User, error) {
 		return nil, nil, errors.New("invalid")

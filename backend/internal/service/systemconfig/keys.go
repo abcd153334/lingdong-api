@@ -9,7 +9,7 @@ import (
 // Mask 是敏感字段的回显占位符；提交时字段值等于该串表示「保持原值不变」。
 const Mask = "******"
 
-// Keys 是冻结的键集（33 个）。
+// Keys 是冻结的键集（34 个）。
 //
 // 新增/删除键要同时改：seed、前端 AdminConfigValues、e2e config.spec 的键数断言、
 // docs/v1.1 的 system_config 键表。历史设计稿已归档到 _workspace/archive/prototype，不参与运行。
@@ -34,8 +34,6 @@ var Keys = []string{
 	// 发布清单地址：一键更新据此判断"有没有新版本"。放通用页签（与站点品牌同屏，
 	// 因为它们都属于"这套部署对外是什么样子"）。
 	"release_manifest_url",
-	// 云端模型目录开关：运行时可改，避免 LD_CLOUD_MANIFEST 必须重启。
-	"cloud_manifest_enabled",
 }
 
 // 审计子动作映射：键变化时追加对应审计动作（G18 枚举）。
