@@ -1,7 +1,17 @@
 #!/usr/bin/env bash
-# 发布排空：轮询深探的 inflight，归零才返回 0。
+# 发布排空：轮询深探的 inflight，尽量等到在途请求归零。
 #
-# 用法：bash deploy/scripts/drain.sh [--wait 60] [--base URL] [--allow-missing]
+# 用法：bash deploy/scripts/drain.sh [--wait 60] [--base URL] [--allow-missing] [--strict]
+#
+# 语义是**有限宽限**，不是无限等待：
+#   - 在 WAIT 秒内归零 → 正常放行；
+#   - 到期仍有在途（SSE/流式/大文件下载是长连接，可能永远不归零）→ 告警后继续切换，
+#     这些连接会在容器重建时断开并由客户端重连；
+#   - `--strict` 才恢复旧行为（到期仍有在途就失败），留给明确要求零在途的人工场景。
+#
+# 为什么必须改成宽限：长连接（SSE/流式）是常态，而"归零才放行"会让每一次
+# 有人挂着流式页面的升级都卡死在排空处，最终只能靠 --no-drain 绕过 ——
+# 对不懂命令的管理员等于更新不可用。
 #
 # 为什么用深探：inflight 只在 /api/health?deep=1 下发（浅探保持匿名最小字段）。
 #
@@ -20,11 +30,13 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib/compose.sh"
 BASE=""
 WAIT=60
 ALLOW_MISSING=0
+STRICT=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --wait) WAIT="${2-}"; shift 2 ;;
     --base) BASE="${2-}"; shift 2 ;;
     --allow-missing) ALLOW_MISSING=1; shift ;;
+    --strict) STRICT=1; shift ;;
     -h|--help) sed -n '2,12p' "$0"; exit 0 ;;
     *) die "未知参数：$1" ;;
   esac
@@ -70,7 +82,11 @@ while :; do
     exit 0
   fi
   if [ "$(date +%s)" -ge "$deadline" ]; then
-    die "排空超时：最后 inflight=${last}（HTTP $code）。还有长请求在跑：可加大 --wait，或先摘流后手动确认"
+    if [ "$STRICT" = "1" ]; then
+      die "排空超时：最后 inflight=${last}（HTTP $code）。还有长请求在跑（--strict 已中止升级）"
+    fi
+    warn "排空宽限到期：最后 inflight=${last}（HTTP $code）。按有限宽限继续切换；长连接会在切换时断开并重连"
+    exit 0
   fi
   sleep 2
 done

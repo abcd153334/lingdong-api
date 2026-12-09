@@ -79,4 +79,12 @@ else
   fail=1
 fi
 
+# 7) drain.sh 默认必须是「有限宽限」：SSE/流式是常态，归零才放行会让每次有人挂流式
+#    页面的升级都卡死在排空处。只有 --strict 才允许硬失败。
+if grep -q '排空宽限到期' deploy/scripts/drain.sh && grep -q -- '--strict' deploy/scripts/drain.sh; then
+  ok "drain.sh 默认有限宽限（--strict 才硬失败）"
+else
+  ng "drain.sh 缺少有限宽限：长连接会让升级卡在排空处"
+fi
+
 exit "$fail"

@@ -154,7 +154,7 @@ fi
 if [ "$DO_DRAIN" = "1" ]; then
   log "排空在途请求（最多 ${DRAIN_WAIT}s）"
   if ! bash "$SCRIPT_DIR/drain.sh" --wait "$DRAIN_WAIT"; then
-    die "排空未完成，已中止升级（确认无长请求可加 --no-drain）"
+    die "排空未通过（后端不可达，或 --strict 严格模式超时），已中止升级"
   fi
 fi
 
