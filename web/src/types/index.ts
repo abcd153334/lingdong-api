@@ -3381,6 +3381,8 @@ export interface ReleaseJob {
   progress: number;
   message: string;
   failure_code?: string;
+  /** 失败现场（命令输出尾部 + 容器/健康快照）；仅终态下发，成功为空。 */
+  failure_detail?: string;
   rollback_result?: string;
   agent_host?: string;
   attempt: number;

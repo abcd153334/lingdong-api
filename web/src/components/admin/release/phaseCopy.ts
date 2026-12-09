@@ -54,7 +54,7 @@ export const PHASE_COPY: Record<ReleasePhase, { title: string; sub: string }> = 
     sub: "按下面的原因处理后可以重试。",
   },
   rolled_back: {
-    title: "已自动回滚",
+    title: "已回滚",
     sub: "新版本没有通过检查，已退回原版本，服务正常。",
   },
   manual_required: {
@@ -119,8 +119,13 @@ export const FAIL_HINT: Record<string, string> = {
   deps_failed: "安装依赖失败（检查网络或镜像源）",
   backup_failed: "数据库备份失败，已中止（没有备份不升级）",
   disk_low: "磁盘空间不足（需要 12GB 以上），先清理旧镜像",
-  switch_failed: "新版本启动失败，已自动回滚",
-  verify_failed: "新版本没通过检查，已自动回滚",
+  switch_failed: "新版本启动失败（是否已回滚见上方结论）",
+  verify_failed: "新版本没通过检查（是否已回滚见上方结论）",
+  port_conflict: "宿主端口被占用，新版本无法监听（检查 8088 是否被其它进程/项目占用）",
+  docker_unavailable: "Docker 守护不可用，无法切换容器",
+  db_auth_failed: "新版本连接数据库认证失败（检查口令与角色）",
+  migration_failed: "新版本执行数据迁移失败",
+  container_exited: "新容器启动后退出或不健康",
   rollback_unavailable: "旧版本镜像已被清理，无法自动回滚",
   rollback_failed: "回滚也失败了，请立即人工处理",
   agent_offline: "更新程序没在运行，本次已作废",
@@ -132,6 +137,49 @@ export const FAIL_HINT: Record<string, string> = {
   // 包是好的，只是"已就绪"这个状态没写进库。重试通常能成，不必让人去翻日志。
   staged_write_failed: "更新包已就绪但状态没记上，请重新点一次",
   cancelled: "已取消，可以重新提交",
+};
+
+/**
+ * 失败码 → 恢复步骤（只放步骤，不复述 FAIL_HINT 的那句话）。
+ *
+ * 分工是刻意的：FAIL_HINT 回答"为什么失败"，RUNBOOK 回答"现在做什么"。
+ * 命令只用稳定的运维入口（ld.sh / compose），不要内联脚本内部细节。
+ */
+export const RUNBOOK: Record<string, string[]> = {
+  switch_failed: [
+    "先确认站点与管理台是否还能打开。",
+    "在部署机执行 sudo bash deploy/ld.sh ps 查看容器状态。",
+    "查看日志：cd deploy && docker compose logs --tail=200 backend。",
+    "按「查看详细诊断」定位；若容器未运行，执行 sudo bash deploy/ld.sh upgrade <当前版本> 恢复。",
+  ],
+  verify_failed: [
+    "先确认站点与管理台是否还能打开。",
+    "打开「查看详细诊断」，重点看健康探测与后端日志。",
+    "若数据库不可用，先恢复数据库，再重新执行更新。",
+  ],
+  rollback_failed: [
+    "立即确认站点是否可访问（首页与管理台都试一次）。",
+    "执行 sudo bash deploy/ld.sh ps，确认后端容器是否在运行。",
+    "执行 cd deploy && docker compose logs --tail=200 backend 查看启动错误。",
+    "按「查看详细诊断」处理；服务仍不可用时联系运维，不要反复点更新。",
+  ],
+  interrupted_during_switch: [
+    "先确认管理台是否还能打开。",
+    "能打开就点「重新读取状态」，让界面与后台对齐。",
+    "执行 sudo bash deploy/ld.sh updater status 查看更新程序状态。",
+    "服务不可用时按「查看详细诊断」处理，必要时联系运维。",
+  ],
+  data_epoch_changed: [
+    "先确认站点是否可用。",
+    "不要只回退镜像：新版本已改过数据库，会出现「旧代码 + 新数据」。",
+    "用本次备份恢复：bash deploy/scripts/restore.sh --target-dsn <DSN> <备份文件> --i-know。",
+    "恢复完成后再重新执行更新。",
+  ],
+  rollback_unavailable: [
+    "先确认站点是否可用。",
+    "旧版本镜像已被清理，无法自动回滚。",
+    "重新下载同版本（或更高版本）后再试；仍失败请联系运维。",
+  ],
 };
 
 /**

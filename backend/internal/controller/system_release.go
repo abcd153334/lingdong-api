@@ -598,6 +598,10 @@ func jobView(job *model.ReleaseUpdateJob) gin.H {
 	}
 	if job.FinishedAt != nil {
 		out["finished_at"] = job.FinishedAt.UTC().Format(time.RFC3339)
+		// 失败现场只在终态下发：active 每次轮询都带会把响应撑大，也没有意义。
+		if job.FailureDetail != "" {
+			out["failure_detail"] = releaseupdate.ClipDetail(job.FailureDetail, 8000)
+		}
 	}
 	out["requested_at"] = job.RequestedAt.UTC().Format(time.RFC3339)
 	return out

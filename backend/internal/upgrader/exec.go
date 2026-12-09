@@ -5,9 +5,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"go.uber.org/zap"
@@ -93,12 +96,68 @@ func (p *Params) run(ctx context.Context, dir, name string, args ...string) erro
 	if dir != "" {
 		cmd.Dir = dir
 	}
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
+	// 输出仍然实时进日志，同时保留尾部用于失败诊断。
+	// 没有这一步时，脚本 die 的那一句只进 journal，任务里只剩 "exit status 1"。
+	tail := newTailBuffer(4 << 10)
+	cmd.Stdout = io.MultiWriter(os.Stdout, tail)
+	cmd.Stderr = io.MultiWriter(os.Stderr, tail)
 	if err := cmd.Run(); err != nil {
-		return wrapCmdErr(ctx, name, args, p.timeoutFor(name, args), err)
+		return wrapCmdErrTail(ctx, name, args, p.timeoutFor(name, args), err, tail.String())
 	}
 	return nil
+}
+
+// tailBuffer 保留最近 max 字节输出（并发安全，供 MultiWriter 使用）。
+type tailBuffer struct {
+	mu  sync.Mutex
+	max int
+	buf []byte
+}
+
+func newTailBuffer(max int) *tailBuffer { return &tailBuffer{max: max} }
+
+func (t *tailBuffer) Write(p []byte) (int, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.buf = append(t.buf, p...)
+	if len(t.buf) > t.max {
+		// 复制一份，避免长期持有被截断部分的大底层数组。
+		t.buf = append([]byte(nil), t.buf[len(t.buf)-t.max:]...)
+	}
+	return len(p), nil
+}
+
+func (t *tailBuffer) String() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return string(t.buf)
+}
+
+// cmdError 是"外部命令失败"的结构化错误：人话 + 可落库的输出尾部。
+//
+// Error() 只给「脚本名 + 退出码」，不再塞完整 argv —— 完整命令行会占满
+// 160 字的消息预算，把真正有用的错误挤出界面。
+type cmdError struct {
+	Name string
+	Err  error
+	Tail string
+}
+
+func (e *cmdError) Error() string {
+	if e.Err == nil {
+		return e.Name + " 失败"
+	}
+	return fmt.Sprintf("%s 失败: %v", e.Name, e.Err)
+}
+
+func (e *cmdError) Unwrap() error { return e.Err }
+
+// displayName 把 `bash /path/upgrade.sh ...` 收敛成 `upgrade.sh`。
+func displayName(name string, args []string) string {
+	if name == "bash" && len(args) > 0 && args[0] != "" {
+		return filepath.Base(args[0])
+	}
+	return name
 }
 
 // newCommand 构造一条带命令预算、且超时后连**整棵进程树**一起结束的命令。
@@ -135,7 +194,7 @@ func (p *Params) output(ctx context.Context, dir, name string, args ...string) (
 	cmd.Stdout = &stdout
 	cmd.Stderr = os.Stderr
 	if err := cmd.Run(); err != nil {
-		return "", wrapCmdErr(ctx, name, args, p.timeoutFor(name, args), err)
+		return "", wrapCmdErrTail(ctx, name, args, p.timeoutFor(name, args), err, "")
 	}
 	return strings.TrimSpace(stdout.String()), nil
 }
@@ -148,14 +207,16 @@ func (p *Params) output(ctx context.Context, dir, name string, args ...string) (
 //
 // 判据用 ctx.Err() 而不是错误文案：exec.CommandContext 杀掉进程后返回的
 // 是 "signal: killed"，各平台措辞不同，靠文案判断必然漏。
-func wrapCmdErr(ctx context.Context, name string, args []string, budget time.Duration, err error) error {
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return fmt.Errorf("%s 超时（%s）: %w", formatCmd(name, args), budget, context.DeadlineExceeded)
+func wrapCmdErrTail(ctx context.Context, name string, args []string, budget time.Duration, err error, tail string) error {
+	ce := &cmdError{Name: displayName(name, args), Err: err, Tail: tail}
+	switch {
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+		// 仍然包住 context.DeadlineExceeded：调用方用它区分"超时"与"真失败"。
+		ce.Err = fmt.Errorf("超时（%s）: %w", budget, context.DeadlineExceeded)
+	case errors.Is(ctx.Err(), context.Canceled):
+		ce.Err = fmt.Errorf("被中止: %w", context.Canceled)
 	}
-	if errors.Is(ctx.Err(), context.Canceled) {
-		return fmt.Errorf("%s 被中止: %w", formatCmd(name, args), context.Canceled)
-	}
-	return fmt.Errorf("%s 失败: %w", formatCmd(name, args), err)
+	return ce
 }
 
 // formatCmd 把命令行拼成一行便于检索的形式。

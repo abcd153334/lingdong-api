@@ -59,6 +59,9 @@ type ReleaseUpdateJob struct {
 	Mode string `gorm:"size:16;not null;default:oneshot"`
 	// Message 是给人看的一句话（≤200 字符，写入前去换行）。
 	Message string `gorm:"size:512"`
+	// FailureDetail 是失败瞬间的现场快照（命令输出尾部 + 容器/健康状态），
+	// 仅供管理台展开查看；写入前已脱敏并截断。成功任务为空。
+	FailureDetail string `gorm:"type:text"`
 	// FailureCode 是机器可判的原因码（见 releaseupdate 的常量）。
 	FailureCode string `gorm:"size:32"`
 

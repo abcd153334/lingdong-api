@@ -3,6 +3,7 @@ package upgrader
 import (
 	"errors"
 	"fmt"
+	"strings"
 )
 
 var (
@@ -32,6 +33,8 @@ type stageError struct {
 	Code string
 	Msg  string
 	Err  error
+	// Detail 是失败现场（命令输出尾部 + 容器/健康快照），只落库展示，不拼进 Error()。
+	Detail string
 }
 
 func (e *stageError) Error() string {
@@ -48,6 +51,8 @@ type switchError struct {
 	Code string
 	Msg  string
 	Err  error
+	// Detail 同 stageError.Detail。
+	Detail string
 }
 
 func (e *switchError) Error() string {
@@ -84,6 +89,48 @@ func codeOf(err error, fallback string) string {
 		return we.Code
 	}
 	return fallback
+}
+
+// detailOf 取出失败现场：优先 stage/switch 上挂的 Detail，其次命令输出的尾部。
+func detailOf(err error) string {
+	var se *stageError
+	if errors.As(err, &se) && se.Detail != "" {
+		return se.Detail
+	}
+	var we *switchError
+	if errors.As(err, &we) && we.Detail != "" {
+		return we.Detail
+	}
+	var ce *cmdError
+	if errors.As(err, &ce) {
+		return ce.Tail
+	}
+	return ""
+}
+
+// withDetail 把额外现场（容器状态/日志/健康）挂到 stage/switch 错误上。
+//
+// 只对这两类错误生效：其它错误没有可展示的 detail 字段，硬塞会引入第二个包装层。
+// 已经带 Detail 时按「命令尾部 + 额外现场」拼接，不覆盖更具体的信息。
+func withDetail(err error, extra string) error {
+	extra = strings.TrimSpace(extra)
+	if err == nil || extra == "" {
+		return err
+	}
+	combo := extra
+	if d := strings.TrimSpace(detailOf(err)); d != "" {
+		combo = d + "\n\n" + extra
+	}
+	var se *stageError
+	if errors.As(err, &se) {
+		se.Detail = combo
+		return err
+	}
+	var we *switchError
+	if errors.As(err, &we) {
+		we.Detail = combo
+	}
+	return err
 }
 
 // ErrFenced 表示这次写入被拒绝：该行已经被另一个写者落了终态（Sweep 判死、或另一次执行）。

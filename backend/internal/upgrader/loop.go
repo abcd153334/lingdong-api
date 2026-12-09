@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/pprof"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -396,7 +397,7 @@ func (r *Runner) execute(ctx context.Context, job *model.ReleaseUpdateJob) (exit
 	// 切完再记也已经晚了：那时"回退到哪"只能靠猜。
 	ref, err := r.plat.Capture(ctx, job)
 	if err != nil {
-		r.finishFailed(ctx, job, codeOf(err, releaseupdate.CodeRollbackUnavailable), err.Error())
+		r.finishFailed(ctx, job, codeOf(err, releaseupdate.CodeRollbackUnavailable), err.Error(), err)
 		return false
 	}
 	ectx, ecancel := dbctx(ctx)
@@ -404,14 +405,14 @@ func (r *Runner) execute(ctx context.Context, job *model.ReleaseUpdateJob) (exit
 	ecancel()
 	if err != nil {
 		// 读不到迁移指纹就没法判断"回滚是否安全"，按"无路可退"处理，不动任何东西。
-		r.finishFailed(ctx, job, releaseupdate.CodeRollbackUnavailable, "读不到数据库，无法确认回滚是否安全："+err.Error())
+		r.finishFailed(ctx, job, releaseupdate.CodeRollbackUnavailable, "读不到数据库，无法确认回滚是否安全："+err.Error(), err)
 		return false
 	}
 	rctx, rcancel := dbctx(ctx)
 	err = r.svc.SetRollbackPoint(rctx, job.ID, ref.Value, ref.Kind, epochBefore)
 	rcancel()
 	if err != nil {
-		r.finishFailed(ctx, job, releaseupdate.CodeRollbackUnavailable, "写回退点失败，已中止（不带着无退路的更新往下走）")
+		r.finishFailed(ctx, job, releaseupdate.CodeRollbackUnavailable, "写回退点失败，已中止（不带着无退路的更新往下走）", err)
 		return false
 	}
 
@@ -429,7 +430,7 @@ func (r *Runner) execute(ctx context.Context, job *model.ReleaseUpdateJob) (exit
 			// （且触发同版本 10 分钟防抖），而磁盘上其实有一个能用的包。
 			// 照实落终态：包已就绪、状态没写进去，人需要知道该重试。
 			r.finishFailed(ctx, job, releaseupdate.CodeStagedWriteFailed,
-				"更新包已就绪，但状态写入失败（可重试；持续失败请联系运维）："+err.Error())
+				"更新包已就绪，但状态写入失败（可重试；持续失败请联系运维）："+err.Error(), err)
 		}
 		return false
 	}
@@ -437,7 +438,7 @@ func (r *Runner) execute(ctx context.Context, job *model.ReleaseUpdateJob) (exit
 	// 3) 备份（切换之前，保证可恢复的数据是"刚刚"的）
 	backupPath, err := r.plat.Backup(ctx, job)
 	if err != nil {
-		r.finishFailed(ctx, job, codeOf(err, releaseupdate.CodeBackupFailed), err.Error())
+		r.finishFailed(ctx, job, codeOf(err, releaseupdate.CodeBackupFailed), err.Error(), err)
 		return false
 	}
 	r.advance(ctx, job, releaseupdate.StatusBackingUp, "backup", releaseupdate.ProgBackupDone, "备份完成")
@@ -446,15 +447,21 @@ func (r *Runner) execute(ctx context.Context, job *model.ReleaseUpdateJob) (exit
 	r.advance(ctx, job, releaseupdate.StatusSwitching, "switch", releaseupdate.ProgSwitchStart,
 		"切换中：接口短暂不可用，通常几十秒，最长约 2 分钟")
 	if err := r.plat.Switch(ctx, st); err != nil {
-		return r.rollback(ctx, job, ref, epochBefore, backupPath,
-			codeOf(err, releaseupdate.CodeSwitchFailed), "切换失败："+err.Error())
+		// 失败码优先从命令输出尾部识别；识别不出才回落到 switch_failed。
+		code := classifyFailure(detailOf(err))
+		if code == "" {
+			code = releaseupdate.CodeSwitchFailed
+		}
+		cause := withDetail(err, collectFailureSnapshot(r.p, ctx))
+		return r.rollback(ctx, job, ref, epochBefore, backupPath, code, "切换失败", cause)
 	}
 
 	// 5) 校验："进程起来了"不等于"更新成功"，必须是**新版**且依赖可用。
 	r.advance(ctx, job, releaseupdate.StatusVerifying, "verify", releaseupdate.ProgVerifyStart, "校验版本与依赖")
 	if err := healthWait(ctx, r.p.HealthURL, st.Tag, healthTimeout); err != nil {
+		cause := withDetail(err, collectFailureSnapshot(r.p, ctx))
 		return r.rollback(ctx, job, ref, epochBefore, backupPath,
-			releaseupdate.CodeVerifyFailed, "新版本未通过健康检查："+err.Error())
+			releaseupdate.CodeVerifyFailed, "新版本未通过健康检查", cause)
 	}
 
 	// 6) 数据纪元：变了说明期间跑过数据迁移，此时"能回滚"是个谎，必须说清楚。
@@ -511,7 +518,7 @@ func (r *Runner) prepareStage(ctx context.Context, job *model.ReleaseUpdateJob) 
 		st, err := StageFromJob(job)
 		if err != nil {
 			r.finishFailed(ctx, job, releaseupdate.CodeRollbackUnavailable,
-				"暂存产物已失效（镜像被清理或记录缺失），请重新下载："+err.Error())
+				"暂存产物已失效（镜像被清理或记录缺失），请重新下载："+err.Error(), err)
 			return Stage{}, false
 		}
 		r.advance(ctx, job, releaseupdate.StatusBackingUp, "backup", releaseupdate.ProgBackupStart, "备份数据库")
@@ -519,7 +526,7 @@ func (r *Runner) prepareStage(ctx context.Context, job *model.ReleaseUpdateJob) 
 		// 后面会白备份一次再失败。本地按 tag 找文件，不会分叉，故为可选能力。
 		if v, ok := r.plat.(stageVerifier); ok {
 			if err := v.VerifyStage(ctx, job, st); err != nil {
-				r.finishFailed(ctx, job, codeOf(err, releaseupdate.CodeStagedExpired), err.Error())
+				r.finishFailed(ctx, job, codeOf(err, releaseupdate.CodeStagedExpired), err.Error(), err)
 				return Stage{}, false
 			}
 		}
@@ -529,7 +536,7 @@ func (r *Runner) prepareStage(ctx context.Context, job *model.ReleaseUpdateJob) 
 	r.advance(ctx, job, releaseupdate.StatusFetching, "fetch", releaseupdate.ProgFetch, "准备更新包")
 	st, err := r.plat.Prepare(ctx, job)
 	if err != nil {
-		r.finishFailed(ctx, job, codeOf(err, releaseupdate.CodeBuildFailed), err.Error())
+		r.finishFailed(ctx, job, codeOf(err, releaseupdate.CodeBuildFailed), err.Error(), err)
 		return Stage{}, false
 	}
 	r.advance(ctx, job, releaseupdate.StatusBuilding, "build", releaseupdate.ProgStageDone, "更新包已就绪")
@@ -542,7 +549,7 @@ func (r *Runner) prepareStage(ctx context.Context, job *model.ReleaseUpdateJob) 
 //   - 期间跑过数据迁移：回退镜像得到"旧代码 + 已改过的数据"；
 //   - 没有备份：唯一能恢复数据的东西不存在。
 func (r *Runner) rollback(ctx context.Context, job *model.ReleaseUpdateJob, ref RollbackRef,
-	epochBefore, backupPath, code, msg string) bool {
+	epochBefore, backupPath, code, msg string, cause error) bool {
 
 	bctx, bcancel := dbctx(ctx)
 	epochNow, epochErr := dataEpoch(bctx, r.gdb)
@@ -551,20 +558,21 @@ func (r *Runner) rollback(ctx context.Context, job *model.ReleaseUpdateJob, ref 
 		logger.L().Warn("回滚前读取迁移指纹失败", zap.Error(epochErr))
 	}
 	if epochBefore != "" && epochNow != "" && epochNow != epochBefore {
-		detail := msg + "；新版本已执行数据迁移，回退会得到「旧代码 + 新数据」"
+		note := msg + "；新版本已执行数据迁移，未自动回滚。请按诊断恢复。"
 		if backupPath == "" {
-			detail += "，且本次没有可用备份"
+			note += "本次没有可用备份。"
 		} else {
-			detail += "，需连带恢复备份 " + backupPath
+			note += "需连带恢复备份 " + backupPath + "。"
 		}
 		// 走到这里意味着**放弃了自动回滚**：容器可能停在新版本起不来的状态。
 		// 不说这一句，界面读起来像"更新已完成"，而站点可能是 502。
-		detail += "。服务当前可能不可用，请先 docker compose ps 确认"
+		note += "服务当前可能不可用，请先确认。"
 		r.finish(ctx, job, releaseupdate.FinishInput{
 			Status:  releaseupdate.StatusManualNeeded,
 			Step:    "epoch_changed",
 			Code:    releaseupdate.CodeDataEpochChanged,
-			Message: detail,
+			Message: note,
+			Detail:  r.failureDetail(ctx, cause),
 			// 不是"无需回滚"，是"该回滚但放弃了"——后果完全相反，不能共用 skipped。
 			RollbackResult:  "skipped_epoch_changed",
 			DataEpochAfter:  epochNow,
@@ -576,11 +584,13 @@ func (r *Runner) rollback(ctx context.Context, job *model.ReleaseUpdateJob, ref 
 
 	r.advance(ctx, job, releaseupdate.StatusRollingBack, "rollback", releaseupdate.ProgRollback, "校验未通过，正在回滚到上一版")
 	if err := r.plat.Rollback(ctx, job, ref); err != nil {
+		rollbackCause := withDetail(err, collectFailureSnapshot(r.p, ctx))
 		r.finish(ctx, job, releaseupdate.FinishInput{
 			Status:          releaseupdate.StatusManualNeeded,
 			Step:            "rollback_failed",
 			Code:            codeOf(err, releaseupdate.CodeRollbackFailed),
-			Message:         msg + "；回滚也失败，请立即人工介入",
+			Message:         msg + "，且回滚未成功；服务可能不可用，请立即按诊断处理。",
+			Detail:          joinDetail(r.failureDetail(ctx, cause), detailOf(rollbackCause)),
 			RollbackResult:  "failed",
 			DataEpochAfter:  epochNow,
 			DataEpochBefore: epochBefore,
@@ -592,7 +602,8 @@ func (r *Runner) rollback(ctx context.Context, job *model.ReleaseUpdateJob, ref 
 		Status:          releaseupdate.StatusRolledBack,
 		Step:            "rolled_back",
 		Code:            code,
-		Message:         msg + "，已自动回滚到上一版",
+		Message:         msg + "，已自动回滚到上一版。详细原因见诊断。",
+		Detail:          r.failureDetail(ctx, cause),
 		RollbackResult:  "ok",
 		DataEpochAfter:  epochNow,
 		DataEpochBefore: epochBefore,
@@ -636,13 +647,44 @@ func (r *Runner) advance(ctx context.Context, job *model.ReleaseUpdateJob, statu
 }
 
 // finishFailed 落到 failed 终态。
-func (r *Runner) finishFailed(ctx context.Context, job *model.ReleaseUpdateJob, code, msg string) {
+func (r *Runner) finishFailed(ctx context.Context, job *model.ReleaseUpdateJob, code, msg string, cause error) {
 	r.finish(ctx, job, releaseupdate.FinishInput{
 		Status:  releaseupdate.StatusFailed,
 		Step:    "failed",
 		Code:    code,
 		Message: msg,
+		Detail:  r.failureDetail(ctx, cause),
 	})
+}
+
+// failureDetail 统一取失败现场：错误自带的 Detail 优先，否则采集一次快照。
+// 采集即脱敏：终态写入被拒时详情会直接进 journal，那条路径不经过 Finish。
+func (r *Runner) failureDetail(ctx context.Context, cause error) string {
+	if d := strings.TrimSpace(detailOf(cause)); d != "" {
+		return releaseupdate.RedactSecrets(d)
+	}
+	return releaseupdate.RedactSecrets(collectFailureSnapshot(r.p, ctx))
+}
+
+// joinDetail 拼接多段现场，跳过空段。
+func joinDetail(parts ...string) string {
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if s := strings.TrimSpace(p); s != "" {
+			out = append(out, s)
+		}
+	}
+	return strings.Join(out, "\n\n")
+}
+
+// clipLog 把详情压到适合进 journal 的长度（终态写入失败时至少留下现场）。
+func clipLog(s string) string {
+	const max = 2000
+	r := []rune(s)
+	if len(r) <= max {
+		return s
+	}
+	return string(r[:max]) + "…"
 }
 
 // finish 落终态（统一收口，保证 progress=100 与 finished_at 一起写）。
@@ -659,10 +701,11 @@ func (r *Runner) finish(ctx context.Context, job *model.ReleaseUpdateJob, in rel
 	case errors.Is(err, releaseupdate.ErrFenced):
 		logger.L().Error("任务已被判死，本次结论未写入（库里的状态可能与机器实际不符）",
 			zap.Uint64("id", job.ID), zap.String("would_be", in.Status), zap.String("code", in.Code),
+			zap.String("detail", clipLog(in.Detail)),
 			zap.String("hint", "用 release_agent_state.current_tag 与 docker ps 对账后再决定是否重试"))
 	case err != nil:
 		logger.L().Error("写入任务终态失败", zap.Uint64("id", job.ID),
-			zap.String("status", in.Status), zap.Error(err))
+			zap.String("status", in.Status), zap.String("detail", clipLog(in.Detail)), zap.Error(err))
 	default:
 		logger.L().Info("任务结束", zap.Uint64("id", job.ID),
 			zap.String("status", in.Status), zap.String("code", in.Code), zap.String("message", in.Message))

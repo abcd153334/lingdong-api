@@ -42,6 +42,16 @@ const (
 	CodeBackupFailed = "backup_failed"
 	// CodeSwitchFailed 切换失败，且已确认服务仍停在旧版本（无需回滚）。 [dev,agent]
 	CodeSwitchFailed = "switch_failed"
+	// CodePortConflict 切换时宿主端口已被其它进程/项目占用（compose 报 address already in use）。 [agent]
+	CodePortConflict = "port_conflict"
+	// CodeDockerUnavailable Docker 守护不可用，脚本无法切换容器。 [agent]
+	CodeDockerUnavailable = "docker_unavailable"
+	// CodeDbAuthFailed 新版本连库认证失败（口令/角色不匹配，常见 28P01）。 [agent]
+	CodeDbAuthFailed = "db_auth_failed"
+	// CodeMigrationFailed 新版本启动时数据迁移失败。 [agent]
+	CodeMigrationFailed = "migration_failed"
+	// CodeContainerExited 新容器建出来后退出/不健康，但未命中更具体的原因。 [agent]
+	CodeContainerExited = "container_exited"
 	// CodeVerifyFailed 切换后健康校验不通过（新版本起来了但不健康）。 [dev,agent]
 	CodeVerifyFailed = "verify_failed"
 	// CodeRollbackUnavailable 想回滚但找不到可用回退材料（镜像已被清理 / 备份文件缺失）。 [dev,agent]
@@ -86,6 +96,7 @@ func AllCodes() []string {
 		CodeTagInvalid, CodeTagNotFound, CodeCommitMismatch, CodeDirtyWorktree,
 		CodeFetchFailed, CodeCheckoutFailed, CodePreflightFailed, CodeDiskLow,
 		CodeBuildFailed, CodeBuildTimeout, CodeBackupFailed, CodeSwitchFailed, CodeVerifyFailed,
+		CodePortConflict, CodeDockerUnavailable, CodeDbAuthFailed, CodeMigrationFailed, CodeContainerExited,
 		CodeRollbackUnavailable, CodeRollbackFailed, CodeDataEpochChanged,
 		CodeDepsFailed,
 		CodeAgentOffline, CodeAgentLost, CodeInterruptedDuringSwitch,

@@ -3,6 +3,7 @@ package releaseupdate
 import (
 	"context"
 	"errors"
+	"regexp"
 	"strings"
 	"time"
 
@@ -165,6 +166,9 @@ type FinishInput struct {
 	Code   string // failure_code；空串表示清空
 	// Message 是给人看的一句话（写入前会被压缩成单行并截断）。
 	Message string
+	// Detail 是失败现场（命令输出 + 容器/健康快照）。成功时为空；
+	// 写入前统一脱敏并截断，避免诊断面板成为泄密面。
+	Detail string
 	// RollbackResult 是 ok / failed / skipped；只有真回滚过才写。
 	RollbackResult string
 	// Ref 覆盖回退点（本地在切换前重写一次，因为 Capture 时还不知道 commit）。
@@ -189,6 +193,9 @@ func (s *Service) Finish(ctx context.Context, id uint64, in FinishInput) error {
 	}
 	if in.Message != "" {
 		updates["message"] = clipMessage(in.Message)
+	}
+	if in.Detail != "" {
+		updates["failure_detail"] = ClipDetail(RedactSecrets(in.Detail), 16000)
 	}
 	setIf := func(col, v string) {
 		if v != "" {
@@ -312,4 +319,35 @@ func clipMessage(s string) string {
 		return s
 	}
 	return string(r[:max]) + "…"
+}
+
+// ClipDetail 按 rune 截断失败详情（保留换行，供前端 <pre> 展示）。
+// 单一实现：服务端写库与控制器响应共用，避免两套截断规则。
+func ClipDetail(s string, maxRunes int) string {
+	if maxRunes <= 0 {
+		return ""
+	}
+	r := []rune(strings.TrimSpace(s))
+	if len(r) <= maxRunes {
+		return string(r)
+	}
+	return string(r[:maxRunes]) + "\n…（已截断）"
+}
+
+// 连接串与键值形式的敏感信息。只做"够用"的替换：
+// 失败详情来自子进程输出，最常见的是 DSN 口令与 env 键值。
+var (
+	dsnCredRe = regexp.MustCompile(`(://[^:/@\s]+:)[^@\s]+(@)`)
+	// 覆盖 password/passwd/pwd 以及带前缀的键（POSTGRES_PASSWORD / REDIS_PASSWORD / DB_PASSWORD…）。
+	secretKVRe = regexp.MustCompile(
+		`(?i)\b([a-z0-9_]*(?:password|passwd|pwd)|app_encryption_key)\s*=\s*[^\s"'\\]+`)
+)
+
+// RedactSecrets 在写入/落日志前抹掉口令类信息。
+//
+// 导出是为了让执行器在"采集失败现场"时就能先脱敏一次：
+// 终态写入被拒（ErrFenced）时详情会直接进 journal，那条路径不经过 Finish。
+func RedactSecrets(s string) string {
+	s = dsnCredRe.ReplaceAllString(s, "${1}***${2}")
+	return secretKVRe.ReplaceAllString(s, "${1}=***")
 }

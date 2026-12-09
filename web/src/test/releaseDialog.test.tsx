@@ -349,4 +349,17 @@ describe("terminalView · 失败分档", () => {
     const v = terminalView({ ...base, status: "failed", failure_code: "weird" });
     expect(v.note).toMatch(/服务器日志/);
   });
+
+  it("switch_failed 只描述原因，不再把「已自动回滚」写进文案", () => {
+    // 结果由 status 表达：rolled_back 才是「已回滚」，失败态不能说已回滚。
+    const v = terminalView({ ...base, status: "failed", failure_code: "switch_failed" });
+    expect(v.note).toMatch(/启动失败/);
+    expect(v.note).not.toMatch(/已自动回滚/);
+  });
+
+  it("manual_required + rollback_failed 走「回滚也失败」的危险文案", () => {
+    const v = terminalView({ ...base, status: "manual_required", failure_code: "rollback_failed" });
+    expect(v.tone).toBe("danger");
+    expect(v.note).toMatch(/回滚也失败/);
+  });
 });

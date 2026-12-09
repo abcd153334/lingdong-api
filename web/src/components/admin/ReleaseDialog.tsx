@@ -18,7 +18,7 @@ import type { ReleaseJob, ReleasePhase } from "@/types";
 import { ReleaseHero } from "./release/ReleaseHero";
 import { ReleaseProgress } from "./release/ReleaseProgress";
 import { ReleaseVersionCard } from "./release/ReleaseVersionCard";
-import { BLOCKED_HINT, MANIFEST_ERROR, terminalView, updaterOutdatedHint } from "./release/phaseCopy";
+import { BLOCKED_HINT, FAIL_HINT, MANIFEST_ERROR, RUNBOOK, terminalView, updaterOutdatedHint } from "./release/phaseCopy";
 
 /** 把清单地址压成 host：错误块要逐源列出，完整 URL 只是噪音。 */
 function sourceHost(url: string): string {
@@ -212,6 +212,20 @@ export function ReleaseDialog({ open, onClose }: { open: boolean; onClose: () =>
     );
   };
 
+  // 「重新读取状态」必须有可见反馈：否则点击后界面毫无变化，会被当成"没反应"。
+  const onRefresh = async () => {
+    try {
+      const res = await release.refetch();
+      if (res.error) {
+        toast.error("读取失败：" + ((res.error as ApiError)?.message || "网络异常"));
+        return;
+      }
+      toast.success("已重新读取");
+    } catch (err) {
+      toast.error("读取失败：" + ((err as ApiError)?.message || "网络异常"));
+    }
+  };
+
   // 丢弃暂存：ready 的排他状态由它解除（stagedTTL 仍是产品策略，不缩短）。
   const onDiscardStaged = async (jobId: number) => {
     const ok = await confirmDialog({
@@ -247,6 +261,26 @@ export function ReleaseDialog({ open, onClose }: { open: boolean; onClose: () =>
   const last = info?.update.last_job ?? null;
   const term = phase === "failed" || phase === "rolled_back" || phase === "manual_required";
   const termView = term && last ? terminalView(last) : null;
+  // 人工处理的步骤按失败码取；并允许把结论 + 诊断 + 步骤一次性复制给运维。
+  const runbook = RUNBOOK[last?.failure_code ?? ""] ?? [];
+  const copyDiag = async () => {
+    if (!last) return;
+    const text = [
+      `状态：${last.status} / ${last.failure_code ?? "-"}`,
+      `消息：${last.message}`,
+      last.backup_path ? `备份：${last.backup_path}` : "",
+      last.failure_detail ? `诊断：\n${last.failure_detail}` : "",
+      runbook.length ? `步骤：\n${runbook.map((s, i) => `${i + 1}. ${s}`).join("\n")}` : "",
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+    try {
+      await navigator.clipboard.writeText(text);
+      toast.success("诊断信息已复制");
+    } catch {
+      toast.error("复制失败，请手动选择文本");
+    }
+  };
 
   // 本地执行器刚更新成功 → 给显式「刷新页面」按钮（见动作区）。
   // 为什么不是版本对比：dev 场景下前端由 vite 提供、APP_VERSION 恒为 "dev"，
@@ -297,9 +331,10 @@ export function ReleaseDialog({ open, onClose }: { open: boolean; onClose: () =>
     // 人工处理态**不给一键重试**：机器可能停在新旧之间或"旧代码 + 新数据"，
     // 重试等于把事故再推一遍。只提供"重新读取状态"，不提交任何任务。
     actions.push({
-      label: "重新读取状态",
+      label: release.isFetching ? "读取中…" : "重新读取状态",
       variant: "primary",
-      onClick: () => void release.refetch(),
+      disabled: release.isFetching,
+      onClick: () => void onRefresh(),
     });
   } else if (phase === "failed" || phase === "rolled_back") {
     actions.push({
@@ -381,6 +416,36 @@ export function ReleaseDialog({ open, onClose }: { open: boolean; onClose: () =>
             {last?.backup_path ? (
               <div className="rel-sub">备份：{last.backup_path}</div>
             ) : null}
+            {last?.failure_detail ? (
+              <details className="rel-sub">
+                <summary>查看详细诊断</summary>
+                <pre className="mono">{last.failure_detail}</pre>
+              </details>
+            ) : null}
+          </div>
+        ) : null}
+
+        {/* 人工处理：给出可执行步骤与诊断，而不是只留一个"重新读取状态"。 */}
+        {phase === "manual_required" && last ? (
+          <div className="rel-err">
+            {last.failure_code ? (
+              <div>{FAIL_HINT[last.failure_code] ?? "请按下方步骤处理"}</div>
+            ) : null}
+            <div className="rel-sub">
+              服务现状：管理接口可用（后端与数据库正常）；更新程序
+              {info.agent.online ? "在线" : "离线"}，当前记录版本{" "}
+              {info.agent.current_tag || curVer}。
+            </div>
+            {runbook.length > 0 ? (
+              <ol className="rel-sub">
+                {runbook.map((s) => (
+                  <li key={s}>{s}</li>
+                ))}
+              </ol>
+            ) : null}
+            <button type="button" className="btn btn-sm" onClick={() => void copyDiag()}>
+              复制诊断
+            </button>
           </div>
         ) : null}
 
@@ -451,8 +516,13 @@ export function ReleaseDialog({ open, onClose }: { open: boolean; onClose: () =>
         {drift && lastJob ? (
           <div className="rel-note">
             实际运行版本（{runningTag}）与任务记录（{lastJob.target_tag}）不一致；可能是记录未刷新或机器被手工改过。
-            <button type="button" className="btn btn-sm" onClick={() => void release.refetch()}>
-              重新读取状态
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={release.isFetching}
+              onClick={() => void onRefresh()}
+            >
+              {release.isFetching ? "读取中…" : "重新读取状态"}
             </button>
           </div>
         ) : null}

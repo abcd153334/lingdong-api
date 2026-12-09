@@ -828,6 +828,20 @@ if ($NonImport.Count -gt 0) { $x20++ }
 Add-Check -Id 'X20' -Name 'components.css 只含按序 @import（分段顺序固定）' -Actual $x20 -Expect 0 `
   -Note 'barrel 出现规则或顺序变化 = cascade 可能变；分段文件见 styles/components/'
 
+# ---------- X21/X22 失败文案分层（原因 / 步骤 不得互相漂移） ----------
+# FAIL_HINT 只回答"为什么失败"，RUNBOOK 只回答"现在做什么"。
+# 两张表都按 failure_code 索引，必须保证 RUNBOOK 不出现未知码，且危险码一定有步骤。
+$RunbookKeys = @(Get-TsTableKeys $PhaseCopyTs 'RUNBOOK')
+$x21 = @($RunbookKeys | Where-Object { $FailKeys -notcontains $_ })
+Add-Check -Id 'X21' -Name 'RUNBOOK 的 key 都是已知失败码（RUNBOOK ⊆ FAIL_HINT）' -Actual $x21.Count -Expect 0 -Samples $x21 `
+  -Note 'RUNBOOK 只能补充步骤，不能自造失败码'
+
+$DangerCodes = @('rollback_failed', 'interrupted_during_switch', 'data_epoch_changed',
+  'rollback_unavailable', 'switch_failed', 'verify_failed')
+$x22 = @($DangerCodes | Where-Object { $RunbookKeys -notcontains $_ })
+Add-Check -Id 'X22' -Name '危险失败码都有恢复步骤（RUNBOOK ⊇ 危险码）' -Actual $x22.Count -Expect 0 -Samples $x22 `
+  -Note '人工处理态不能只给一句原因，必须给可执行步骤'
+
 # ---------- 汇总输出 ----------
 $failed = @($Results | Where-Object { $_.Status -eq 'FAIL' })
 $allPass = ($failed.Count -eq 0)
