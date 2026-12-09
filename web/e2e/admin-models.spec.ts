@@ -375,7 +375,7 @@ async function openModels(page: Page) {
 }
 
 test.describe("S20 模型管理 · 管理台（契约级）", () => {
-  test("列表渲染：工具条 + 模型行的价目概要 / 供应商 / 本渠道", async ({ page }) => {
+  test("列表渲染：工具条 + 模型行的价目概要 / 供应商 / 下游", async ({ page }) => {
     await seedAuth(page, { role: 0 });
     await stub(page);
     await openModels(page);
@@ -409,12 +409,16 @@ test.describe("S20 模型管理 · 管理台（契约级）", () => {
     const gptRow = page.locator(".tbl tbody tr", { hasText: "gpt-4o" });
     await expect(gptRow).toContainText("GPT-4o");
     await expect(gptRow).toContainText("OpenAI");
-    await expect(gptRow).toContainText("入 $3 · 出 $15");
-    // 本渠道列：未绑定 → 「未绑定 ›」；绑定后显示上游名与权重
-    await expect(gptRow).toContainText("未绑定 ›");
+    // 计费列两行：输入价 / 输出价（各自带 /1M 单位）
+    await expect(gptRow).toContainText("入 $3 /1M");
+    await expect(gptRow).toContainText("出 $15 /1M");
+    // 下游列：未保存能力规则 → 「未配置」+ 齿轮入口；渠道视图不再有「本渠道」列
+    await expect(gptRow).toContainText("未配置");
+    await expect(gptRow.getByRole("button", { name: "配置模型能力" })).toBeVisible();
 
     const fluxRow = page.locator(".tbl tbody tr", { hasText: "flux-img" });
-    await expect(fluxRow).toContainText("图片按张");
+    await expect(fluxRow).toContainText("按张 · 2K");
+    await expect(fluxRow).toContainText("$0.003 / 张");
   });
 
   test("启停开关：PATCH enabled=false 并提示", async ({ page }) => {
@@ -797,7 +801,9 @@ test.describe("S20 模型管理 · 管理台（契约级）", () => {
     await openModels(page);
 
     const row = page.locator(".tbl tbody tr", { hasText: "metaso-h3" });
-    await expect(row).toContainText("视频按秒");
+    // 计费列两行：档位 + 每秒价（最低档 480p）
+    await expect(row).toContainText("视频 · 480p");
+    await expect(row).toContainText("$0.018 / 秒");
     await row.getByRole("button", { name: "编辑模型" }).click();
 
     const dialog = page.getByRole("dialog", { name: "编辑模型 metaso-h3" });

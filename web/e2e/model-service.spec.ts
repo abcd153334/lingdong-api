@@ -233,9 +233,12 @@ test.describe("模型服务", () => {
 
     const main = page.locator(".ms-main");
     await expect(main.getByText("GPT-4o", { exact: true })).toBeVisible();
-    // 本渠道列：上游名与权重（weight=2 才显示）
-    await expect(main.getByText("gpt-4o-2024")).toBeVisible();
-    await expect(main.getByText(/权重 2/)).toBeVisible();
+    // 渠道视图不再有「本渠道」列：模型已按渠道归档，上游名/权重属于绑定细节，
+    // 从行内「渠道」操作进入；列表只保留下游状态与能力配置入口。
+    await expect(main.locator("thead")).not.toContainText("本渠道");
+    await expect(
+      main.locator("tbody tr", { hasText: "gpt-4o" }).getByRole("button", { name: "配置模型能力" }),
+    ).toBeVisible();
     // 该卡记住"右栏在看它下面的渠道"
     await expect(page.locator('[data-adapter="spec:my-gw"]')).toHaveAttribute("aria-current", "true");
 
