@@ -24,11 +24,13 @@ LEGACY_UNIT="/etc/systemd/system/ld-updater.service"
 REPO_PATH="/opt/lingdong/app"
 IMAGE=""
 UNINSTALL=0
+FORCE=0
 
 while [ $# -gt 0 ]; do
   case "$1" in
     --repo) REPO_PATH="${2-}"; shift 2 ;;
     --image) IMAGE="${2-}"; shift 2 ;;
+    --force) FORCE=1; shift ;;
     --uninstall) UNINSTALL=1; shift ;;
     -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
     *) echo "未知参数：$1" >&2; exit 2 ;;
@@ -113,6 +115,26 @@ else
   dsn="postgres://$pg_user:$pg_pass@127.0.0.1:$pg_port/$pg_db?sslmode=disable"
 fi
 
+# 重启执行器会打断正在进行的更新（可能停在"旧已停、新未起"）。
+# 先查一次 active 任务；查不到（宿主机没有 psql）时只告警，由操作者确认。
+active_q="select count(*) from release_update_jobs where status in ('queued','fetching','building','backing_up','switching','verifying','rolling_back','staged')"
+active_jobs=""
+if command -v psql >/dev/null 2>&1; then
+  active_jobs="$(psql "$dsn" --no-psqlrc -tAc "$active_q" 2>/dev/null || true)"
+elif [ "$DEPENDENCY_MODE" != "external" ]; then
+  # 内置库：宿主机没有 psql 时借 compose 里的 postgres 查，不需要宿主装客户端。
+  active_jobs="$( ( cd "$(dirname "$ENV_FILE")" && compose exec -T postgres \
+      sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" --no-psqlrc -tAc "'"$active_q"'"' ) 2>/dev/null || true)"
+fi
+if [ -n "$active_jobs" ] && [ "${active_jobs:-0}" -gt 0 ] && [ "$FORCE" != "1" ]; then
+  echo "检测到 $active_jobs 条进行中的更新任务：重启执行器会打断它。" >&2
+  echo "等任务结束后重试；确认要强制重启请加 --force。" >&2
+  exit 1
+fi
+if [ -z "$active_jobs" ]; then
+  echo "提示：读不到任务表（psql/compose 不可用），跳过“进行中任务”检查；请确认当前没有更新在跑。" >&2
+fi
+
 # 健康检查端口是**宿主发布端口**（compose 的 127.0.0.1:${APP_PORT:-8088}），
 # 不是容器内的 8080 —— 写错会让每次更新都在 120s 后自我回滚，症状是"更新永远失败"。
 #
@@ -131,23 +153,53 @@ LD_BACKEND_ADDR=127.0.0.1:$app_port
 EOF
 chmod 600 "$CONF"
 
+# run.sh 是稳定的启动入口：自升级只替换 $BIN，不会替换它。
+# 二进制缺失/损坏时先尝试 .next / .prev，避免 systemd 直接 203/EXEC 后永久离线。
+cat > "$APP_DIR/run.sh" <<EOF
+#!/bin/sh
+BIN="$BIN"
+if ! "\$BIN" --version >/dev/null 2>&1; then
+  if [ -x "\$BIN.next" ] && "\$BIN.next" --version >/dev/null 2>&1; then
+    mv -f "\$BIN.next" "\$BIN"
+  elif [ -x "\$BIN.prev" ] && "\$BIN.prev" --version >/dev/null 2>&1; then
+    cp -f "\$BIN.prev" "\$BIN"
+  fi
+fi
+exec "\$BIN" updater --repo "$REPO_PATH"
+EOF
+chmod 0755 "$APP_DIR/run.sh"
+
+# systemd 229/230 之间变更了启动限流键名；按版本选择，避免旧系统上出现未知键。
+sysd_major="$(systemctl --version 2>/dev/null | awk 'NR==1 {print $2}' || true)"
+if [ "${sysd_major:-0}" -ge 230 ] 2>/dev/null; then
+  start_limit="StartLimitIntervalSec=0"
+else
+  start_limit="StartLimitInterval=0"
+fi
+
 cat > "$UNIT" <<EOF
 [Unit]
 Description=lingdong updater (one-click release executor)
 Documentation=file:$CONF
-After=docker.service network-online.target
-Requires=docker.service
+After=network-online.target docker.service
+# docker 不可用不应阻止执行器启动：它至少要在线上报心跳并返回可读失败。
+Wants=network-online.target docker.service
+$start_limit
+StartLimitBurst=0
 
 [Service]
 Type=simple
-ExecStart=$BIN updater --repo $REPO_PATH
-EnvironmentFile=$CONF
-# 工作目录是部署根；--repo 显式传入，ZIP 解压目录（没有 .git）也能安装执行器。
-WorkingDirectory=$REPO_PATH
+ExecStart=$APP_DIR/run.sh
+EnvironmentFile=-$CONF
+Environment=LD_DB_MAX_OPEN=6
+Environment=LD_DB_MAX_IDLE=2
+# 不依赖仓库目录存在：--repo 由 run.sh 显式传入，避免路径变化时 CHDIR 失败。
+WorkingDirectory=/
 # 进程意外退出 = 上一次更新状态未知：重启后继续领取新任务，
 # 被中断的那一笔由后端按心跳判死（不会有两个进程抢同一次切换）。
 Restart=always
-RestartSec=5
+RestartSec=3
+TimeoutStopSec=30
 # 它要调 docker，必须能拿到 /var/run/docker.sock；也要能替换自己的二进制。
 User=root
 StandardOutput=journal

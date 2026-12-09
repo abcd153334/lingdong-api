@@ -14,6 +14,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"gorm.io/gorm"
@@ -387,10 +388,29 @@ func (s *Service) sweepStaged(ctx context.Context, now time.Time) error {
 		}).Error
 }
 
+// currentSweepAt 是 Current 侧 Sweep 的进程级节流时间（UnixNano）。
+var currentSweepAt atomic.Int64
+
+// currentSweepDue 判断离上次 Current 触发 Sweep 是否已超过 3s。
+func currentSweepDue() bool {
+	now := time.Now().UnixNano()
+	last := currentSweepAt.Load()
+	if last != 0 && time.Duration(now-last) < 3*time.Second {
+		return false
+	}
+	currentSweepAt.Store(now)
+	return true
+}
+
 // Current 返回"进行中的任务"与"最近一次终态任务"。顺带做惰性判死与补写审计。
 func (s *Service) Current(ctx context.Context) (active, last *model.ReleaseUpdateJob, err error) {
-	if err := s.Sweep(ctx); err != nil {
-		return nil, nil, err
+	// 前端在 preparing/applying 阶段每 2s 轮询一次；Sweep 是 4 条 UPDATE。
+	// 3s 内重复调用没有意义，节流掉可显著降低更新期间的 DB 压力。
+	// Submit 仍直接调用 Sweep，保证提交时立即判死/清理。
+	if currentSweepDue() {
+		if err := s.Sweep(ctx); err != nil {
+			return nil, nil, err
+		}
 	}
 	var rows []model.ReleaseUpdateJob
 	if err := s.gdb.WithContext(ctx).
@@ -523,17 +543,15 @@ func (s *Service) Cancel(ctx context.Context, id uint64) error {
 	return nil
 }
 
-// AgentState 返回宿主机更新程序的心跳（从未上报过时返回 nil, nil）。
-func (s *Service) AgentState(ctx context.Context) (*model.ReleaseAgentState, error) {
-	var st model.ReleaseAgentState
-	err := s.gdb.WithContext(ctx).Where("id = ?", 1).First(&st).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &st, nil
+// AgentState 返回部署环境对应执行器的最新心跳（从未上报过时返回 nil, nil）。
+//
+// 心跳表按 (executor, host) 一行存储，首次插入 id=max+1 —— 因而**不能**假设
+// 本机心跳固定是 id=1。旧实现只读 id=1：只要出现过第二行（改主机名、dev/agent
+// 共库、多机共库），界面就会永久显示"更新程序没在运行"，而进程其实一直在上报。
+//
+// 统一复用 AgentStateOf 的最新行语义：调用方只需给出本部署环境的 executor。
+func (s *Service) AgentState(ctx context.Context, executor string) (*model.ReleaseAgentState, error) {
+	return s.AgentStateOf(ctx, executor, "")
 }
 
 // RunningTasks 返回当前在途任务数（给确认弹窗用：让人知道"现在更新会打断多少活"）。

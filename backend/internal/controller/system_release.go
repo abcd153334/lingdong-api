@@ -45,6 +45,14 @@ var requestIDRe = regexp.MustCompile(`^[A-Za-z0-9_-]{8,64}$`)
 // agentOnlineWindow：心跳每 15s 一次，60s 没更新就是"没装/没起/挂了"。
 const agentOnlineWindow = 60 * time.Second
 
+// agentState 读取**本部署环境**对应的最新心跳。
+//
+// 心跳按 (executor, host) 多行存储，必须按 executor 过滤；只读 id=1 会把
+// "另一台机器/历史主机名/dev 执行器"的旧行当成自己，造成永久 agent_offline。
+func agentState(ctx context.Context, svc *releaseupdate.Service) (*model.ReleaseAgentState, error) {
+	return svc.AgentState(ctx, releaseupdate.ExecutorForEnv(conf.EnvConfig().AppEnv))
+}
+
 // 更新按钮被禁用的原因由 releaseupdate.Evaluate 统一给出（Reason* 常量），
 // 这里不再保留第二份字符串常量 —— 旧实现两处各写一遍，改一处就漂移。
 
@@ -117,7 +125,7 @@ func submitRelease(c *gin.Context, mode string) {
 	// 看到的是"已提交，等待更新程序领取"，然后等一分钟得到一个失败。这条校验
 	// 不能靠前端把按钮置灰：绕过界面直接 POST 一样会入队。force 也不绕过它 ——
 	// 程序不在线，强制只等于强制失败。
-	agent, err := svc.AgentState(c.Request.Context())
+	agent, err := agentState(c.Request.Context(), svc)
 	if err != nil {
 		response.FailDef(c, errs.Internal)
 		return
@@ -354,7 +362,7 @@ func buildReleasePayload(ctx context.Context, check bool) (gin.H, error) {
 	if err != nil {
 		return nil, err
 	}
-	agent, err := svc.AgentState(ctx)
+	agent, err := agentState(ctx, svc)
 	if err != nil {
 		return nil, err
 	}
@@ -452,6 +460,12 @@ func buildReleasePayload(ctx context.Context, check bool) (gin.H, error) {
 	var latestTag string
 
 	agentOnline := agent != nil && time.Since(agent.SeenAt) < agentOnlineWindow
+	// 兼容旧执行器：它们的节点心跳只在主循环刷新，长任务（构建/备份/切换）期间
+	// 会超过 60s 不更新；此时任务自己的心跳仍然新鲜，说明执行器明确还活着。
+	if !agentOnline && active != nil && active.LastHeartbeatAt != nil &&
+		time.Since(*active.LastHeartbeatAt) < agentOnlineWindow {
+		agentOnline = true
+	}
 	agentMode := agentModeReady(agent)
 	agentView := gin.H{"online": agentOnline}
 	if agent != nil {

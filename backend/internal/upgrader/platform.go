@@ -38,6 +38,11 @@ const (
 	agentSeenEvery = 15 * time.Second
 	// leaseEvery 是父进程租约的刷新间隔（见 Supervise）。
 	leaseEvery = 10 * time.Second
+	// dbOpTimeout 是执行器单次数据库操作的预算。
+	//
+	// 主循环是单线程的：一次没有 deadline 的查询被网络/锁挂住，心跳就再也不更新，
+	// 管理台会一直显示"更新程序没在运行"，而进程其实还活着。
+	dbOpTimeout = 8 * time.Second
 	// healthTimeout 是切换后等新版本健康的预算。冷启动要建连接池、加载配置，
 	// 大库迁移也可能落在这段窗口里；300s 与 upgrade.sh 的手工路径同口径。
 	//

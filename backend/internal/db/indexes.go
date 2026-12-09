@@ -662,6 +662,12 @@ var indexes = []struct {
 		      ON release_agent_state (executor, host) WHERE host <> ''`,
 	},
 	{
+		// 管理台/提交校验按 "executor + 最新 seen_at" 取心跳；没有这个索引时
+		// 行数一多就会退化成全表排序。它是纯增量索引，旧后端可忽略。
+		name: "idx_release_agent_state_seen",
+		sql:  `CREATE INDEX IF NOT EXISTS idx_release_agent_state_seen ON release_agent_state (executor, seen_at DESC)`,
+	},
+	{
 		// 幂等：网络重试 / 连点带同一个 request_id，靠唯一索引收敛到同一行。
 		name:     "uq_release_update_request",
 		required: true,

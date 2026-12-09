@@ -29,8 +29,11 @@ var RDB *redis.Client
 
 var redisReady atomic.Bool
 
-// Init 初始化 GORM（postgres driver）并配置连接池与 UTC 时间。
-func Init(dsn string) (*gorm.DB, error) {
+// Open 建立 GORM 连接并配置连接池，但**不**写入全局 DB。
+//
+// 更新执行器需要在多个候选 DSN 之间探测（安装时快照 vs deploy/.env），
+// 失败候选必须能被关闭，不能污染全局连接。
+func Open(dsn string) (*gorm.DB, error) {
 	if dsn == "" {
 		return nil, fmt.Errorf("db: DATABASE_URL 未配置")
 	}
@@ -54,7 +57,15 @@ func Init(dsn string) (*gorm.DB, error) {
 	sqlDB.SetMaxOpenConns(envInt("LD_DB_MAX_OPEN", 100))
 	sqlDB.SetMaxIdleConns(envInt("LD_DB_MAX_IDLE", 20))
 	sqlDB.SetConnMaxLifetime(time.Hour)
+	return gdb, nil
+}
 
+// Init 初始化 GORM（postgres driver）并写入全局 DB。
+func Init(dsn string) (*gorm.DB, error) {
+	gdb, err := Open(dsn)
+	if err != nil {
+		return nil, err
+	}
 	DB = gdb
 	return gdb, nil
 }

@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"go.uber.org/zap"
 
@@ -70,7 +72,7 @@ func readKV(path string) (map[string]string, error) {
 		return nil, err
 	}
 	out := make(map[string]string, 12)
-	for _, line := range strings.Split(string(raw), "\n") {
+	for _, line := range strings.Split(strings.TrimPrefix(string(raw), "\ufeff"), "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
@@ -629,6 +631,19 @@ func (a *agentPlatform) SelfUpgrade(ctx context.Context, st Stage) error {
 	}
 	if err := os.Chmod(next, 0o755); err != nil {
 		return fmt.Errorf("设置可执行位失败: %w", err)
+	}
+	// 换入前先自检：新二进制不可执行/架构不符时，绝不能覆盖正在工作的旧版本。
+	// 否则 systemd 会陷入 203/EXEC 重启循环，管理台永久离线。
+	vctx, vcancel := context.WithTimeout(ctx, 10*time.Second)
+	verr := exec.CommandContext(vctx, next, "--version").Run()
+	vcancel()
+	if verr != nil {
+		_ = os.Remove(next)
+		return fmt.Errorf("新执行器自检失败（保留旧版本）: %w", verr)
+	}
+	if f, err := os.Open(next); err == nil {
+		_ = f.Sync()
+		_ = f.Close()
 	}
 	// 先留一份 .prev：替换后如果新版起不来，启动自检靠它救回来。
 	if err := copyFile(self, self+".prev"); err != nil {

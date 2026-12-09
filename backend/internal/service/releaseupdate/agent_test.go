@@ -177,5 +177,48 @@ func TestUpsertAgentStateIsPerHost(t *testing.T) {
 	}
 }
 
+// TestAgentStateReadsLatestRow 守住 P0：心跳按 (executor, host) 多行存储，
+// 读取必须按 executor 取最新一行，绝不能假设本机固定是 id=1。
+//
+// 症状复现：id=1 是旧主机/旧执行器的心跳，id=2 是本机刚上报的；旧实现永远读 id=1，
+// 管理台显示"更新程序没在运行"，而进程完全正常。
+func TestAgentStateReadsLatestRow(t *testing.T) {
+	gdb := withDB(t)
+	svc := New(gdb)
+	ctx := context.Background()
+
+	if err := gdb.Create(&model.ReleaseAgentState{
+		ID: 1, Executor: ExecutorAgent, Host: "stale-host",
+		Version: protocolOf(), SeenAt: time.Now().Add(-time.Hour),
+	}).Error; err != nil {
+		t.Fatalf("造旧心跳失败: %v", err)
+	}
+	if err := gdb.Create(&model.ReleaseAgentState{
+		ID: 2, Executor: ExecutorAgent, Host: "live-host",
+		Version: protocolOf(), BuildVersion: "v3.1.1", SeenAt: time.Now(),
+	}).Error; err != nil {
+		t.Fatalf("造新心跳失败: %v", err)
+	}
+	// 更晚的 dev 行不能抢走 agent 的读取结果。
+	if err := gdb.Create(&model.ReleaseAgentState{
+		ID: 3, Executor: ExecutorDev, Host: "dev-host",
+		Version: protocolOf(), SeenAt: time.Now().Add(time.Minute),
+	}).Error; err != nil {
+		t.Fatalf("造 dev 心跳失败: %v", err)
+	}
+
+	got, err := svc.AgentState(ctx, ExecutorAgent)
+	if err != nil {
+		t.Fatalf("读取 agent 心跳失败: %v", err)
+	}
+	if got == nil || got.Host != "live-host" || got.ID != 2 {
+		t.Fatalf("应按 executor 取最新一行，实际 %+v", got)
+	}
+	dev, err := svc.AgentState(ctx, ExecutorDev)
+	if err != nil || dev == nil || dev.Host != "dev-host" {
+		t.Fatalf("dev 读取不符: %+v, %v", dev, err)
+	}
+}
+
 // protocolOf 复用生产口径：心跳上报的是协议版本，不是二进制版本。
 func protocolOf() string { return strconv.Itoa(AgentModeVersion) }

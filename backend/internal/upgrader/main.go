@@ -4,6 +4,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"go.uber.org/zap"
+	"gorm.io/gorm"
 
 	"lingdong-api/internal/conf"
 	"lingdong-api/internal/db"
@@ -46,6 +48,15 @@ func Main(argv []string) int {
 		return 2
 	}
 
+	// 执行器只需要持锁连接 + 少量查询；与后端共用默认 100 会在
+	// 默认 max_connections=100 的 PG 上互相挤兑，DB 一忙心跳就消失。
+	if os.Getenv("LD_DB_MAX_OPEN") == "" {
+		_ = os.Setenv("LD_DB_MAX_OPEN", "6")
+	}
+	if os.Getenv("LD_DB_MAX_IDLE") == "" {
+		_ = os.Setenv("LD_DB_MAX_IDLE", "2")
+	}
+
 	env := loadEnvForUpdater(*kind, *repoRoot)
 	logger.Init(env.LogLevel)
 	defer logger.Sync()
@@ -61,7 +72,7 @@ func Main(argv []string) int {
 		zap.String("kind", p.Kind), zap.String("repo", p.RepoRoot),
 		zap.String("health", p.HealthURL), zap.Bool("once", p.Once), zap.Bool("dry_run", p.DryRun))
 
-	gdb, err := db.Init(env.DatabaseURL)
+	gdb, err := openUpdaterDB(env, p, log)
 	if err != nil {
 		log.Error("连接数据库失败（更新任务表不可读写）", zap.Error(err))
 		return 1
@@ -260,6 +271,134 @@ func toolsDir(repoRoot string) string {
 		return v
 	}
 	return filepath.Join(repoRoot, ".dev")
+}
+
+// openUpdaterDB 按“先现有配置、再 deploy/.env 候选”的顺序连接数据库。
+//
+// 只在前一个候选连不上时才尝试后面的：正常环境行为完全不变；
+// 安装时写入 /etc/lingdong/updater.conf 的 DSN 过期（改密码/端口/外部库）
+// 时能自动恢复，而不是每次启动都失败进入 systemd 重启循环。
+func openUpdaterDB(env conf.Env, p *Params, log *zap.Logger) (*gorm.DB, error) {
+	candidates := updaterDSNCandidates(env.DatabaseURL, p.RepoRoot)
+	if len(candidates) == 0 {
+		return nil, fmt.Errorf("没有可用的数据库配置（DATABASE_URL 与 deploy/.env 都为空）")
+	}
+	deadline := time.Now().Add(2 * time.Minute)
+	var lastErr error
+	for {
+		for _, dsn := range candidates {
+			dsn = withConnectTimeout(dsn, 5)
+			gdb, err := db.Open(dsn)
+			if err != nil {
+				lastErr = err
+				continue
+			}
+			sqlDB, err := gdb.DB()
+			if err != nil {
+				lastErr = err
+				continue
+			}
+			pctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			err = sqlDB.PingContext(pctx)
+			cancel()
+			if err != nil {
+				lastErr = err
+				_ = sqlDB.Close()
+				continue
+			}
+			log.Info("已连接数据库", zap.String("target", maskDSN(dsn)))
+			return gdb, nil
+		}
+		if time.Now().After(deadline) {
+			return nil, lastErr
+		}
+		log.Warn("数据库暂不可达，5s 后重试", zap.Error(lastErr))
+		time.Sleep(5 * time.Second)
+	}
+}
+
+// updaterDSNCandidates 返回按优先级排列的候选 DSN。
+func updaterDSNCandidates(envDSN, repoRoot string) []string {
+	kv, err := readKV(filepath.Join(repoRoot, "deploy", ".env"))
+	if err != nil {
+		kv = map[string]string{}
+	}
+	return updaterDSNCandidatesFromKV(envDSN, kv)
+}
+
+// updaterDSNCandidatesFromKV 与 install.sh 的取数口径保持一致：
+//   - external：必须用 .env 的 DATABASE_URL（宿主可达地址）；
+//   - builtin：从 POSTGRES_* + PG_HOST_PORT 派生宿主回环 DSN，忽略
+//     .env 里可能是容器地址（postgres:5432）的 DATABASE_URL。
+func updaterDSNCandidatesFromKV(envDSN string, kv map[string]string) []string {
+	var out []string
+	add := func(s string) {
+		s = strings.TrimSpace(s)
+		if s == "" {
+			return
+		}
+		for _, v := range out {
+			if v == s {
+				return
+			}
+		}
+		out = append(out, s)
+	}
+	add(envDSN)
+
+	explicit := strings.TrimSpace(kv["DATABASE_URL"])
+	mode := strings.TrimSpace(kv["DEPENDENCY_MODE"])
+	if mode == "" {
+		// 兼容旧配置：有 DATABASE_URL 且没有本机库口令 → 外部库。
+		if explicit != "" && strings.TrimSpace(kv["POSTGRES_PASSWORD"]) == "" {
+			mode = "external"
+		} else {
+			mode = "builtin"
+		}
+	}
+	switch mode {
+	case "external":
+		add(explicit)
+	default:
+		user := strings.TrimSpace(kv["POSTGRES_USER"])
+		if user == "" {
+			user = "lingdong"
+		}
+		name := strings.TrimSpace(kv["POSTGRES_DB"])
+		if name == "" {
+			name = "lingdong"
+		}
+		port := strings.TrimSpace(kv["PG_HOST_PORT"])
+		if port == "" {
+			port = "55432"
+		}
+		if pw := strings.TrimSpace(kv["POSTGRES_PASSWORD"]); pw != "" {
+			add(fmt.Sprintf("postgres://%s:%s@127.0.0.1:%s/%s?sslmode=disable", user, pw, port, name))
+		}
+	}
+	return out
+}
+
+// withConnectTimeout 给 DSN 补 connect_timeout，避免不可达地址把
+// gorm.Open 的内部 Ping 卡住（候选探测与启动重试都依赖它有界）。
+func withConnectTimeout(dsn string, seconds int) string {
+	if dsn == "" || strings.Contains(dsn, "connect_timeout=") {
+		return dsn
+	}
+	sep := "?"
+	if strings.Contains(dsn, "?") {
+		sep = "&"
+	}
+	return dsn + sep + "connect_timeout=" + strconv.Itoa(seconds)
+}
+
+// maskDSN 只保留 scheme/host/db，绝不把口令写进日志。
+func maskDSN(dsn string) string {
+	u, err := url.Parse(dsn)
+	if err != nil || u.Host == "" {
+		return "(invalid)"
+	}
+	return fmt.Sprintf("%s@%s/%s", u.Scheme, u.Host, strings.TrimPrefix(u.Path, "/"))
 }
 
 // gitToplevel 在**当前工作目录**反查仓库根。

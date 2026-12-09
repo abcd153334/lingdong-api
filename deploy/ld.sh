@@ -159,12 +159,21 @@ case "${1-}" in
       status)
         systemctl --no-pager --lines=6 status lingdong-updater || true
         echo
+        echo "服务结果："
+        systemctl show -p ActiveState,SubState,Result,ExecMainStatus,NRestarts,ExecMainStartTimestamp lingdong-updater 2>/dev/null || true
+        echo
+        echo "最近日志（30 行）："
+        journalctl -u lingdong-updater -n 30 --no-pager 2>/dev/null || true
+        echo
+        echo "执行器状态文件："
+        cat /run/lingdong-updater.state 2>/dev/null || echo "（旧版本或未写入）"
+        echo
         echo "最近心跳（release_agent_state，最多 5 条）："
         if [ "$DEPENDENCY_MODE" = "external" ]; then
           if command -v psql >/dev/null 2>&1; then
             dsn="$(resolve_dsn)"
             psql "$dsn" --no-psqlrc -tA \
-              -c "select executor, host, version, seen_at from release_agent_state order by seen_at desc limit 5" \
+              -c "select id, executor, host, version, build_version, now()-seen_at as age from release_agent_state order by seen_at desc limit 5" \
               || echo "（读不到：外部数据库不可达或无权限）"
           else
             echo "（外部库模式：宿主机未安装 psql，跳过心跳查询）"
@@ -173,9 +182,12 @@ case "${1-}" in
           # 在容器内用容器自己的 POSTGRES_USER/DB 连本地 socket，不需要宿主有 psql，
           # 也不需要把口令拼进命令行（拼了就会出现在 ps 里）。
           ( cd "$DIR" && compose exec -T postgres \
-              sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" --no-psqlrc -tA -c "select executor, host, version, seen_at from release_agent_state order by seen_at desc limit 5"' ) \
+              sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" --no-psqlrc -tA -c "select id, executor, host, version, build_version, now()-seen_at as age from release_agent_state order by seen_at desc limit 5"' ) \
             || echo "（读不到：数据库未运行或无权限）"
         fi
+        echo
+        echo "提示：若最新一行 id 不是 1、但服务 active 且 age 很小，说明命中了旧版“只读 id=1”缺陷；"
+        echo "      升级到 v3.1.1 即可根治（现场也可按发布说明做一次心跳行热修）。"
         ;;
       ""|install) bash "$DIR/optional/agent/install.sh" --repo "$repo" ;;
       # 其余参数原样透传（--image 等）；用户自己给 --repo 会覆盖前面那个。

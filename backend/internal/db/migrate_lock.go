@@ -93,19 +93,25 @@ func (h *LockHandle) Release() {
 // 与 WithMigrationLock 的区别：迁移必须**等到**锁（跳过迁移会带着旧表结构对外），
 // 而预热是幂等增强，等锁只会把启动拖慢、把容器探针拖过 timeout，所以 try + 跳过。
 func TryAdvisoryLock(gdb *gorm.DB, id int64) (*LockHandle, bool, error) {
+	return TryAdvisoryLockCtx(context.Background(), gdb, id)
+}
+
+// TryAdvisoryLockCtx 是带超时的版本：执行器的启动/重建锁不能无限期挂住。
+func TryAdvisoryLockCtx(ctx context.Context, gdb *gorm.DB, id int64) (*LockHandle, bool, error) {
 	sqlDB, err := gdb.DB()
 	if err != nil {
 		return nil, false, fmt.Errorf("db: 取连接池失败: %w", err)
 	}
-	ctx := context.Background()
+	qctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
 	// 必须独占一条连接：advisory lock 是会话级的，从池里随手取会导致
 	// "锁在这条、解锁在另一条"，锁要等连接被回收才释放。
-	conn, err := sqlDB.Conn(ctx)
+	conn, err := sqlDB.Conn(qctx)
 	if err != nil {
 		return nil, false, fmt.Errorf("db: 取独占连接失败: %w", err)
 	}
 	var got bool
-	if err := conn.QueryRowContext(ctx, "SELECT pg_try_advisory_lock($1)", id).Scan(&got); err != nil {
+	if err := conn.QueryRowContext(qctx, "SELECT pg_try_advisory_lock($1)", id).Scan(&got); err != nil {
 		_ = conn.Close()
 		return nil, false, fmt.Errorf("db: 获取 advisory lock 失败: %w", err)
 	}

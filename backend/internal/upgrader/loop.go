@@ -2,10 +2,13 @@ package upgrader
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime/pprof"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"go.uber.org/zap"
@@ -32,7 +35,21 @@ type Runner struct {
 	// 周期校验，丢失后重建；跨 goroutine 访问，必须加锁。
 	lockMu sync.Mutex
 	lock   *db.LockHandle
+	// lastLoop 是主循环最近一次推进的时间（UnixNano）。看门狗用它区分
+	// "在长任务里阻塞"（jobActive）和"空闲却彻底卡死"。
+	lastLoop atomic.Int64
+	// jobActive 表示当前是否正在执行一条任务。执行期间看门狗不退出进程，
+	// 租约丢失也保持既有安全策略（立即停止，避免两个执行器并发切换）。
+	jobActive atomic.Bool
+	// lastHeartbeatOK / lastErr 用于 /run/lingdong-updater.state：
+	// 现场一眼能区分“心跳成功但界面读错行”和“DB 一直连不上”。
+	lastHeartbeatOK atomic.Int64
+	lastErrMu       sync.Mutex
+	lastErr         string
 }
+
+// statePath 是执行器自检状态文件（root 可读，不含任何密钥）。
+const statePath = "/run/lingdong-updater.state"
 
 // NewRunner 装配主循环。
 func NewRunner(p *Params, gdb *gorm.DB) (*Runner, error) {
@@ -58,6 +75,17 @@ func NewRunner(p *Params, gdb *gorm.DB) (*Runner, error) {
 // 切换完成后**它自己也得换成新版**，否则就进入"新版产物 + 旧版执行逻辑"的漂移，
 // 而那正是这套方案要消灭的东西。本地由新后端从同一路径重新拉起，生产由 systemd 重拉。
 func (r *Runner) Run(ctx context.Context) error {
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
+	r.lastLoop.Store(time.Now().UnixNano())
+
+	// 心跳必须在拿锁之前就独立跑起来：
+	//   - 等锁期间也要让管理台看到"执行器在线但在等锁"；
+	//   - 进入 execute（分钟级构建/备份/切换）后主循环不再刷新节点心跳，
+	//     只有独立 goroutine 能继续上报，否则 60s 后必然被误判离线。
+	go r.reportLoop(ctx)
+	go r.watchdog(ctx)
+
 	// 锁必须持有到 Run 返回：释放由这里 defer，不能放进 acquireLock ——
 	// 放在里面会在那个函数返回的瞬间解锁（一个真实发生过的缺陷），
 	// 于是 systemd 与手动各起一个时它们并不互斥，会并发切同一台机器。
@@ -74,23 +102,17 @@ func (r *Runner) Run(ctx context.Context) error {
 	// 会话级锁可能被中间层断连静默释放，而主循环在构建/切换期间是阻塞的 ——
 	// 必须由独立 goroutine 周期校验；丢失且抢不回来就取消整个 runner，
 	// 让 systemd/supervisor 重启，避免两个执行器并发切同一台机器。
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	go r.keepLease(ctx, cancel)
-
-	r.reportState(ctx) // 立刻报一次：否则启动后的 15s 内管理台显示"更新器离线"
-	nextState := time.Now().Add(agentSeenEvery)
+	go r.keepLease(ctx, stop)
 
 	for {
 		if ctx.Err() != nil {
 			return nil
 		}
-		if !time.Now().Before(nextState) {
-			r.reportState(ctx)
-			nextState = time.Now().Add(agentSeenEvery)
-		}
+		r.lastLoop.Store(time.Now().UnixNano())
 
-		job, err := r.svc.ClaimNext(ctx, r.p.Kind, r.host)
+		qctx, cancel := context.WithTimeout(ctx, dbOpTimeout)
+		job, err := r.svc.ClaimNext(qctx, r.p.Kind, r.host)
+		cancel()
 		if err != nil {
 			// 库抖动不该让执行器退出：退出后没人会立刻把它拉起来（生产靠 systemd 的
 			// 重启间隔，本地要等下一次后端启动），期间点更新就是 agent_offline。
@@ -113,12 +135,62 @@ func (r *Runner) Run(ctx context.Context) error {
 		logger.L().Info("领取到更新任务",
 			zap.Uint64("id", job.ID), zap.String("tag", job.TargetTag),
 			zap.String("mode", job.Mode), zap.Int("attempt", job.Attempt))
-		if exit := r.execute(ctx, job); exit {
-			r.reportState(ctx) // 切换后写一次最终心跳：新 client 起来的 60s 窗口内不显示离线
+		r.jobActive.Store(true)
+		exit := r.execute(ctx, job)
+		r.jobActive.Store(false)
+		if exit {
+			// 切换后写一次最终心跳：新 client 起来的 60s 窗口内不显示离线。
+			// 此刻 ctx 可能已被租约/信号取消，用 WithoutCancel 保证这次上报仍能发出。
+			r.reportState(context.WithoutCancel(ctx))
 			return nil
 		}
 		if r.p.Once {
 			return nil
+		}
+	}
+}
+
+// dbctx 给单次数据库操作加统一预算。
+func dbctx(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(ctx, dbOpTimeout)
+}
+
+// reportLoop 独立刷新节点心跳，直到 ctx 结束。
+func (r *Runner) reportLoop(ctx context.Context) {
+	r.reportState(ctx)
+	t := time.NewTicker(agentSeenEvery)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			r.reportState(ctx)
+		}
+	}
+}
+
+// watchdog 只在“空闲且主循环长时间没有推进”时退出，避免把正在执行的
+// 构建/切换打断；退出后由 systemd 重拉，且日志带 goroutine 栈便于定位。
+func (r *Runner) watchdog(ctx context.Context) {
+	t := time.NewTicker(15 * time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			if r.jobActive.Load() {
+				continue
+			}
+			last := time.Unix(0, r.lastLoop.Load())
+			if time.Since(last) < 90*time.Second {
+				continue
+			}
+			logger.L().Error("执行器空闲但主循环长时间无进展，主动退出交由 systemd 重启",
+				zap.Duration("idle", time.Since(last).Round(time.Second)))
+			_ = pprof.Lookup("goroutine").WriteTo(os.Stderr, 1)
+			os.Exit(3)
 		}
 	}
 }
@@ -131,9 +203,22 @@ func (r *Runner) Run(ctx context.Context) error {
 // 返回 nil 表示 ctx 在等锁期间结束，调用方直接收工。
 func (r *Runner) acquireLock(ctx context.Context) (*db.LockHandle, error) {
 	for {
-		lock, ok, err := db.TryAdvisoryLock(r.gdb, db.UpdaterLockID)
+		// 等锁可能持续很久；同步推进看门狗时间，避免把"正常等待"误判成卡死。
+		r.lastLoop.Store(time.Now().UnixNano())
+		lctx, cancel := context.WithTimeout(ctx, dbOpTimeout)
+		lock, ok, err := db.TryAdvisoryLockCtx(lctx, r.gdb, db.UpdaterLockID)
+		cancel()
 		if err != nil {
-			return nil, err
+			// 库暂时不可达不等于“配置错误”：保持进程活着并重试，
+			// 否则 systemd 会在 DB 抖动期间反复重拉（表现为执行器“经常停止”）。
+			logger.L().Warn("获取执行器锁失败，稍后重试", zap.Error(err))
+			if r.p.Once {
+				return nil, err
+			}
+			if !sleepCtx(ctx, 10*time.Second) {
+				return nil, nil
+			}
+			continue
 		}
 		if ok {
 			return lock, nil
@@ -195,27 +280,52 @@ func (r *Runner) keepLease(ctx context.Context, stop context.CancelFunc) {
 				continue
 			}
 			logger.L().Warn("执行器租约已丢失，尝试用新连接重新获取")
-			next, ok, err := db.TryAdvisoryLock(r.gdb, db.UpdaterLockID)
-			switch {
-			case err != nil:
-				logger.L().Error("执行器租约丢失后重新获取失败，停止执行器", zap.Error(err))
+			// 执行中丢锁必须立即停：另一个执行器可能已经接管，继续切换会造成并发。
+			if r.jobActive.Load() {
+				logger.L().Error("执行中租约丢失，停止执行器以避免并发切换")
 				stop()
 				return
-			case !ok:
-				logger.L().Error("执行器租约已被另一个执行器持有，停止本进程")
-				stop()
-				return
-			default:
-				r.setLock(next)
-				logger.L().Warn("执行器租约已重建")
 			}
+			// 空闲时允许短暂抖动：重试 60s，期间心跳继续；抢不回才退出。
+			next, ok := r.reacquireLease(ctx)
+			if !ok {
+				logger.L().Error("执行器租约持续丢失（60s 内未抢回），停止本进程")
+				stop()
+				return
+			}
+			r.setLock(next)
+			logger.L().Warn("执行器租约已重建")
 		}
 	}
 }
 
+// reacquireLease 在空闲状态下重试抢锁，最多约 60 秒。
+func (r *Runner) reacquireLease(ctx context.Context) (*db.LockHandle, bool) {
+	for i := 0; i < 6; i++ {
+		lctx, cancel := context.WithTimeout(ctx, dbOpTimeout)
+		next, ok, err := db.TryAdvisoryLockCtx(lctx, r.gdb, db.UpdaterLockID)
+		cancel()
+		switch {
+		case err != nil:
+			logger.L().Warn("租约重建失败，稍后重试", zap.Error(err))
+		case ok:
+			return next, true
+		default:
+			logger.L().Warn("租约仍被另一个执行器持有，稍后重试")
+		}
+		if !sleepCtx(ctx, 10*time.Second) {
+			return nil, false
+		}
+	}
+	return nil, false
+}
+
 // reportState 上报节点心跳（"这台机器装没装、懂不懂两段式、跑的是哪一版"）。
 func (r *Runner) reportState(ctx context.Context) {
-	err := r.svc.UpsertAgentState(ctx, releaseupdate.AgentState{
+	// 心跳是诊断写入：它不能因为库慢而把主循环/看门狗拖住。
+	actx, cancel := context.WithTimeout(ctx, dbOpTimeout)
+	defer cancel()
+	err := r.svc.UpsertAgentState(actx, releaseupdate.AgentState{
 		Executor: r.p.Kind,
 		Host:     r.host,
 		// 协议版本，不是二进制版本：后端用 Atoi(version) >= AgentModeVersion 判断
@@ -228,8 +338,44 @@ func (r *Runner) reportState(ctx context.Context) {
 		CurrentTag:   r.p.currentTag(),
 	})
 	if err != nil {
+		r.setLastErr(err.Error())
 		logger.L().Warn("上报执行器心跳失败", zap.Error(err))
+	} else {
+		r.lastHeartbeatOK.Store(time.Now().UnixNano())
+		r.setLastErr("")
 	}
+	r.writeState()
+}
+
+func (r *Runner) setLastErr(msg string) {
+	r.lastErrMu.Lock()
+	r.lastErr = msg
+	r.lastErrMu.Unlock()
+}
+
+// writeState 原子写自检文件；失败只忽略（/run 不可写时不影响更新）。
+func (r *Runner) writeState() {
+	r.lastErrMu.Lock()
+	lastErr := r.lastErr
+	r.lastErrMu.Unlock()
+	st := map[string]any{
+		"pid":                  os.Getpid(),
+		"version":              os.Getenv("LD_BUILD_VERSION"),
+		"host":                 r.host,
+		"last_loop_at":         r.lastLoop.Load(),
+		"last_heartbeat_ok_at": r.lastHeartbeatOK.Load(),
+		"job_active":           r.jobActive.Load(),
+		"last_error":           lastErr,
+	}
+	raw, err := json.Marshal(st)
+	if err != nil {
+		return
+	}
+	tmp := statePath + ".tmp"
+	if err := os.WriteFile(tmp, raw, 0o644); err != nil {
+		return
+	}
+	_ = os.Rename(tmp, statePath)
 }
 
 // execute 执行一条任务；返回 true 表示"本次真的切换过，进程该退出让新版接管"。
@@ -253,13 +399,18 @@ func (r *Runner) execute(ctx context.Context, job *model.ReleaseUpdateJob) (exit
 		r.finishFailed(ctx, job, codeOf(err, releaseupdate.CodeRollbackUnavailable), err.Error())
 		return false
 	}
-	epochBefore, err := dataEpoch(ctx, r.gdb)
+	ectx, ecancel := dbctx(ctx)
+	epochBefore, err := dataEpoch(ectx, r.gdb)
+	ecancel()
 	if err != nil {
 		// 读不到迁移指纹就没法判断"回滚是否安全"，按"无路可退"处理，不动任何东西。
 		r.finishFailed(ctx, job, releaseupdate.CodeRollbackUnavailable, "读不到数据库，无法确认回滚是否安全："+err.Error())
 		return false
 	}
-	if err := r.svc.SetRollbackPoint(ctx, job.ID, ref.Value, ref.Kind, epochBefore); err != nil {
+	rctx, rcancel := dbctx(ctx)
+	err = r.svc.SetRollbackPoint(rctx, job.ID, ref.Value, ref.Kind, epochBefore)
+	rcancel()
+	if err != nil {
 		r.finishFailed(ctx, job, releaseupdate.CodeRollbackUnavailable, "写回退点失败，已中止（不带着无退路的更新往下走）")
 		return false
 	}
@@ -270,7 +421,10 @@ func (r *Runner) execute(ctx context.Context, job *model.ReleaseUpdateJob) (exit
 		return false
 	}
 	if job.Mode == releaseupdate.ModePrepare {
-		if err := r.svc.MarkStaged(ctx, job.ID, st.Artifact); err != nil {
+		sctx, scancel := dbctx(ctx)
+		err := r.svc.MarkStaged(sctx, job.ID, st.Artifact)
+		scancel()
+		if err != nil {
 			// 只记日志会让任务停在 building，90s 后被 Sweep 判成 agent_lost
 			// （且触发同版本 10 分钟防抖），而磁盘上其实有一个能用的包。
 			// 照实落终态：包已就绪、状态没写进去，人需要知道该重试。
@@ -304,7 +458,9 @@ func (r *Runner) execute(ctx context.Context, job *model.ReleaseUpdateJob) (exit
 	}
 
 	// 6) 数据纪元：变了说明期间跑过数据迁移，此时"能回滚"是个谎，必须说清楚。
-	epochAfter, epochErr := dataEpoch(ctx, r.gdb)
+	actx, acancel := dbctx(ctx)
+	epochAfter, epochErr := dataEpoch(actx, r.gdb)
+	acancel()
 	if epochErr != nil {
 		logger.L().Warn("更新后读取迁移指纹失败（结果仍记为成功）", zap.Error(epochErr))
 	}
@@ -329,8 +485,9 @@ func (r *Runner) execute(ctx context.Context, job *model.ReleaseUpdateJob) (exit
 		DataEpochBefore: epochBefore,
 		// 两条路径都要带备份路径：message 让人"连带恢复备份"，就得给得出恢复哪一份。
 		BackupPath: backupPath,
-	}); errors.Is(err, releaseupdate.ErrFenced) {
-		// 结论没写进库 → 不做镜像回收与自升级。机器已经是新版，但这一轮不算"记账成功"。
+	}); err != nil {
+		// 任何原因没把结论写进库（被判死、超时、断连）都不做镜像回收与自升级：
+		// 机器已经是新版，但这一轮不算"记账成功"，先让 systemd 重拉再对账。
 		return true
 	}
 	// 回收旧镜像：只在成功之后（失败/回滚路径正需要它们）。
@@ -387,7 +544,9 @@ func (r *Runner) prepareStage(ctx context.Context, job *model.ReleaseUpdateJob) 
 func (r *Runner) rollback(ctx context.Context, job *model.ReleaseUpdateJob, ref RollbackRef,
 	epochBefore, backupPath, code, msg string) bool {
 
-	epochNow, epochErr := dataEpoch(ctx, r.gdb)
+	bctx, bcancel := dbctx(ctx)
+	epochNow, epochErr := dataEpoch(bctx, r.gdb)
+	bcancel()
 	if epochErr != nil {
 		logger.L().Warn("回滚前读取迁移指纹失败", zap.Error(epochErr))
 	}
@@ -451,7 +610,10 @@ func (r *Runner) heartbeat(ctx context.Context, id uint64) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			if err := r.svc.Heartbeat(ctx, id); err != nil && ctx.Err() == nil {
+			hctx, cancel := context.WithTimeout(ctx, dbOpTimeout)
+			err := r.svc.Heartbeat(hctx, id)
+			cancel()
+			if err != nil && ctx.Err() == nil {
 				logger.L().Warn("刷新任务心跳失败", zap.Uint64("id", id), zap.Error(err))
 			}
 		}
@@ -460,7 +622,9 @@ func (r *Runner) heartbeat(ctx context.Context, id uint64) {
 
 // advance 推进一步进度（失败只记日志：进度写不进去不该中断一次更新）。
 func (r *Runner) advance(ctx context.Context, job *model.ReleaseUpdateJob, status, step string, p int16, msg string) {
-	if err := r.svc.Advance(ctx, job.ID, status, step, p, msg); err != nil {
+	dctx, cancel := context.WithTimeout(ctx, dbOpTimeout)
+	defer cancel()
+	if err := r.svc.Advance(dctx, job.ID, status, step, p, msg); err != nil {
 		if errors.Is(err, releaseupdate.ErrFenced) {
 			// 进度被拒说明这行已被判死：本机还在跑，库里已经"结束"了。
 			logger.L().Error("进度写入被拒绝：任务已被判死，本机仍在执行",
@@ -488,7 +652,9 @@ func (r *Runner) finishFailed(ctx context.Context, job *model.ReleaseUpdateJob, 
 // 调用方必须据此停止后续动作：继续做镜像回收与自升级，会把"库说中断、机器已是新版"
 // 从"可能"坐实成"既成事实"，而事后没人能从库里看出来。
 func (r *Runner) finish(ctx context.Context, job *model.ReleaseUpdateJob, in releaseupdate.FinishInput) error {
-	err := r.svc.Finish(ctx, job.ID, in)
+	dctx, cancel := context.WithTimeout(ctx, dbOpTimeout)
+	defer cancel()
+	err := r.svc.Finish(dctx, job.ID, in)
 	switch {
 	case errors.Is(err, releaseupdate.ErrFenced):
 		logger.L().Error("任务已被判死，本次结论未写入（库里的状态可能与机器实际不符）",
