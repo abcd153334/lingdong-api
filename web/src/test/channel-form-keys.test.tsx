@@ -237,4 +237,26 @@ describe("渠道编辑抽屉的官网区", () => {
     await waitFor(() => expect(h.updateCalls).toHaveLength(1));
     expect(h.updateCalls[0].website).toBe("");
   });
+
+  it("内置渠道只保留跳转按钮，不渲染官网输入，保存不提交 website", async () => {
+    const url = "https://duomiapi.com/user/register?cps=LAFb6RHT";
+    renderForm(
+      channel({
+        preset_group: "builtin.duomiapi",
+        website: "https://duomiapi.com",
+        website_url: url,
+      }),
+    );
+    const drawer = await screen.findByRole("dialog", { name: /编辑渠道/ });
+
+    expect(drawer.querySelector("#chz-site")).toBeNull();
+    // Base URL 旁的跳转图标不再重复：内置渠道只有一个「打开官网」按钮。
+    expect(drawer.querySelector(".field-row__go")).toBeNull();
+    const go = within(drawer).getByRole("link", { name: "打开上游官网" }) as HTMLAnchorElement;
+    expect(go.getAttribute("href")).toBe(url);
+
+    fireEvent.click(within(drawer).getByRole("button", { name: "保存" }));
+    await waitFor(() => expect(h.updateCalls).toHaveLength(1));
+    expect("website" in h.updateCalls[0]).toBe(false);
+  });
 });

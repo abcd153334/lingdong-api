@@ -22,16 +22,19 @@ import {
 } from "@/lib/api";
 import { ApiError, DEFAULT_PAGE_SIZE } from "@/lib/apiClient";
 import { actionsCol } from "@/lib/table";
-import type { AdminModelItem, ChannelItem, TagColorOption } from "@/types";
+import type { AdminModelItem, ChannelItem, Modality, TagColorOption } from "@/types";
 
 import { BindingsDialog } from "./BindingsDialog";
 import { CapabilityDialog } from "./capability/CapabilityDialog";
 import { ModelDialog } from "./ModelDialog";
 import { UpstreamModelsDialog } from "./UpstreamModelsDialog";
-import { priceSummary } from "./modelForm";
+import { ChannelIconsCell } from "./ChannelIconsCell";
+import { CapabilityStatusCell } from "./CapabilityStatusCell";
+import { ModelPriceCell } from "./ModelPriceCell";
 import { channelStatusLabel } from "./grouping";
+import { MODALITY_LABELS } from "@/lib/format";
 
-const EMPTY_FILTERS = { fKw: "", fEnabled: "", fVendor: "", fBinding: "" };
+const EMPTY_FILTERS = { fKw: "", fEnabled: "", fModality: "", fVendor: "", fBinding: "" };
 
 /**
  * 右栏顶条：三态（渠道 / 适配器总览 / 根提示）共用一条壳。
@@ -135,6 +138,7 @@ export function ModelPanel({
       // 三态："" = 不限；"true"/"false" = 模型自身启停
       enabled: filters.fEnabled === "" ? undefined : filters.fEnabled === "true",
       vendor: filters.fVendor || undefined,
+      modality: (filters.fModality || undefined) as Modality | undefined,
       binding_state: (filters.fBinding || undefined) as
         | "usable"
         | "bound_disabled"
@@ -143,8 +147,7 @@ export function ModelPanel({
       channel_id: channel?.id,
       page,
       page_size: DEFAULT_PAGE_SIZE,
-      sort: sorting[0]?.id,
-      order: sorting[0] ? ((sorting[0].desc ? "desc" : "asc") as "desc" | "asc") : undefined,
+      sort: sorting[0] ? `${sorting[0].id}:${sorting[0].desc ? "desc" : "asc"}` : undefined,
     }),
     [filters, page, sorting, channel?.id],
   );
@@ -174,6 +177,8 @@ export function ModelPanel({
   // 那是同一份数据，两个请求只会在改分组后短暂显示不一致。
   const vendors = q.data?.vendors ?? [];
   const tagPalette = (q.data?.tag_palette ?? []) as TagColorOption[];
+  const vendorById = useMemo(() => new Map(vendors.map((v) => [v.id, v])), [vendors]);
+  const channelById = useMemo(() => new Map(channels.map((c) => [c.id, c])), [channels]);
 
   const deleteChannel = useDeleteAdminChannelMutation();
   const statusMut = useSetChannelStatusMutation();
@@ -309,26 +314,26 @@ export function ModelPanel({
         id: "display_name",
         accessorKey: "display_name",
         enableSorting: true,
-        meta: { label: "模型" },
+        meta: { label: "模型", priority: 1 },
         cell: ({ row }) => {
-          const contractVersion = row.original.contract_version;
+          const name = row.original.display_name || row.original.id;
           return (
-            <div className="ms-model-cell">
-              <EntityCell
-                iconUrl={row.original.icon_url}
-                name={row.original.display_name || row.original.id}
-              >
-                <span className="mono small muted">{row.original.id}</span>
-              </EntityCell>
-              {/* 能力 / 参数 / 操作 shape 只在契约里编辑；这里只显示契约是否已配置。 */}
-              {contractVersion && contractVersion > 0 ? (
-                <span className="small muted">契约 v{contractVersion}</span>
-              ) : (
-                <span className="small">
-                  <Tag tone="warning">未配置契约</Tag>
+            <span className="ms-model-main">
+              <EntityIcon
+                size="md"
+                url={row.original.icon_url}
+                name={name}
+                color={row.original.vendor_color}
+              />
+              <span className="ms-model-name">
+                <span className="ms-model-name__title" title={name}>
+                  {name}
                 </span>
-              )}
-            </div>
+                <span className="ms-model-name__id mono" title={row.original.id}>
+                  {row.original.id}
+                </span>
+              </span>
+            </span>
           );
         },
       },
@@ -336,126 +341,59 @@ export function ModelPanel({
         id: "vendor",
         accessorKey: "vendor_name",
         enableSorting: true,
-        // 900px 下左栏 200 + 6 列会横向溢出：按"越靠上下文越可省"降级，
+        // 900px 下左栏 200 + 多列会横向溢出：按"越靠上下文越可省"降级，
         // 先收供应商（priority 2），再收计费（priority 3）。状态与可路由渠道必须留着 ——
         // 这一页要回答的就是"这个模型挂在哪、能不能用"。
         meta: { label: "供应商", priority: 2 },
-        cell: ({ row }) => (
-          <span className="small">{row.original.vendor_name || row.original.vendor}</span>
-        ),
+        cell: ({ row }) => {
+          const v = vendorById.get(row.original.vendor);
+          return (
+            <EntityCell
+              className="ms-vendor-cell"
+              size="xs"
+              iconUrl={v?.icon_url}
+              name={v?.name || row.original.vendor_name || row.original.vendor}
+              color={row.original.vendor_color}
+            />
+          );
+        },
       },
       {
         id: "billing_mode",
         accessorKey: "billing_mode",
         enableSorting: true,
         meta: { label: "计费", priority: 3 },
-        cell: ({ row }) => (
-          <span className="small">
-            {row.original.price_ready === false ? (
-              <Tag tone="warning" title="先填写完整价格再启用">待定价</Tag>
-            ) : (
-              <>
-                {priceSummary(row.original)}
-                {row.original.is_free ? <Tag tone="success">免费</Tag> : null}
-              </>
-            )}
-          </span>
-        ),
+        cell: ({ row }) => <ModelPriceCell model={row.original} />,
       },
     ];
-    // 两态的第四列不同源，但**都可点**，都打开同一个绑定面板（§4.1）：
-    //  - 有渠道 → 「本渠道」读 binding（该渠道上的上游名/权重/启停），点开面板并高亮当前渠道；
-    //  - 无渠道 → 「绑定渠道」读 bindings（计数），因为全量查询不下发逐条绑定。
-    if (channel) {
-      base.push({
-        id: "binding",
-        enableSorting: false,
-        meta: { label: "本渠道" },
-        cell: ({ row }) => {
-          const b = row.original.binding;
-          // 空 = 与模型 ID 同名。派生显示，不把默认值写回库：
-          // 空值本身是"运营没配过"的证据，写回去就永久丢失了。
-          const upstream = b ? b.upstream_model || row.original.id : "";
-          return (
-            <button
-              type="button"
-              className="link-btn"
-              aria-haspopup="dialog"
-              aria-label={`管理 ${row.original.id} 的渠道绑定`}
-              onClick={() => setBindOpen({ open: true, modelId: row.original.id })}
-            >
-              {b ? (
-                <span className="small mono">
-                  {upstream}
-                  {b.upstream_model ? null : <span className="muted">（同名）</span>}
-                  {b.weight !== 1 ? <span className="muted"> · 权重 {b.weight}</span> : null}
-                  {b.adapter_id && channel && b.adapter_id !== channel.adapter_id ? (
-                    <span className="muted small" title="该绑定的出站适配器">
-                      {" "}
-                      · {b.adapter_id}
-                    </span>
-                  ) : null}
-                  {b.enabled ? null : <Tag tone="warning">已停用</Tag>}
-                </span>
-              ) : (
-                <span className="muted small">未绑定 ›</span>
-              )}
-            </button>
-          );
-        },
-      });
-    } else {
-      /**
-       * 列名必须说「可路由」而不是「绑定」。
-       *
-       * 全量查询下发的 `bindings` 是**可路由**的绑定数（启用绑定 ∩ 启用渠道），
-       * 不是绑定总条数：一个模型挂在一条停用渠道上时它会是 0。叫「绑定渠道」再显示
-       * 「未绑定」就是在说反话 —— 运营会据此认为模型是孤儿（去删，被 409；
-       * 去重建，被 409），而它其实只是这条线路当前不可用。
-       *
-       * 三态（`bindings_total` 是绑定行数，含停用渠道/停用绑定）：
-       *   有可路由 → N 条可用
-       *   有绑定但都不可路由 → 「N 条已绑定 · 线路未启用」（渠道停用/熔断，或认领渠道上的停用绑定）
-       *   一条绑定都没有 → 「未绑定」
-       * 只有两态时，第二种会被显示成"未绑定"，运营去建绑定又被 409 拦住。
-       */
+    if (!channel) {
       base.push({
         id: "bindings",
         accessorKey: "bindings",
         enableSorting: false,
-        meta: { label: "可路由渠道" },
-        cell: ({ row }) => {
-          const usable = row.original.bindings;
-          const total = row.original.bindings_total ?? 0;
-          const label = usable > 0 ? `${usable} 条可用` : total > 0 ? `${total} 条已绑定 · 线路未启用` : "未绑定";
-          return (
-            <button
-              type="button"
-              className="link-btn"
-              aria-haspopup="dialog"
-              aria-label={`管理 ${row.original.id} 的渠道绑定（当前 ${usable} 条可用）`}
-              onClick={() => setBindOpen({ open: true, modelId: row.original.id })}
-            >
-              {usable > 0 ? (
-                <span className="small">{label} ›</span>
-              ) : total > 0 ? (
-                <span className="small">
-                  <Tag tone="warning" title="绑定存在，但线路当前不参与选路（渠道停用/熔断，或认领渠道上的停用绑定）">
-                    {label}
-                  </Tag>
-                  <span className="muted"> ›</span>
-                </span>
-              ) : (
-                <span className="small">
-                  <Tag tone="gray">{label}</Tag>
-                  <span className="muted"> ›</span>
-                </span>
-              )}
-            </button>
-          );
-        },
+        meta: { label: "可路由渠道", priority: 1 },
+        cell: ({ row }) => (
+          <ChannelIconsCell
+            bound={row.original.bound_channels ?? []}
+            channelById={channelById}
+            usable={row.original.bindings}
+            total={row.original.bindings_total}
+            onConfigure={() => setBindOpen({ open: true, modelId: row.original.id })}
+          />
+        ),
       });
     }
+    base.push({
+      id: "capability",
+      enableSorting: false,
+      meta: { label: "下游", priority: 1 },
+      cell: ({ row }) => (
+        <CapabilityStatusCell
+          model={row.original}
+          onConfigure={() => setContractModel(row.original)}
+        />
+      ),
+    });
     /**
      * 状态列 = **实体开关**，不再是只读徽标。
      *
@@ -470,7 +408,7 @@ export function ModelPanel({
       id: "enabled",
       accessorKey: "enabled",
       enableSorting: true,
-      meta: { label: "状态", minWidth: 76 },
+      meta: { label: "状态" },
       cell: ({ row }) => (
         <SwitchRow
           label=""
@@ -494,11 +432,6 @@ export function ModelPanel({
               label: "渠道",
               onClick: () => setBindOpen({ open: true, modelId: m.id }),
             },
-            {
-              icon: "gear",
-              label: "配置能力",
-              onClick: () => setContractModel(m),
-            },
           ];
         },
         "操作",
@@ -506,7 +439,7 @@ export function ModelPanel({
       ),
     );
     return base;
-  }, [channel, requestToggle]);
+  }, [channel, requestToggle, vendorById, channelById]);
 
   const filterFields: FilterField[] = [
     { t: "search", id: "fKw", label: "关键词", placeholder: "搜索模型 ID / 名称" },
@@ -519,6 +452,13 @@ export function ModelPanel({
         ["true", "启用"],
         ["false", "停用"],
       ],
+    },
+    {
+      t: "select",
+      id: "fModality",
+      label: "模态",
+      allLabel: "全部模态",
+      items: Object.entries(MODALITY_LABELS) as [string, string][],
     },
     {
       t: "select",
@@ -570,7 +510,11 @@ export function ModelPanel({
 
   /** 空表有两种含义：筛选没命中 / 一个模型都没有 —— 引导完全不同，不能共用一句文案。 */
   const hasFilter = Boolean(
-    filters.fKw.trim() || filters.fEnabled || filters.fVendor || filters.fBinding,
+    filters.fKw.trim() ||
+      filters.fEnabled ||
+      filters.fModality ||
+      filters.fVendor ||
+      filters.fBinding,
   );
 
   return (

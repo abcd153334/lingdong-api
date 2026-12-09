@@ -56,7 +56,7 @@ var metas = map[string]Meta{
 		Vendor:  "duomi",
 		Desc:    "多米聚合（视频/图像/音乐），部分能力为同步轮询桥接",
 		Icon:    "builtin:duomi",
-		Website: "https://duomiapi.com",
+		Website: "https://duomiapi.com/user/register?cps=LAFb6RHT",
 	},
 	"autodl": {
 		Label:   "AutoDL",

@@ -644,6 +644,12 @@ export interface AdminModelItem extends PricingModel {
    * `total = 0` = 从未绑定。
    */
   bindings_total: number;
+  /**
+   * 全部模型列表下发的已绑定渠道摘要（id + 是否可路由）。
+   * 渠道名/图标不在这里复制：前端用 id 到 channels[] 取，避免第二份渠道实体。
+   * 渠道视图不下发（该视图用 binding 表达本渠道）。
+   */
+  bound_channels?: { id: number; usable: boolean }[];
   /** 出厂来源（"builtin.duomiapi" 等；空 = 运营自建）。只读展示，用于核对同 ID 模型的价目来源 */
   preset_group?: string;
   /**
@@ -653,6 +659,8 @@ export interface AdminModelItem extends PricingModel {
    * capabilities / endpoints。列表据此显示「未配置契约」状态。
    */
   contract_version?: number | null;
+  /** 是否已进入公开契约目录（/v1/models 与下游应用可见）；缺省按 false */
+  in_catalog?: boolean;
   /** 营销标签（**含已过期项**，运营要能续期；过期项带 `expired`）。对外口径是 `ModelTag` */
   tags: AdminModelTag[];
   /** 乐观锁版本号：编辑保存时必须回传，否则并发改价会静默覆盖 */
@@ -947,6 +955,11 @@ export interface ChannelItem {
   website?: string;
   /** 可直接跳转的**有效**官网（自己配置的优先，否则适配器默认）；空 = 不显示跳转 */
   website_url?: string;
+  /**
+   * 出厂预设标记（`builtin.duomiapi` 等；空 = 运营自建）。
+   * 非空 = 内置渠道：官网由出厂预设固定，管理台不提供自定义入口。
+   */
+  preset_group?: string;
   multi_key_mode: MultiKeyMode;
   groups: string[];
   weight: number;

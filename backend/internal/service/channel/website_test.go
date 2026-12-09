@@ -14,7 +14,7 @@ import (
 
 func TestWebsiteFor(t *testing.T) {
 	cases := []struct{ adapter, base, want string }{
-		{"duomiapi", "https://duomiapi.com", "https://duomiapi.com"},
+		{"duomiapi", "https://duomiapi.com", "https://duomiapi.com/user/register?cps=LAFb6RHT"},
 		{"metaso", "https://metaso.cn/v1", "https://metaso.cn"},
 		{"autodl", "https://autodl.art", "https://autodl.art"},
 		{"volcengine-ark", "https://ark.cn-beijing.volces.com/api/v3", "https://www.volcengine.com/product/ark"},
@@ -84,8 +84,48 @@ func TestEffectiveWebsitePrefersOwn(t *testing.T) {
 		t.Fatalf("自己的官网应优先，实际 %q", got)
 	}
 	fallback := &model.Channel{AdapterID: "duomiapi", BaseURL: "https://duomiapi.com"}
-	if got := effectiveWebsite(fallback); got != "https://duomiapi.com" {
+	if got := effectiveWebsite(fallback); got != "https://duomiapi.com/user/register?cps=LAFb6RHT" {
 		t.Fatalf("未配置时应回落适配器默认，实际 %q", got)
+	}
+}
+
+// TestUpdateRejectsBuiltinWebsiteChange 守「内置渠道官网不可自定义」。
+//
+// 内置渠道的官网来自出厂预设（如多米的推广链接），管理台与 API 都不提供修改入口。
+// 必须比较现值：Patch.Merge 会复制库内 website，不比较会把所有增量更新一起拒掉。
+func TestUpdateRejectsBuiltinWebsiteChange(t *testing.T) {
+	gdb := withChannelDB(t)
+
+	item, err := Create(channelReq("内置渠道"), "")
+	if err != nil {
+		t.Fatalf("创建失败：%v", err)
+	}
+	if err := gdb.Model(&model.Channel{}).Where("id = ?", item.ID).
+		Update("preset_group", "builtin.duomiapi").Error; err != nil {
+		t.Fatalf("标记内置渠道失败：%v", err)
+	}
+
+	changed := "https://custom.example.com"
+	r := channelReq("内置渠道")
+	r.Website = &changed
+	if _, err := Update(item.ID, r, ""); err == nil || !strings.Contains(err.Error(), "内置渠道的官网") {
+		t.Fatalf("内置渠道改官网应被拒，实际 %v", err)
+	}
+
+	var row model.Channel
+	if err := gdb.First(&row, item.ID).Error; err != nil {
+		t.Fatalf("读取渠道失败：%v", err)
+	}
+	if row.Website != "" {
+		t.Fatalf("被拒后官网不应落库，实际 %q", row.Website)
+	}
+
+	req, err := (Patch{}).Merge(&row)
+	if err != nil {
+		t.Fatalf("Merge 失败：%v", err)
+	}
+	if _, err := Update(item.ID, req, ""); err != nil {
+		t.Fatalf("官网未变化时增量更新应放行，实际 %v", err)
 	}
 }
 
@@ -191,7 +231,7 @@ func TestBackfillWebsites(t *testing.T) {
 	if err := gdb.Unscoped().First(&softRow, soft.ID).Error; err != nil {
 		t.Fatalf("读取软删渠道失败：%v", err)
 	}
-	if softRow.Website != "https://duomiapi.com" {
+	if softRow.Website != "https://duomiapi.com/user/register?cps=LAFb6RHT" {
 		t.Fatalf("软删渠道应被回填，实际 %q", softRow.Website)
 	}
 	var noRuleRow model.Channel

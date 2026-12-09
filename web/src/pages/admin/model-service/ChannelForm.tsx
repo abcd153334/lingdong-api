@@ -320,6 +320,8 @@ export function ChannelForm({
   }, [duomiBuild]);
 
   const adapterMeta = adapters.find((a) => a.id === form.adapterId);
+  // 内置渠道的官网是出厂预设事实（如多米的推广链接）：不提供编辑入口，只保留跳转。
+  const builtinChannel = Boolean(channel?.preset_group);
   /**
    * 可跳转的官网：当前输入合法就用它，否则回落到「已保存的有效值 / 适配器默认」。
    *
@@ -327,6 +329,7 @@ export function ChannelForm({
    * 而运营会以为"填了但保存不了"是浏览器问题。
    */
   const websiteHref = (() => {
+    if (builtinChannel) return channel?.website_url || "";
     const typed = form.website.trim();
     if (/^https?:\/\/[^\s]+$/i.test(typed)) return typed;
     return channel?.website_url || adapterMeta?.website || "";
@@ -421,8 +424,8 @@ export function ChannelForm({
       icon: form.icon,
       adapter_id: form.adapterId.trim(),
       base_url: form.baseUrl.trim(),
-      // 恒提交（含空串 = 清空）：省略等于「保持不变」，删掉官网就永远不生效。
-      website: form.website.trim(),
+      // 内置渠道的官网由出厂预设固定：不提交，避免被后端判成自定义修改。
+      ...(builtinChannel ? {} : { website: form.website.trim() }),
       multi_key_mode: form.multiKeyMode,
       switch_key_retry: form.switchKeyRetry,
       groups: [...form.groups],
@@ -516,7 +519,7 @@ export function ChannelForm({
                 value={form.baseUrl}
                 onChange={(e) => setField("baseUrl", e.target.value)}
               />
-              {websiteHref ? (
+              {websiteHref && !builtinChannel ? (
                 <a
                   className="field-row__go"
                   href={websiteHref}
@@ -532,14 +535,32 @@ export function ChannelForm({
           </Field>
         </div>
 
-        <Field label="官网" htmlFor="chz-site">
-          <input
-            id="chz-site"
-            type="text"
-            placeholder={adapterMeta?.website || "https://example.com"}
-            value={form.website}
-            onChange={(e) => setField("website", e.target.value)}
-          />
+        <Field label="官网" htmlFor={builtinChannel ? undefined : "chz-site"}>
+          {builtinChannel ? (
+            websiteHref ? (
+              <a
+                className="btn btn-sm"
+                href={websiteHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label="打开上游官网"
+                title={websiteHref}
+              >
+                <Icon name="external" size={15} />
+                打开官网
+              </a>
+            ) : (
+              <span className="small muted">未配置官网</span>
+            )
+          ) : (
+            <input
+              id="chz-site"
+              type="text"
+              placeholder={adapterMeta?.website || "https://example.com"}
+              value={form.website}
+              onChange={(e) => setField("website", e.target.value)}
+            />
+          )}
         </Field>
 
         {channel ? (

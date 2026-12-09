@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
 import { confirmDialog } from '@/components/common/ConfirmDialog'
@@ -46,23 +46,31 @@ export function CapabilityDialog({
   const [fields, setFields] = useState<ModelFieldsResponse | null>(null)
   const [rules, setRules] = useState<CapabilityRules>({ kind: '' })
   const [extra, setExtra] = useState<ExtraParam[]>([])
-  const [loading, setLoading] = useState(false)
+  const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [dirty, setDirty] = useState(false)
   const [error, setError] = useState('')
   const requestId = useRef(0)
+  const modelId = model?.id ?? ''
 
-  useEffect(() => {
-    if (!open || !model) return
-    const id = ++requestId.current
+  useLayoutEffect(() => {
+    if (!open || !modelId) return
+    requestId.current++
     setLoading(true)
     setError('')
     setDirty(false)
     setData(null)
+    setRules({ kind: '' })
+    setExtra([])
+  }, [open, modelId])
+
+  useEffect(() => {
+    if (!open || !modelId) return
+    const id = ++requestId.current
     void (async () => {
       try {
         const [capability, catalog] = await Promise.all([
-          adminCapabilityApi.get(model.id),
+          adminCapabilityApi.get(modelId),
           adminModelFieldsApi.get(),
         ])
         if (id !== requestId.current) return
@@ -79,10 +87,14 @@ export function CapabilityDialog({
         if (id === requestId.current) setLoading(false)
       }
     })()
-  }, [open, model])
+    return () => {
+      requestId.current++
+    }
+  }, [open, modelId])
 
-  const kind = rules.kind || ''
-  const issues: ContractIssue[] = data?.issues ?? []
+  const current = data && (!data.model || data.model === modelId) ? data : null
+  const kind = !loading && current ? rules.kind || '' : ''
+  const issues: ContractIssue[] = !loading && current ? current.issues ?? [] : []
   const presets = useMemo(() => fields?.reasoningPresets ?? [], [fields])
 
   function updateRules(next: CapabilityRules): void {
@@ -96,14 +108,14 @@ export function CapabilityDialog({
   }
 
   async function restoreSuggestions(): Promise<void> {
-    if (!data) return
+    if (!current) return
     const ok = await confirmDialog({
       title: '恢复建议值',
       body: '将用后端建议值覆盖当前规则，额外参数保持不变。',
       okText: '恢复',
     })
     if (!ok) return
-    const suggested = data.suggestions ?? { kind }
+    const suggested = current.suggestions ?? { kind }
     setRules(suggested.kind === 'image' ? withImagePresetDefaults(suggested) : suggested)
     setDirty(true)
     toast('已恢复为建议值（尚未保存）')
@@ -131,7 +143,7 @@ export function CapabilityDialog({
     setSaving(true)
     setError('')
     try {
-      const saved = await adminCapabilityApi.save(model.id, rules, extra, data?.version)
+      const saved = await adminCapabilityApi.save(model.id, rules, extra, current?.version)
       setDirty(false)
       if (saved.issues?.length) {
         toast.warning(`已保存，但还有 ${saved.issues.length} 条规则问题`, {
@@ -167,10 +179,10 @@ export function CapabilityDialog({
             : 'primary'
 
   const statusTag = (() => {
-    if (loading || !data) return null
+    if (!current) return null
     if (dirty) return <Tag tone="info">已修改</Tag>
-    if (!data.configured) return <Tag tone="warning">建议值</Tag>
-    return <Tag tone="success">已保存 v{data.version}</Tag>
+    if (!current.configured) return <Tag tone="warning">建议值</Tag>
+    return <Tag tone="success">已保存 v{current.version}</Tag>
   })()
 
   return (
@@ -179,6 +191,7 @@ export function CapabilityDialog({
       onClose={() => void requestClose()}
       title={title}
       size="xl"
+      className="cap-dialog"
       headExtra={
         <div className="row-acts">
           {kind ? <Tag tone={kindTone}>{KIND_LABEL[kind] ?? kind}</Tag> : null}
@@ -187,11 +200,11 @@ export function CapabilityDialog({
         </div>
       }
       footerStart={
-        data?.configured ? (
+        current?.configured ? (
           <button
             type="button"
             className="btn"
-            disabled={loading || saving || !data}
+            disabled={loading || saving || !current}
             onClick={() => void restoreSuggestions()}
           >
             恢复建议值
@@ -203,15 +216,19 @@ export function CapabilityDialog({
         {
           label: saving ? '保存中…' : '保存能力',
           variant: 'primary',
-          disabled: loading || saving || !data,
+          disabled: loading || saving || !current,
           onClick: () => void save(),
         },
       ]}
     >
       {loading ? (
-        <div className="cap-empty">正在读取能力规则…</div>
-      ) : !data ? (
-        <div className="cap-issues">{error || '无法读取该模型的能力配置。'}</div>
+        <div className="cap-empty cap-loading">正在读取能力规则…</div>
+      ) : !current ? (
+        error ? (
+          <div className="cap-issues">{error}</div>
+        ) : (
+          <div className="cap-empty cap-loading">正在读取能力规则…</div>
+        )
       ) : (
         <>
           {error ? (
@@ -238,7 +255,7 @@ export function CapabilityDialog({
               rules={rules}
               onChange={updateRules}
               disabled={saving}
-              configured={data?.configured === true}
+              configured={current.configured}
             />
           ) : kind === 'video' ? (
             <VideoRulePanel key={model?.id} rules={rules} onChange={updateRules} disabled={saving} />

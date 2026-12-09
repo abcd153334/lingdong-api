@@ -90,7 +90,10 @@ type Item struct {
 	Website string `json:"website"`
 	// WebsiteURL 是可直接跳转的**有效**官网：自己配置的优先，否则适配器默认。
 	// 与 icon / icon_url 同一形态：令牌给表单，地址给展示方，回落规则只在后端算一次。
-	WebsiteURL     string   `json:"website_url"`
+	WebsiteURL string `json:"website_url"`
+	// PresetGroup 是出厂预设标记（"builtin.duomiapi" 等；空 = 运营自建）。
+	// 非空 = 内置渠道：官网由出厂预设固定，管理台不提供自定义入口。
+	PresetGroup    string   `json:"preset_group"`
 	MultiKeyMode   string   `json:"multi_key_mode"`
 	Groups         []string `json:"groups"`
 	Weight         int      `json:"weight"`

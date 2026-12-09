@@ -36,6 +36,7 @@ import type {
   BindingSaveResult,
   BindingsResult,
   ModelBindingRow,
+  Modality,
   BoardResult,
   ReleaseInfo,
   ReleaseCurrent,
@@ -860,9 +861,13 @@ export interface AdminListParams {
   order?: "asc" | "desc";
 }
 
-export interface AdminModelsParams extends AdminListParams {
+export interface AdminModelsParams extends Omit<AdminListParams, "sort" | "order"> {
   keyword?: string;
   vendor?: string;
+  /** 模态筛选（后端下推；非法值 400） */
+  modality?: Modality;
+  /** 排序：`field:asc|desc`（与分页包同一契约） */
+  sort?: string;
   /** 只看这个渠道上的模型（存在一条绑定即算，**不看绑定启停**） */
   channel_id?: number;
   /** 模型自身的启停 */
@@ -882,13 +887,13 @@ export function useAdminModelsQuery(params: AdminModelsParams, enabled = true) {
         query: {
           keyword: params.keyword,
           vendor: params.vendor,
+          modality: params.modality,
           channel_id: params.channel_id,
           enabled: params.enabled,
           binding_state: params.binding_state,
           page: params.page,
           page_size: params.page_size,
           sort: params.sort,
-          order: params.order,
         },
       }),
     placeholderData: (previous) => previous,

@@ -643,6 +643,43 @@ func BindingStats(tx *gorm.DB, modelIDs []string) (map[string]BindingStat, error
 	return bindingStatsTx(tx, modelIDs)
 }
 
+// BoundChannel 是一个模型已绑定的渠道（含不可路由）。
+type BoundChannel struct {
+	ChannelID uint64
+	Usable    bool
+}
+
+// BoundChannels 批量返回每个模型已绑定的渠道（含不可路由），供管理台列表展示图标。
+//
+// 与 bindingStatsTx 同口径：JOIN channels 且 c.deleted_at IS NULL，因此
+// len(result[modelID]) 必须等于 BindingStat.Total；两者不能各用一套 JOIN。
+// 渠道名称/图标不在这里下发 —— 渠道实体唯一来源是渠道列表，避免复制第二份。
+func BoundChannels(tx *gorm.DB, modelIDs []string) (map[string][]BoundChannel, error) {
+	out := map[string][]BoundChannel{}
+	if len(modelIDs) == 0 {
+		return out, nil
+	}
+	const q = `
+SELECT b.model_id AS model_id, b.channel_id AS channel_id,
+       CASE WHEN ` + model.UsableBindingClause + ` THEN true ELSE false END AS usable
+FROM model_bindings AS b
+JOIN channels AS c ON c.id = b.channel_id AND c.deleted_at IS NULL
+WHERE b.deleted_at IS NULL AND b.model_id IN ?
+ORDER BY usable DESC, c.id ASC`
+	var rows []struct {
+		ModelID   string
+		ChannelID uint64
+		Usable    bool
+	}
+	if err := tx.Raw(q, model.UsableBindingStatus(), modelIDs).Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	for _, r := range rows {
+		out[r.ModelID] = append(out[r.ModelID], BoundChannel{ChannelID: r.ChannelID, Usable: r.Usable})
+	}
+	return out, nil
+}
+
 // SetBindingEnabledTx 启停单条绑定。
 //
 // **停用前必须按 NormalizeReplace 的同一套规则判一次**：这条函数是 AI 提案

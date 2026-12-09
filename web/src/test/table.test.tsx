@@ -66,6 +66,24 @@ describe("DataTable", () => {
     await user.click(screen.getByText("模型"));
     expect(container.querySelector("th")?.textContent ?? "").toContain("请求 ID");
   });
+
+  it("服务端排序：表头点击回传列 id，且不在前端排序", async () => {
+    const onSort = vi.fn();
+    const user = userEvent.setup();
+    const cols: ColumnDef<Row, unknown>[] = [
+      {
+        id: "vendor",
+        accessorKey: "name",
+        header: "供应商",
+        enableSorting: true,
+        meta: { label: "供应商" },
+      },
+    ];
+    render(<DataTable columns={cols} data={rows} sort={[]} onSortChange={onSort} />);
+    await user.click(screen.getByText("供应商"));
+    expect(onSort).toHaveBeenCalledTimes(1);
+    expect(onSort.mock.calls[0][0][0]?.id).toBe("vendor");
+  });
 });
 
 describe("Pagination", () => {

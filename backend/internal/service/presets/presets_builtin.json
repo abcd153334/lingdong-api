@@ -71,7 +71,7 @@
       "adapter_id": "duomiapi",
       "name": "多米API",
       "base_url": "https://duomiapi.com",
-      "website": "https://duomiapi.com",
+      "website": "https://duomiapi.com/user/register?cps=LAFb6RHT",
       "icon": "builtin:duomi",
       "adapter_options": {
         "metadata_allow": [

@@ -19,6 +19,7 @@ import (
 	"lingdong-api/internal/service/iconref"
 	"lingdong-api/internal/service/modelcfg"
 	"lingdong-api/internal/service/pricing"
+	"lingdong-api/internal/service/schema"
 	"lingdong-api/internal/service/stats"
 )
 
@@ -75,6 +76,13 @@ func ListAdminModels(c *gin.Context) {
 		response.FailDef(c, errs.InvalidParam.WithMessage("binding_state 只能是 usable / bound_disabled / unbound"))
 		return
 	}
+	// 模态筛选：直接复用 schema.ModalitySet()（后端唯一模态集合）。
+	// 不借用 api_key.go 的 API KEY 白名单变量 —— 那是另一功能的语义，跨功能耦合。
+	modality := strings.TrimSpace(c.Query("modality"))
+	if modality != "" && !schema.ModalitySet()[modality] {
+		response.FailDefMsg(c, errs.InvalidParam, "modality 不是合法的模型模态")
+		return
+	}
 	// bindingStateOf 返回「该筛选」对应的 SQL 条件（可路由 = 启用绑定 ∩ 启用渠道）。
 	bindingStateOf := func(state string) func(*gorm.DB) *gorm.DB {
 		switch state {
@@ -104,6 +112,9 @@ func ListAdminModels(c *gin.Context) {
 		if v := c.Query("vendor"); v != "" {
 			qy = qy.Where("vendor = ?", v)
 		}
+		if modality != "" {
+			qy = qy.Where("modality = ?", modality)
+		}
 		if chID > 0 {
 			qy = qy.Where("EXISTS (SELECT 1 FROM model_bindings b WHERE b.model_id = models.id"+
 				" AND b.channel_id = ? AND b.deleted_at IS NULL)", chID)
@@ -128,7 +139,7 @@ func ListAdminModels(c *gin.Context) {
 		response.FailDefMsg(c, errs.InvalidParam, err.Error())
 		return
 	}
-	order, err := adminModelOrder(c.Query("sort"), c.Query("order"))
+	order, err := adminModelOrder(p.Field, p.Desc)
 	if err != nil {
 		response.FailDefMsg(c, errs.InvalidParam, "不支持的排序字段")
 		return
@@ -220,6 +231,33 @@ func ListAdminModels(c *gin.Context) {
 		}
 		items = append(items, it)
 	}
+	// 全部模型的**分页列表**才需要渠道图标：page=0 的全量模式（模型下拉，最多 5000 行）
+	// 不查、不下发，避免一次无意义的大查询。渠道视图继续只下发单条 Binding。
+	if chID == 0 && !all && len(ids) > 0 {
+		bound, err := modelcfg.BoundChannels(db.DB, ids)
+		if err != nil {
+			response.FailDef(c, errs.Internal)
+			return
+		}
+		for i := range items {
+			list := bound[items[i].ID]
+			if len(list) == 0 {
+				continue
+			}
+			views := make([]adminModelChannelView, 0, len(list))
+			for _, bc := range list {
+				views = append(views, adminModelChannelView{ID: bc.ChannelID, Usable: bc.Usable})
+			}
+			items[i].BoundChannels = views
+		}
+	}
+	// 下游目录与 /v1/models 用同一份契约快照；失败时保持 false，
+	// 已保存契约的模型会显示“已配置·未加入”，不会误报为“未配置”。
+	if _, byID, err := contractCatalog(); err == nil {
+		for i := range items {
+			_, items[i].InCatalog = byID[items[i].ID]
+		}
+	}
 	resp := gin.H{
 		"items": items, "vendors": vendorViews(vendors, siteBase), "total": total,
 		"summary": summary,
@@ -243,8 +281,8 @@ var adminModelSortable = map[string]string{
 	"created_at":   "created_at",
 }
 
-// adminModelOrder 翻译排序参数（缺省 id ASC）。
-func adminModelOrder(field, dir string) (string, error) {
+// adminModelOrder 翻译已由分页包校验过的排序字段（sort=field:asc|desc）。
+func adminModelOrder(field string, desc bool) (string, error) {
 	field = strings.TrimSpace(field)
 	if field == "" {
 		return "id ASC", nil
@@ -253,7 +291,7 @@ func adminModelOrder(field, dir string) (string, error) {
 	if !ok {
 		return "", fmt.Errorf("unsupported sort: %s", field)
 	}
-	if strings.EqualFold(strings.TrimSpace(dir), "desc") {
+	if desc {
 		return col + " DESC", nil
 	}
 	return col + " ASC", nil

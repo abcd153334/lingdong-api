@@ -52,11 +52,18 @@ type adminModelItem struct {
 	Version int `json:"version"`
 	// ContractVersion 是 model_contracts.version；0 = 尚未配置契约。
 	ContractVersion uint64 `json:"contract_version"`
+	// InCatalog 表示模型是否已进入公开契约目录（/v1/models 与下游应用可见）。
+	// 与 contract_version 的区别：保存了契约但模型未上架/无可用线路/编译失败时，
+	// contract_version > 0 而 InCatalog = false。
+	InCatalog bool `json:"in_catalog"`
 	// Bindings 是**可路由**的绑定数（启用绑定 ∩ 启用渠道）；BindingsTotal 是绑定行数。
 	// 两个数并存的原因：认领渠道上仍可能有停用的绑定、渠道也可能停用/熔断；
 	// 只看 Usable 时"没绑过"与"绑了但线路不可用"都是 0，运营无从判断下一步。
 	Bindings      int64 `json:"bindings"`
 	BindingsTotal int64 `json:"bindings_total"`
+	// BoundChannels 是全部模型视图下的已绑定渠道（id + 是否可路由），只给列表画图标。
+	// 渠道名/图标不在这里复制：前端用 id 到 channels[] 取，避免第二份渠道实体。
+	BoundChannels []adminModelChannelView `json:"bound_channels,omitempty"`
 	// PresetGroup 是出厂来源（"builtin.duomiapi" 等，空 = 运营自建）。
 	// 只读展示：同 ID 模型可能由别的组先建成，运营启用前据此判断价目是谁写的。
 	PresetGroup string `json:"preset_group,omitempty"`
@@ -75,6 +82,12 @@ type adminModelBindingView struct {
 	Weight        int    `json:"weight"`
 	Priority      int    `json:"priority"`
 	Enabled       bool   `json:"enabled"`
+}
+
+// adminModelChannelView 是全部模型列表里的“已绑定渠道”摘要（只够画图标与弱化）。
+type adminModelChannelView struct {
+	ID     uint64 `json:"id"`
+	Usable bool   `json:"usable"`
 }
 
 // adminModelTagView 是管理台的标签回显。

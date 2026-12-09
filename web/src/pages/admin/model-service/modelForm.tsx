@@ -1,7 +1,4 @@
-import type { ReactNode } from "react";
-
-import { billingModeLabel } from "@/lib/format";
-import { microToInput, moneyOf } from "@/lib/money";
+import { microToInput } from "@/lib/money";
 import { emptySpec, specToForm, type SpecForm, type SpecKind } from "@/lib/specForm";
 import type { AdminModelItem, AdminModelPayload, BillingMode, Modality } from "@/types";
 import type { TagFormRow } from "@/components/admin/ModelTagsField";
@@ -192,78 +189,6 @@ export function formFromModel(m: AdminModelItem): ModelForm {
       untilDate: t.until_date ?? "",
     })),
   };
-}
-
-/** 列表里的价目概要：只给"按什么算 + 代表价"，细节在编辑弹窗 */
-export function priceSummary(m: AdminModelItem): ReactNode {
-  if (m.billing_mode === "tokens") {
-    if (m.prices?.input == null) return <span className="muted small">未配置</span>;
-    return (
-      <span className="mono small">
-        入 {moneyOf(m.prices.input)}
-        {m.prices.output != null ? ` · 出 ${moneyOf(m.prices.output)}` : ""} / 1M
-      </span>
-    );
-  }
-  if (m.billing_mode === "call") {
-    return m.prices?.call == null ? (
-      <span className="muted small">未配置</span>
-    ) : (
-      <span className="mono small">{moneyOf(m.prices.call)} / 次</span>
-    );
-  }
-  const sp = m.spec_prices;
-  if (!sp) return <span className="muted small">未配置</span>;
-  if (sp.kind === "per_clip") {
-    // 按条计费：必须把「每条多少钱」与「最多几条」一起给 —— 只显示单价会让运营
-    // 以为一次任务最多收一条的钱，而冻结期是按 max_n 占额度的。
-    if (sp.per_clip_price == null) return <span className="muted small">未配置</span>;
-    const cap = sp.max_n != null ? ` · 最多 ${sp.max_n} 条` : " · 最多 2 条";
-    return (
-      <span className="mono small">
-        {billingModeLabel(m)} · {moneyOf(sp.per_clip_price)} / 条{cap}
-      </span>
-    );
-  }
-  if (sp.kind === "per_task") {
-    // 存量口径：音乐/歌词单一定价，直接给出金额：列表里只看"音乐按次"无法判断配没配价，
-    // 而缺价的音乐模型是**能建出来但一调就 400**。
-    return sp.per_task_price == null ? (
-      <span className="muted small">未配置</span>
-    ) : (
-      <span className="mono small">
-        {billingModeLabel(m)} · {moneyOf(sp.per_task_price)}
-      </span>
-    );
-  }
-  if (sp.kind === "per_second") {
-    // 音频按秒：单价 + 最低消费一起给 —— 只显示单价会让运营以为短文本也按秒实收。
-    if (sp.per_second_price == null) return <span className="muted small">未配置</span>;
-    return (
-      <span className="mono small">
-        {billingModeLabel(m)} · {moneyOf(sp.per_second_price)} / 秒
-        {sp.min_price != null ? ` · 最低 ${moneyOf(sp.min_price)}` : ""}
-      </span>
-    );
-  }
-  if (sp.kind === "per_video") {
-    const tiers = Object.entries(sp.second_price ?? {});
-    if (!tiers.length) return <span className="muted small">未配置</span>;
-    const [tier, price] = tiers.sort((a, b) => a[1] - b[1])[0];
-    return (
-      <span className="mono small">
-        {billingModeLabel(m)} · {tier} {moneyOf(price)} / s
-      </span>
-    );
-  }
-  const tiers = Object.entries(sp.tier_price ?? {});
-  if (!tiers.length) return <span className="muted small">未配置</span>;
-  const [tier, price] = tiers.sort((a, b) => a[1] - b[1])[0];
-  return (
-    <span className="mono small">
-      {billingModeLabel(m)} · {tier} {moneyOf(price)} / 张
-    </span>
-  );
 }
 
 /** 价格通道名 → 请求体字段名（**逐条显式列出**）。 */

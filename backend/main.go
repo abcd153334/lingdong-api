@@ -210,6 +210,11 @@ func main() {
 		if err := presets.Adopt(gdb); err != nil {
 			return fmt.Errorf("内置预设认领: %w", err)
 		}
+		// 内置渠道官网校正（一次性）：官网由出厂预设固定，存量库里的旧域名/旧推广位
+		// 必须与新代码一致。只改 preset_group 命中的行，运营自建渠道不动。
+		if err := presets.SyncBuiltinChannelWebsites(gdb); err != nil {
+			return fmt.Errorf("内置渠道官网校正: %w", err)
+		}
 		// 音乐/写词角色校正（一次性）：必须在 Adopt 之后，先认领 preset_group 再按组筛选。
 		if err := presets.ReconcileBuiltinMusicCapabilities(gdb); err != nil {
 			return fmt.Errorf("内置音乐能力校正: %w", err)

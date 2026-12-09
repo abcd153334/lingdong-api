@@ -188,6 +188,14 @@ func updateTxInner(gdb *gorm.DB, id uint64, req Req, expectVersion int, base str
 	if err != nil {
 		return nil, err
 	}
+	// 内置渠道的官网是出厂预设事实（如多米的推广链接），管理台与 API 都不允许改。
+	// 必须比较现值：Patch.Merge 会复制库内 website，不比较会把所有增量更新一并拒掉。
+	if c.PresetGroup != "" && req.Website != nil && *req.Website != strings.TrimSpace(c.Website) {
+		return nil, &relay.ConfigError{
+			Field: "website", Scope: "渠道",
+			Msg: "内置渠道的官网由出厂预设固定，不支持自定义",
+		}
+	}
 	// nil = 调用方没提供 → 保持原值（不能因为旧客户端不带该字段就把配置清掉）。
 	// 显式传 null/{} 才表示清空。
 	var adapterConfig model.JSON

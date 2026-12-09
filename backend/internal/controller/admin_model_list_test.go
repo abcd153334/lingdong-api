@@ -11,6 +11,8 @@ import (
 	"gorm.io/gorm"
 
 	"lingdong-api/internal/model"
+	"lingdong-api/internal/service/billing"
+	"lingdong-api/internal/service/contract"
 	"lingdong-api/internal/service/pricing"
 )
 
@@ -136,5 +138,203 @@ func TestListModelsFiltersByChannelAndEnabled(t *testing.T) {
 		if w.Code != http.StatusBadRequest {
 			t.Fatalf("%s 应 400，实际 %d", q, w.Code)
 		}
+	}
+}
+
+// TestListModelsModalityAndBoundChannels 覆盖本次新增的两个面：
+//   - modality 必须后端过滤，非法值 400；
+//   - 全部模型视图下发 bound_channels（id + usable），渠道视图不下发；
+//   - bound_channels 的条数必须等于 bindings_total（同一套 JOIN 口径）。
+func TestListModelsModalityAndBoundChannels(t *testing.T) {
+	gdb := withModelListDB(t)
+
+	chat := model.Model{ID: "m-chat", DisplayName: "对话模型", Vendor: "openai", Modality: "chat", Enabled: true}
+	image := model.Model{ID: "m-image", DisplayName: "图像模型", Vendor: "openai", Modality: "image", Enabled: true}
+	for _, m := range []*model.Model{&chat, &image} {
+		if err := gdb.Select("*").Create(m).Error; err != nil {
+			t.Fatalf("造模型失败: %v", err)
+		}
+	}
+	chOn := makeChannel(t, gdb, "启用渠道")
+	chOff := makeChannel(t, gdb, "停用渠道")
+	if err := gdb.Model(&model.Channel{}).Where("id = ?", chOff.ID).Update("status", 2).Error; err != nil {
+		t.Fatalf("停用渠道失败: %v", err)
+	}
+	for _, chID := range []uint64{chOn.ID, chOff.ID} {
+		if err := gdb.Table("model_bindings").Create(map[string]any{
+			"model_id": "m-chat", "channel_id": chID, "upstream_model": "m-chat",
+			"weight": 1, "priority": 1, "enabled": true,
+		}).Error; err != nil {
+			t.Fatalf("造绑定失败: %v", err)
+		}
+	}
+	pricing.InvalidatePricingCache()
+
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.GET("/models", ListAdminModels)
+
+	type chanJSON struct {
+		ID     uint64 `json:"id"`
+		Usable bool   `json:"usable"`
+	}
+	type itemJSON struct {
+		ID            string     `json:"id"`
+		Bindings      int64      `json:"bindings"`
+		BindingsTotal int64      `json:"bindings_total"`
+		BoundChannels []chanJSON `json:"bound_channels"`
+	}
+	type bodyJSON struct {
+		Data struct {
+			Items []itemJSON `json:"items"`
+		} `json:"data"`
+	}
+	call := func(q string, want int) bodyJSON {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/models"+q, nil)
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		if w.Code != want {
+			t.Fatalf("%s 应 %d，实际 %d：%s", q, want, w.Code, w.Body.String())
+		}
+		var body bodyJSON
+		if want == http.StatusOK {
+			if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+				t.Fatalf("解析响应失败: %v（原文 %s）", err, w.Body.String())
+			}
+		}
+		return body
+	}
+
+	// ① 模态下推
+	body := call("?modality=image&page=1&page_size=20", http.StatusOK)
+	if len(body.Data.Items) != 1 || body.Data.Items[0].ID != "m-image" {
+		t.Fatalf("modality=image 应只返回图像模型，实际 %+v", body.Data.Items)
+	}
+	// ② 非法模态 400
+	call("?modality=bogus", http.StatusBadRequest)
+
+	// ②-2 表头可排序字段必须都被后端接受，避免点击表头 400
+	for _, sort := range []string{"display_name", "vendor", "billing_mode", "enabled"} {
+		call("?sort="+sort+":asc&page=1&page_size=20", http.StatusOK)
+	}
+	call("?sort=act:asc&page=1&page_size=20", http.StatusBadRequest)
+
+	// ③ 全部模型：bound_channels 与计数同口径，usable 正确
+	body = call("?page=1&page_size=20", http.StatusOK)
+	byID := map[string]itemJSON{}
+	for _, it := range body.Data.Items {
+		byID[it.ID] = it
+	}
+	got, ok := byID["m-chat"]
+	if !ok {
+		t.Fatalf("全部模型应包含 m-chat，实际 %+v", body.Data.Items)
+	}
+	if got.Bindings != 1 || got.BindingsTotal != 2 {
+		t.Fatalf("m-chat 计数应为 1 可路由 / 2 绑定，实际 %+v", got)
+	}
+	if int64(len(got.BoundChannels)) != got.BindingsTotal {
+		t.Fatalf("bound_channels 条数(%d) 必须等于 bindings_total(%d)", len(got.BoundChannels), got.BindingsTotal)
+	}
+	var usable, unusable int
+	for _, c := range got.BoundChannels {
+		if c.Usable {
+			usable++
+		} else {
+			unusable++
+		}
+	}
+	if usable != 1 || unusable != 1 {
+		t.Fatalf("应 1 条可路由 + 1 条不可路由，实际 usable=%d unusable=%d", usable, unusable)
+	}
+	if img := byID["m-image"]; len(img.BoundChannels) != 0 {
+		t.Fatalf("未绑定模型不应下发 bound_channels，实际 %+v", img.BoundChannels)
+	}
+
+	// ④ 渠道视图不下发 bound_channels，仍只下发 binding
+	body = call("?channel_id="+strconv.FormatUint(chOn.ID, 10)+"&page=1&page_size=20", http.StatusOK)
+	for _, it := range body.Data.Items {
+		if len(it.BoundChannels) != 0 {
+			t.Fatalf("渠道视图不应下发 bound_channels，实际 %+v", it)
+		}
+	}
+}
+
+// TestListModelsInCatalog 验证“下游”状态：保存契约 + 已上架 + 编译通过 → true；
+// 没有契约行 → false。
+func TestListModelsInCatalog(t *testing.T) {
+	gdb := withModelListDB(t)
+
+	image := model.Model{
+		ID: "m-image-contract", DisplayName: "图像契约模型", Vendor: "openai",
+		Modality: "image", BillingMode: model.BillingModeSpec, Enabled: true,
+	}
+	image.SpecPrices = model.SpecPrices{
+		Kind:      billing.SpecKindPerImage,
+		TierPrice: map[string]int64{"1K": 100000},
+	}
+	chat := model.Model{
+		ID: "m-chat-plain", DisplayName: "普通对话模型", Vendor: "openai",
+		Modality: "chat", BillingMode: model.BillingModeTokens, Enabled: true,
+	}
+	for _, m := range []*model.Model{&image, &chat} {
+		if err := gdb.Select("*").Create(m).Error; err != nil {
+			t.Fatalf("造模型失败: %v", err)
+		}
+	}
+	ch := makeChannel(t, gdb, "启用渠道")
+	if err := gdb.Table("model_bindings").Create(map[string]any{
+		"model_id": "m-image-contract", "channel_id": ch.ID,
+		"upstream_model": "m-image-contract", "weight": 1, "priority": 1, "enabled": true,
+	}).Error; err != nil {
+		t.Fatalf("造绑定失败: %v", err)
+	}
+	pricing.InvalidatePricingCache()
+
+	raw := []byte(`{
+		"capability": "image",
+		"capabilities": {"features": ["t2i"]},
+		"params": [{"key":"prompt","label":"提示词","type":"string","control":"textarea","target":{"in":"body","name":"prompt"}}],
+		"operations": [{"shape":"image.generate"}],
+		"limits": {}
+	}`)
+	base := uint64(0)
+	if _, err := contract.Save(gdb, "m-image-contract", raw, 7, &base); err != nil {
+		t.Fatalf("保存契约失败: %v", err)
+	}
+
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.GET("/models", ListAdminModels)
+
+	type itemJSON struct {
+		ID              string `json:"id"`
+		ContractVersion uint64 `json:"contract_version"`
+		InCatalog       bool   `json:"in_catalog"`
+	}
+	type bodyJSON struct {
+		Data struct {
+			Items []itemJSON `json:"items"`
+		} `json:"data"`
+	}
+	req := httptest.NewRequest(http.MethodGet, "/models?page=1&page_size=20", nil)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("列表应 200，实际 %d：%s", w.Code, w.Body.String())
+	}
+	var body bodyJSON
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatalf("解析响应失败: %v", err)
+	}
+	byID := make(map[string]itemJSON, len(body.Data.Items))
+	for _, it := range body.Data.Items {
+		byID[it.ID] = it
+	}
+	if got := byID["m-image-contract"]; !got.InCatalog || got.ContractVersion != 1 {
+		t.Fatalf("已保存契约且已上架应 in_catalog=true / version=1，实际 %+v", got)
+	}
+	if got := byID["m-chat-plain"]; got.InCatalog || got.ContractVersion != 0 {
+		t.Fatalf("无契约模型应 in_catalog=false / version=0，实际 %+v", got)
 	}
 }

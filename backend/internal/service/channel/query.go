@@ -185,6 +185,7 @@ func toItem(c *model.Channel, bounds []BoundModel, base string) Item {
 		BaseURL:         c.BaseURL,
 		Website:         c.Website,
 		WebsiteURL:      effectiveWebsite(c),
+		PresetGroup:     c.PresetGroup,
 		MultiKeyMode:    c.MultiKeyMode,
 		Groups:          decodeStrings(c.Groups),
 		Weight:          c.Weight,
