@@ -260,7 +260,7 @@ test.describe("S17 用户管理 · 详情抽屉与调账入口", () => {
 });
 
 const APP_OPTIONS_USERS = [
-  { id: 5, slug: "web-portal", name: "web-portal", display_name: "官网门户", status: 1 },
+  { id: 5, slug: "web-portal", name: "web-portal", display_name: "示例应用", status: 1 },
   { id: 9, slug: "shadow", name: "影画", display_name: "", status: 2 },
 ];
 
@@ -285,7 +285,7 @@ test.describe("S17 用户管理 · 按应用筛选（只筛不加列）", () => 
     await expect(page.locator(".tbl thead")).not.toContainText("应用");
 
     await page.getByRole("combobox", { name: "应用" }).click();
-    await page.getByRole("option", { name: /官网门户/ }).click();
+    await page.getByRole("option", { name: /示例应用/ }).click();
 
     await expect.poll(() => seen.some((u) => u.includes("app_id=5"))).toBe(true);
   });

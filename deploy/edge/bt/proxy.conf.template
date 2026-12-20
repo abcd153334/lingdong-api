@@ -1,10 +1,11 @@
 # 宝塔面板反向代理配置模板（正式入口 A）
 #
-# 用法见同目录 README.md。核心是四件事，缺一件就会出用户可见的故障：
+# 用法见同目录 README.md。核心是五件事，缺一件就会出用户可见的故障：
 #   1. 超时 960s（> 应用侧 780s 的同步等待；相等也不行）
-#   2. 关闭 buffering（图片/SSE 立即透传）
+#   2. 关闭 buffering（图片/流式响应立即透传）
 #   3. 请求体上限 256m（默认 1m 会让参考图在 nginx 就被 413）
 #   4. X-Forwarded-Host 用 $http_host（$host 会砍端口 ⇒ CSRF origin 比对失败）
+#   5. /api/canvas/realtime 必须透传 Upgrade/Connection（否则 WS 400，协作/任务/聊天/助手事件全断）
 #
 # 占位符：__UPSTREAM__（默认 http://127.0.0.1:8088）、__DOMAIN__（仅注释用）
 #
@@ -37,6 +38,34 @@ location ^~ /api/icons/
     proxy_buffering off;
 }
 
+# 实时协作/任务/聊天/助手事件统一走单条 WebSocket（/api/canvas/realtime）。
+# 宝塔 vhost 片段位于 server 上下文，不能定义 map $connection_upgrade，
+# 因此把 WS 单独拎出显式升级；其余普通请求继续用空 Connection 复用上游。
+location = /api/canvas/realtime
+{
+    proxy_pass __UPSTREAM__;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-Host $http_host;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_connect_timeout 15s;
+    proxy_read_timeout 960s;
+    proxy_send_timeout 960s;
+    send_timeout 960s;
+    proxy_buffering off;
+}
+
+# 执行节点内部通道（/internal/canvas/*）只允许容器网络内的 worker 直连后端，
+# 不得经公网入口暴露；即使密钥泄露也不给外部探测面。
+location ^~ /internal/
+{
+    return 404;
+}
+
 location ^~ /
 {
     proxy_pass __UPSTREAM__;
@@ -44,14 +73,14 @@ location ^~ /
     proxy_set_header X-Real-IP $remote_addr;
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     proxy_set_header REMOTE-HOST $remote_addr;
-    # 本系统使用 SSE，不使用 WebSocket；不设置 Upgrade/Connection，
-    # 避免面板 nginx.conf 未定义 $connection_upgrade 时 nginx -t 失败。
+    # 普通 HTTP 保持空 Connection 复用上游连接；WebSocket 由上方独立 location 升级。
     # 对外绝对地址（图标 icon_url、任务产物直链、文档示例）由 siteurl.Base 推导，
     # 没有 site.api_base_url 配置时它用这个头判 scheme。不传就一律算成 http，
     # 于是 https 站点里下发 http 的图片地址，浏览器按混合内容拦掉。
     proxy_set_header X-Forwarded-Proto $scheme;
     proxy_set_header X-Forwarded-Host $http_host;
     proxy_http_version 1.1;
+    proxy_set_header Connection "";
 
     # 超时阶梯：客户端 ≥960s > 本层 960s > 应用同步等待 780s > 单次上游 60s
     proxy_connect_timeout 15s;

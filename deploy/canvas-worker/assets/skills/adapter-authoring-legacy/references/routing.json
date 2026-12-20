@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "description": "插件作者知识包索引。智能体自己用 kb.read 取文档；本文件只声明「哪两篇够开工」与「遇到什么症状读哪篇」。索引是目录，不是阅读顺序。",
+  "always_read": [
+    "references/contract.md",
+    "references/ops-handlers.md"
+  ],
+  "read_on_demand": {
+    "references/encoding.md": "要写 dialects[].encoding，或不确定时长/画幅/分辨率/参考图该发成什么形态",
+    "references/errors.md": "要抛错、要区分 phase，或上一次调用返回了 AUTH/QUOTA/TIMEOUT 之类",
+    "references/checklist.md": "源码写完，准备 writeDraft 之前逐条自检",
+    "references/examples/video-async-poll.md": "上游是「提交 → 返回 taskId → 轮询」（视频/音乐最常见）",
+    "references/examples/image-sync.md": "上游是「一次请求直接返回图片 URL 或 base64」",
+    "references/limits.md": "写请求前确认体积/超时/域名/并发；或怀疑被熔断、超时、TOO_LARGE",
+    "references/diagnostics.md": "拿到错误码或宿主网络错误，要知道改哪一行",
+    "references/failure-playbook.md": "校验通过但跑不通、或同一错误反复出现"
+  },
+  "examples": {
+    "video_async_poll": "references/examples/video-async-poll.md",
+    "image_sync": "references/examples/image-sync.md",
+    "note": "按「同步/异步」挑一份，不要连读"
+  },
+  "hard_rules": [
+    "meta 必须是纯字面量，且以行首 } 收尾（目录装配用正则 + JSON.parse 读它）",
+    "meta.id 必须等于文件名；ops 必须等于 dialects[].ops 的并集",
+    "禁止 import / require / node: / process / Buffer / globalThis / eval / 裸 fetch",
+    "时长、画幅、分辨率、音频开关由宿主算好放在 ctx.resolved，包内不重算",
+    "不拼 baseUrl，用 ctx.url(path)",
+    "失败必须 throw 带 code 与 phase 的错误"
+  ]
+}

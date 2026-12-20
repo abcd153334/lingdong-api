@@ -155,6 +155,31 @@ func (a *Adapter) Forward(ctx context.Context, cfg *relay.ChannelConfig, req *re
 	return a.forward(ctx, cfg, req, key, path)
 }
 
+// ForwardByKey 按**端点键**转发（平台按媒体类型选端点，路径由规格自己声明）。
+//
+// 与 Forward 的差别：Forward 通过 apidoc 规范路径反查端点，用户把 path 写成
+// `/audio/tts` 这类私有路径时反查不到；平台侧（BYOK 媒体）明确知道要哪个端点，
+// 直接按 key 取规则，避免“规格明明声明了却被判没有端点”。
+func (a *Adapter) ForwardByKey(
+	ctx context.Context, cfg *relay.ChannelConfig, req *relay.RelayRequest, endpointKey string,
+) (*relay.RawResponse, error) {
+	key := strings.TrimSpace(endpointKey)
+	ep, ok := a.byKey[key]
+	if !ok {
+		return nil, &relay.ConfigError{
+			Scope: "渠道规格配置错误", Field: "endpoints",
+			Msg: fmt.Sprintf("规格 %s 没有声明端点 %s", a.spec.Slug, key),
+		}
+	}
+	return a.forward(ctx, cfg, req, key, ep.Path)
+}
+
+// HasEndpointKey 判断规格是否声明了某个端点（平台在提交前给明确错误用）。
+func (a *Adapter) HasEndpointKey(endpointKey string) bool {
+	_, ok := a.byKey[strings.TrimSpace(endpointKey)]
+	return ok
+}
+
 // StreamChat 转发流式对话。
 //
 // 只支持 passthrough 模式：对话请求体里有 tools/response_format/stop 等十几项，

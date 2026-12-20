@@ -79,6 +79,10 @@ type Settings struct {
 }
 
 // defaultTypes 是出厂支持的后缀。键必须满足 extPattern，值必须是 Kinds 之一。
+//
+// 文档类覆盖常用办公格式：pdf / Office 新旧版 / OpenDocument 走 document 族（魔数 pdf、zip、ole2），
+// 纯文本类走 text 族。**双端一致性**：桌面本机仓库的类型判定以
+// `packages/shared/src/media-library/kinds.ts` 的后缀表为准，改这里必须同步改那张表。
 var defaultTypes = map[string]string{
 	"png": KindImage, "jpg": KindImage, "jpeg": KindImage, "webp": KindImage,
 	"gif": KindImage, "bmp": KindImage,
@@ -87,9 +91,14 @@ var defaultTypes = map[string]string{
 
 	"mp4": KindVideo, "mov": KindVideo, "webm": KindVideo,
 
-	"pdf": KindDocument, "docx": KindDocument, "xlsx": KindDocument,
+	"pdf": KindDocument, "doc": KindDocument, "docx": KindDocument,
+	"xls": KindDocument, "xlsx": KindDocument,
+	"ppt": KindDocument, "pptx": KindDocument,
+	"odt": KindDocument, "ods": KindDocument, "odp": KindDocument,
 
-	"csv": KindText, "txt": KindText, "json": KindText,
+	"csv": KindText, "txt": KindText, "json": KindText, "md": KindText,
+	"xml": KindText, "yml": KindText, "yaml": KindText,
+	"log": KindText, "srt": KindText, "vtt": KindText, "rtf": KindText,
 }
 
 // defaultLimits 是各类别的出厂单文件上限（MB）。
@@ -408,7 +417,8 @@ func familiesForKind(kind string) map[string]bool {
 	case KindVideo:
 		list = []string{"ftyp", "webm"}
 	case KindDocument:
-		list = []string{"pdf", "zip"}
+		// ole2 = 旧版 Office（doc / xls / ppt）的复合文档头；zip = docx / xlsx / pptx / OpenDocument。
+		list = []string{"pdf", "zip", "ole2"}
 	case KindText:
 		list = []string{"text"}
 	}
@@ -440,12 +450,27 @@ var mimeOverrides = map[string]string{
 	"webm": "video/webm",
 
 	"pdf":  "application/pdf",
+	"doc":  "application/msword",
 	"docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+	"xls":  "application/vnd.ms-excel",
 	"xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+	"ppt":  "application/vnd.ms-powerpoint",
+	"pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+	"odt":  "application/vnd.oasis.opendocument.text",
+	"ods":  "application/vnd.oasis.opendocument.spreadsheet",
+	"odp":  "application/vnd.oasis.opendocument.presentation",
 
 	"csv":  "text/csv",
 	"txt":  "text/plain",
 	"json": "application/json",
+	"md":   "text/markdown",
+	"xml":  "application/xml",
+	"yml":  "application/x-yaml",
+	"yaml": "application/x-yaml",
+	"log":  "text/plain",
+	"srt":  "text/plain",
+	"vtt":  "text/vtt",
+	"rtf":  "application/rtf",
 }
 
 // MimeFor 返回该后缀落库/下发用的 MIME；后缀未启用时返回空串。

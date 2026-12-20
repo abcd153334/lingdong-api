@@ -13,6 +13,7 @@ import (
 	"lingdong-api/internal/pkg/errs"
 	"lingdong-api/internal/pkg/netguard"
 	"lingdong-api/internal/pkg/response"
+	"lingdong-api/internal/pkg/safecontent"
 	"lingdong-api/internal/service/iconref"
 	"lingdong-api/internal/service/logs"
 )
@@ -184,7 +185,7 @@ func serveUsageMedia(c *gin.Context, d *logs.Detail, idx int) {
 			ct = m
 		}
 	}
-	safeType, inline := safeArtifactContentType(ct)
+	safeType, inline := safecontent.ContentType(ct)
 	c.Header("X-Content-Type-Options", "nosniff")
 	c.Header("Cache-Control", "private, max-age=300")
 	c.Header("Accept-Ranges", "bytes")

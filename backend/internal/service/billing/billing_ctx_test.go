@@ -112,6 +112,53 @@ func TestSettleTwiceReturnsClosed(t *testing.T) {
 	}
 }
 
+// 画布任务内核按固定金额结算（视频/图片等）：不传用量也按锁定金额入账且不留异常标记。
+func TestSettleFixedChargeSkipsUsageCalc(t *testing.T) {
+	base := context.Background()
+	svc, sess := seedSession(t, base)
+	fixed := int64(1000)
+	if _, err := svc.Settle(base, sess, SettleInput{
+		StatusCode: 200, UsageSource: "estimated", FixedCharge: &fixed,
+	}); err != nil {
+		t.Fatalf("固定额结算失败: %v", err)
+	}
+	var usage model.Usage
+	if err := svc.db.First(&usage, sess.UsageID).Error; err != nil {
+		t.Fatalf("读 usage 失败: %v", err)
+	}
+	if usage.Status != "settled" || usage.Charge != 1000 || usage.Anomaly != "" {
+		t.Fatalf("usage 终态不符：%+v", usage)
+	}
+}
+
+// 音乐 per_clip：结算必须按实际交付条数计费（传 ImageN=2 → 60000，不传用量才按固定额）。
+func TestSettlePerClipUsesDeliveredCount(t *testing.T) {
+	base := context.Background()
+	unit, maxN := int64(30000), int64(2)
+	snap := Snapshot{
+		ModelID: "chirp-hawk", BillingMode: model.BillingModeSpec,
+		SpecPrice: model.SpecPrices{Kind: SpecKindPerClip, PerClipPrice: &unit, MaxN: &maxN},
+	}
+	svc, usageID := seedPending(t, base, 60000, 0, snap)
+	var sess *Session
+	var usage model.Usage
+	if err := svc.db.First(&usage, usageID).Error; err != nil {
+		t.Fatalf("读 usage 失败: %v", err)
+	}
+	sess = &Session{UsageID: usageID, UserID: usage.UserID, KeyID: usage.KeyID, Frozen: 60000}
+	if _, err := svc.Settle(base, sess, SettleInput{
+		StatusCode: 200, UsageSource: "estimated", Usage: Usage{ImageN: 2},
+	}); err != nil {
+		t.Fatalf("per_clip 结算失败: %v", err)
+	}
+	if err := svc.db.First(&usage, usageID).Error; err != nil {
+		t.Fatalf("读 usage 失败: %v", err)
+	}
+	if usage.Charge != 60000 || usage.Anomaly != "" {
+		t.Fatalf("per_clip 结算不符：charge=%d anomaly=%q", usage.Charge, usage.Anomaly)
+	}
+}
+
 // seedPending 造一条可回收的 pending 会话：指定预扣额、估算 prompt 与快照。
 func seedPending(t *testing.T, ctx context.Context, frozen, estPrompt int64, snap Snapshot) (*Service, uint64) {
 	t.Helper()

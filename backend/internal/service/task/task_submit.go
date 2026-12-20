@@ -28,7 +28,6 @@ import (
 	"lingdong-api/internal/service/billing"
 	"lingdong-api/internal/service/callio"
 	"lingdong-api/internal/service/channellimit"
-	"lingdong-api/internal/service/contract"
 	"lingdong-api/internal/service/pricing"
 )
 
@@ -109,73 +108,12 @@ func Submit(ctx context.Context, in SubmitInput) (*model.Task, error) {
 		return nil, ErrModalityNotAllowed
 	}
 
-	group := strings.TrimSpace(in.Group)
-	if group == "" {
-		group = "default"
-	}
-	snap := relay.BuildSnapshot(item, relay.GroupDiscountOf(cat, group))
-	// 模态校验必须紧跟 BuildSnapshot：resolution_fixed 只在 spec_prices 原文里，
-	// 而它决定冻结档位。放在 Estimate 之前，任何"按错档冻结"都不可能发生。
-	// 模型能力只影响**冻结张数**（组图/图层），不用于拒绝参数：
-	// 上游认不认由上游回答，但"要不要按 15 张冻结"是平台自己的钱，必须按能力算。
-	// 能力唯一来源是 model_contracts；没有契约行时按无能力处理。
-	caps, _ := contract.CapsForModel(db.DB, in.Req.Model)
-	if err := validateModality(in.Req, snap, modality, caps); err != nil {
-		return nil, err
-	}
-	// 模型级端点校验：端点唯一来源是 model_contracts.operations。
-	// 契约缺失时保持旧行为放行（兼容历史模型）；契约存在但没声明该端点则拒绝，
-	// 避免「拿作曲模型写词」被按作曲计费受理。
-	if key := strings.TrimSpace(in.EndpointKey); key != "" {
-		if facts, ferr := contract.FactsOf(db.DB, in.Req.Model); ferr == nil {
-			if !contract.ModelSupportsEndpoint(facts.Operations, key) {
-				return nil, fmt.Errorf("%w：模型 %s 不支持端点 %s", ErrInvalidParam, in.Req.Model, key)
-			}
-		}
-	}
-	// 音乐按条计费：冻结期还不知道会交付几首，按上限占额度（2 首 / 歌词 1 篇）。
-	// 不写这一条，usageOfRequest 的 ImageN 是 0 —— perClipCharge 会按 0 条算成免费，
-	// 冻结额 0，余额闸门形同不存在。
-	if modality == "music" && billing.IsPerClip(snap.SpecPrice) {
-		in.Req.Params.MusicClips = billing.MusicClipFreezeCount(snap.SpecPrice)
-		if in.EndpointKey == "audio/lyrics" {
-			in.Req.Params.MusicClips = 1
-		}
-	}
-	// 参考视频按秒计费时，秒数必须在**冻结之前**拿到（否则冻结额与真实费用不符）。
-	// 放在这里而不是 ParseSubmit：ParseSubmit 是纯函数、无 ctx、不出网。
-	if err := probeRefVideos(ctx, in.Req, snap); err != nil {
-		return nil, err
-	}
-	usage := usageOfRequest(in.Req)
-	amount, perr := billing.Estimate(snap, 0, 0, usage)
-	if perr != nil {
-		return nil, perr
-	}
-
-	// 路由预检：候选为空必须在冻结前拦截（铁律：不建不可恢复的冻结）。
-	candidates, err := relay.SelectCandidates(in.Req.Model, group)
+	priced, err := priceAndRoute(ctx, cat, in.Req, item, modality, in.Group, in.EndpointKey)
 	if err != nil {
 		return nil, err
 	}
-	if len(candidates) == 0 {
-		return nil, ErrNoChannel
-	}
-	// 异步能力预检：候选渠道里至少要有一个承接入站端点，否则这次 async 必然 502。
-	// 放在冻结之前 —— 钱、任务行、出站尝试都不该为"注定无人承接"的请求发生。
-	if key := strings.TrimSpace(in.EndpointKey); key != "" {
-		supported := false
-		for _, c := range candidates {
-			if c.Channel != nil && relay.TaskEndpointSupported(c.AdapterID, key) {
-				supported = true
-				break
-			}
-		}
-		if !supported {
-			return nil, fmt.Errorf("%w：模型 %s 的渠道只支持同步调用，请去掉 async 按同步请求",
-				ErrAsyncUnsupported, in.Req.Model)
-		}
-	}
+	group, snap, usage, amount := priced.group, priced.snapshot, priced.usage, priced.amount
+	candidates := priced.candidates
 
 	sess, err := billing.New(db.DB).Freeze(ctx, billing.FreezeInput{
 		UserID: in.Key.UserID, KeyID: in.Key.ID, Model: in.Req.Model, Modality: modality, Group: group,
@@ -661,6 +599,10 @@ func validateModality(req *SubmitRequest, snap billing.Snapshot, modality string
 // 平台按「固定档 → 最高价档 → 预算」兜底计费并留标记。以前这里 400，
 // 结果是「用户照官方文档传 1440p，平台说本模型不支持」—— 而支持与否只有上游说了算。
 func validateVideoModality(req *SubmitRequest, snap billing.Snapshot) error {
+	// 客户端声明了模式：先做形状校验与计费归类（不改变“参数一律不拒绝”的其余口径）。
+	if err := applyVideoMode(req); err != nil {
+		return err
+	}
 	raw := strings.TrimSpace(req.Resolution)
 	tier, flag := resolveVideoTier(raw, snap.SpecPrice)
 
@@ -682,6 +624,77 @@ func validateVideoModality(req *SubmitRequest, snap billing.Snapshot) error {
 	req.Seconds, req.Params.Seconds = budget, budget
 	req.Params.SecondsAuto = true
 	req.Params.Anomaly = joinTaskFlags(req.Params.Anomaly, model.AnomalyVideoSecondsMissing)
+	return nil
+}
+
+// applyVideoMode 校验客户端声明的视频模式，并按模式归类计费。
+//
+// 背景：平台入口按素材 type 判模式，`first_frame` 属 `frame`（价内），
+// `image` 属参考图（按张计费）。i2v 的正确 wire 是 `image`，但价格必须与
+// 修复前（写成 first_frame）一致，因此把唯一的主图在**计费视图**里改成 frame；
+// `InputRef` 保持 image，重放与出站不变。
+//
+// 缺省模式（老客户端）完全跳过，行为不变。
+func applyVideoMode(req *SubmitRequest) error {
+	mode := strings.TrimSpace(req.VideoMode)
+	if mode == "" {
+		return nil
+	}
+	/* library_multi_ref 与 multi_ref 同构。 */
+	if mode == "library_multi_ref" {
+		mode = "multi_ref"
+	}
+
+	firstFrames, lastFrames := 0, 0
+	for _, item := range req.Params.InputRef {
+		switch strings.ToLower(strings.TrimSpace(item.Type)) {
+		case "first_frame":
+			firstFrames++
+		case "last_frame":
+			lastFrames++
+		}
+	}
+	imageIndex, images := -1, 0
+	for i, item := range req.Refs {
+		if item.Kind == "image" {
+			images++
+			if imageIndex < 0 {
+				imageIndex = i
+			}
+		}
+	}
+
+	switch mode {
+	case "text_only":
+		if len(req.Refs) > 0 {
+			return fmt.Errorf("%w：文生视频不接受参考素材", ErrInvalidParam)
+		}
+	case "image_to_video":
+		if images != 1 {
+			return fmt.Errorf("%w：图生视频需要且只能提交一张参考图", ErrInvalidParam)
+		}
+		if firstFrames+lastFrames > 0 {
+			return fmt.Errorf("%w：图生视频不接受首尾帧素材", ErrInvalidParam)
+		}
+		req.Refs[imageIndex].Kind = "frame"
+	case "first_last_frame":
+		nonFrame := 0
+		for _, item := range req.Refs {
+			if item.Kind != "frame" {
+				nonFrame++
+			}
+		}
+		if firstFrames != 1 || lastFrames != 1 || nonFrame > 0 {
+			return fmt.Errorf("%w：首尾帧模式只能提交首帧与尾帧，不能附带其他参考素材", ErrInvalidParam)
+		}
+	case "multi_ref":
+		if len(req.Refs) == 0 {
+			return fmt.Errorf("%w：多参考至少需要一项参考素材", ErrInvalidParam)
+		}
+	}
+
+	req.VideoMode = mode
+	req.Params.VideoMode = mode
 	return nil
 }
 

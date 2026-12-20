@@ -107,6 +107,14 @@ const (
 	// CodeAppReleaseStateInvalid 表示当前状态不允许这个操作
 	// （如已发布版本改版本号、删除已发布版本、把已发布版本退回草稿）。
 	CodeAppReleaseStateInvalid = "app_release_state_invalid"
+	// 作品分享域（用户上传 ↔ 审核 ↔ 灵感广场）。
+	//
+	// Duplicate 与 StateInvalid 分开：前者让用户去看「我的分享」里的同项目记录，
+	// 后者说明并发点击/状态已变，重试无意义。
+	CodeWorksDuplicate     = "work_duplicate"
+	CodeWorksStateInvalid  = "work_state_invalid"
+	CodeWorksQuotaExceeded = "work_quota_exceeded"
+	CodeWorkNotFound       = "work_not_found"
 
 	// 一键更新域（管理台，非对外协议面）。
 	//
@@ -127,9 +135,113 @@ const (
 	CodeFileDailyLimit      = "file_daily_limit_exceeded"
 	CodeFileStorageFull     = "file_storage_full"
 	CodeFileConcurrency     = "file_concurrency_limit" // 并发上传超限（带 Retry-After）
-	CodeFileNotFound        = "file_not_found"
-	CodeFileExpired         = "file_expired"
-	CodeStorageUnavailable  = "storage_unavailable"
+	// ── 画布 Web 域（`/api/canvas/**`）──
+	//
+	// 统一 `canvas.` 前缀：前端按码分支（409 冲突弹窗 / 410 占位 / 503 worker 降级），
+	// 不靠中文文案猜语义。
+	CodeCanvasProjectNotFound          = "canvas_project_not_found"
+	CodeCanvasPathInvalid              = "canvas_path_invalid"
+	CodeCanvasRevisionConflict         = "canvas_revision_conflict"
+	CodeCanvasProjectConflict          = "canvas_project_conflict"
+	CodeCanvasFileTooLarge             = "canvas_file_too_large"
+	CodeCanvasFileTypeUnsupported      = "canvas_file_type_unsupported"
+	CodeCanvasStorageQuota             = "canvas_storage_quota_exceeded"
+	CodeCanvasAssetExpired             = "canvas_asset_expired"
+	CodeCanvasTaskNotFound             = "canvas_task_not_found"
+	CodeCanvasTaskConflict             = "canvas_task_conflict"
+	CodeCanvasTaskFenced               = "canvas_task_fenced"
+	CodeCanvasTaskCanceled             = "canvas_task_canceled"
+	CodeCanvasTaskInvalid              = "canvas_task_invalid"
+	CodeCanvasWorkerUnavailable        = "canvas_worker_unavailable"
+	CodeCanvasProjectDisabled          = "canvas_project_disabled"
+	CodeCanvasFfmpegBusy               = "canvas_ffmpeg_busy"
+	CodeAssistantMemoryConflict        = "assistant_memory_conflict"
+	CodeAssistantMemoryUndoUnavailable = "assistant_memory_undo_unavailable"
+	CodeAssistantMemoryTooLarge        = "assistant_memory_too_large"
+	// 团队/邀请/聊天域：权限、成员与邀请状态要能区分（前端按码展示不同提示）。
+	CodeCanvasMemberNotFound           = "canvas_member_not_found"
+	CodeCanvasInvitationInvalid        = "canvas_invitation_invalid"
+	CodeCanvasInvitationExpired        = "canvas_invitation_expired"
+	CodeCanvasInvitationExhausted      = "canvas_invitation_exhausted"
+	CodeCanvasInvitationRevoked        = "canvas_invitation_revoked"
+	CodeCanvasInvitationRoleForbidden  = "canvas_invitation_role_forbidden"
+	CodeCanvasUserNotFound             = "canvas_user_not_found"
+	CodeCanvasOwnerProtected           = "canvas_owner_protected"
+	CodeCanvasMemberGenerationDisabled = "canvas_member_generation_disabled"
+	CodeCanvasMemberQuotaExceeded      = "canvas_member_quota_exceeded"
+	CodeCanvasChatMessageNotFound      = "canvas_chat_message_not_found"
+	CodeCanvasChatForbidden            = "canvas_chat_forbidden"
+	CodeCanvasRealtimeTicketInvalid    = "canvas_realtime_ticket_invalid"
+	CodeCanvasRoomBusy                 = "canvas_room_busy"
+	// 实时协议升级：旧版客户端连接（ld-collab.v1）返回 426，要求刷新加载新版前端。
+	CodeClientUpdateRequired = "client_update_required"
+	// 回调回填域：句柄过期与运行已结束必须能区分。
+	//
+	// 前者是「这一轮还在等，但句柄失效了」（重新发起或提示已失效），后者是「这一轮已经结束」
+	// （重试无意义）。合成一个码时客户端只能一律当「刷新重试」，在已结束的运行上反复回填。
+	CodeCanvasCallExpired = "canvas_call_expired"
+	CodeCanvasRunFinished = "canvas_run_finished"
+	// 助手并发域：同会话唯一运行、同项目会话写串行、模型不可用。
+	// 与通用 409 分开：前端据此显示「排队/引导」或「稍后重试」。
+	CodeCanvasAgentBusy         = "canvas_agent_busy"
+	CodeCanvasSessionBusy       = "canvas_session_busy"
+	CodeCanvasAgentModelMissing = "canvas_agent_model_required"
+	CodeCanvasAgentReferenced   = "canvas_agent_referenced"
+	// 本地模型域（`/api/canvas/projects/:pid/local-models/**`）。
+	//
+	// 三个「不可执行」的原因必须分开：开关关闭（等发布/排障）、没有在线执行节点（等部署）、
+	// 平台未安装权重（要管理员去装）。合成一个码时客户端只能一律提示「不可用」，
+	// 用户既不知道该重试还是该找管理员，运维也定位不到是哪一环。
+	CodeCanvasLocalModelDisabled     = "canvas_local_model_disabled"
+	CodeCanvasLocalModelNoWorker     = "canvas_local_model_no_worker"
+	CodeCanvasLocalModelNotInstalled = "canvas_local_model_not_installed"
+	// 配额域：并发与每日分钟数都带 Retry-After，客户端据此退避而不是立刻重试。
+	CodeCanvasLocalModelBusy        = "canvas_local_model_busy"
+	CodeCanvasLocalModelQuota       = "canvas_local_model_quota_exceeded"
+	CodeCanvasLocalModelJobNotFound = "canvas_local_model_job_not_found"
+	// 权重安装域（管理面 `/api/admin/apps/:id/local-models/**`）。
+	//
+	// 四个码对应四种处置：目录里没有或当前平台不可用（换模型）、下载源全失败（查网络或改上传）、
+	// 文件与目录不符（换文件）、仍被其他模型依赖（先卸主模型）。合成一个「安装失败」时，
+	// 管理员只能反复重试，运维也定位不到是哪一环。
+	CodeCanvasLocalModelUnknown        = "canvas_local_model_unknown"
+	CodeCanvasLocalModelDownloadFailed = "canvas_local_model_download_failed"
+	CodeCanvasLocalModelVerifyFailed   = "canvas_local_model_verify_failed"
+	CodeCanvasLocalModelInUse          = "canvas_local_model_in_use"
+	// CodeCanvasLocalModelInstalling：模型（或其依赖）正被安装/上传占用。
+	//
+	// 「忙」只有一个码：安装、上传、卸载、启停撞上同一个占用时，处置动作都是「等它结束」，不必再分。
+	CodeCanvasLocalModelInstalling = "canvas_local_model_installing"
+	// CodeCustomModelRetired：选中的是**已清退的自定义模型条目**。
+	//
+	// 必须与「模型未找到」分开：后者用户该去重新选模型，前者是该能力已下线、
+	// 只能改用平台模型。前端 `customModelRetired()` 使用同名错误码，文案只在客户端一处翻译。
+	CodeCustomModelRetired = "custom_model_retired"
+	// 用户数据域（`/api/canvas/user-data`，设置域 + 插件状态的统一存储）。
+	// 四个码的处置动作不同：命名空间/key 是客户端写错了（改参数），
+	// 超单行/超配额是内容太大（删内容或联系管理员调配额），不能合成一个 400。
+	CodeUserDataNamespaceInvalid = "user_data_namespace_invalid"
+	CodeUserDataKeyInvalid       = "user_data_key_invalid"
+	CodeUserDataTooLarge         = "user_data_too_large"
+	CodeUserDataQuotaExceeded    = "user_data_quota_exceeded"
+	// 插件包分发域（`/api/canvas/plugin-packages/**`）。
+	// 与用户数据域分开：安装失败要能区分「策略关闭、包非法、版本冲突、需要确认」，
+	// 前端据 code 给出不同动作，而不是只说“安装失败”。
+	CodeCanvasPluginNotFound          = "canvas_plugin_not_found"
+	CodeCanvasPluginVersionInvalid    = "canvas_plugin_version_invalid"
+	CodeCanvasPluginPackageInvalid    = "canvas_plugin_package_invalid"
+	CodeCanvasPluginTooLarge          = "canvas_plugin_too_large"
+	CodeCanvasPluginQuotaExceeded     = "canvas_plugin_quota_exceeded"
+	CodeCanvasPluginConflict          = "canvas_plugin_conflict"
+	CodeCanvasPluginConsentRequired   = "canvas_plugin_consent_required"
+	CodeCanvasPluginStagingExpired    = "canvas_plugin_staging_expired"
+	CodeCanvasPluginInstallDisabled   = "canvas_plugin_install_disabled"
+	CodeCanvasPluginDependencyMissing = "canvas_plugin_dependency_missing"
+	CodeCanvasPluginReferenced        = "canvas_plugin_referenced"
+	CodeUserAIProviderError           = "user_ai_provider_error"
+	CodeFileNotFound                  = "file_not_found"
+	CodeFileExpired                   = "file_expired"
+	CodeStorageUnavailable            = "storage_unavailable"
 	// CodeStorageBackendMissing 表示「这条记录当初写入的存储后端已从配置里消失」。
 	//
 	// 必须与 storage_unavailable 分开：那一个是**暂时**不可用（退避重试会好），
@@ -463,7 +575,7 @@ var (
 	// （同样在重试白名单里）。409 是「这个请求可能已经被应用」的标准语义，
 	// 客户端据此应当去查结果而不是重发；再叠一个 X-Should-Retry: false 双保险。
 	UpstreamResultUnknown = Def{CodeUpstreamResultUnknown, 409,
-		"请求可能已生成结果，请勿直接重试（会产生第二次费用），请先到调用记录/产物列表确认"}
+		"请求结果未知，请先确认任务状态后再操作，避免重复提交"}
 	UpstreamBodyError = Def{CodeUpstreamBodyError, 502, "服务响应异常，本次未扣费"}
 	EmptyResponse     = Def{CodeEmptyResponse, 502, "未收到有效响应，本次未扣费，请重试"}
 	// MultipartRequired 的处置动作是「换请求形态」而不是「改字段」：
@@ -488,6 +600,11 @@ var (
 	AppReleaseNotFound      = Def{CodeAppReleaseNotFound, 404, "版本不存在"}
 	AppReleaseVersionExists = Def{CodeAppReleaseVersionExists, 409, "该版本号已存在"}
 	AppReleaseStateInvalid  = Def{CodeAppReleaseStateInvalid, 409, "当前版本状态下不允许该操作"}
+
+	WorksDuplicate     = Def{CodeWorksDuplicate, 409, "该项目已分享"}
+	WorksStateInvalid  = Def{CodeWorksStateInvalid, 409, "当前作品状态不允许该操作"}
+	WorksQuotaExceeded = Def{CodeWorksQuotaExceeded, 429, "分享数量已达上限"}
+	WorkNotFound       = Def{CodeWorkNotFound, 404, "作品不存在"}
 
 	ReleaseUpdateInProgress = Def{CodeReleaseUpdateInProgress, 409, "已有更新正在进行中"}
 	ReleaseUpdateBlocked    = Def{CodeReleaseUpdateBlocked, 409, "本次更新被拒绝"}
@@ -520,13 +637,13 @@ var (
 	StorageUnavailable = Def{CodeStorageUnavailable, 503, "存储服务不可用"}
 	// StorageBackendMissing 仍是 503（对象还在桶里，补配置就能读），
 	// **绝不能折成 410**：410 的语义是「永久删除，别再来找」，会让用户去重建文件。
-	StorageBackendMissing = Def{CodeStorageBackendMissing, 503, "文件所在的存储后端已不可用，请联系管理员"}
+	StorageBackendMissing = Def{CodeStorageBackendMissing, 503, "文件存储暂不可用，请稍后重试"}
 
 	// StorageNotConfigured 是写路径的拒绝：平台还没选存储位置。
-	StorageNotConfigured = Def{CodeStorageNotConfigured, 503, "平台尚未配置存储位置，暂时无法接收文件，请联系管理员"}
+	StorageNotConfigured = Def{CodeStorageNotConfigured, 503, "文件存储暂不可用，请稍后重试"}
 
 	// StorageDisabled 是长期存储的分配闸：该分组没有容量，换凭证也不行。
-	StorageDisabled = Def{CodeStorageDisabled, 403, "该用户分组未分配长期存储"}
+	StorageDisabled = Def{CodeStorageDisabled, 403, "长期存储暂不可用"}
 	// StorageQuotaExceeded 与 FileStorageFull 同为 429：容量是“当前写不进去”，
 	// 客户端应提示用户删除旧文件而不是重试同一个请求。
 	StorageQuotaExceeded = Def{CodeStorageQuotaExceeded, 429, "长期存储容量已满"}
@@ -554,8 +671,8 @@ var (
 	CaptchaInvalid        = Def{CodeCaptchaInvalid, 400, "人机验证未通过，请重试"}
 	CaptchaUnavailable    = Def{CodeCaptchaUnavailable, 503, "人机验证服务暂不可用"}
 	RegisterClosed        = Def{CodeRegisterClosed, 403, "当前未开放注册"}
-	PortalDisabled        = Def{CodePortalDisabled, 403, "门户端已关闭，仅管理员可登录"}
-	ContactRequired       = Def{CodeContactRequired, 400, "账号未绑定邮箱或手机号，请联系管理员重置密码"}
+	PortalDisabled        = Def{CodePortalDisabled, 403, "当前暂不支持网页端登录"}
+	ContactRequired       = Def{CodeContactRequired, 400, "账号未绑定邮箱或手机号，无法自助找回密码"}
 	ContactVerifyRequired = Def{CodeContactVerifyRequired, 400, "请先完成邮箱或手机号验证"}
 	InviteRequired        = Def{CodeInviteRequired, 403, "注册需要有效邀请码"}
 	ResetTicketInvalid    = Def{CodeResetTicketInvalid, 400, "重置凭据无效或已过期，请重新获取验证码"}
@@ -596,7 +713,7 @@ var (
 	// KeyRotateBlocked 是"目标钥被平台封禁"：409 而不是 401，因为调用方
 	// 带来的凭证（会话票）是有效的，冲突在资源状态上。语义上是**不可重试**的，
 	// 文案必须直接指向人工通道，否则应用会反复重试一个永远不会成功的动作。
-	KeyRotateBlocked = Def{CodeKeyRotateBlocked, 409, "该密钥已被平台封禁，轮换无法解除，请联系平台"}
+	KeyRotateBlocked = Def{CodeKeyRotateBlocked, 409, "该密钥已被锁定，无法更换，请联系客服"}
 	KeyLimitReached  = Def{CodeKeyLimitReached, 409, "API KEY 数量已达上限，请先删除不再使用的密钥"}
 	ModelExists      = Def{CodeModelExists, 409, "模型 ID 已存在"}
 	// ModelConflict 与 ChannelConflict 同构：都是"别人先改了，刷新后重做"。
@@ -632,7 +749,7 @@ var (
 	// 两者都 503：用户能做的事只有「换个模型」或「稍后重试」，状态码不必再细分。
 	ModelUnavailable     = Def{CodeModelUnavailable, 503, "该模型暂不可用，请更换模型或稍后重试"}
 	ServiceUnavailable   = Def{CodeServiceUnavailable, 503, "服务暂时不可用，本次未扣费，请稍后重试"}
-	InvalidTier          = Def{CodeInvalidTier, 400, "该模型在此接口上没有可用价目（或张数超出引擎上限），请联系管理员检查计费配置"}
+	InvalidTier          = Def{CodeInvalidTier, 400, "该模型暂不支持此参数组合"}
 	RequestQuotaExceeded = Def{CodeRequestQuotaExceeded, 400, "单次请求金额超出上限"}
 	RequestTooLarge      = Def{CodeRequestTooLarge, 413, "请求体超过上限"}
 
@@ -660,7 +777,7 @@ var (
 	RefundModeInvalid      = Def{CodeRefundModeInvalid, 400, "该订单状态不支持原路退款，请改选「仅回退平台余额」"}
 	RefundNotPending       = Def{CodeRefundNotPending, 409, "该订单没有待确认的退款"}
 	RefundNoPaymentID      = Def{CodeRefundNoPaymentID, 400, "该订单缺少原路退款所需的支付凭据，请选择「仅回退平台余额」或到支付渠道后台退款"}
-	RefundEvidenceRequired = Def{CodeRefundEvidenceRequired, 400, "确认退款失败必须填写上游核实凭证（网关后台单号/工单号），否则无法证明钱没有退出去"}
+	RefundEvidenceRequired = Def{CodeRefundEvidenceRequired, 400, "确认退款失败必须填写退款核实凭证（支付渠道单号/工单号），否则无法证明款项未退回"}
 	TopupInProgress        = Def{CodeTopupInProgress, 429, "上一笔充值正在处理，请稍后再试"}
 	PayMethodDisabled      = Def{CodePayMethodDisabled, 400, "当前无可用的支付方式"}
 	PayMethodUnavailable   = Def{CodePayMethodUnavailable, 400, "所选支付方式暂不可用，请重新选择"}
@@ -671,7 +788,7 @@ var (
 	PayGatewayError        = Def{CodePayGatewayError, 502, "支付网关暂不可用，请稍后重试"}
 	PayGatewayBusy         = Def{CodePayGatewayBusy, 429, "支付网关繁忙，请稍后重试"}
 	PayOrderExists         = Def{CodePayOrderExists, 409, "该订单已创建，请点击「核对支付」获取支付信息"}
-	PayNotConfigured       = Def{CodePayNotConfigured, 400, "支付方式配置有误，请联系管理员"}
+	PayNotConfigured       = Def{CodePayNotConfigured, 400, "支付暂不可用，请稍后重试"}
 	OrderNotPayable        = Def{CodeOrderNotPayable, 409, "订单不可再发起支付（已支付或已过期）"}
 	PayQRUnavailable       = Def{CodePayQRUnavailable, 410, "支付二维码已失效，请刷新后重试"}
 	AmountTooLarge         = Def{CodeAmountTooLarge, 400, "单笔充值金额超出上限"}
@@ -707,7 +824,7 @@ var (
 	AgentAskExpired     = Def{CodeAgentAskExpired, 410, "这个问题所属的一轮已结束，请重新发送"}
 	AgentAskAnswered    = Def{CodeAgentAskAnswered, 409, "这个问题已经回答过了"}
 	AgentAwaitingAnswer = Def{CodeAgentAwaitingAnswer, 409, "上一轮还在等你回答问题"}
-	AgentProbeRequired  = Def{CodeAgentProbeRequired, 409, "该提案会新建渠道或改上游地址，必须先做一次连通性探测"}
+	AgentProbeRequired  = Def{CodeAgentProbeRequired, 409, "该提案会新建渠道或修改服务地址，必须先做一次连通性探测"}
 
 	// 管理台补漏（原先只回 message、不回 error_code）
 	AgentAskInvalid      = Def{CodeAgentAskInvalid, 400, "回答内容不合法（选项不在本题范围内）"}
@@ -722,6 +839,84 @@ var (
 	// data 里带可逐条渲染的清单。
 	ManifestPublishBlocked = Def{CodeManifestPublishBlocked, 422, "模型参数体检未通过，不能发布"}
 	DocKeyExists           = Def{CodeDocKeyExists, 409, "这个标识已被占用，请换一个"}
+
+	// ── 画布 Web 域 ──
+	CanvasProjectNotFound     = Def{CodeCanvasProjectNotFound, 404, "画布项目不存在或无权访问"}
+	CanvasPathInvalid         = Def{CodeCanvasPathInvalid, 400, "文件路径不合法"}
+	CanvasRevisionConflict    = Def{CodeCanvasRevisionConflict, 409, "文件已被其他页面修改"}
+	CanvasProjectConflict     = Def{CodeCanvasProjectConflict, 409, "项目已在其他设备修改"}
+	CanvasFileTooLarge        = Def{CodeCanvasFileTooLarge, 413, "文件超过画布单文件上限"}
+	CanvasFileTypeUnsupported = Def{CodeCanvasFileTypeUnsupported, 415, "不支持的文件类型"}
+	CanvasStorageQuota        = Def{CodeCanvasStorageQuota, 409, "长期存储容量不足"}
+	CanvasAssetExpired        = Def{CodeCanvasAssetExpired, 410, "素材已过期"}
+	CanvasTaskNotFound        = Def{CodeCanvasTaskNotFound, 404, "任务不存在或已结束"}
+	CanvasTaskConflict        = Def{CodeCanvasTaskConflict, 409, "该节点已有其他设备或批次的生成任务"}
+	CanvasTaskFenced          = Def{CodeCanvasTaskFenced, 409, "任务已中断，请重新生成"}
+	CanvasTaskCanceled        = Def{CodeCanvasTaskCanceled, 409, "任务已被取消"}
+	CanvasTaskInvalid         = Def{CodeCanvasTaskInvalid, 400, "任务参数或状态不合法"}
+	CanvasWorkerUnavailable   = Def{CodeCanvasWorkerUnavailable, 503, "画布生成服务暂不可用"}
+	CanvasProjectDisabled     = Def{CodeCanvasProjectDisabled, 403, "画布项目已被停用，请联系客服"}
+	CanvasFfmpegBusy          = Def{CodeCanvasFfmpegBusy, 429, "视频处理任务过多，请稍后重试"}
+	// 团队/邀请/聊天域。
+	CanvasMemberNotFound           = Def{CodeCanvasMemberNotFound, 404, "项目成员不存在"}
+	CanvasInvitationInvalid        = Def{CodeCanvasInvitationInvalid, 400, "邀请无效或已不可用"}
+	CanvasInvitationExpired        = Def{CodeCanvasInvitationExpired, 410, "邀请已过期"}
+	CanvasInvitationExhausted      = Def{CodeCanvasInvitationExhausted, 410, "邀请链接使用次数已用尽"}
+	CanvasInvitationRevoked        = Def{CodeCanvasInvitationRevoked, 410, "邀请已被撤销"}
+	CanvasInvitationRoleForbidden  = Def{CodeCanvasInvitationRoleForbidden, 403, "无权授予该角色"}
+	CanvasUserNotFound             = Def{CodeCanvasUserNotFound, 404, "未找到匹配账号或无权查看"}
+	CanvasOwnerProtected           = Def{CodeCanvasOwnerProtected, 409, "项目所有者不能被移除或降级，请先转让所有权"}
+	CanvasMemberGenerationDisabled = Def{CodeCanvasMemberGenerationDisabled, 403, "项目所有者尚未开启成员生成"}
+	CanvasMemberQuotaExceeded      = Def{CodeCanvasMemberQuotaExceeded, 429, "成员生成额度已用尽"}
+	CanvasChatMessageNotFound      = Def{CodeCanvasChatMessageNotFound, 404, "聊天消息不存在"}
+	CanvasChatForbidden            = Def{CodeCanvasChatForbidden, 403, "当前角色不能在该项目聊天中发言"}
+	CanvasRealtimeTicketInvalid    = Def{CodeCanvasRealtimeTicketInvalid, 401, "实时连接票据无效或已过期"}
+	CanvasRoomBusy                 = Def{CodeCanvasRoomBusy, 503, "协作同步稍忙，请稍后重试"}
+	ClientUpdateRequired           = Def{CodeClientUpdateRequired, 426, "客户端版本过旧，请刷新页面后重试"}
+	// 回调回填：410 表示句柄曾经有效但已失效；409 表示运行已结束，回填不再被接受。
+	CanvasCallExpired       = Def{CodeCanvasCallExpired, 410, "回调已过期，请重新发起"}
+	CanvasRunFinished       = Def{CodeCanvasRunFinished, 409, "该运行已结束，回调不再接受"}
+	CanvasAgentBusy         = Def{CodeCanvasAgentBusy, 409, "该对话正在运行，请选择排队或引导"}
+	CanvasSessionBusy       = Def{CodeCanvasSessionBusy, 409, "会话正在被其他操作修改，请稍后重试"}
+	CanvasAgentModelMissing = Def{CodeCanvasAgentModelMissing, 400, "没有可用于画布助手的语言模型"}
+	CanvasAgentReferenced   = Def{CodeCanvasAgentReferenced, 409, "智能体仍被委派引用"}
+	// 本地模型域：不可执行的三种原因分开给码；配额超限用 429 + Retry-After。
+	CanvasLocalModelDisabled     = Def{CodeCanvasLocalModelDisabled, 503, "本地模型执行已被关闭"}
+	CanvasLocalModelNoWorker     = Def{CodeCanvasLocalModelNoWorker, 503, "本地模型服务暂不可用，请稍后重试"}
+	CanvasLocalModelNotInstalled = Def{CodeCanvasLocalModelNotInstalled, 409, "本地模型暂未安装"}
+	CanvasLocalModelBusy         = Def{CodeCanvasLocalModelBusy, 429, "已有本地模型作业在运行，请稍后重试"}
+	CanvasLocalModelQuota        = Def{CodeCanvasLocalModelQuota, 429, "今日本地模型用量已达上限"}
+	CanvasLocalModelJobNotFound  = Def{CodeCanvasLocalModelJobNotFound, 404, "本地模型作业不存在"}
+	// 权重安装域：四个码对应四种处置动作（见 Code 常量处说明）。
+	CanvasLocalModelUnknown        = Def{CodeCanvasLocalModelUnknown, 404, "本地模型不存在或当前平台不可用"}
+	CanvasLocalModelDownloadFailed = Def{CodeCanvasLocalModelDownloadFailed, 502, "权重下载失败，请检查网络或改用上传安装"}
+	CanvasLocalModelVerifyFailed   = Def{CodeCanvasLocalModelVerifyFailed, 422, "权重文件与模型目录不符"}
+	CanvasLocalModelInUse          = Def{CodeCanvasLocalModelInUse, 409, "该权重仍被其他已安装模型依赖"}
+	CanvasLocalModelInstalling     = Def{CodeCanvasLocalModelInstalling, 409, "本地模型正在安装，请稍后再试"}
+	CustomModelRetired             = Def{CodeCustomModelRetired, 400, "网页端不支持自定义模型，请使用平台模型"}
+	// 用户数据域：413 表示「内容太大」，与 400（形状错）分开。
+	UserDataNamespaceInvalid = Def{CodeUserDataNamespaceInvalid, 400, "不支持的数据类型"}
+	UserDataKeyInvalid       = Def{CodeUserDataKeyInvalid, 400, "数据项不合法"}
+	UserDataTooLarge         = Def{CodeUserDataTooLarge, 413, "单条用户数据超过存储上限"}
+	UserDataQuotaExceeded    = Def{CodeUserDataQuotaExceeded, 413, "用户数据总量已超出配额"}
+	// 插件包分发域。
+	CanvasPluginNotFound          = Def{CodeCanvasPluginNotFound, 404, "插件或版本不存在"}
+	CanvasPluginVersionInvalid    = Def{CodeCanvasPluginVersionInvalid, 409, "该插件版本已下架或与包内版本不一致"}
+	CanvasPluginPackageInvalid    = Def{CodeCanvasPluginPackageInvalid, 422, "插件包内容不合法"}
+	CanvasPluginTooLarge          = Def{CodeCanvasPluginTooLarge, 413, "插件包超过大小上限"}
+	CanvasPluginQuotaExceeded     = Def{CodeCanvasPluginQuotaExceeded, 429, "安装数量已达上限"}
+	CanvasPluginConflict          = Def{CodeCanvasPluginConflict, 409, "插件版本冲突，请确认后覆盖安装"}
+	CanvasPluginConsentRequired   = Def{CodeCanvasPluginConsentRequired, 409, "需要确认执行代码后才能安装"}
+	CanvasPluginStagingExpired    = Def{CodeCanvasPluginStagingExpired, 410, "安装准备已过期，请重新安装"}
+	CanvasPluginInstallDisabled   = Def{CodeCanvasPluginInstallDisabled, 403, "当前环境暂不支持安装该类型插件"}
+	CanvasPluginDependencyMissing = Def{CodeCanvasPluginDependencyMissing, 409, "智能体依赖技能未安装"}
+	CanvasPluginReferenced        = Def{CodeCanvasPluginReferenced, 409, "技能仍被智能体引用，无法删除"}
+	// 画布助手长期记忆（用户级 Markdown，sha256 revision CAS）。
+	AssistantMemoryConflict        = Def{CodeAssistantMemoryConflict, 409, "记忆已被修改，请重新读取后再保存"}
+	AssistantMemoryUndoUnavailable = Def{CodeAssistantMemoryUndoUnavailable, 409, "没有可撤销的自动记忆"}
+	AssistantMemoryTooLarge        = Def{CodeAssistantMemoryTooLarge, 413, "记忆内容超过上限（20000 字符）"}
+	// 用户 AI 配置域：上游模型服务失败。
+	UserAIProviderError = Def{CodeUserAIProviderError, 502, "模型服务暂时无法处理，请稍后重试"}
 )
 
 var registry = map[string]Def{
@@ -739,6 +934,10 @@ var registry = map[string]Def{
 	AppReleaseNotFound.Code:      AppReleaseNotFound,
 	AppReleaseVersionExists.Code: AppReleaseVersionExists,
 	AppReleaseStateInvalid.Code:  AppReleaseStateInvalid,
+	WorksDuplicate.Code:          WorksDuplicate,
+	WorksStateInvalid.Code:       WorksStateInvalid,
+	WorksQuotaExceeded.Code:      WorksQuotaExceeded,
+	WorkNotFound.Code:            WorkNotFound,
 	ReleaseUpdateInProgress.Code: ReleaseUpdateInProgress,
 	ReleaseUpdateBlocked.Code:    ReleaseUpdateBlocked,
 	ReleaseNotFound.Code:         ReleaseNotFound,
@@ -752,12 +951,82 @@ var registry = map[string]Def{
 	FileDailyLimit.Code: FileDailyLimit, FileStorageFull.Code: FileStorageFull,
 	FileConcurrency.Code: FileConcurrency, FileNotFound.Code: FileNotFound,
 	FileExpired.Code: FileExpired, StorageUnavailable.Code: StorageUnavailable,
-	StorageBackendMissing.Code: StorageBackendMissing,
-	StorageNotConfigured.Code:  StorageNotConfigured,
-	StorageDisabled.Code:       StorageDisabled,
-	StorageQuotaExceeded.Code:  StorageQuotaExceeded,
-	ModelNotFound.Code:         ModelNotFound,
-	ChannelNameExists.Code:     ChannelNameExists,
+	StorageBackendMissing.Code:          StorageBackendMissing,
+	StorageNotConfigured.Code:           StorageNotConfigured,
+	StorageDisabled.Code:                StorageDisabled,
+	StorageQuotaExceeded.Code:           StorageQuotaExceeded,
+	CanvasProjectNotFound.Code:          CanvasProjectNotFound,
+	CanvasPathInvalid.Code:              CanvasPathInvalid,
+	CanvasFfmpegBusy.Code:               CanvasFfmpegBusy,
+	CanvasRevisionConflict.Code:         CanvasRevisionConflict,
+	CanvasProjectConflict.Code:          CanvasProjectConflict,
+	CanvasFileTooLarge.Code:             CanvasFileTooLarge,
+	CanvasFileTypeUnsupported.Code:      CanvasFileTypeUnsupported,
+	CanvasStorageQuota.Code:             CanvasStorageQuota,
+	CanvasAssetExpired.Code:             CanvasAssetExpired,
+	CanvasTaskNotFound.Code:             CanvasTaskNotFound,
+	CanvasTaskConflict.Code:             CanvasTaskConflict,
+	CanvasTaskFenced.Code:               CanvasTaskFenced,
+	CanvasTaskCanceled.Code:             CanvasTaskCanceled,
+	CanvasTaskInvalid.Code:              CanvasTaskInvalid,
+	CanvasWorkerUnavailable.Code:        CanvasWorkerUnavailable,
+	CanvasProjectDisabled.Code:          CanvasProjectDisabled,
+	CanvasMemberNotFound.Code:           CanvasMemberNotFound,
+	CanvasInvitationInvalid.Code:        CanvasInvitationInvalid,
+	CanvasInvitationExpired.Code:        CanvasInvitationExpired,
+	CanvasInvitationExhausted.Code:      CanvasInvitationExhausted,
+	CanvasInvitationRevoked.Code:        CanvasInvitationRevoked,
+	CanvasInvitationRoleForbidden.Code:  CanvasInvitationRoleForbidden,
+	CanvasUserNotFound.Code:             CanvasUserNotFound,
+	CanvasOwnerProtected.Code:           CanvasOwnerProtected,
+	CanvasMemberGenerationDisabled.Code: CanvasMemberGenerationDisabled,
+	CanvasMemberQuotaExceeded.Code:      CanvasMemberQuotaExceeded,
+	CanvasChatMessageNotFound.Code:      CanvasChatMessageNotFound,
+	CanvasChatForbidden.Code:            CanvasChatForbidden,
+	CanvasRealtimeTicketInvalid.Code:    CanvasRealtimeTicketInvalid,
+	CanvasRoomBusy.Code:                 CanvasRoomBusy,
+	ClientUpdateRequired.Code:           ClientUpdateRequired,
+	CanvasCallExpired.Code:              CanvasCallExpired,
+	CanvasRunFinished.Code:              CanvasRunFinished,
+	// 补登记：助手并发域三条 Def 早已被 handler 使用，但一直没进 registry，
+	// `Get(code)` 对它们返回 false（中转层当陌生命令）。由 TestEveryDefIsRegistered 兜住。
+	CanvasAgentBusy.Code:                CanvasAgentBusy,
+	CanvasSessionBusy.Code:              CanvasSessionBusy,
+	CanvasAgentModelMissing.Code:        CanvasAgentModelMissing,
+	CanvasAgentReferenced.Code:          CanvasAgentReferenced,
+	CanvasLocalModelDisabled.Code:       CanvasLocalModelDisabled,
+	CanvasLocalModelNoWorker.Code:       CanvasLocalModelNoWorker,
+	CanvasLocalModelNotInstalled.Code:   CanvasLocalModelNotInstalled,
+	CanvasLocalModelBusy.Code:           CanvasLocalModelBusy,
+	CanvasLocalModelQuota.Code:          CanvasLocalModelQuota,
+	CanvasLocalModelJobNotFound.Code:    CanvasLocalModelJobNotFound,
+	CanvasLocalModelUnknown.Code:        CanvasLocalModelUnknown,
+	CanvasLocalModelDownloadFailed.Code: CanvasLocalModelDownloadFailed,
+	CanvasLocalModelVerifyFailed.Code:   CanvasLocalModelVerifyFailed,
+	CanvasLocalModelInUse.Code:          CanvasLocalModelInUse,
+	CanvasLocalModelInstalling.Code:     CanvasLocalModelInstalling,
+	CustomModelRetired.Code:             CustomModelRetired,
+	UserDataNamespaceInvalid.Code:       UserDataNamespaceInvalid,
+	UserDataKeyInvalid.Code:             UserDataKeyInvalid,
+	UserDataTooLarge.Code:               UserDataTooLarge,
+	UserDataQuotaExceeded.Code:          UserDataQuotaExceeded,
+	CanvasPluginNotFound.Code:           CanvasPluginNotFound,
+	CanvasPluginVersionInvalid.Code:     CanvasPluginVersionInvalid,
+	CanvasPluginPackageInvalid.Code:     CanvasPluginPackageInvalid,
+	CanvasPluginTooLarge.Code:           CanvasPluginTooLarge,
+	CanvasPluginQuotaExceeded.Code:      CanvasPluginQuotaExceeded,
+	CanvasPluginConflict.Code:           CanvasPluginConflict,
+	CanvasPluginConsentRequired.Code:    CanvasPluginConsentRequired,
+	CanvasPluginStagingExpired.Code:     CanvasPluginStagingExpired,
+	CanvasPluginInstallDisabled.Code:    CanvasPluginInstallDisabled,
+	CanvasPluginDependencyMissing.Code:  CanvasPluginDependencyMissing,
+	CanvasPluginReferenced.Code:         CanvasPluginReferenced,
+	AssistantMemoryConflict.Code:        AssistantMemoryConflict,
+	AssistantMemoryUndoUnavailable.Code: AssistantMemoryUndoUnavailable,
+	AssistantMemoryTooLarge.Code:        AssistantMemoryTooLarge,
+	UserAIProviderError.Code:            UserAIProviderError,
+	ModelNotFound.Code:                  ModelNotFound,
+	ChannelNameExists.Code:              ChannelNameExists,
 
 	UsernameTaken.Code: UsernameTaken, EmailTaken.Code: EmailTaken, TargetTaken.Code: TargetTaken,
 	InvalidCredential.Code: InvalidCredential, UserDisabled.Code: UserDisabled,

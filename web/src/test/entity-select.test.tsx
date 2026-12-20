@@ -5,7 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { EntitySelect, type EntityOption } from "@/components/common/EntitySelect";
 
 const APPS: EntityOption[] = [
-  { value: "1", label: "官网门户", hint: "web-portal" },
+  { value: "1", label: "示例应用", hint: "web-portal" },
   { value: "2", label: "灵动画影", hint: "shadow" },
   { value: "3", label: "开放平台", hint: "openapi" },
 ];

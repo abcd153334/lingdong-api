@@ -10,7 +10,7 @@ import (
 	_ "lingdong-api/internal/relay/adapters" // 注册内置渠道适配器（openai 等）
 )
 
-func mountAdmin(api *gin.RouterGroup) {
+func mountAdmin(api *gin.RouterGroup) *gin.RouterGroup {
 	// 管理面端点（会话 Cookie + role=0 + CSRF 双提交）
 	//
 	// 同上：管理台的写操作比门户更危险（改价目、改渠道、退款、重置他人密码），
@@ -72,6 +72,10 @@ func mountAdmin(api *gin.RouterGroup) {
 	// 7 日聚合；概览四格（消费/充值/密钥/用户）由列表接口随卡片下发，弹窗复用。
 	admin.GET("/apps/:id/brand", controller.AdminAppBrandGet)
 	admin.PUT("/apps/:id/brand", controller.AdminAppBrandUpdate)
+	// 协议/关于正文：独立端点避免品牌全量保存携带大文本；key 白名单在服务层校验。
+	admin.GET("/apps/:id/brand/docs/:key", controller.AdminAppBrandDocGet)
+	admin.PUT("/apps/:id/brand/docs/:key", controller.AdminAppBrandDocUpdate)
+	admin.DELETE("/apps/:id/brand/docs/:key", controller.AdminAppBrandDocReset)
 	admin.GET("/apps/:id/stats", controller.AdminAppStats)
 	admin.PATCH("/apps/:id/maintenance", controller.AdminAppMaintenance)
 
@@ -294,4 +298,5 @@ func mountAdmin(api *gin.RouterGroup) {
 	admin.PATCH("/packages/:id/status", controller.AdminPackageStatus)
 	admin.DELETE("/packages/:id", controller.AdminPackageDelete)
 
+	return admin
 }

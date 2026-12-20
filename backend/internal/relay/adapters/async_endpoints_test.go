@@ -81,7 +81,7 @@ func TestTaskEndpointMatrix(t *testing.T) {
 		{"duomiapi", music, true, "SUNO"},
 		{"duomiapi", lyrics, true, "SUNO 写词"},
 		{"duomiapi", regen, false, "多米没有再生成"},
-		{"grsai", video, true, "九个模型共用 POST /v1/api/generate"},
+		{"grsai", video, true, "内置默认档案共用 POST /v1/api/generate"},
 		{"grsai", imgA, true, "gpt-image 六个型号走同一个提交端点"},
 		{"grsai", music, false, "Grsai 没有音频模型"},
 		{"grsai", lyrics, false, "Grsai 没有歌词端点"},

@@ -102,7 +102,7 @@ ON CONFLICT (date, model, modality, user_id) DO UPDATE
 // 铁律：**model.Usage 新增任何列，这里必须同步加**，否则归档时该列的值会被静默丢弃
 // （DELETE ... RETURNING 与 INSERT 用的是同一份清单，漏掉的列既不会报错也不会留痕）。
 // stats/archive_columns_test.go 用反射逐列比对，漂移会让测试直接红。
-const archiveColumns = `id, created_at, user_id, key_id, channel_id, channel_key_id, adapter_id, model, modality,
+const archiveColumns = `id, created_at, user_id, project_id, key_id, channel_id, channel_key_id, adapter_id, model, modality,
 	http_status, kind, status, prompt_tokens, completion_tokens, cache_tokens,
 	cache_write5m_tokens, cache_write1h_tokens, image_tokens, audio_input_tokens, audio_output_tokens,
 	image_spec, image_ratio, image_spec_source, image_quality, image_n, upstream_spec, audio_duration_secs, audio_chars, rerank_docs,
@@ -114,7 +114,7 @@ const archiveColumns = `id, created_at, user_id, key_id, channel_id, channel_key
 	ref_images, ref_videos, ref_audios, ref_video_seconds,
 	tier_price, tier_source, charge_before_cap, cap_reason, frozen,
 	started_at, finished_at, upstream_ms, first_token_ms, attempts, task_id, currency,
-	bill_prompt_tokens, bill_completion_tokens`
+	bill_prompt_tokens, bill_completion_tokens, actor_user_id, canvas_operation_id`
 
 // ArchiveUsages 将超过 logs_retention_days 的明细按批迁入 usages_archive（冷热分离）。
 func ArchiveUsages(ctx context.Context, batch int) (int64, error) {

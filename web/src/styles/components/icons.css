@@ -127,6 +127,36 @@
   white-space: nowrap;
 }
 
+/* ---------- 插件弹窗控件 ---------- */
+/* 头像砖：在 .ipick 基础上放大到 46px，点击直接上传/替换图标。
+   内层 .ent-icon 已被 .ipick 规则撑满，这里不需要再写尺寸。 */
+.ipick--lg {
+  width: 46px;
+  height: 46px;
+}
+.plugin-icon-pick {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+/* 插件包选择行：实体按钮 + 文件信息，窄屏自动换行 */
+.plugin-upload {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.plugin-upload__file {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--t2);
+}
+
 /* 身份行（左图右文）：图标砖固定 --ctl-h，输入框吃掉剩余宽度。
    `min-width:0` 两处都要写：flex 子项默认 min-width:auto，
    长模型 ID 会把输入框顶宽、把砖挤扁。 */
@@ -588,161 +618,8 @@ input.esel-input[type="text"]::placeholder {
   white-space: nowrap;
 }
 
-/* ---------- 统一媒资字段（MediaUploadField） ---------- */
-/* 官网图片 / 视频的唯一字段实现：紧凑缩略图 + 点击/拖拽上传 + 替换/移除/外链。
-   缩略图只用于确认对象，详情一律交给 MediaPreview 的大图/视频预览层。 */
-.media-field {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-width: 0;
-  padding: 10px;
-  border: 1px solid var(--border);
-  border-radius: var(--r-md);
-  background: var(--card-2);
-}
-.media-field__row {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  min-width: 0;
-}
-.media-thumb {
-  position: relative;
-  flex: 0 0 120px;
-  width: 120px;
-  overflow: hidden;
-  border: 1px dashed var(--border-h);
-  border-radius: var(--r-sm);
-  background: var(--card);
-  cursor: pointer;
-  transition: border-color 0.15s, background 0.15s;
-}
-.media-thumb:hover {
-  border-color: var(--primary);
-}
-.media-thumb.is-drag {
-  border-color: var(--primary);
-  background: var(--primary-bg);
-}
-.media-thumb--video,
-.media-thumb--wide {
-  aspect-ratio: 16 / 9;
-}
-.media-thumb--square {
-  flex-basis: 80px;
-  width: 80px;
-  aspect-ratio: 1 / 1;
-}
-.media-thumb__el {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-/* 空态：整块缩略图就是一个上传按钮 */
-.media-thumb__empty {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  width: 100%;
-  height: 100%;
-  padding: 6px;
-  border: none;
-  background: none;
-  color: var(--t3);
-  font-size: 11.5px;
-  cursor: pointer;
-}
-.media-thumb__empty:hover {
-  color: var(--primary);
-}
-.media-thumb__busy {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(0, 0, 0, 0.45);
-  color: #fff;
-  font-size: 11.5px;
-}
-.media-field__meta {
-  flex: 1 1 auto;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.media-field__acts {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-.media-field__value {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 11px;
-  color: var(--t3);
-}
-.media-link {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  min-width: 0;
-}
-.media-link input {
-  flex: 1 1 140px;
-  min-width: 0;
-}
-
-/* ---------- 运营配置（应用管理 · 运营分区） ---------- */
-/* 应用包面板是 flush 的（padding:0），官网用内层 .page-tabs 自己补留白；
-   运营页没有内层页签，必须自己补，否则卡片贴住右栏边缘。 */
-.app-ops {
-  padding: 20px 20px 24px;
-}
-@media (max-width: 767px) {
-  .app-ops {
-    padding: 16px;
-  }
-}
-
-/* ---------- 官网配置（应用管理 · 官网分区） ---------- */
-/* 应用包面板取消宿主的 20px 内边距后，由官网自己提供上下留白；
-   这样吸附层能贴住滚动容器上沿，内容不会从顶部缝隙透出。 */
-.site-config {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-.site-config .page-tabs {
-  gap: 0;
-}
-.site-config .page-tabs-bar {
-  position: sticky;
-  top: 0;
-  z-index: 21;
-  background: var(--card);
-  padding: 0 20px var(--gap-md);
-}
-/* 页签条只允许横向滚动：overflow-x:auto 会让 overflow-y 也变成 auto，
-   在 Windows 上长出一条无意义的竖向滚动条。 */
-.site-config .page-tabs-bar .tabs {
-  overflow-y: hidden;
-}
-/* 官网自己的内容留白（外层面板已 flush） */
-.site-config .page-tabs > .tab-panel {
-  padding: 0 20px 20px;
-}
 /* 每个页签底部独立的保存/还原动作 */
-.site-tab-foot {
+.app-tab-foot {
   display: flex;
   align-items: center;
   justify-content: flex-end;
@@ -751,49 +628,49 @@ input.esel-input[type="text"]::placeholder {
   padding-top: 12px;
   border-top: 1px solid var(--border);
 }
-.site-tab-foot__hint {
+.app-tab-foot__hint {
   margin-right: auto;
   font-size: 12px;
   color: var(--t3);
   white-space: nowrap;
 }
-.site-tab-foot__hint.is-on {
+.app-tab-foot__hint.is-on {
   color: var(--warning);
 }
-/* 列表条目：作品 / 教程 / 导航统一为「标题行 + 表单栅格」的卡片 */
-.site-list {
+/* 列表条目：插件版本等模块页签通用「标题行 + 内容」卡片 */
+.panel-list {
   display: flex;
   flex-direction: column;
   gap: 12px;
   margin-bottom: 12px;
 }
-.site-item {
+.panel-item {
   padding: 12px;
   border: 1px solid var(--border);
   border-radius: var(--r-md);
   background: var(--card-2);
 }
-.site-item--compact {
+.panel-item--compact {
   padding: 10px 12px;
 }
-.site-item__head {
+.panel-item__head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
   margin-bottom: 10px;
 }
-.site-item__title {
+.panel-item__title {
   font-size: 12.5px;
   font-weight: 600;
   color: var(--t2);
 }
-.site-item__acts {
+.panel-item__acts {
   display: flex;
   align-items: center;
   gap: 2px;
 }
-.site-item__acts .icon-btn:disabled {
+.panel-item__acts .icon-btn:disabled {
   opacity: 0.35;
   cursor: not-allowed;
 }

@@ -58,7 +58,9 @@ fi
 
 # ---------- 3. .md 白名单 ----------
 section "3/5 文档白名单"
-MD_ALLOWED='^(README\.md|CONTRIBUTING\.md|AGENTS\.md|deploy/README\.md|deploy/edge/[^/]*\.md|deploy/edge/[^/]+/[^/]*\.md|deploy/optional/[^/]+/[^/]*\.md|backend/internal/service/agent/skill/[^/]+\.md|backend/internal/apidoc/testdata/[^/]+\.md)$'
+# 内置画布技能包（backend 侧 go:embed 与 canvas-worker 镜像 COPY 必需）同样是编译/运行资产，
+# 允许其目录下的 .md 随技能包一起入库。
+MD_ALLOWED='^(README\.md|CONTRIBUTING\.md|AGENTS\.md|deploy/README\.md|deploy/edge/[^/]*\.md|deploy/edge/[^/]+/[^/]*\.md|deploy/optional/[^/]+/[^/]*\.md|backend/internal/service/agent/skill/[^/]+\.md|backend/internal/apidoc/testdata/[^/]+\.md|backend/internal/canvasbuiltin/assets/skills/.+\.md|deploy/canvas-worker/assets/skills/.+\.md)$'
 bad_md=$(git ls-files '*.md' | grep -vE "$MD_ALLOWED")
 if [ -n "$bad_md" ]; then
   while IFS= read -r f; do report "多余文档: $f"; done <<< "$(echo "$bad_md" | head -20)"

@@ -15,6 +15,8 @@ import (
 //
 // 不统计 /metrics 与 /api/health 自身：抓取与排空探针本身也会产生请求，
 // 计入会让 drain 永远看到至少 1，从而无法归零。
+// 也不统计 /internal/*：执行节点（canvas-worker / plugin-runner）的空闲轮询是
+// 长连接等任务（最多 30s），计入会让每次升级排空都永远归不了零、必等满宽限。
 var httpInflight atomic.Int64
 
 // HTTPInflight 返回当前在途业务 HTTP 请求数。
@@ -23,8 +25,13 @@ func HTTPInflight() int64 { return httpInflight.Load() }
 // TrackInflight 统计在途请求（全局中间件，必须挂在 Recover 之后）。
 func TrackInflight() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		switch c.Request.URL.Path {
+		path := c.Request.URL.Path
+		switch path {
 		case "/metrics", "/api/health":
+			c.Next()
+			return
+		}
+		if strings.HasPrefix(path, "/internal/") {
 			c.Next()
 			return
 		}

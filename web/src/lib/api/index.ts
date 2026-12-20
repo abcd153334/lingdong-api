@@ -105,9 +105,7 @@ import type {
   AdminAppKeyItem,
   AdminAppStats,
   AdminAppBrand,
-  AdminAppSite,
-  AdminAppSiteAsset,
-  AdminAppSitePayload,
+  AdminBrandDoc,
   AdminAppOperations,
   AdminAppOperationsPayload,
   AppBrandPayload,
@@ -148,7 +146,7 @@ export const queryKeys = {
   /** 全量前缀：只给"新建应用"用（此时不存在任何详情缓存）。 */
   adminAppsAll: ["admin", "apps"] as const,
   adminAppBrand: (id: number) => ["admin", "apps", id, "brand"] as const,
-  adminAppSite: (id: number) => ["admin", "apps", id, "site"] as const,
+  adminAppBrandDoc: (id: number, key: string) => ["admin", "apps", id, "brand", "docs", key] as const,
   adminAppOperations: (id: number) => ["admin", "apps", id, "operations"] as const,
   adminAppStats: (id: number) => ["admin", "apps", id, "stats"] as const,
   adminAppNotices: (id: number, params: AdminAppNoticesParams) =>
@@ -2726,39 +2724,6 @@ export function useAdminAppStatsQuery(id: number, enabled = true) {
   });
 }
 
-/** 官网配置（默认应用模块）。只有有模块的应用才应打开这个查询。 */
-export function useAdminAppSiteQuery(id: number, enabled = true) {
-  return useQuery({
-    queryKey: queryKeys.adminAppSite(id),
-    queryFn: () => apiClient.get<AdminAppSite>(`/admin/apps/${id}/site`),
-    enabled: enabled && id > 0,
-  });
-}
-
-/** 保存官网配置（服务端单事务全量替换）。 */
-export function useSaveAppSiteMutation() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: ({ id, payload }: { id: number; payload: AdminAppSitePayload }) =>
-      apiClient.put<AdminAppSite>(`/admin/apps/${id}/site`, payload),
-    onSuccess: (_data, { id }) => {
-      void qc.invalidateQueries({ queryKey: queryKeys.adminAppSite(id) });
-      void qc.invalidateQueries({ queryKey: queryKeys.adminAppsAll });
-    },
-  });
-}
-
-/** 上传官网媒资，返回 `asset:<id>` 与预览地址。 */
-export function useUploadAppSiteAssetMutation() {
-  return useMutation({
-    mutationFn: ({ id, file }: { id: number; file: File }) => {
-      const form = new FormData();
-      form.append("file", file);
-      return upload<AdminAppSiteAsset>(`/admin/apps/${id}/site/assets`, form);
-    },
-  });
-}
-
 /** 读取应用运营配置（当前为自定义本地模型策略）。 */
 export function useAdminAppOperationsQuery(id: number, enabled = true) {
   return useQuery({
@@ -2781,7 +2746,7 @@ export function useSaveAppOperationsMutation() {
   });
 }
 
-/** 保存品牌（全量 9 字段）。回显归一化后的值，供表单立刻更新预览。 */
+/** 保存品牌（全量字段）。回显归一化后的值，供表单立刻更新预览。 */
 export function useSaveAppBrandMutation() {
   const qc = useQueryClient();
   return useMutation({
@@ -2792,6 +2757,60 @@ export function useSaveAppBrandMutation() {
       // 卡片显示 display_name/tagline/logo_url，必须跟着刷；
       // **不刷 stats** —— 少算一次 7 日聚合，这正是拆分要解决的浪费。
       void qc.invalidateQueries({ queryKey: queryKeys.adminAppListAll });
+    },
+  });
+}
+
+/** 读取单份协议/关于正文（管理端抽屉）。 */
+export function useAdminAppBrandDocQuery(id: number, key: string, enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.adminAppBrandDoc(id, key),
+    queryFn: () => apiClient.get<AdminBrandDoc>(`/admin/apps/${id}/brand/docs/${key}`),
+    enabled: enabled && id > 0 && key !== "",
+  });
+}
+
+/** 保存单份协议/关于正文。成功后刷新摘要，让 5 个按钮的「已自定义」状态即时更新。 */
+export function useSaveAppBrandDocMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, key, content }: { id: number; key: string; content: string }) =>
+      apiClient.put<AdminBrandDoc>(`/admin/apps/${id}/brand/docs/${key}`, { content }),
+    onSuccess: (_data, { id, key }) => {
+      void qc.invalidateQueries({ queryKey: queryKeys.adminAppBrandDoc(id, key) });
+      void qc.invalidateQueries({ queryKey: queryKeys.adminAppBrand(id) });
+    },
+  });
+}
+
+/** 恢复默认模板（清空自定义正文）。 */
+export function useResetAppBrandDocMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, key }: { id: number; key: string }) =>
+      apiClient.delete<AdminBrandDoc>(`/admin/apps/${id}/brand/docs/${key}`),
+    onSuccess: (_data, { id, key }) => {
+      void qc.invalidateQueries({ queryKey: queryKeys.adminAppBrandDoc(id, key) });
+      void qc.invalidateQueries({ queryKey: queryKeys.adminAppBrand(id) });
+    },
+  });
+}
+
+/** 上传品牌微信二维码：与图标共用上传链路，但 purpose=brand_qr 不进图标库选择器。 */
+export function useUploadBrandQrMutation() {
+  return useMutation({
+    mutationFn: (file: File) => {
+      const form = new FormData();
+      form.append("file", file);
+      form.append("purpose", "brand_qr");
+      return upload<{
+        id: string;
+        icon: string;
+        url: string;
+        mime: string;
+        size: number;
+        created_at: number;
+      }>("/admin/icons", form);
     },
   });
 }

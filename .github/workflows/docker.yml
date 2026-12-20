@@ -60,7 +60,12 @@ jobs:
           [ -n "$TAG" ] || TAG="${GITHUB_REF_NAME}"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           # 镜像名必须小写；github.repository 已经是小写，这里只是把风险写明白。
-          echo "image=ghcr.io/$(echo '${{ github.repository }}' | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_OUTPUT"
+          IMAGE="ghcr.io/$(echo '${{ github.repository }}' | tr '[:upper:]' '[:lower:]')"
+          echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
+          # 辅助服务镜像名与 init-env.sh 从 LD_IMAGE 派生的规则保持一致：
+          # <LD_IMAGE>-plugin-runner / <LD_IMAGE>-canvas-worker。
+          echo "runner_image=${IMAGE}-plugin-runner" >> "$GITHUB_OUTPUT"
+          echo "worker_image=${IMAGE}-canvas-worker" >> "$GITHUB_OUTPUT"
 
       # 版本号形状闸：镜像里的 /api/health.version 就是这一行注入进去的。
       # 空值或 "dev" 会让后端判定"无法比较版本"，整条版本发现链静默失效 ——
@@ -96,6 +101,33 @@ jobs:
             ${{ steps.meta.outputs.image }}:latest
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      # 工具插件 runner 与画布执行节点（同一镜像多角色）也必须随 tag 发布：
+      # 新版单机/外部编排新增了这些服务，只发布 backend 会让旧版在线升级后
+      # 新服务无镜像可拉、只能临时本地构建甚至失败。
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/plugin-runner.Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ${{ steps.meta.outputs.runner_image }}:${{ steps.meta.outputs.tag }}
+            ${{ steps.meta.outputs.runner_image }}:latest
+          cache-from: type=gha,scope=plugin-runner
+          cache-to: type=gha,mode=max,scope=plugin-runner
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/canvas-worker.Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ${{ steps.meta.outputs.worker_image }}:${{ steps.meta.outputs.tag }}
+            ${{ steps.meta.outputs.worker_image }}:latest
+          cache-from: type=gha,scope=canvas-worker
+          cache-to: type=gha,mode=max,scope=canvas-worker
 
       # 清单是管理台「版本与更新」的唯一数据源。在这里生成而不是让发布者手工跑
       # gen-release-manifest.sh，是因为手工那一步有 3 个动作（生成 / 上传 / 在管理台
@@ -194,6 +226,10 @@ jobs:
             echo ""
             echo "- \`${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.tag }}\`"
             echo "- \`${{ steps.meta.outputs.image }}:latest\`"
+            echo "- \`${{ steps.meta.outputs.runner_image }}:${{ steps.meta.outputs.tag }}\`"
+            echo "- \`${{ steps.meta.outputs.runner_image }}:latest\`"
+            echo "- \`${{ steps.meta.outputs.worker_image }}:${{ steps.meta.outputs.tag }}\`"
+            echo "- \`${{ steps.meta.outputs.worker_image }}:latest\`"
             echo "- 平台：linux/amd64, linux/arm64"
             echo "- 清单：\`https://raw.githubusercontent.com/${{ github.repository }}/release-manifest/release.json\`"
           } >> "$GITHUB_STEP_SUMMARY"

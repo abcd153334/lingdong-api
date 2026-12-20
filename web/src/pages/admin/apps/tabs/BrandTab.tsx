@@ -7,9 +7,14 @@ import { Input } from "@/components/common/Input";
 import { Textarea } from "@/components/common/Textarea";
 import { toastOk } from "@/components/common/Toaster";
 import { toastApiError } from "@/lib/apiToast";
-import { useAdminAppBrandQuery, useSaveAppBrandMutation } from "@/lib/api";
-import type { AdminAppBrand, AdminAppItem } from "@/types";
 import {
+  useAdminAppBrandQuery,
+  useSaveAppBrandMutation,
+  useUploadBrandQrMutation,
+} from "@/lib/api";
+import type { AdminAppBrand, AdminAppItem, BrandDocKey } from "@/types";
+import {
+  BRAND_DOC_META,
   brandFormOf,
   hasError,
   isBrandDirty,
@@ -18,6 +23,7 @@ import {
   type BrandForm,
   type FormErrors,
 } from "../validation";
+import { BrandDocEditorDrawer } from "./BrandDocEditorDrawer";
 
 /**
  * 品牌信息（终端可见）。
@@ -55,8 +61,12 @@ function BrandForm({
 }) {
   const [form, setForm] = useState<BrandForm>(() => brandFormOf(initial));
   const [preview, setPreview] = useState(initial.logo_url);
+  const [qrPreview, setQrPreview] = useState(initial.wechat_qr_url ?? "");
   const [errors, setErrors] = useState<FormErrors>({});
+  const [editingDoc, setEditingDoc] = useState<BrandDocKey | null>(null);
   const save = useSaveAppBrandMutation();
+  const uploadQr = useUploadBrandQrMutation();
+  const qrFileRef = useRef<HTMLInputElement>(null);
 
   // 只在"脏/净"翻转时通知父级：父组件传下来的回调每次 render 都是新函数，
   // 不加这层守卫会变成 effect → setState → render → effect 的空转。
@@ -85,9 +95,12 @@ function BrandForm({
           logo_icon: form.logoIcon,
           contact_name: form.contactName.trim(),
           contact_email: form.contactEmail.trim(),
-          support_url: form.supportURL.trim(),
-          privacy_url: form.privacyURL.trim(),
-          terms_url: form.termsURL.trim(),
+          help_url: form.helpURL.trim(),
+          wechat_qr_icon: form.wechatQrIcon.trim(),
+          qq: form.qq.trim(),
+          icp_filing: form.icpFiling.trim(),
+          wangxin_filing: form.wangxinFiling.trim(),
+          model_filing: form.modelFiling.trim(),
         },
       },
       {
@@ -97,6 +110,7 @@ function BrandForm({
           // 也让运营看到真正入库的内容（前后空格已被 trim）。
           setForm(brandFormOf(brand));
           setPreview(brand.logo_url);
+          setQrPreview(brand.wechat_qr_url ?? "");
           setErrors({});
         },
         onError: (err) => toastApiError(err, "保存失败"),
@@ -104,11 +118,23 @@ function BrandForm({
     );
   };
 
+  const onPickQr = async (file: File | null) => {
+    if (!file) return;
+    try {
+      const res = await uploadQr.mutateAsync(file);
+      setForm((prev) => ({ ...prev, wechatQrIcon: res.icon }));
+      setQrPreview(res.url);
+      setErrors((prev) => ({ ...prev, wechatQrIcon: "" }));
+    } catch (err) {
+      toastApiError(err, "二维码上传失败");
+    }
+  };
+
   return (
     <div className="tab-panel">
       <div className="alert-banner info">
         <span>
-          以下信息会通过公开接口下发给终端应用（品牌名、图标、简介、客服与法务链接），不包含任何经营数据。
+          以下信息会通过公开接口下发给终端应用（品牌名、图标、简介、客服信息、协议/关于正文、帮助文档与备案信息），不包含任何经营数据。
         </span>
       </div>
 
@@ -187,36 +213,119 @@ function BrandForm({
         </Field>
 
         <Field
-          label="官网 / 支持链接"
+          label="帮助文档链接"
           htmlFor="brand-support"
-          hint={errors.supportURL}
-          hintWarn={!!errors.supportURL}
-          tip="终端会把它渲染成「获取帮助」入口"
+          hint={errors.helpURL}
+          hintWarn={!!errors.helpURL}
+          tip="终端左栏「更多」浮层内会显示「帮助文档」入口并在浏览器中打开；未配置时不显示"
         >
           <Input
             id="brand-support"
-            value={form.supportURL}
-            onChange={(e) => set("supportURL", e.target.value)}
+            value={form.helpURL}
+            onChange={(e) => set("helpURL", e.target.value)}
             placeholder="https://example.com/help"
           />
         </Field>
 
-        <Field label="隐私政策" htmlFor="brand-privacy" hint={errors.privacyURL} hintWarn={!!errors.privacyURL}>
+        <Field label="QQ 号" htmlFor="brand-qq" hint={errors.qq} hintWarn={!!errors.qq}>
           <Input
-            id="brand-privacy"
-            value={form.privacyURL}
-            onChange={(e) => set("privacyURL", e.target.value)}
-            placeholder="https://example.com/privacy"
+            id="brand-qq"
+            value={form.qq}
+            onChange={(e) => set("qq", e.target.value)}
+            placeholder="客服/群 QQ 号（5-15 位数字）"
           />
         </Field>
 
-        <Field label="服务条款" htmlFor="brand-terms" hint={errors.termsURL} hintWarn={!!errors.termsURL}>
+        <Field
+          label="ICP 备案"
+          htmlFor="brand-icp"
+          hint={errors.icpFiling}
+          hintWarn={!!errors.icpFiling}
+        >
           <Input
-            id="brand-terms"
-            value={form.termsURL}
-            onChange={(e) => set("termsURL", e.target.value)}
-            placeholder="https://example.com/terms"
+            id="brand-icp"
+            value={form.icpFiling}
+            onChange={(e) => set("icpFiling", e.target.value)}
+            placeholder="如：京ICP备2023015442号-3 | 京B2-20233026"
           />
+        </Field>
+
+        <Field
+          label="网信算备"
+          htmlFor="brand-wangxin"
+          hint={errors.wangxinFiling}
+          hintWarn={!!errors.wangxinFiling}
+        >
+          <Input
+            id="brand-wangxin"
+            value={form.wangxinFiling}
+            onChange={(e) => set("wangxinFiling", e.target.value)}
+            placeholder="如：110112129623601230015号"
+          />
+        </Field>
+
+        <Field
+          label="模型备案"
+          htmlFor="brand-model-filing"
+          hint={errors.modelFiling}
+          hintWarn={!!errors.modelFiling}
+        >
+          <Input
+            id="brand-model-filing"
+            value={form.modelFiling}
+            onChange={(e) => set("modelFiling", e.target.value)}
+            placeholder="如：Beijing-PianYu-20240226"
+          />
+        </Field>
+
+        <Field
+          label="微信二维码"
+          span
+          hint={errors.wechatQrIcon}
+          hintWarn={!!errors.wechatQrIcon}
+          tip="仅支持上传 PNG / JPG / WebP（≤512KB），用于终端「更多」浮层展示；不会进入图标库选择器"
+        >
+          <div className="brand-qr-field">
+            {qrPreview ? (
+              <img className="brand-qr-preview" src={qrPreview} alt="微信二维码预览" />
+            ) : (
+              <span className="brand-qr-empty">未上传</span>
+            )}
+            <div className="brand-qr-actions">
+              <input
+                ref={qrFileRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                hidden
+                onChange={(e) => {
+                  const file = e.target.files?.[0] ?? null;
+                  void onPickQr(file);
+                  e.target.value = "";
+                }}
+              />
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={uploadQr.isPending}
+                onClick={() => qrFileRef.current?.click()}
+              >
+                {uploadQr.isPending ? "上传中…" : qrPreview ? "更换图片" : "上传图片"}
+              </button>
+              {qrPreview ? (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-text"
+                  disabled={uploadQr.isPending}
+                  onClick={() => {
+                    set("wechatQrIcon", "");
+                    setQrPreview("");
+                  }}
+                >
+                  清除
+                </button>
+              ) : null}
+            </div>
+          </div>
         </Field>
 
         <Field
@@ -237,6 +346,39 @@ function BrandForm({
         </Field>
       </div>
 
+      <div className="brand-doc-section">
+        <div className="brand-doc-head">
+          <span className="brand-doc-title">协议与关于</span>
+          <span className="small muted">点击按钮打开抽屉编辑正文；未自定义时使用服务端内置通用模板</span>
+        </div>
+        <div className="brand-doc-row">
+          {BRAND_DOC_META.map((meta) => {
+            const summary = (initial.docs ?? []).find((d) => d.key === meta.key);
+            const isDefault = summary?.is_default ?? true;
+            return (
+              <button
+                key={meta.key}
+                type="button"
+                className="brand-doc-btn"
+                onClick={() => setEditingDoc(meta.key)}
+              >
+                <span className="brand-doc-btn__title">{meta.title}</span>
+                <span className={isDefault ? "brand-doc-btn__state" : "brand-doc-btn__state is-custom"}>
+                  {isDefault ? "默认模板" : "已自定义"}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <BrandDocEditorDrawer
+        appId={app.id}
+        docKey={editingDoc}
+        open={editingDoc !== null}
+        onClose={() => setEditingDoc(null)}
+      />
+
       <div className="form-actions">
         <button
           type="button"
@@ -244,6 +386,7 @@ function BrandForm({
           onClick={() => {
             setForm(brandFormOf(initial));
             setPreview(initial.logo_url);
+            setQrPreview(initial.wechat_qr_url ?? "");
             setErrors({});
           }}
         >

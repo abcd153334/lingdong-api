@@ -33,7 +33,15 @@ vi.mock("@/apps/registry.gen", () => ({
       ? {
           slug: "default",
           name: "默认应用",
-          tabs: [{ key: "site", label: "官网", order: 20, icon: "globe", Component: () => <div data-testid="panel-site">官网内容</div> }],
+          tabs: [
+            {
+              key: "operations",
+              label: "运营",
+              order: 30,
+              icon: "sliders",
+              Component: () => <div data-testid="panel-operations">运营内容</div>,
+            },
+          ],
         }
       : null,
 }));
@@ -66,7 +74,7 @@ const APP: AdminAppItem = {
 };
 
 describe("AppManageDialog 左分区导航", () => {
-  it("左栏包含核心分区与应用包页签，不再有插件；默认打开概览", () => {
+  it("左栏包含核心分区与应用包页签，不含官网；默认打开概览", () => {
     render(<AppManageDialog app={APP} onClose={() => {}} onOpenKeys={() => {}} />);
 
     expect(screen.getByRole("dialog", { name: "灵动视频 · 应用管理" })).toBeTruthy();
@@ -74,10 +82,10 @@ describe("AppManageDialog 左分区导航", () => {
     expect(rail).toBeTruthy();
     expect(document.querySelector(".app-manage-pane")).toBeTruthy();
 
-    for (const name of ["概览", "品牌", "公告", "版本", "官网"]) {
+    for (const name of ["概览", "品牌", "公告", "版本", "运营"]) {
       expect(screen.getByRole("button", { name })).toBeTruthy();
     }
-    expect(screen.queryByRole("button", { name: "插件" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "官网" })).toBeNull();
     expect(screen.getByTestId("panel-overview")).toBeTruthy();
   });
 
@@ -85,12 +93,12 @@ describe("AppManageDialog 左分区导航", () => {
     const user = userEvent.setup();
     render(<AppManageDialog app={APP} onClose={() => {}} onOpenKeys={() => {}} />);
 
-    await user.click(screen.getByRole("button", { name: "官网" }));
-    expect(screen.getByTestId("panel-site")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "运营" }));
+    expect(screen.getByTestId("panel-operations")).toBeTruthy();
 
     await user.click(screen.getByRole("button", { name: "品牌" }));
     expect(screen.getByTestId("panel-brand")).toBeTruthy();
     // 已访问过的面板仍在 DOM 中（keepMounted）
-    expect(screen.getByTestId("panel-site")).toBeTruthy();
+    expect(screen.getByTestId("panel-operations")).toBeTruthy();
   });
 });

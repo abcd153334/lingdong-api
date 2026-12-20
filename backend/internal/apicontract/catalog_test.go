@@ -34,13 +34,15 @@ import (
 //	三条免凭证端点各自独立缓存策略，合成一条只能取最严的那个）
 //	统一头像 = 57（+account.avatar_upload/+account.avatar_delete：
 //	首个 multipart 端点，仅会话票，PII 边界与 self 的 avatar_url 置空一致）
-//	应用包官网 = 58（+apps.site/+apps.asset：默认应用模块的公开配置与媒资；
-//	插件公开数据面已随声明式插件系统一并下线）
+//	应用包插件 = 58（+apps.plugin_catalog/+apps.asset：默认应用模块的公开插件目录与媒资；
+//	原 apps.site 已随官网移除替换为 apps.plugin_catalog，端点总数不变）
 //	应用运营本地模型策略 = 59（+apps.local_models：用户级只读策略端点）
 //	本地模型实时推送 = 60（+apps.local_models_stream：SSE 策略变更）
 //	长期存储 = 65（+storage.upload/list/get/delete/usage）
 //	分组成长 = 66（+account.group_progress：门户进度卡的 Bearer 镜像）
-const expectedRuleCount = 66
+//	作品分享 = 79（+apps.works_*：6 条公开面；+works.*：1 读 + 6 写，均为会话票）
+//	应用品牌文档 = 80（+apps.docs：协议/关于正文独立公开端点）
+const expectedRuleCount = 80
 
 func TestRuleManifestSize(t *testing.T) {
 	if got := len(apicontract.Rules()); got != expectedRuleCount {
@@ -302,10 +304,18 @@ func TestNotExposedNeverLeaksAdminPaths(t *testing.T) {
 func TestPublicPolicyIsOnlyOnOpenAppEndpoints(t *testing.T) {
 	want := map[string]bool{
 		"apps.profile": false,
+		"apps.docs":    false,
 		"apps.notices": false,
-		"apps.release": false,
-		"apps.site":    false,
-		"apps.asset":   false,
+		"apps.release":        false,
+		"apps.plugin_catalog": false,
+		"apps.asset":          false,
+
+		"apps.works_meta":        false,
+		"apps.works_list":        false,
+		"apps.works_detail":      false,
+		"apps.works_asset_cover": false,
+		"apps.works_asset_video": false,
+		"apps.works_download":    false,
 	}
 	for _, e := range apicontract.Rules() {
 		key := e.Key

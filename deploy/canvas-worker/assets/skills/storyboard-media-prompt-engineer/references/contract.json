@@ -1,0 +1,137 @@
+{
+  "task_id": "storyboard_media_prompt_v1",
+  "json_policy": {
+    "require_key_order": true,
+    "unused_value": "",
+    "allow_markdown": false,
+    "allow_duplicate_keys": false,
+    "repair_lines": [
+      "只输出一个合法 JSON 对象，禁止在前后追加第二个对象或说明文字",
+      "必须包含 prompt_core、video_generation_prompt 两个键",
+      "本变体未启用的键必须为 \"\"",
+      "禁止 markdown 代码块包裹 JSON"
+    ],
+    "discipline_lines": [
+      "只输出一个合法 JSON 字符串",
+      "禁止 markdown 代码块",
+      "键名必须与下方 schema 完全一致，不得增减",
+      "必须包含全部两个键；本变体未启用的键为空字符串 \"\"",
+      "禁止在 JSON 前后追加第二个对象或说明文字",
+      "字段值允许换行（\\n）；正文格式见【创作要求】已加载模板"
+    ]
+  },
+  "skill_md_trim_heading": "## 六、资源路由表",
+  "skill_md_max_lines": 100,
+  "creative_digest_heading": "风格锚定",
+  "output_key_docs": {
+    "prompt_core": "见【创作要求】已加载静态模板文档；宫格任务时承载宫格整图",
+    "video_generation_prompt": "格式族只以注入的【视频提示词格式】块内的「格式族：…」标记行为准：标记为 格式族：h3_ref2va → 官方六段（references/h3-ref2va-format.md）；标记为 格式族：h3_base → 官方三字段（references/h3-base-format.md）；无块 → 中文三段（references/video-template.md）；标记行缺失时按块内「目标格式族：MiniMax H3 …」描述行兜底，仍无法判族按中文三段族写且禁用 H3 段名与标记"
+  },
+  "variants": {
+    "grid_paired": {
+      "pipeline": "storyboard_grid",
+      "prompt_core": true,
+      "video_generation_prompt": true
+    },
+    "grid_video_only": {
+      "pipeline": "storyboard_grid",
+      "prompt_core": false,
+      "video_generation_prompt": true
+    },
+    "single_paired": {
+      "pipeline": "image_to_video",
+      "prompt_core": true,
+      "video_generation_prompt": true
+    },
+    "single_video_only": {
+      "pipeline": "image_to_video",
+      "prompt_core": false,
+      "video_generation_prompt": true
+    },
+    "two_view_paired": {
+      "pipeline": "start_end_frame",
+      "prompt_core": true,
+      "video_generation_prompt": true
+    },
+    "two_view_video_only": {
+      "pipeline": "start_end_frame",
+      "prompt_core": false,
+      "video_generation_prompt": true
+    },
+    "slot_start": {
+      "pipeline": "start_end_frame",
+      "prompt_core": true,
+      "video_generation_prompt": false
+    },
+    "slot_end": {
+      "pipeline": "start_end_frame",
+      "prompt_core": true,
+      "video_generation_prompt": false
+    },
+    "text_video_only": {
+      "pipeline": "text_to_video",
+      "prompt_core": false,
+      "video_generation_prompt": true
+    },
+    "library_video_only": {
+      "pipeline": "library_multi_ref",
+      "prompt_core": false,
+      "video_generation_prompt": true
+    }
+  },
+  "aliases": {
+    "image_to_video_paired": "single_paired",
+    "image_to_video_video_only": "single_video_only",
+    "first_frame": "slot_start",
+    "last_frame": "slot_end",
+    "storyboard_grid_paired": "grid_paired",
+    "storyboard_grid_video_only": "grid_video_only",
+    "start_end_paired": "two_view_paired",
+    "start_end_video_only": "two_view_video_only",
+    "text_to_video_only": "text_video_only",
+    "library_multi_ref": "library_video_only"
+  },
+  "audio": {
+    "dialogue_source": "dialogueFactsBlock",
+    "dialogue_truth": "台词以 dialogueFactsBlock（shotFactsBlock 内「台词事实」）为唯一来源；必须逐字写入，不得新增/删减/改写/翻译",
+    "dialogue_protocol": "{角色名}{情绪或语气动词}：「{台词}」 或 {角色名}（{表演提示}）：「{台词}」",
+    "sfx_source": "sfxFactsBlock",
+    "sfx_protocol": "贴动作的自然语言（如：按下开关，继电器短促咔哒声响起。）禁止独立声音区与 <> 列表"
+  },
+  "authority_matrix": {
+    "video_format_family": "packages/shared/src/video/video-prompt-format.ts",
+    "video_model_resolution": "packages/shared/src/video/resolve-effective-video-model.ts",
+    "reference_line": "packages/shared/src/video/video-ref-manifest-contract.ts#IMAGE_REFERENCE_TEMPLATES",
+    "audio_reference_line": "packages/shared/src/video/video-ref-manifest-contract.ts#formatAudioReferenceCitation",
+    "injected_fields": "packages/shared/src/prompt/inject-field-tier.ts",
+    "grid_spec_block": "packages/shared/src/storyboard/build-grid-spec-block.ts",
+    "grid_image_prefix": "packages/shared/src/storyboard-grid/grid-image-prompt-prefix.ts",
+    "static_layout": "packages/shared/src/prompt/asset-layout-templates.ts",
+    "variants": "packages/shared/src/storyboard/storyboard-media-task-descriptor.ts",
+    "two_view_layout": "packages/shared/src/first-last-frame/composite-prompt-spec.ts",
+    "parse_output": "packages/shared/src/storyboard/storyboard-paired-prompt-parse.ts",
+    "skill_compose": "packages/shared/src/skill/assemble-skill-prompt.ts",
+    "json_policy": "references/contract.json#json_policy",
+    "static_format": "references/static-template.md",
+    "ind_video_format": "references/video-template.md",
+    "h3_ref2va_format": "references/h3-ref2va-format.md",
+    "h3_base_format": "references/h3-base-format.md",
+    "audio_format": "references/audio-system.md"
+  },
+  "h3_ref2va_format": "references/h3-ref2va-format.md",
+  "h3_base_format": "references/h3-base-format.md",
+  "input_routing": "references/input-routing.json",
+  "injected_field_authority": [
+    "videoPromptFormatBlock",
+    "dialogueFactsBlock",
+    "sfxFactsBlock",
+    "referenceAudioManifestBlock",
+    "referenceManifestBlock",
+    "mechanicalBlock",
+    "shotFactsBlock",
+    "gridLayoutBlock",
+    "gridCellIndexLegendBlock",
+    "modelCapabilityBlock",
+    "creativeDigestBlock"
+  ]
+}

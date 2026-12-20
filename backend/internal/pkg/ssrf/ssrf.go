@@ -41,3 +41,11 @@ func ValidatePublicURLResolved(ctx context.Context, raw string) error {
 func SafeClient(timeout time.Duration) *http.Client {
 	return netguard.Client(timeout, netguard.Policy{})
 }
+
+// SafeClientWithRedirects 返回允许有限重定向的下载客户端（最多 maxHops 跳，每跳重新过公网校验）。
+//
+// 与桌面 guarded-fetch 同口径：产物 CDN 302 是常态，一律禁跳只会拿到空体；
+// 放开重定向不等于放开安全校验 —— 每跳目标都要重新过 URL 与解析后 IP 校验。
+func SafeClientWithRedirects(timeout time.Duration, maxHops int) *http.Client {
+	return netguard.ClientWithRedirects(timeout, netguard.Policy{}, maxHops)
+}

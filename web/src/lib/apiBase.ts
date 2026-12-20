@@ -9,9 +9,9 @@
  *
  * dev 下 `VITE_API_BASE_URL` 未设，走 vite proxy 把 `/api` 转发到 :8080。
  *
- * 浏览器面的图标地址由后端下发为同源相对路径（`/api/icons/...`），
- * <img> 不经过本模块。若把 SPA 单独部署到另一个域名，那个域名必须也代理
- * `/api` 到后端；否则图片会请求到 SPA 静态站而 404。生产推荐后端内嵌同源发布。
+ * 浏览器面的图标地址由后端下发；跨域独立部署时后端配置 `api_base_urls` 后会下发
+ * API 域绝对地址。管理台/门户当前仍默认与 API 同源嵌入，若后续独立部署需改为
+ * 运行时配置并同步 CSRF 响应头/图标绝对化（见跨域独立部署方案）。
  */
 export const API_BASE_URL: string = (import.meta.env.VITE_API_BASE_URL ?? "/api").replace(/\/+$/, "");
 

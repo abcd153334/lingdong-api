@@ -6,6 +6,7 @@ import (
 	"io"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"gorm.io/gorm"
@@ -136,6 +137,11 @@ func CreateLongTerm(ctx context.Context, in CreateInput) (*model.LongTermFile, e
 		return nil, err
 	}
 
+	// 版本控制桶下删除只产生删除标记：写进去就永远删不掉。写入前拦住。
+	if err := ensureDeletableBucket(ctx); err != nil {
+		return nil, err
+	}
+
 	ref, err := storage.PutActive(ctx, key, body, size, mime)
 	if err != nil {
 		if errors.Is(err, storage.ErrNotConfigured) {
@@ -243,6 +249,18 @@ func GetLongTerm(ctx context.Context, id string, scope Scope, base string) (Long
 
 // DeleteLongTerm 删除长期文件：先复核存储对象，再删记录。
 func DeleteLongTerm(ctx context.Context, id string, scope Scope) error {
+	return deleteLongTerm(ctx, id, scope, false)
+}
+
+// DeleteLongTermForce 与 DeleteLongTerm 同一流程，但**不因已到期而拒绝**。
+//
+// 到期只让读路径不可见；对象与行仍可能存在（清理任务未跑、被阻塞或删除失败）。
+// 素材库硬删必须真删，否则用户看到「删除成功」而存储里仍有残留。
+func DeleteLongTermForce(ctx context.Context, id string, scope Scope) error {
+	return deleteLongTerm(ctx, id, scope, true)
+}
+
+func deleteLongTerm(ctx context.Context, id string, scope Scope, allowExpired bool) error {
 	var rec model.LongTermFile
 	if err := db.DB.WithContext(ctx).Where("id = ?", id).First(&rec).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -253,7 +271,7 @@ func DeleteLongTerm(ctx context.Context, id string, scope Scope) error {
 	if rec.UserID != scope.UserID || (scope.KeyID != nil && rec.KeyID != *scope.KeyID) {
 		return ErrNotFound
 	}
-	if !rec.ExpiresAt.After(time.Now()) {
+	if !allowExpired && !rec.ExpiresAt.After(time.Now()) {
 		return ErrNotFound
 	}
 	if _, derr := storage.DeleteRefVerified(ctx, storage.Ref{
@@ -407,6 +425,49 @@ func BuildLongTermURL(base, id, safeName string) string {
 // 时对象 key 被推导出来，绕过 /sf/ 的过期校验直读云对象。
 func longTermStorageKey(userID uint64, id, token, safeName string) string {
 	return objectKey("longterm/"+token, userID, id, safeName)
+}
+
+// 桶可删性探测的结果缓存：每次上传都 HeadBucket 太贵，5 分钟刷新一次即可。
+var (
+	bucketGuardMu        sync.Mutex
+	bucketGuardCheckedAt time.Time
+	bucketGuardVersioned bool
+)
+
+const bucketGuardTTL = 5 * time.Minute
+
+// ensureDeletableBucket 在写对象前确认当前桶没有开启版本控制。
+//
+// 探测失败（网络/权限）**不阻断上传**：只有明确读到「版本控制」才拒绝，
+// 否则一次抖动会让所有上传失败。
+func ensureDeletableBucket(ctx context.Context) error {
+	bucketGuardMu.Lock()
+	defer bucketGuardMu.Unlock()
+	if time.Since(bucketGuardCheckedAt) < bucketGuardTTL {
+		if bucketGuardVersioned {
+			return ErrStorageVersioned
+		}
+		return nil
+	}
+	bucketGuardCheckedAt = time.Now()
+	bucketGuardVersioned = false
+	ref, err := storage.ActiveRef()
+	if err != nil || ref.Bucket == "" {
+		return nil // 本地后端没有桶概念；未配置时交给既有错误路径
+	}
+	st, err := storage.ForRef(ref)
+	if err != nil {
+		return nil
+	}
+	state, err := st.CheckBucket(ctx)
+	if err != nil {
+		return nil
+	}
+	if state.Versioned {
+		bucketGuardVersioned = true
+		return ErrStorageVersioned
+	}
+	return nil
 }
 
 // longTermUserGroup 读取用户当前分组；用户不存在按 ErrNotFound 处理。

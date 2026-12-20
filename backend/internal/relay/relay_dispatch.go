@@ -328,9 +328,9 @@ func dispatch(c *gin.Context, kind endpointKind, sess *billing.Session, candidat
 				// 用户可见文案统一「脱敏 + 截断」：适配器把上游响应体片段拼进了 Msg，
 				// 原文常带上游主机名与 `Authorization: Bearer sk-...`。原文留 call_io，
 				// 对外只留脱敏版；两个字段都由 setErr 一处写，不会漏。
-				cm.setErr(callerErr.Error(), CallerMessageOf(err, cand.Channel, ref.Key), cand.Channel, ref.Key)
+				cm.setErr(callerErr.Error(), callerTextParamInvalid, cand.Channel, ref.Key)
 				releaseSession(c, sess, http.StatusBadRequest, cand, "", start, cm.errMsg, cm)
-				gateway.FailDef(c, errs.InvalidParam.WithMessage(cm.errMsg))
+				gateway.FailDef(c, errs.InvalidParam.WithMessage(callerTextParamInvalid))
 				return
 			}
 			// 同步桥接等待超时：上游没错、渠道也没坏，是「我们不愿再等」。
@@ -338,25 +338,24 @@ func dispatch(c *gin.Context, kind endpointKind, sess *billing.Session, candidat
 			// 等于为一个注定超时的请求再付一次上游成本。
 			var syncTO *SyncWaitTimeoutError
 			if errors.As(err, &syncTO) {
-				cm.setErr(syncTO.Error(), syncTO.Error(), cand.Channel, ref.Key)
+				cm.setErr(syncTO.Error(), callerTextResultUnknown, cand.Channel, ref.Key)
 				// 409 而不是 504：任务**已经提交给上游**了，只是我们不愿再等。
 				// 504 在主流 SDK 的重试白名单里，自动重试会再提交一次任务、
 				// 再计一次费 —— 用户拿到两份产物，平台付两次成本。
 				releaseSession(c, sess, http.StatusConflict, cand, syncTO.TaskID, start, cm.errMsg, cm)
-				gateway.FailDefMsg(c, errs.UpstreamResultUnknown, cm.errMsg)
+				gateway.FailDef(c, errs.UpstreamResultUnknown)
 				return
 			}
 			// 提交歧义：上游可能已经受理（网络中断/5xx），换渠道重试会再付一次上游钱。
 			// 502 但不换渠道 + 打 submit_ambiguous 供对账筛出这批记录。
 			var amb *AmbiguousSubmitError
 			if errors.As(err, &amb) {
-				cm.setErr(amb.Error(), amb.Error(), cand.Channel, ref.Key)
+				cm.setErr(amb.Error(), callerTextResultUnknown, cand.Channel, ref.Key)
 				cm.anomaly = appendFlag(cm.anomaly, model.AnomalySubmitAmbiguous)
 				recordAttempt(cand, ref, outcomeUpstream, 0)
 				r.Release()
 				releaseSession(c, sess, http.StatusBadGateway, cand, "", start, cm.errMsg, cm)
-				gateway.FailDefMsg(c, errs.UpstreamSubmitAmbiguous,
-					"上游提交结果未知，任务可能已创建；请勿直接重试，先到调用记录确认")
+				gateway.FailDef(c, errs.UpstreamSubmitAmbiguous)
 				return
 			}
 			// 同步出图超时（P1-1）：与「提交歧义」同一性质 —— 上游可能已经出图并计费。
@@ -367,16 +366,14 @@ func dispatch(c *gin.Context, kind endpointKind, sess *billing.Session, candidat
 			// 记成 upstream 会让「模型越慢越容易熔断自己的渠道」。
 			var imgTO *ImageGenTimeoutError
 			if errors.As(err, &imgTO) {
-				cm.setErr(imgTO.Error(), imgTO.Error(), cand.Channel, ref.Key)
+				cm.setErr(imgTO.Error(), callerTextResultUnknown, cand.Channel, ref.Key)
 				cm.anomaly = model.AnomalySubmitAmbiguous
 				recordAttempt(cand, ref, outcomeInternal, 0)
 				r.Release()
 				// 409 而不是 504：上游可能已经出图并计费，504 会诱发自动重试，
 				// 于是「再生成一次 + 再付一次」。文案与码同源，不再自相矛盾。
 				releaseSession(c, sess, http.StatusConflict, cand, "", start, cm.errMsg, cm)
-				gateway.FailDefMsg(c, errs.UpstreamResultUnknown,
-					"请求超时未返回结果，可能已生成；请勿直接重试（会产生第二次费用），"+
-						"稍后在调用记录/产物列表确认")
+				gateway.FailDef(c, errs.UpstreamResultUnknown)
 				return
 			}
 			// 上游响应体超限：**不换渠道**。
@@ -386,22 +383,20 @@ func dispatch(c *gin.Context, kind endpointKind, sess *billing.Session, candidat
 			// （writeResponse 处）早已这样处置，这里补上同步 JSON 路径 ——
 			// 在此之前它经 classify 落 outcomeUpstream，会先换 key 再换渠道。
 			if errors.Is(err, ErrUpstreamBodyTooLarge) {
-				cm.setErr(err.Error(), "上游响应体超过上限，已停止重试", cand.Channel, ref.Key)
+				cm.setErr(err.Error(), callerTextResponseInvalid, cand.Channel, ref.Key)
 				recordAttempt(cand, ref, outcomeUpstream, 0)
 				r.Release()
 				releaseSession(c, sess, http.StatusBadGateway, cand, "", start, cm.errMsg, cm)
-				gateway.FailDefMsg(c, errs.UpstreamBodyError,
-					"上游返回的响应过大，本次未产生结果，未扣费；请勿直接重试")
+				gateway.FailDef(c, errs.UpstreamBodyError)
 				return
 			}
 			// 多模态上游一提交就可能计费：连接中断时不换渠道，避免重复生成/重复上游成本。
 			if !failoverAllowed(kind) {
-				cm.setErr(err.Error(), "上游连接中断，结果未知", cand.Channel, ref.Key)
+				cm.setErr(err.Error(), callerTextResultUnknown, cand.Channel, ref.Key)
 				cm.anomaly = appendFlag(cm.anomaly, model.AnomalySubmitAmbiguous)
 				r.Release()
 				releaseSession(c, sess, http.StatusBadGateway, cand, "", start, cm.errMsg, cm)
-				gateway.FailDefMsg(c, errs.UpstreamSubmitAmbiguous,
-					"上游连接中断，任务可能已提交；请勿直接重试，先到调用记录确认")
+				gateway.FailDefMsg(c, errs.UpstreamSubmitAmbiguous, callerTextResultUnknown)
 				return
 			}
 			// 插件错误串同样脱敏：它会写进 usages.error_msg（门户可见 + CSV 导出）。
@@ -432,11 +427,7 @@ func dispatch(c *gin.Context, kind endpointKind, sess *billing.Session, candidat
 					cm.anomaly = joinFlags([]string{cm.anomaly, model.AnomalyImageResponseFailed})
 					// usages.error_msg 里要带上上游原话（已脱敏）：它是对账时唯一能
 					// 区分「审核拦的」与「上游挂了」的依据，而对外文案两者都不透传。
-					detail := out.UserMessage()
-					if up := strings.TrimSpace(out.Code + " " + out.Message); up != "" {
-						detail += "（上游：" + up + "）"
-					}
-					cm.setErr(string(resp.body), detail, cand.Channel, ref.Key)
+					cm.setErr(string(resp.body), out.UserMessage(), cand.Channel, ref.Key)
 					releaseSession(c, sess, status, cand, "", start, cm.errMsg, cm)
 					gateway.FailDef(c, def)
 					return
@@ -451,13 +442,13 @@ func dispatch(c *gin.Context, kind endpointKind, sess *billing.Session, candidat
 			// 所以「部分成功 + 顶层 error」不会被误判。
 			if !spec.binary {
 				if msg, isErr := judgeErrorEnvelope(resp.body); isErr {
+					logger.L().Warn("上游返回错误信封", zap.String("message", msg))
 					recordAttempt(cand, ref, outcomeUpstream, http.StatusBadGateway)
-					cm.setErr(string(resp.body), msg, cand.Channel, ref.Key)
+					cm.setErr(string(resp.body), callerTextResponseInvalid, cand.Channel, ref.Key)
 					cm.anomaly = joinFlags([]string{cm.anomaly, model.AnomalyUpstreamBodyError})
 					releaseSession(c, sess, http.StatusBadGateway, cand, "", start, cm.errMsg, cm)
 					persistIO(c)
-					gateway.FailDefMsg(c, errs.UpstreamBodyError,
-						"上游返回了错误（本次未产生结果，未扣费），请稍后重试")
+					gateway.FailDef(c, errs.UpstreamBodyError)
 					return
 				}
 			}
@@ -489,7 +480,7 @@ func dispatch(c *gin.Context, kind endpointKind, sess *billing.Session, candidat
 				// 会被永久记成「用户取消」，这条渠道永远不会被熔断。
 				if errors.Is(werr, ErrUpstreamBodyTooLarge) {
 					recordAttempt(cand, ref, outcomeUpstream, 0)
-					cm.setErr(werr.Error(), "上游音频体超过上限（"+werr.Error()+"）", cand.Channel, ref.Key)
+					cm.setErr(werr.Error(), callerTextResponseInvalid, cand.Channel, ref.Key)
 					releaseSession(c, sess, http.StatusBadGateway, cand, "", start, cm.errMsg, cm)
 					c.Abort()
 					return
@@ -523,9 +514,9 @@ func dispatch(c *gin.Context, kind endpointKind, sess *billing.Session, candidat
 					// 必须**释放冻结**：用户没拿到可用结果，按坏体结算等于白收费。
 					// 归类为上游问题（记渠道健康），因为错的确实是返回内容。
 					recordAttempt(cand, ref, outcomeUpstream, 0)
-					cm.setErr(cerr.Message, cerr.Message, cand.Channel, ref.Key)
+					cm.setErr(cerr.Message, callerTextResponseInvalid, cand.Channel, ref.Key)
 					releaseSession(c, sess, cerr.Status, cand, "", start, cm.errMsg, cm)
-					gateway.Fail(c, cerr.Status, cerr.Code, cerr.Message)
+					gateway.Fail(c, cerr.Status, cerr.Code, callerTextResponseInvalid)
 					return
 				}
 				clone := *resp
@@ -552,17 +543,19 @@ func dispatch(c *gin.Context, kind endpointKind, sess *billing.Session, candidat
 			// 交付体在写出前记一次：上面可能已经改写了产物直链、也可能做了协议转码，
 			// 此刻的 resp.body 才是客户端真正收到的那一份（采集器内部与上游原文比较，
 			// 相同则不落库）。
-			recorderOf(c).deliver(resp.body)
+			if rec := recorderOf(c); rec != nil {
+				rec.deliver(resp.body)
+			}
 			n, werr := writeResponse(c, resp)
 			cm.respSize = n
 			if werr == nil && n < int64(len(resp.body)) {
 				werr = io.ErrShortWrite
 			}
 			if werr != nil {
-				cm.setErr(werr.Error(), werr.Error(), cand.Channel, ref.Key)
+				cm.setErr(werr.Error(), callerTextResponseInvalid, cand.Channel, ref.Key)
 				if n == 0 {
 					releaseSession(c, sess, statusClientClosed, cand, "", start,
-						"客户端断开，响应未送出："+werr.Error(), cm)
+						"客户端断开，响应未送出", cm)
 					return
 				}
 				anomaly = appendFlag(anomaly, model.AnomalyResponseShortWrite)
@@ -596,7 +589,7 @@ func dispatch(c *gin.Context, kind endpointKind, sess *billing.Session, candidat
 			// 图片/语音 5xx 也可能已提交；不重试的同时给对账留下歧义标记。
 			cm.anomaly = appendFlag(cm.anomaly, model.AnomalySubmitAmbiguous)
 		}
-		cm.setErr(string(resp.body), upstreamSnippet(resp.body, cand.Channel, ref.Key), cand.Channel, ref.Key)
+		cm.setErr(string(resp.body), friendlyUpstreamStatusMessage(resp.status), cand.Channel, ref.Key)
 		releaseSession(c, sess, resp.status, cand, "", start, cm.errMsg, cm)
 		if resp.status == http.StatusTooManyRequests {
 			// 上游限流必须原样回 429。
@@ -610,8 +603,7 @@ func dispatch(c *gin.Context, kind endpointKind, sess *billing.Session, candidat
 			return
 		}
 		if !failUpstreamCaller(c, resp.status) {
-			gateway.FailDef(c, errs.ServiceUnavailable.WithMessage(fmt.Sprintf(
-				"服务暂时不可用（HTTP %d），本次未扣费，请稍后重试", resp.status)))
+			gateway.FailDef(c, errs.ServiceUnavailable)
 		}
 		return
 	}

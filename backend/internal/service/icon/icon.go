@@ -55,6 +55,25 @@ const MaxEdge = 1024
 // —— 所以列表**不是**图标的真相源，token 才是。
 const MaxListLimit = 200
 
+// 图片用途：图标库选择器只列 PurposeIcon；品牌二维码用 PurposeBrandQR 隔离，
+// 避免运营上传的二维码出现在模型/渠道/供应商/应用图标选择器里。
+const (
+	PurposeIcon    = "icon"
+	PurposeBrandQR = "brand_qr"
+)
+
+// NormalizePurpose 把外部传入的 purpose 归一为白名单值；非法返回 false。
+func NormalizePurpose(raw string) (string, bool) {
+	switch strings.TrimSpace(raw) {
+	case "", PurposeIcon:
+		return PurposeIcon, true
+	case PurposeBrandQR:
+		return PurposeBrandQR, true
+	default:
+		return "", false
+	}
+}
+
 // 域内错误（由 controller 映射到 errs）。
 var (
 	// ErrEmpty 空文件。
@@ -84,6 +103,15 @@ var (
 // size 来自 multipart 头，可被客户端伪造，所以只用来**提前**拒绝；
 // 最终以实际读到的字节数为准。
 func Save(ctx context.Context, r io.Reader, size int64, uid uint64) (*model.Icon, error) {
+	return SaveWithPurpose(ctx, r, size, uid, PurposeIcon)
+}
+
+// SaveWithPurpose 保存一张指定用途的图片；除 purpose 外与 Save 同一套校验/去重/落库逻辑。
+func SaveWithPurpose(ctx context.Context, r io.Reader, size int64, uid uint64, purpose string) (*model.Icon, error) {
+	purpose, ok := NormalizePurpose(purpose)
+	if !ok {
+		purpose = PurposeIcon
+	}
 	// 先用声明大小挡一次：超大文件不必读进内存。
 	if size > MaxBytes {
 		return nil, ErrTooLarge
@@ -127,7 +155,8 @@ func Save(ctx context.Context, r io.Reader, size int64, uid uint64) (*model.Icon
 		// 都取小写形态。生成处不归一，就会出现「上传成功、立刻 404」
 		// （库里大写、URL 里被 Normalize 成小写）。
 		ID: strings.ToLower(ulid.New()), Ext: ext, MIME: mime,
-		Size: int64(len(body)), SHA256: sha, CreatedBy: uid, CreatedAt: time.Now().UTC(),
+		Size: int64(len(body)), SHA256: sha, Purpose: purpose,
+		CreatedBy: uid, CreatedAt: time.Now().UTC(),
 	}
 	key := rec.ObjectKey()
 	ref, perr := storage.PutActive(ctx, key, bytes.NewReader(body), rec.Size, mime)
@@ -144,7 +173,8 @@ func Save(ctx context.Context, r io.Reader, size int64, uid uint64) (*model.Icon
 	// 仍统一走 map，避免以后给某列加 default 时踩同一个坑。
 	err = db.DB.WithContext(ctx).Table(rec.TableName()).Create(map[string]any{
 		"id": rec.ID, "ext": rec.Ext, "mime": rec.MIME, "size": rec.Size,
-		"sha256": rec.SHA256, "created_by": rec.CreatedBy, "created_at": rec.CreatedAt,
+		"sha256": rec.SHA256, "purpose": rec.Purpose,
+		"created_by": rec.CreatedBy, "created_at": rec.CreatedAt,
 		"storage_backend": rec.StorageBackend, "storage_bucket": rec.StorageBucket,
 	}).Error
 	if err != nil {
@@ -254,7 +284,9 @@ func List(ctx context.Context, limit int) ([]model.Icon, error) {
 		limit = MaxListLimit
 	}
 	out := make([]model.Icon, 0, limit)
-	if err := db.DB.WithContext(ctx).Order("created_at DESC, id DESC").Limit(limit).Find(&out).Error; err != nil {
+	if err := db.DB.WithContext(ctx).
+		Where("purpose = ?", PurposeIcon).
+		Order("created_at DESC, id DESC").Limit(limit).Find(&out).Error; err != nil {
 		return nil, err
 	}
 	return out, nil

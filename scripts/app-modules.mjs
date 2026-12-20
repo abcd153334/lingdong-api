@@ -177,7 +177,7 @@ function newModule(slug) {
   const alias = slug.replace(/-/g, "_");
   writeFileSync(
     join(goDir, "module.go"),
-    `// Package ${alias}app 是应用包 ${slug}。\npackage ${alias}app\n\nimport (\n\t"github.com/gin-gonic/gin"\n\n\t"lingdong-api/internal/appkit"\n)\n\ntype appModule struct{}\n\nfunc New() appkit.Module { return appModule{} }\n\nfunc (appModule) Slug() string { return "${slug}" }\nfunc (appModule) Name() string { return "${slug}" }\nfunc (appModule) AdminTabs() []appkit.AdminTab { return nil }\nfunc (appModule) RegisterPublic(*gin.RouterGroup) {}\nfunc (appModule) RegisterAdmin(*gin.RouterGroup) {}\n`,
+    `// Package ${alias}app 是应用包 ${slug}。\npackage ${alias}app\n\nimport (\n\t"github.com/gin-gonic/gin"\n\n\t"lingdong-api/internal/appkit"\n)\n\ntype appModule struct{}\n\nfunc New() appkit.Module { return appModule{} }\n\nfunc (appModule) Slug() string { return "${slug}" }\nfunc (appModule) Name() string { return "${slug}" }\nfunc (appModule) AdminTabs() []appkit.AdminTab { return nil }\nfunc (appModule) RegisterPublic(*gin.RouterGroup) {}\nfunc (appModule) RegisterUserRead(*gin.RouterGroup) {}\nfunc (appModule) RegisterUserWrite(*gin.RouterGroup) {}\nfunc (appModule) RegisterAdmin(*gin.RouterGroup) {}\n`,
   );
   writeFileSync(join(goDir, "model", "models.go"), `package model\n\n// Models 返回本模块的 GORM 模型清单。\nfunc Models() []any { return nil }\n`);
   writeFileSync(join(goDir, "schema", "indexes.go"), `package schema\n\nimport "lingdong-api/internal/appkit"\n\nvar Indexes []appkit.Index\n`);

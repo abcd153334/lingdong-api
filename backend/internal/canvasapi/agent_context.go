@@ -1,0 +1,374 @@
+package canvasapi
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/gin-gonic/gin"
+
+	"lingdong-api/internal/canvasbuiltin"
+	"lingdong-api/internal/canvasjob"
+	"lingdong-api/internal/db"
+	"lingdong-api/internal/model"
+	"lingdong-api/internal/modelcontract"
+	"lingdong-api/internal/pkg/canvasstore"
+	"lingdong-api/internal/pkg/errs"
+	"lingdong-api/internal/pkg/response"
+	"lingdong-api/internal/pluginrunner"
+	"lingdong-api/internal/usermodel"
+)
+
+// 本文件实现「执行节点领取助手作业后的上下文编译」。
+//
+// 为什么由服务端编译：模型条目/技能/智能体/插件工具的真相都在服务端；
+// worker 只拿执行所需的最小投影，不接触用户密钥，也不自己查库。
+
+const (
+	defaultAgentTokenTTL = 6 * time.Hour
+	agentContextMaxBytes = 1 << 20
+)
+
+// writeAgentContext 编译助手执行上下文；taskID 非空表示统一任务内核（canvas_tasks）签发，
+// run token 钉在任务上（终态即失效走 canvas_tasks 判定）。
+func writeAgentContext(c *gin.Context, job *workerContextJob, taskID string) {
+	var payload struct {
+		Input agentRunInput `json:"input"`
+	}
+	if len(job.Payload) > 0 {
+		if err := json.Unmarshal(job.Payload, &payload); err != nil {
+			response.FailDef(c, errs.Internal)
+			return
+		}
+	}
+
+	actorID := job.ActorUserID
+	if actorID == 0 {
+		actorID = job.UserID
+	}
+	entry, err := resolveAgentEntry(c.Request.Context(), actorID, payload.Input.EntryID, payload.Input.ProviderID, payload.Input.ModelID, false)
+	if err != nil {
+		failAgentEntry(c, err)
+		return
+	}
+	payload.Input.EntryID = entry.ID
+	payload.Input.ProviderID = entry.VendorID
+	payload.Input.ModelID = entry.ModelID
+
+	settings, disabledTools, err := buildAgentSettings(c.Request.Context(), actorID)
+	if err != nil {
+		response.FailDef(c, errs.Internal)
+		return
+	}
+	token := ""
+	if secret, secretErr := canvasjob.WorkerSecret(); secretErr == nil {
+		token, _ = canvasjob.IssueRunToken(secret, canvasjob.RunClaims{
+			UserID: job.UserID, ActorID: actorID, ProjectID: job.ProjectID, RunID: job.RunID, TaskID: taskID,
+			EntryID: entry.ID,
+		}, agentTokenTTL())
+	}
+	if token == "" {
+		response.FailDef(c, errs.CanvasWorkerUnavailable)
+		return
+	}
+
+	skills, err := buildAgentSkills(c.Request.Context(), actorID)
+	if err != nil {
+		response.FailDef(c, errs.Internal)
+		return
+	}
+	agents, err := buildAgentDefinitions(actorID)
+	if err != nil {
+		response.FailDef(c, errs.Internal)
+		return
+	}
+	toolPlugins, toolPluginIssues := buildAgentToolPlugins(c.Request.Context(), actorID)
+
+	out := gin.H{
+		"job": gin.H{
+			"id": job.ID, "runId": job.RunID, "sessionFile": job.SessionFile,
+			"userId": job.UserID, "projectId": job.ProjectID,
+		},
+		"input":          payload.Input.toMap(job.RunID, job.SessionFile),
+		"token":          token,
+		"tokenExpiresAt": time.Now().Add(agentTokenTTL()).Unix(),
+		"model": gin.H{
+			"entry":         entry,
+			"contractModel": agentContractModel(entry),
+		},
+		"projectSettings":  agentProjectSettings(c.Request.Context(), actorID, job.ProjectID),
+		"settings":         settings,
+		"skills":           skills,
+		"skillRoots":       gin.H{"builtin": "/app/assets/skills", "plugins": "/plugins"},
+		"agents":           agents,
+		"toolPlugins":      toolPlugins,
+		"toolPluginIssues": toolPluginIssues,
+		"disabledTools":    disabledTools,
+		"limits":           gin.H{"maxRunMs": int64(agentTokenTTL() / time.Millisecond), "maxEventBytes": previzLimits.EventMaxBytes},
+	}
+	body, marshalErr := json.Marshal(out)
+	if marshalErr != nil {
+		response.FailDef(c, errs.Internal)
+		return
+	}
+	if len(body) > agentContextMaxBytes {
+		// 上下文失控通常意味着技能/智能体/模型配置异常；宁可失败并暴露，也不静默截断。
+		response.FailDefMsg(c, errs.CanvasWorkerUnavailable, "当前内容过多，请精简后重试")
+		return
+	}
+	encoded, encodeErr := response.Encode(json.RawMessage(body))
+	if encodeErr != nil {
+		response.FailDef(c, errs.Internal)
+		return
+	}
+	c.Data(200, "application/json", encoded)
+}
+
+// agentTokenTTL 读取 `LD_CANVAS_AGENT_TOKEN_TTL`（Go duration），缺省 6h。
+func agentTokenTTL() time.Duration {
+	raw := strings.TrimSpace(os.Getenv("LD_CANVAS_AGENT_TOKEN_TTL"))
+	if raw == "" {
+		return defaultAgentTokenTTL
+	}
+	if d, err := time.ParseDuration(raw); err == nil && d > 0 {
+		return d
+	}
+	return defaultAgentTokenTTL
+}
+
+// agentContractModel 下发云端条目的原始契约元素。
+//
+// 执行节点的运行时条目（capabilities/params/billing）必须由契约现算（与桌面同一份
+// `contractToAiEntry`）：服务端合成的最小条目没有 capabilities，运行时读
+// `entry.capabilities.llm` 会直接崩。
+func agentContractModel(entry usermodel.ModelEntry) *modelcontract.ModelElement {
+	return contractModel(entry.ModelID)
+}
+
+// agentProjectSettings 读取项目画布设置（`canvas_projects.settings.canvas`）。
+//
+// 助手运行在独立沙箱里，`project.json` 只是物化投影；上下文直接下发一份，
+// 避免下载失败/投影缺失时表现为「项目默认模型未设置」。DB 仍是唯一真相。
+func agentProjectSettings(ctx context.Context, userID uint64, projectID string) map[string]any {
+	var project model.CanvasProject
+	if err := db.DB.WithContext(ctx).Select("settings").
+		Where("id = ? AND EXISTS (SELECT 1 FROM project_members pm WHERE pm.project_id = ? AND pm.user_id = ?)",
+			projectID, projectID, userID).First(&project).Error; err != nil {
+		return map[string]any{}
+	}
+	return canvasSettingsOf([]byte(project.Settings))
+}
+
+// canvasSettingsOf 是纯函数：项目设置 JSON → `settings.canvas`。
+func canvasSettingsOf(raw []byte) map[string]any {
+	settings := projectSettings(raw)
+	if canvas, ok := settings["canvas"].(map[string]any); ok {
+		return canvas
+	}
+	return map[string]any{}
+}
+
+type agentSkillContext struct {
+	ID          string `json:"id"`
+	Slug        string `json:"slug"`
+	DisplayName string `json:"displayName"`
+	Description string `json:"description"`
+	Source      string `json:"source"`
+	// Enabled/Agents 是执行节点的清单投影字段（运行时据此标记 disableModelInvocation）；
+	// 作用域与启停的**判定**只在 buildAgentSkills，端点不再二次过滤。
+	Enabled bool     `json:"enabled"`
+	Agents  []string `json:"agents,omitempty"`
+	// Kind 是技能类型（仅内置技能声明）；执行节点据此判定框架技能。
+	Kind string `json:"kind,omitempty"`
+	// Category/Tags 是标准可选字段：编辑器分组与检索语料。
+	Category  string         `json:"category,omitempty"`
+	Tags      []string       `json:"tags,omitempty"`
+	RootRef   map[string]any `json:"rootRef"`
+	ObjectDir string         `json:"objectDir,omitempty"`
+}
+
+// skillVisibleForCanvas 是技能进入画布助手作用域的唯一判定：停用/框架/非画布一律不可见；
+// agents 缺省（含市场安装）视为全可见，与桌面 `isSkillAvailableForCanvas` 同口径。
+// 投影端点（agent/skills、previz/skills）不再重复过滤。
+func skillVisibleForCanvas(enabled bool, kind string, agents []string) bool {
+	if !enabled {
+		return false
+	}
+	if strings.TrimSpace(kind) == "framework" {
+		return false
+	}
+	return len(agents) == 0 || containsString(agents, "canvas")
+}
+
+func buildAgentSkills(ctx context.Context, userID uint64) ([]agentSkillContext, error) {
+	out := make([]agentSkillContext, 0, 8)
+	if builtin, err := canvasbuiltin.Skills(); err == nil {
+		for _, item := range builtin {
+			if !skillVisibleForCanvas(true, item.Kind, item.Agents) {
+				continue
+			}
+			out = append(out, agentSkillContext{
+				ID: "builtin:" + item.Slug, Slug: item.Slug,
+				DisplayName: item.DisplayName, Description: item.Description,
+				Source: "builtin", Enabled: true, Agents: item.Agents, Kind: item.Kind,
+				Category: item.Category, Tags: item.Tags,
+				RootRef: map[string]any{"kind": "builtin", "skillSlug": item.Slug},
+			})
+		}
+	}
+	states := loadPluginStates(ctx, userID)
+	rows, err := loadInstalledSkills(db.DB.WithContext(ctx), userID)
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		slug := strings.TrimPrefix(row.PluginKey, "skill:")
+		enabled := true
+		if value, ok := states["skill:"+slug]; ok {
+			enabled = value
+		}
+		meta := readInstalledSkillMeta(row)
+		if !skillVisibleForCanvas(enabled, meta.Kind, meta.Agents) {
+			continue
+		}
+		rootRel := path.Dir(filepath.ToSlash(row.EntryRel))
+		if rootRel == "." || rootRel == "/" {
+			rootRel = ""
+		}
+		objectDir := "/plugins/canvas-plugins/" + strings.ToLower(row.Sha256)
+		if rootRel != "" {
+			objectDir += "/" + rootRel
+		}
+		out = append(out, agentSkillContext{
+			// 与 Web 清单同键：`user:<slug>`；rootId 用 slug（路径安全 id）。
+			ID: "user:" + slug, Slug: slug, DisplayName: row.DisplayName,
+			Description: row.Description, Source: "server", Enabled: enabled,
+			Agents: meta.Agents, Kind: meta.Kind, Category: meta.Category, Tags: meta.Tags,
+			RootRef:   map[string]any{"kind": "user", "skillSlug": slug, "userSkillRootId": slug},
+			ObjectDir: objectDir,
+		})
+	}
+	return out, nil
+}
+
+// buildAgentDefinitions 返回内置 + 用户覆盖合并后的完整智能体定义（含内联 instructions）。
+// 顺序与 `/agent` 列表一致：用户覆盖优先、同 ID 去重；worker getAgent 取第一个命中。
+func buildAgentDefinitions(userID uint64) ([]json.RawMessage, error) {
+	builtinRaw := make([][]byte, 0, 8)
+	if builtin, err := canvasbuiltin.Agents(); err == nil {
+		for _, raw := range builtin {
+			builtinRaw = append(builtinRaw, []byte(raw))
+		}
+	}
+	rows, err := canvasstore.ListAgents(userID)
+	if err != nil {
+		return nil, err
+	}
+	return mergeAgentManifests(builtinRaw, rows), nil
+}
+
+// buildAgentSettings 投影安全设置：只取 `settings.canvas` 行。
+//
+// 自定义模型（BYOK）已整体清退：不再下发 `aiVendors`/`aiModels`/`modelRouting`，
+// 执行节点只使用云端契约与主条目 `model.entry`。
+func buildAgentSettings(ctx context.Context, userID uint64) (map[string]any, []string, error) {
+	var rows []model.UserData
+	if err := db.DB.WithContext(ctx).
+		Where("user_id = ? AND app_id = 0 AND namespace LIKE 'settings.%'", userID).
+		Find(&rows).Error; err != nil {
+		return nil, nil, err
+	}
+	byNamespace := make(map[string]map[string]any, len(rows))
+	for _, row := range rows {
+		var value map[string]any
+		if len(row.Value) == 0 || json.Unmarshal(row.Value, &value) != nil {
+			continue
+		}
+		byNamespace[row.Namespace] = value
+	}
+	settings := map[string]any{}
+	if canvasRow := byNamespace["settings.canvas"]; len(canvasRow) > 0 {
+		settings["canvas"] = canvasRow
+	}
+	return settings, disabledToolNames(loadPluginStates(ctx, userID)), nil
+}
+
+// disabledToolNames 把插件状态键（`tool:<pluginId>`）投影为运行时工具名。
+//
+// 内置工具插件键是 `tool:builtin-<name>`，运行时按工具名（如 memory/ffmpeg）判断启停，
+// 必须经 canvasbuiltin 的生成映射；非内置工具保持原 id。
+func disabledToolNames(states map[string]bool) []string {
+	disabled := make([]string, 0, 4)
+	for key, enabled := range states {
+		if enabled || !strings.HasPrefix(key, "tool:") {
+			continue
+		}
+		id := strings.TrimPrefix(key, "tool:")
+		if name, ok := canvasbuiltin.BuiltinToolName(id); ok {
+			disabled = append(disabled, name)
+		} else {
+			disabled = append(disabled, id)
+		}
+	}
+	return disabled
+}
+
+type agentToolPluginContext struct {
+	ID        string `json:"id"`
+	Sha256    string `json:"sha256"`
+	EntryPath string `json:"entryPath"`
+}
+
+func buildAgentToolPlugins(ctx context.Context, userID uint64) ([]agentToolPluginContext, []string) {
+	states := loadPluginStates(ctx, userID)
+	var rows []model.CanvasPluginInstall
+	_ = db.DB.WithContext(ctx).
+		Where("user_id = ? AND app_id = 0 AND plugin_key LIKE 'tool:%'", userID).
+		Order("created_at DESC").Find(&rows).Error
+	out := make([]agentToolPluginContext, 0, len(rows))
+	issues := make([]string, 0, 2)
+	for _, row := range rows {
+		id := strings.TrimPrefix(row.PluginKey, "tool:")
+		if enabled, ok := states[row.PluginKey]; ok && !enabled {
+			// 用户主动停用不是故障，不产生 issues。
+			continue
+		}
+		entryPath, err := pluginrunner.ContainerEntryPath(row.Sha256, row.EntryRel)
+		if err != nil {
+			// 之前这里静默 continue：助手只会“少一个工具”，无法解释原因。
+			issues = append(issues, fmt.Sprintf("插件 %s 入口无效，无法加载", id))
+			continue
+		}
+		out = append(out, agentToolPluginContext{ID: id, Sha256: strings.ToLower(row.Sha256), EntryPath: entryPath})
+	}
+	return out, issues
+}
+
+// loadPluginStates 读取 `plugin.state`（键为 `kind:id`，值为 {enabled}）。
+func loadPluginStates(ctx context.Context, userID uint64) map[string]bool {
+	out := map[string]bool{}
+	if db.DB == nil {
+		return out
+	}
+	var rows []model.UserData
+	if err := db.DB.WithContext(ctx).
+		Where("user_id = ? AND app_id = 0 AND namespace = 'plugin.state'", userID).
+		Find(&rows).Error; err != nil {
+		return out
+	}
+	for _, row := range rows {
+		var value struct {
+			Enabled *bool `json:"enabled"`
+		}
+		if len(row.Value) == 0 || json.Unmarshal(row.Value, &value) != nil || value.Enabled == nil {
+			continue
+		}
+		out[row.ItemKey] = *value.Enabled
+	}
+	return out
+}

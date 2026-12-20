@@ -1,6 +1,9 @@
 # 宝塔面板反向代理配置（附录）
 
 > 主部署流程见 [`deploy/README.md`](../../README.md)。本文只讲宝塔这一种 HTTPS 入口。
+>
+> Web 创作端是独立纯静态站点，不在这里配置：由主仓库 `pnpm build:web` 生成 `宝塔-Web站点.conf`，
+> 见主仓库 `docs/guides/web-bt-deploy.md`。
 
 ## 4 步操作
 
@@ -20,7 +23,7 @@ sed -e 's|__UPSTREAM__|http://127.0.0.1:8088|g' \
 > 每次在面板里点开「反向代理」再保存，都会重写这个文件。改完必须 `nginx -t` 并做一次
 > 真实请求复核。
 
-## 必改的 4 个值
+## 必改的 5 个值
 
 | 配置 | 面板默认 | 改成 | 不改的后果 |
 |---|---|---|---|
@@ -28,6 +31,7 @@ sed -e 's|__UPSTREAM__|http://127.0.0.1:8088|g' \
 | `proxy_send_timeout` | 60s | `960s` | 大响应或流式输出被中途掐断 |
 | `proxy_buffering` | on | `off` | 图片和流式输出被缓冲，首字节很慢 |
 | `client_max_body_size` | 1m | `256m` | 超过 1M 的参考图直接 413 |
+| `/api/canvas/realtime` `Upgrade/Connection` | 无升级（SSE 旧口径） | 独立 location 显式透传 `Upgrade` + `Connection "upgrade"` | WebSocket 握手 400，实时协作/任务/聊天/助手事件全断 |
 
 另外两处不是性能问题，是功能错误：
 

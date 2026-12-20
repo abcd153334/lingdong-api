@@ -2,6 +2,11 @@
 
 > 这份文档从“一台空服务器”讲到“网站可用”。命令都可以直接复制。
 > 遇到问题先看最后一节「常见问题」。
+>
+> **Web 创作端已独立部署**：本仓库不再内嵌 `/canvas/` 静态页；Web 端静态产物（`out/web`）
+> 由独立同站子域托管，构建配置与宝塔站点配置统一由主仓库 `pnpm build:web` 生成，说明见主仓库
+> `docs/guides/web-bt-deploy.md`。服务端自动信任管理台站点地址 `site_url`，标准部署无需修改
+> 服务端 `.env`；`LD_ALLOWED_ORIGINS` 仅额外多个 Web 域名时可选。
 
 ## 目录
 
@@ -139,7 +144,7 @@ curl -sS http://127.0.0.1:8088/v1/models -H "Authorization: Bearer <你的KEY>"
 | 宝塔面板反代 | 机器上已经装了宝塔 | 建站 → 反向代理到 `http://127.0.0.1:8088` → 申请证书 → 用仓库模板覆盖 |
 | 独立 nginx | 干净云主机 | 用 `deploy/edge/nginx/*.template` + certbot |
 
-不管选哪种，下面 4 个值必须改：
+不管选哪种，下面 5 个值必须改：
 
 | 配置 | 改成 | 不改的后果 |
 |---|---|---|
@@ -147,6 +152,7 @@ curl -sS http://127.0.0.1:8088/v1/models -H "Authorization: Bearer <你的KEY>"
 | `proxy_send_timeout` | `960s` | 大响应或流式输出被中途掐断 |
 | `proxy_buffering` | `off` | 图片和流式输出被缓冲，首字节很慢 |
 | `client_max_body_size` | `256m` | 超过 1M 的参考图直接 413 |
+| `/api/canvas/realtime` Upgrade/Connection | 按模板透传升级请求 | WebSocket 握手 400，实时协作/任务/聊天/助手事件全断 |
 
 另外必须传 `X-Forwarded-Host $http_host`，否则登录可能 403、图片直链会指错地址。
 
@@ -355,6 +361,10 @@ deploy/
   docker-compose.yml            内置数据库编排
   docker-compose.external.yml   外部数据库编排
   backend.Dockerfile            应用镜像
+  plugin-runner.Dockerfile      工具插件执行节点镜像
+  canvas-worker.Dockerfile      画布执行节点镜像（助手 / 导出 / 白模 / Kiln / 本地模型）
+  plugin-runner/                runner 运行产物（由主仓库脚本生成）
+  canvas-worker/                画布执行节点运行产物（由主仓库脚本生成）
   .env.example                  配置字典
   scripts/                      初始化、体检、备份、恢复、升级
   edge/                         HTTPS 入口模板（宝塔 / nginx）

@@ -150,7 +150,9 @@ func (s *Service) freezeOnce(ctx context.Context, in FreezeInput) (*Session, err
 			startedAt = time.Now()
 		}
 		usage := model.Usage{
-			UserID: in.UserID, KeyID: in.KeyID, Model: in.Model, Modality: in.Modality,
+			UserID: in.UserID, KeyID: in.KeyID, ProjectID: normalizeProjectID(in.ProjectID),
+			ActorUserID: in.ActorUserID, CanvasOperationID: textx.TruncateRunes(strings.TrimSpace(in.CanvasOperationID), 64),
+			Model: in.Model, Modality: in.Modality,
 			Kind: "relay", Status: model.UsageStatusPending, Group: in.Group,
 			IP: in.IP, RequestID: in.RequestID, IsStream: in.IsStream,
 			PricingSnapshot: snap,

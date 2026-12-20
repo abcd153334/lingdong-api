@@ -1,6 +1,8 @@
 package router
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -41,4 +43,27 @@ func filterPkg(got map[string]bool) []string {
 		}
 	}
 	return out
+}
+
+// TestPortalStorageUsageRoute 守住门户存储用量镜像：路由必须存在（Bearer 面的浏览器等价物），
+// 且无会话时必须是 401 —— 配额聚合属账号数据，不能匿名读。
+func TestPortalStorageUsageRoute(t *testing.T) {
+	r := New()
+	found := false
+	for _, ri := range r.Routes() {
+		if ri.Method == http.MethodGet && ri.Path == "/api/portal/storage/usage" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatal("路由缺失: GET /api/portal/storage/usage")
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/portal/storage/usage", nil)
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("无会话应为 401，实际 %d: %s", rec.Code, rec.Body.String())
+	}
 }

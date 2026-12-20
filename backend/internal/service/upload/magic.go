@@ -62,10 +62,13 @@ func sniff(head []byte) (family string, danger bool) {
 		return "webm", false
 	case bytes.HasPrefix(head, []byte("%PDF")):
 		return "pdf", false
-	case bytes.HasPrefix(head, []byte("PK\x03\x04")), // ZIP 容器（docx/xlsx）
+	case bytes.HasPrefix(head, []byte("PK\x03\x04")), // ZIP 容器（docx/xlsx/pptx/odt）
 		bytes.HasPrefix(head, []byte("PK\x05\x06")),
 		bytes.HasPrefix(head, []byte("PK\x07\x08")):
 		return "zip", false
+	case len(head) >= 8 && bytes.Equal(head[:8], []byte{0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1}):
+		// OLE2 复合文档：旧版 Office（doc / xls / ppt）。
+		return "ole2", false
 	case isTextHead(head):
 		return "text", false
 	default:

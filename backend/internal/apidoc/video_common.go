@@ -130,10 +130,15 @@ func VideoCoreFields(o VideoCoreOpts) []Field {
 		aspect,
 		videoImageField(o.RefNote, o.ImageNote),
 		plat("first_frame", TypeString, ReqOptional, "—", "首帧：成片从这里开始。").
-			withNote("只写一张图的地址。首帧已含在「档位×秒数」的价里，**不按张计费**——" +
-				"同一张图写成 `image` 就会按参考图收费，这是两者唯一的实质差别。"),
+			withNote("只写一张图的地址。与 `image` 的区别是确认方式：传 `video_mode=image_to_video` 时，"+
+				"`image` 的唯一一张也按帧（价内）计；不传 `video_mode` 时 `image` 按参考图计费。"),
 		plat("last_frame", TypeString, ReqOptional, "—", "尾帧：成片在这里结束，中间由模型补全。").
 			withNote("与 `first_frame` 成对使用效果最稳；只给尾帧时部分模型会直接拒绝。"),
+		plat("video_mode", TypeString, ReqOptional, "—", "生成模式（控制字段）。").
+			withEnum("text_only", "image_to_video", "first_last_frame", "multi_ref", "library_multi_ref").
+			withNote("只用于形状校验与计费归类，**不会出现在请求报文里**："+
+				"`image_to_video` 的唯一图片按首帧（价内）计；`first_last_frame` 必须同时给 `first_frame` 与 `last_frame`；"+
+				"`multi_ref` 的图片按参考图计费。老客户端不传时行为不变。"),
 		plat("audio", TypeAny, ReqOptional, "—", "参考音频。一条写字符串，多条写数组。").
 			withNote("用于配音、音色或节奏参考，按条计费。与 `image` 同时给就是「图 + 音」的生成方式，不需要额外声明模式。"),
 		plat("video", TypeAny, ReqOptional, "—", "参考视频。一条写字符串，多条写数组。").

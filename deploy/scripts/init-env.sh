@@ -116,10 +116,21 @@ ensure_key APP_ENV            "prod"
 ensure_key APP_ENCRYPTION_KEY "$(rand_hex 32)"
 # 镜像仓库名（不含 tag）：compose 与 upgrade/tag-release 共用，版本由 TAG 决定。
 ensure_key LD_IMAGE           "ghcr.io/abcd153334/lingdong-api"
+# 辅助服务镜像仓库名（不含 tag）：从 LD_IMAGE 派生，发布流水线按同名后缀推送。
+# 只在缺失时补齐，已有自定义仓库不覆盖。
+ld_image_value="$(value_of LD_IMAGE)"
+ensure_key LD_RUNNER_IMAGE       "${ld_image_value}-plugin-runner"
+ensure_key LD_CANVAS_WORKER_IMAGE "${ld_image_value}-canvas-worker"
 # auto：按请求实际协议决定 Cookie 的 Secure（https 才加）。
 ensure_key LD_COOKIE_SECURE   "auto"
 # 唯一公网入口端口。改这里即可，脚本与文档都读同一个键。
 ensure_key APP_PORT           "8088"
+# 工具 runner 的内部鉴权 token（backend → plugin-runner，仅内网）。
+# 缺了 runner 容器会拒绝启动（那会变成一个无鉴权的代码执行端口）。
+ensure_key PLUGIN_RUNNER_TOKEN "$(rand_hex 32)"
+# 画布执行面共享密钥（backend ↔ canvas-worker；助手/ffmpeg 都靠它）。
+# 服务端未配置时内部通道直接 503，不存在无密钥放行。
+ensure_key LD_CANVAS_WORKER_SECRET "$(rand_hex 32)"
 
 # ---------- 4. 形态专属键 ----------
 if [ "$mode" = "external" ]; then
@@ -140,6 +151,36 @@ else
 fi
 
 chmod 600 "$ENV_FILE"
+
+# 暂存升级：ENV_FILE 位于 <真实 deploy>/.update/<tag>/deploy/.env。
+# 新版 compose 对新增密钥使用 `:?` 强校验，而 promoteDeploy 有意不覆盖真实 .env，
+# 因此这里把暂存 .env 中真实 .env 缺失的键同步回去（只补缺失键，不覆盖已有值）。
+sync_staged_env_to_real() {
+  local staged_dir real_env key line added=""
+  staged_dir="$(cd "$(dirname "$ENV_FILE")" && pwd)"
+  if [ "$(basename "$(dirname "$(dirname "$staged_dir")")")" != ".update" ]; then
+    return 0
+  fi
+  real_env="$(cd "$staged_dir/../../.." && pwd)/.env"
+  [ "$real_env" != "$ENV_FILE" ] || return 0
+  [ -f "$real_env" ] || return 0
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in ''|\#*) continue ;; esac
+    key="${line%%=*}"
+    key="$(printf '%s' "$key" | tr -d '[:space:]')"
+    [ -n "$key" ] || continue
+    case "$key" in *[!A-Za-z0-9_]*) continue ;; esac
+    if ! sed '1s/^\xEF\xBB\xBF//' "$real_env" | grep -qE "^[[:space:]]*${key}="; then
+      printf '%s\n' "$line" >> "$real_env"
+      added="${added}${key} "
+    fi
+  done < "$ENV_FILE"
+  if [ -n "$added" ]; then
+    chmod 600 "$real_env" 2>/dev/null || true
+    log "已同步暂存新增键到真实 deploy/.env：$added（已有值未改动）"
+  fi
+}
+sync_staged_env_to_real
 
 if [ "$fresh" = "1" ]; then
   if [ "$mode" = "external" ]; then

@@ -30,6 +30,9 @@ func TestAdminAppRoutesSplit(t *testing.T) {
 	for _, want := range []string{
 		"GET /api/admin/apps/:id/brand",
 		"PUT /api/admin/apps/:id/brand",
+		"GET /api/admin/apps/:id/brand/docs/:key",
+		"PUT /api/admin/apps/:id/brand/docs/:key",
+		"DELETE /api/admin/apps/:id/brand/docs/:key",
 		"GET /api/admin/apps/:id/stats",
 		"PATCH /api/admin/apps/:id/maintenance",
 		// 公告与版本此前完全没有路由断言：漏一条的后果是前端 404 后留白。

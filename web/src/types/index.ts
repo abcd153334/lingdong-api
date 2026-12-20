@@ -2939,6 +2939,24 @@ export interface AdminAppStats {
  * 比对外品牌多一个 `logo_icon`：图标控件靠令牌回填（URL 反解不出令牌）。
  * 令牌不下发给终端 —— 它编码了存储位置，终端拿到也没用。
  */
+export type BrandDocKey = "terms" | "privacy" | "recharge" | "disclaimer" | "about";
+
+/** 品牌页签 5 个文档按钮的轻量摘要 */
+export interface AdminBrandDocSummary {
+  key: BrandDocKey;
+  title: string;
+  is_default: boolean;
+}
+
+/** GET /admin/apps/{id}/brand/docs/{key} 的返回体 */
+export interface AdminBrandDoc {
+  key: BrandDocKey;
+  title: string;
+  content: string;
+  is_default: boolean;
+  default_content: string;
+}
+
 export interface AdminAppBrand {
   display_name: string;
   tagline: string;
@@ -2947,129 +2965,17 @@ export interface AdminAppBrand {
   logo_url: string;
   contact_name: string;
   contact_email: string;
-  support_url: string;
-  privacy_url: string;
-  terms_url: string;
+  help_url: string;
+  wechat_qr_icon: string;
+  wechat_qr_url: string;
+  qq: string;
+  icp_filing: string;
+  wangxin_filing: string;
+  model_filing: string;
+  docs: AdminBrandDocSummary[];
 }
 
-/** 应用官网配置（GET/PUT /admin/apps/{id}/site）。 */
-export interface AdminAppSiteBrand {
-  name: string;
-  tagline: string;
-  description: string;
-  logo_url: string;
-  contact_email: string;
-}
-
-export interface AdminAppSiteHero {
-  video_url: string;
-  video_poster_url: string;
-  image_url: string;
-  preview_url: string;
-}
-
-export interface AdminAppSiteDemo {
-  video_url: string;
-  video_poster_url: string;
-}
-
-export interface AdminAppSiteGallery {
-  video_url: string;
-  image_url: string;
-  poster_auto: boolean;
-  alt: string;
-  sort: number;
-}
-
-export interface AdminAppSiteTutorial {
-  title: string;
-  url: string;
-  kind: "link" | "video";
-  poster_url: string;
-  sort: number;
-}
-
-export interface AdminAppSiteNavLink {
-  label: string;
-  href: string;
-  sort: number;
-}
-
-export interface AdminAppSiteImage {
-  slot_key: string;
-  url: string;
-  alt: string;
-}
-
-export interface AdminAppSiteDownload {
-  windows_url: string;
-  windows_url_effective: string;
-  mac_url: string;
-  version: string;
-  release_notes: string;
-}
-
-export interface AdminAppSiteSeo {
-  title: string;
-  description: string;
-  og_image_url: string;
-}
-
-export interface AdminAppSiteContact {
-  qq_group: string;
-  qq_support: string;
-  qr_url: string;
-}
-
-export interface AdminAppSiteFiling {
-  icp: string;
-  police: string;
-}
-
-export interface AdminAppSite {
-  app_id: number;
-  slug: string;
-  enabled: boolean;
-  brand: AdminAppSiteBrand;
-  favicon_url: string;
-  hero: AdminAppSiteHero;
-  demo: AdminAppSiteDemo;
-  gallery: AdminAppSiteGallery[];
-  tutorials: AdminAppSiteTutorial[];
-  nav_links: AdminAppSiteNavLink[];
-  download: AdminAppSiteDownload;
-  seo: AdminAppSiteSeo;
-  contact: AdminAppSiteContact;
-  filing: AdminAppSiteFiling;
-  images: AdminAppSiteImage[];
-  updated_at?: string;
-}
-
-/** PUT /admin/apps/{id}/site 的请求体（不含品牌与版本派生字段）。 */
-export interface AdminAppSitePayload {
-  enabled: boolean;
-  favicon_url: string;
-  hero: AdminAppSiteHero;
-  demo: AdminAppSiteDemo;
-  gallery: AdminAppSiteGallery[];
-  tutorials: AdminAppSiteTutorial[];
-  nav_links: AdminAppSiteNavLink[];
-  images: AdminAppSiteImage[];
-  download_windows_url: string;
-  download_mac_url: string;
-  seo: AdminAppSiteSeo;
-  contact: AdminAppSiteContact;
-  filing: AdminAppSiteFiling;
-}
-
-export interface AdminAppSiteAsset {
-  asset: string;
-  url: string;
-  mime: string;
-  size: number;
-}
-
-/** PUT /admin/apps/{id}/brand 的请求体（logo 传令牌，不传 URL） */
+/** PUT /admin/apps/{id}/brand 的请求体（图标传令牌，不传 URL） */
 export interface AppBrandPayload {
   display_name: string;
   tagline: string;
@@ -3077,9 +2983,12 @@ export interface AppBrandPayload {
   logo_icon: string;
   contact_name: string;
   contact_email: string;
-  support_url: string;
-  privacy_url: string;
-  terms_url: string;
+  help_url: string;
+  wechat_qr_icon: string;
+  qq: string;
+  icp_filing: string;
+  wangxin_filing: string;
+  model_filing: string;
 }
 
 export interface AdminAppNotice {

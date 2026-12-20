@@ -16,6 +16,7 @@ import (
 	"lingdong-api/internal/model"
 	"lingdong-api/internal/pkg/errs"
 	"lingdong-api/internal/pkg/response"
+	"lingdong-api/internal/pkg/siteurl"
 	appsvc "lingdong-api/internal/service/app"
 	"lingdong-api/internal/service/iconref"
 )
@@ -41,13 +42,18 @@ func appOf(c *gin.Context) (*model.App, bool) {
 	return a, true
 }
 
-// logoURLOf 把图标令牌派生成可渲染地址，base 由调用方按消费面选择。
+// adminIconPath 是管理台浏览器面唯一图标地址口径：同源相对路径。
 //
-// 存令牌而不是 URL：换存储后端/换域名时令牌不变，URL 由 iconref 现算。
-// 管理台传 iconref.BrowserBase（同源相对路径）；/api/apps/*/profile 是免凭证的
-// 终端接口，传 siteurl.Base(c) 给原生客户端一个可直接取图的绝对地址。
-func logoURLOf(c *gin.Context, a *model.App, base string) string {
-	return iconref.URL(base, a.LogoIcon)
+// 不能走 iconref.URL(iconref.BrowserBase, ...)：URL() 在 base 为空时会回落
+// 站点配置的对外 API 域名，配置域名不可达时管理台会整片坏图。
+func adminIconPath(token string) string {
+	return iconref.Path(token)
+}
+
+// publicIconURL 是公开终端面（/api/apps/*/profile）的图标地址口径：
+// 按本次请求入口派生绝对地址，供原生/跨域客户端直接取图。
+func publicIconURL(c *gin.Context, token string) string {
+	return iconref.URL(siteurl.Base(c), token)
 }
 
 // failAppErr 把 app 服务的领域错误映射成对外错误码，未识别的兜底 500。

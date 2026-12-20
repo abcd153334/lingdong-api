@@ -19,6 +19,17 @@ var consoleOnlyPrefixes = []string{
 	"/api/admin/",
 	"/api/docs/",
 	"/api/auth/",
+	// 画布 Web 端：只服务浏览器控制台（Cookie 会话 + CSRF），不是对外 API 面。
+	// 画布静态产物同理（`/canvas` 与 `/canvas/`）。
+	"/api/canvas/",
+	"/api/canvas-desktop/",
+	// 顶部 LLM 对话：用户控制台专用（Cookie 会话 + CSRF），不是对外 API 面。
+	"/api/chat/",
+	// 执行节点专用对话入口：run token 鉴权，不是对外 API 面。
+	"/api/canvas-llm/",
+	// 执行节点内部通道：仅内网 + 共享密钥，不属于对外 API 面。
+	"/internal/canvas/",
+	"/canvas",
 }
 
 func isConsoleOnly(path string) bool {

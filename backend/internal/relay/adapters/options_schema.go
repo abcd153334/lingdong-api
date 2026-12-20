@@ -97,11 +97,11 @@ var autodlUpstreamSet = stringSet(autodlUpstreamOrder)
 
 // grsaiProtocolOrder 是协议枚举的唯一有序来源。
 //
-// 四个协议而不是五个：图像只分一个 `image`（六个 gpt-image 型号共用同一套出站形状，
-// 差别只在价目档位与「收不收比例写法」，由同一张像素表覆盖）；视频按 `videos[]`
-// 的元素形状与画幅表达方式分三个。
+// 五个协议：图像按出站形状分 `image`（gpt-image 像素换算）与 `image.nano-banana`
+// （Nano Banana：imageSize + 比例）；视频按 `videos[]` 元素形状与画幅表达方式分三个。
 var grsaiProtocolOrder = []string{
 	grsaiProtoImage,
+	grsaiProtoImageNano,
 	grsaiProtoVideoWan,
 	grsaiProtoVideoAgnes,
 	grsaiProtoVideoMinimax,
@@ -113,6 +113,9 @@ var grsaiVideoProtocolOrder = []string{
 	grsaiProtoVideoAgnes,
 	grsaiProtoVideoMinimax,
 }
+
+// grsaiVideoProtocolSet 是 resolution_map 校验用的集合（新增图像协议时不会漏网）。
+var grsaiVideoProtocolSet = stringSet(grsaiVideoProtocolOrder)
 
 // grsaiVideoProtocolList 是给运维看的视频子协议枚举（同一份来源）。
 var grsaiVideoProtocolList = strings.Join(grsaiVideoProtocolOrder, " / ")

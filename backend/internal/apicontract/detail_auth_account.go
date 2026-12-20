@@ -306,10 +306,13 @@ var detailAuthAccount = map[string]Detail{
 			ret("auth_channel", TypeString, "本次调用用的凭证类型").
 				WithEnum("session", "api_key").
 				WithNote("读能力两者一致，写能力不同"),
+			ret("session_expires_at", TypeString,
+				"当前会话绝对过期时间（RFC3339）；仅会话凭证返回，API KEY 请求省略"),
 		},
 		Errors: []ErrCode{
 			errCode("unauthorized", "缺少或无效的 Authorization: Bearer"),
 			errCode("session_expired", "凭证已过期，请重新登录"),
+			errCode("user_disabled", "账号已被禁用"),
 			errCode("forbidden", "所用 API 密钥未开启「允许查询账户额度」"),
 		},
 		RespExample: map[string]any{
@@ -331,8 +334,9 @@ var detailAuthAccount = map[string]Detail{
 			ret("top_threshold", TypeInteger, "最高档门槛（微），即进度条的满刻度"),
 			ret("percent", TypeInteger, "0–100 的整体进度（`total_paid / top_threshold`）"),
 			ret("levels", TypeArray, "里程碑列表，按门槛升序").
-				WithNote("每项 `{group, threshold, discount, reached, current}`；" +
-					"`discount` 为微比例（1000000 = 不打折），与 `GET /api/user/self` 的 group_discount 同口径"),
+				WithNote("每项 `{group, threshold, discount, storage_mb, retention_days, reached, current}`；" +
+					"`discount` 为微比例（1000000 = 不打折），与 `GET /api/user/self` 的 group_discount 同口径；" +
+					"`storage_mb/retention_days` 为该档长期存储分配，0 表示未分配"),
 		},
 		Errors: []ErrCode{
 			errCode("unauthorized", "缺少或无效的 Authorization: Bearer"),
@@ -343,8 +347,8 @@ var detailAuthAccount = map[string]Detail{
 			"next_group": "vip", "remaining": 72000000,
 			"top_threshold": 500000000, "percent": 25,
 			"levels": []any{
-				map[string]any{"group": "default", "threshold": 0, "discount": 1000000, "reached": true, "current": false},
-				map[string]any{"group": "vip", "threshold": 200000000, "discount": 950000, "reached": false, "current": false},
+				map[string]any{"group": "default", "threshold": 0, "discount": 1000000, "storage_mb": 5120, "retention_days": 180, "reached": true, "current": false},
+				map[string]any{"group": "vip", "threshold": 200000000, "discount": 950000, "storage_mb": 10240, "retention_days": 360, "reached": false, "current": false},
 			},
 		},
 		TrialRisk: RiskSafe,

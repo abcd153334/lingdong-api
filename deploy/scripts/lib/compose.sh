@@ -24,6 +24,19 @@ compose_ps_running() {
   compose ps --status running --services 2>/dev/null | sort
 }
 
+# app_services：编排里的全部应用服务（排除 postgres / redis），换行分隔。
+# 升级/重启/拉取必须覆盖新增的 plugin-runner 与 canvas-worker-*，
+# 只写死 backend 会让这些能力在升级后静默缺席。解析失败时退回 backend。
+app_services() {
+  local list
+  list="$(compose config --services 2>/dev/null | grep -vxE 'postgres|redis' || true)"
+  if [ -n "$list" ]; then
+    printf '%s\n' "$list"
+  else
+    printf 'backend\n'
+  fi
+}
+
 # pg_exec：统一的 PostgreSQL 客户端执行入口。
 #   builtin  → 走本地 postgres 容器
 #   external → 走宿主机 psql/pg_dump/pg_restore

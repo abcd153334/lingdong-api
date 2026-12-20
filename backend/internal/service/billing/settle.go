@@ -65,7 +65,16 @@ func (s *Service) Settle(ctx context.Context, sess *Session, in SettleInput) (Se
 		var upFlag string
 		in.Usage, upFlag = UpgradeDeliveredTier(preSnap.SpecPrice, in.Usage, in.UpstreamSpec)
 
-		snap, calcCharge, uncapped, calcFlags := amountOf(usage.PricingSnapshot, in.Usage, sess.Frozen, "settle", false, false)
+		var snap Snapshot
+		var calcCharge, uncapped int64
+		var calcFlags []string
+		if in.FixedCharge != nil {
+			snap = preSnap
+			calcCharge = *in.FixedCharge
+			uncapped = calcCharge
+		} else {
+			snap, calcCharge, uncapped, calcFlags = amountOf(usage.PricingSnapshot, in.Usage, sess.Frozen, "settle", false, false)
+		}
 		charge := calcCharge
 		// before_cap 记录**两级降额之前**的应收额：否则"冻结额 3 倍截顶"在账单里不可见。
 		beforeCap = uncapped

@@ -177,3 +177,21 @@ if [ "$dcode" = "200" ]; then
 else
   warn "深探未通过（HTTP $dcode）：依赖有异常。门户仍可访问，API 会返回 503/降级；按上面的 db/redis 字段定位"
 fi
+
+# 画布执行面（助手 / 导出）只做**提示**，不参与升级判定：
+# 助手未上线时媒体生成（Go 内执行）与画布编辑仍可用，判失败会误导回滚。
+# 能力位的权威口径是 `GET /api/canvas/host-capabilities`（需登录），这里只看容器是否在跑。
+echo
+log "画布执行面（助手 / 导出）"
+if command -v docker >/dev/null 2>&1; then
+  for svc in canvas-worker-agent canvas-worker-ffmpeg; do
+    cid="$(compose ps -q "$svc" 2>/dev/null | head -n1 | tr -d '\r')"
+    if [ -n "$cid" ]; then
+      ok "$svc 运行中（${cid:0:12}）"
+    else
+      warn "$svc 未运行：画布助手/导出会返回 503（媒体生成与画布编辑不受影响）"
+    fi
+  done
+else
+  warn "未检测到 docker：跳过执行面容器检查"
+fi

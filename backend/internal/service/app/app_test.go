@@ -5,6 +5,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"os"
 	"strings"
 	"testing"
@@ -14,6 +15,7 @@ import (
 	"gorm.io/gorm"
 	gormlogger "gorm.io/gorm/logger"
 
+	"lingdong-api/internal/db"
 	"lingdong-api/internal/model"
 )
 
@@ -73,10 +75,13 @@ func TestNormalizeBrand(t *testing.T) {
 		want string
 	}{
 		{"缺展示名", BrandInput{}, "展示名称必填"},
-		{"非法链接", BrandInput{DisplayName: "A", SupportURL: "javascript:alert(1)"}, "支持链接必须是 http(s) 地址"},
-		{"相对路径", BrandInput{DisplayName: "A", PrivacyURL: "/privacy"}, "隐私政策必须是 http(s) 地址"},
+		{"非法链接", BrandInput{DisplayName: "A", HelpURL: "javascript:alert(1)"}, "帮助文档链接必须是 http(s) 地址"},
+		{"QQ 非数字", BrandInput{DisplayName: "A", QQ: "abc123"}, "QQ 号应为 5-15 位数字"},
+		{"QQ 过短", BrandInput{DisplayName: "A", QQ: "1234"}, "QQ 号应为 5-15 位数字"},
+		{"微信二维码非上传", BrandInput{DisplayName: "A", WechatQRIcon: "builtin:openai-gpt"}, "微信二维码必须上传图片"},
+		{"ICP 过长", BrandInput{DisplayName: "A", ICPFiling: strings.Repeat("备", 129)}, "ICP 备案不超过 128 个字符"},
 		{"邮箱格式", BrandInput{DisplayName: "A", ContactEmail: "not-an-email"}, "联系邮箱格式不正确"},
-		{"通过", BrandInput{DisplayName: "A", SupportURL: "https://x.com/h"}, ""},
+		{"通过", BrandInput{DisplayName: "A", HelpURL: "https://x.com/h", QQ: "123456789"}, ""},
 	}
 	for _, c := range cases {
 		if _, msg := NormalizeBrand(c.in); msg != c.want {
@@ -91,7 +96,7 @@ func TestSaveBrandAndFallbackName(t *testing.T) {
 	a := seedAppRow(t, gdb, "brand-app")
 
 	// 未配置展示名时回落后台名称：终端至少要有个能显示的名字。
-	if got := BrandOf(a, "").DisplayName; got != a.Name {
+	if got := BrandOf(a, "", "").DisplayName; got != a.Name {
 		t.Fatalf("空展示名应回落 Name，实际 %q", got)
 	}
 
@@ -112,6 +117,35 @@ func TestSaveBrandAndFallbackName(t *testing.T) {
 	// 身份字段不能被品牌保存顺带改掉。
 	if !got.AllowSelfIssue || got.Status != model.AppStatusEnabled {
 		t.Fatalf("品牌保存不应触碰身份字段: allow_self_issue=%v status=%d", got.AllowSelfIssue, got.Status)
+	}
+}
+
+// 品牌保存必须校验 upload:<ulid> 在 icons 表存在（与模型/渠道/供应商同一入口），
+// 否则会落库一个「保存成功、公开面 logo 404」的坏令牌。
+func TestSaveBrandRejectsMissingUploadIcon(t *testing.T) {
+	gdb := withAppDB(t)
+	prev := db.DB
+	db.DB = gdb
+	t.Cleanup(func() { db.DB = prev })
+	if err := gdb.AutoMigrate(&model.Icon{}); err != nil {
+		t.Fatalf("迁移 icons 失败: %v", err)
+	}
+	ctx := context.Background()
+	a := seedAppRow(t, gdb, "brand-icon-app")
+
+	in, msg := NormalizeBrand(BrandInput{DisplayName: "图标应用", LogoIcon: "upload:01j9z3k4m5n6p7q8r9s0t1v2w3"})
+	if msg != "" {
+		t.Fatalf("形状校验不应失败: %s", msg)
+	}
+	if err := SaveBrand(ctx, gdb, a.ID, in); !errors.Is(err, ErrIconInvalid) {
+		t.Fatalf("不存在的 upload 图标应返回 ErrIconInvalid，实际 %v", err)
+	}
+	var got model.App
+	if err := gdb.First(&got, a.ID).Error; err != nil {
+		t.Fatalf("读回应用失败: %v", err)
+	}
+	if got.LogoIcon != "" {
+		t.Fatalf("校验失败不得落库，实际 logo_icon=%q", got.LogoIcon)
 	}
 }
 

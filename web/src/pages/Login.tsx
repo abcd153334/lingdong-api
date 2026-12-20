@@ -378,7 +378,7 @@ export function Login() {
       <span className="icon-corner">
         <ThemeToggle />
       </span>
-      <div>
+      <div className="auth-shell">
         <div ref={cardRef} className="auth-card">
           <div className="brand">
             <SiteLogo />
@@ -388,13 +388,13 @@ export function Login() {
             {portalEnabled ? "多模态模型聚合平台 · 用户门户" : "服务端模式 · 管理控制台登录"}
           </div>
           {!portalEnabled && !challenge ? (
-            <div className="small muted">当前为纯服务端模式，仅管理员可登录</div>
+            <div className="small muted auth-notice">当前为纯服务端模式，仅管理员可登录</div>
           ) : null}
-          <div className="small muted">首次部署默认账号 admin / admin123，登录后强制改密</div>
 
           {challenge ? (
             /* 第二步：密码已通过，等第二因素。此时没有任何 Cookie —— 刷新页面等于放弃这次登录。 */
             <form
+              className="auth-form"
               onSubmit={(e) => {
                 e.preventDefault();
                 onSubmitMFA();
@@ -437,7 +437,7 @@ export function Login() {
               </div>
             </form>
           ) : (
-          <form onSubmit={form.handleSubmit(onSubmit, onInvalid)}>
+          <form className="auth-form" onSubmit={form.handleSubmit(onSubmit, onInvalid)}>
             <Field label="账号" req htmlFor="ld-account">
               <input
                 id="ld-account"

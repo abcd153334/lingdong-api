@@ -287,3 +287,48 @@ func TestRecomputeHistoryAndProgress(t *testing.T) {
 		t.Fatalf("里程碑必须带折扣，实际 %+v", p.Levels[1])
 	}
 }
+
+// TestProgressLevelStorage 守住逐档存储权益：配置合法时下发容量/时效，
+// 未分配（StoragePolicy fail-closed）时下发 0/0，且不伪造容量。
+func TestProgressLevelStorage(t *testing.T) {
+	gdb := withTestDB(t)
+	baseCfg(t)
+	setCfg("group_discount", map[string]any{
+		"default": map[string]any{"discount": 1_000_000, "storage_mb": 5120, "retention_days": 180},
+		"vip":     map[string]any{"discount": 900_000, "storage_mb": 10240, "retention_days": 360},
+		// svip 只配折扣、不分配存储：必须 fail-closed 成 0/0
+		"svip": map[string]any{"discount": 800_000},
+	})
+	t.Cleanup(func() {
+		setCfg("group_discount", map[string]int64{"default": 1_000_000, "vip": 900_000})
+	})
+	setCfg("group_tiers", map[string]any{
+		"groups": map[string]any{
+			"default": map[string]any{"threshold": 0, "auto": true},
+			"vip":     map[string]any{"threshold": 100_000_000, "auto": true},
+			"svip":    map[string]any{"threshold": 200_000_000, "auto": true},
+		},
+	})
+
+	u := seedUser(t, gdb, "vip", false)
+	got := loadUser(t, gdb, u.ID)
+	p, err := BuildProgress(context.Background(), gdb, &got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Levels) != 3 {
+		t.Fatalf("应有 3 个档位，实际 %+v", p.Levels)
+	}
+	if p.Levels[0].StorageMB != 5120 || p.Levels[0].RetentionDays != 180 {
+		t.Fatalf("default 档存储权益错误：%+v", p.Levels[0])
+	}
+	if p.Levels[1].StorageMB != 10240 || p.Levels[1].RetentionDays != 360 {
+		t.Fatalf("vip 档存储权益错误：%+v", p.Levels[1])
+	}
+	if p.Levels[1].Discount != 900_000 || !p.Levels[1].Current {
+		t.Fatalf("vip 档折扣/当前状态错误：%+v", p.Levels[1])
+	}
+	if p.Levels[2].StorageMB != 0 || p.Levels[2].RetentionDays != 0 {
+		t.Fatalf("未分配存储的档位应为 0/0，实际 %+v", p.Levels[2])
+	}
+}

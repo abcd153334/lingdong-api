@@ -585,3 +585,37 @@ func TestDuomiSyncImageForwardsUnmapped(t *testing.T) {
 		t.Fatalf("response_format=b64_json 应返回 b64，实际 %s", resp.Body)
 	}
 }
+
+// TestDuomiSyncImageURLsAcceptsStringAndArray 守住参考图字段的两种合法形状：
+// 单个字符串与字符串数组都必须取成直链列表（数组不能被当成单个元素）。
+func TestDuomiSyncImageURLsAcceptsStringAndArray(t *testing.T) {
+	cases := []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{"单个字符串", `"https://cdn.example.com/a.png"`, "https://cdn.example.com/a.png"},
+		{"字符串数组", `["https://cdn.example.com/a.png","https://cdn.example.com/b.png"]`, "https://cdn.example.com/a.png,https://cdn.example.com/b.png"},
+		{"空数组", `[]`, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := duomiSyncImageURLs(json.RawMessage(tc.raw))
+			if err != nil {
+				t.Fatalf("合法形状不应报错：%v", err)
+			}
+			if joined := strings.Join(got, ","); joined != tc.want {
+				t.Fatalf("解析结果不对：want %q got %q", tc.want, joined)
+			}
+		})
+	}
+}
+
+// TestDuomiSyncImageURLsRejectsNestedArray 守住根因回归：
+// 嵌套数组（平台曾把 []string 包成 [["url"]]）必须给出可读错误，而不是静默下发。
+func TestDuomiSyncImageURLsRejectsNestedArray(t *testing.T) {
+	_, err := duomiSyncImageURLs(json.RawMessage(`[["https://cdn.example.com/a.png"]]`))
+	if err == nil || !strings.Contains(err.Error(), "字符串或字符串数组") {
+		t.Fatalf("嵌套数组应给出可读错误：%v", err)
+	}
+}

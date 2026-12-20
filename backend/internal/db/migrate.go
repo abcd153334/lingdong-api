@@ -55,8 +55,18 @@ func AutoMigrate(gdb *gorm.DB) error {
 		return err
 	}
 	LogAffiliateTable(affTab)
+	hadProjectBlobs := gdb.Migrator().HasTable(&model.ProjectBlob{})
 	if err := gdb.AutoMigrate(models()...); err != nil {
 		return fmt.Errorf("db: AutoMigrate 失败: %w", err)
+	}
+	if !hadProjectBlobs {
+		if err := MigrateProjectBlobLinks(gdb); err != nil {
+			return fmt.Errorf("db: 回填 project_blobs 失败: %w", err)
+		}
+	}
+	// 批次二：删除已下线的旧画布表（幂等；保留 canvas_calls / canvas_worker_instances）。
+	if err := MigrateCanvasCollabLegacyDrop(gdb); err != nil {
+		return err
 	}
 	if err := MigrateDropModelCapabilityColumns(gdb); err != nil {
 		return err
@@ -409,11 +419,37 @@ func RunMigrations(gdb *gorm.DB) error {
 	if err := MigrateAppPluginDrop(gdb); err != nil {
 		return err
 	}
+	// 素材库标签能力整体下线（2026-12）：标签表与关联表一起删除。
+	// 必须在 AutoMigrate 之后：模型已从 models() 移除，残留表不会被重建。
+	if err := MigrateCanvasMediaTagsDrop(gdb); err != nil {
+		return err
+	}
+	// 官网能力整体下线（2026-12）：接口与模型已移除，但旧表与官网媒资行保留
+	// （无损升级 / 可回滚），这里只写一次性迁移标记。
+	if err := MigrateSiteDrop(gdb); err != nil {
+		return err
+	}
 	// M70：存量绑定回填实际适配器。必须在 presets 之后、业务启动之前：
 	// 新绑定已由解析器写入；老行在这里一次性对齐到渠道适配器，运行期不再出现空值。
 	if _, err := MigrateBindingAdapter(gdb); err != nil {
 		return err
 	}
+	// 用户数据总量配额：缺键时写入默认值（幂等，已存在不覆盖）。
+	// 必须在 LoadSystemConfig 之前 —— 配额是写路径的 fail-closed 闸门。
+	if _, err := MigrateUserDataConfig(gdb); err != nil {
+		return err
+	}
+	// 插件 Web 安装策略：缺键时写入 node/skill/agent（幂等，不覆盖运营改动）。
+	if _, err := MigratePluginConfig(gdb); err != nil {
+		return err
+	}
+	// M71：应用品牌「官网 / 支持链接」字段改名为「帮助文档链接」，列 support_url → help_url。
+	// 必须在 AutoMigrate 之后（新列已建）且业务启动之前完成回填与旧列删除。
+	helpRep, helpErr := MigrateAppHelpURL(gdb, false)
+	if helpErr != nil {
+		return fmt.Errorf("M71 帮助文档链接迁移: %w", helpErr)
+	}
+	LogAppHelpURL(helpRep)
 	return nil
 }
 
@@ -460,6 +496,54 @@ func models() []any {
 		&model.File{},
 		&model.AdminAudit{},
 		&model.Upload{},
+		// 云端画布项目元数据（唯一写入点）。
+		&model.CanvasProject{},
+		// 多端团队实时协作：成员/邀请/通知/活动/聊天/文档 Room/统一任务/blob 投影。
+		&model.ProjectMember{},
+		&model.ProjectInvitation{},
+		&model.UserNotification{},
+		&model.ProjectActivity{},
+		&model.ProjectChatMessage{},
+		&model.ProjectChatRead{},
+		&model.CollabRoom{},
+		&model.DocUpdate{},
+		&model.DocSnapshot{},
+		&model.CanvasTask{},
+		&model.CanvasTaskBatch{},
+		&model.NodeGenerationGuard{},
+		&model.TaskOutbox{},
+		&model.Blob{},
+		&model.ProjectBlob{},
+		&model.WorkspacePath{},
+		&model.ProjectOutput{},
+		&model.CanvasTaskMessage{},
+		&model.CanvasTaskCall{},
+		// 素材库（用户级通用媒体）：分组 / 素材（标签能力已整体移除）。
+		&model.CanvasMediaGroup{},
+		&model.CanvasMediaItem{},
+		// 素材硬删的待清理登记：素材行删除与登记同事务，存储真删失败由 worker 兜底。
+		&model.CanvasMediaPendingDelete{},
+		// 画布执行面保留表（D2）：同步调用与执行节点注册表。
+		&model.CanvasCall{},
+		&model.CanvasWorkerInstance{},
+		// 本地模型权重的安装记录（平台级；权重字节与摘要不在这里）。
+		&model.CanvasLocalModel{},
+		// 用户级键值数据：设置域与插件状态的唯一服务端真相。
+		// user_data_clock 是 (user_id, app_id) 的取号器，与 user_data 写入同事务递增。
+		&model.UserData{},
+		&model.UserDataClock{},
+		/*
+		 * 用户级 AI 配置的三张专用表（user_ai_secrets / user_adapters /
+		 * user_media_tasks）已随「自定义模型清退」停止维护：
+		 *   - 不再参与 AutoMigrate（新库不建，旧库既有表原样保留、只是不再写入）；
+		 *   - 保留表结构而不是物理删除：删表不可逆，停写即可让功能彻底不可达。
+		 * 详见 .trae/documents/web-custom-model-retirement-and-desktop-local-storage.md。
+		 */
+		// Web 顶部 LLM 对话：会话 JSON + 附件元数据（字节在 longterm_files）。
+		&model.LlmChatSessionRow{},
+		&model.LlmChatAttachment{},
+		// 画布插件安装记录（服务端安装接口写入，客户端只读）。
+		&model.CanvasPluginInstall{},
 		// LongTermFile 是按用户组分配容量/有效期的长期存储，与 uploads 分表：
 		// uploads 是全局 72h 临时素材，两者配额与清理口径不同。
 		&model.LongTermFile{},

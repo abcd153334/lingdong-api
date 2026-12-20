@@ -13,6 +13,13 @@
 入口层**不要**再配静态缓存、gzip 或多套安全响应头——这些应用自己会下发。
 入口层只保留 `X-Content-Type-Options: nosniff`，HSTS 按下面的顺序单独开。
 
+## Web 端独立静态站（跨域）
+
+Web 端（画布 SPA）不再由服务端内嵌 `/canvas/`，独立部署到同站子域（如 `app.example.com`）。
+静态站配置、`config.js` 与管理台站点设置统一由主仓库生成：根 `.env` 两行配置后执行
+`pnpm build:web`，按 `apps/desktop/out/web-deploy/宝塔部署说明.txt` 操作；完整说明见主仓库
+`docs/guides/web-bt-deploy.md`。本仓库入口层只负责 API 域名反代（见下）。
+
 ## 两种入口，选一种
 
 | | 宝塔面板反代 | 独立 nginx |
@@ -43,9 +50,9 @@ nginx -t
 nginx -s reload
 ```
 
-### 必改的 4 个值
+### 必改的 5 个值
 
-不管用哪种入口，下面 4 项必须改，否则会出现用户可见的故障：
+不管用哪种入口，下面 5 项必须改，否则会出现用户可见的故障：
 
 | 配置 | 改成 | 不改的后果 |
 |---|---|---|
@@ -53,6 +60,9 @@ nginx -s reload
 | `proxy_send_timeout` | `960s` | 大响应或流式输出被中途掐断 |
 | `proxy_buffering` | `off` | 图片和流式输出被缓冲，首字节很慢 |
 | `client_max_body_size` | `256m` | 超过 1M 的参考图直接 413 |
+| `Upgrade` / `Connection` | 模板 `map $http_upgrade $connection_upgrade` + 片段透传 | `/api/canvas/realtime` WebSocket 握手 400，实时协作/任务/聊天/助手事件全断 |
+
+模板已内置 `map` 与透传；不要把 `proxy-common.conf` 里的 `Connection` 改回空字符串（那只适用于纯 HTTP）。
 
 还必须传：
 

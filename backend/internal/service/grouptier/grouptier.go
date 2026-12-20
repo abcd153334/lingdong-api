@@ -20,6 +20,7 @@ import (
 	"gorm.io/gorm/clause"
 
 	"lingdong-api/internal/model"
+	"lingdong-api/internal/pkg/groupcfg"
 	"lingdong-api/internal/pkg/logger"
 	"lingdong-api/internal/pkg/money"
 	"lingdong-api/internal/pkg/tiercfg"
@@ -216,13 +217,18 @@ func RecomputeAll(ctx context.Context, gdb *gorm.DB) (Summary, error) {
 	return s, nil
 }
 
-// LevelView 是门户里程碑：分组、门槛、折扣与达成状态。
+// LevelView 是门户里程碑：分组、门槛、折扣、存储权益与达成状态。
+//
+// `storage_mb/retention_days` 恒下发（0 = 该档未分配存储）：
+// 旧客户端忽略新字段即可；新客户端用「字段缺失」区分旧网关（显示「—」）。
 type LevelView struct {
-	Group     string `json:"group"`
-	Threshold int64  `json:"threshold"`
-	Discount  int64  `json:"discount"`
-	Reached   bool   `json:"reached"`
-	Current   bool   `json:"current"`
+	Group         string `json:"group"`
+	Threshold     int64  `json:"threshold"`
+	Discount      int64  `json:"discount"`
+	StorageMB     int64  `json:"storage_mb"`
+	RetentionDays int64  `json:"retention_days"`
+	Reached       bool   `json:"reached"`
+	Current       bool   `json:"current"`
 }
 
 // Progress 是 GET /api/portal/group-progress 的严格响应。
@@ -256,12 +262,21 @@ func BuildProgress(ctx context.Context, gdb *gorm.DB, user *model.User) (Progres
 		Levels:    make([]LevelView, 0, len(levels)),
 	}
 	for _, l := range levels {
+		// 存储权益与上传侧同一口径：未分配/配置非法一律 fail-closed 为 0。
+		policy, hasStorage := groupcfg.StoragePolicy(l.Group)
+		var storageMB, retentionDays int64
+		if hasStorage {
+			storageMB = policy.StorageMB
+			retentionDays = policy.RetentionDays
+		}
 		p.Levels = append(p.Levels, LevelView{
-			Group:     l.Group,
-			Threshold: l.Threshold,
-			Discount:  pricing.GroupDiscount(l.Group),
-			Reached:   total >= l.Threshold,
-			Current:   l.Group == user.Group,
+			Group:         l.Group,
+			Threshold:     l.Threshold,
+			Discount:      pricing.GroupDiscount(l.Group),
+			StorageMB:     storageMB,
+			RetentionDays: retentionDays,
+			Reached:       total >= l.Threshold,
+			Current:       l.Group == user.Group,
 		})
 		if l.Threshold > p.TopThreshold {
 			p.TopThreshold = l.Threshold

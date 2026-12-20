@@ -219,6 +219,11 @@ func main() {
 		if err := presets.ReconcileBuiltinMusicCapabilities(gdb); err != nil {
 			return fmt.Errorf("内置音乐能力校正: %w", err)
 		}
+		// 音乐 tags 参数补全（一次性）：云端音乐契约新增风格标签，存量内置模型
+		// 追加 extra_params 后重建；只追加字段，不改管理台保存过的规则。
+		if err := presets.ReconcileBuiltinMusicTagsParam(gdb); err != nil {
+			return fmt.Errorf("内置音乐 tags 补参: %w", err)
+		}
 		// 像素矩阵校正（一次性）：旧版按长边公式生成的 gpt-image 默认矩阵会越界；
 		// 只修正管理员从未保存过的内置行，不覆盖人工配置。
 		if err := presets.ReconcileBuiltinImagePixels(gdb); err != nil {
@@ -538,30 +543,34 @@ func prepareDocs(gdb *gorm.DB) {
 			}
 		}
 	}
-	// 全站体检：0 阻断也打一行 —— 否则「全绿」与「没跑」在日志上无法区分。
-	probs := docdocs.CheckAll()
-	blocking := 0
-	for _, p := range probs {
-		if p.Blocking {
-			blocking++
-		}
-	}
-	if blocking == 0 {
-		log.Info("文档体检通过", zap.Int("problems", len(probs)))
-	} else {
-		log.Error("文档体检有阻断项（这些条目现在不可发布/不可见）",
-			zap.Int("blocking", blocking), zap.Int("problems", len(probs)))
-		for i, p := range probs {
-			if !p.Blocking {
-				continue
+	// 全站体检只用于事后观测，放到后台执行：它在文档量增长/低配主机上耗时
+	// 可达十几秒甚至更久，同步跑会拖慢端口就绪（升级期间表现为健康检查长时间
+	// 失败）。种子已在上方同步完成，因此不会影响「端口一通文档即完整」。
+	go func() {
+		probs := docdocs.CheckAll()
+		blocking := 0
+		for _, p := range probs {
+			if p.Blocking {
+				blocking++
 			}
-			if i >= 10 {
-				break
-			}
-			log.Error("文档体检", zap.String("code", p.Code),
-				zap.String("field", p.Field), zap.String("msg", p.Message))
 		}
-	}
+		if blocking == 0 {
+			log.Info("文档体检通过", zap.Int("problems", len(probs)))
+		} else {
+			log.Error("文档体检有阻断项（这些条目现在不可发布/不可见）",
+				zap.Int("blocking", blocking), zap.Int("problems", len(probs)))
+			for i, p := range probs {
+				if !p.Blocking {
+					continue
+				}
+				if i >= 10 {
+					break
+				}
+				log.Error("文档体检", zap.String("code", p.Code),
+					zap.String("field", p.Field), zap.String("msg", p.Message))
+			}
+		}
+	}()
 
 	// 卡在 applying 的提案：进程崩溃会让它永久不可操作，启动时落成失败终态。
 	if n := agent.RecoverApplying(context.Background(), 5*time.Minute); n > 0 {

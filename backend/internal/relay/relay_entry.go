@@ -37,6 +37,12 @@ func relayRequest(c *gin.Context, kind endpointKind) {
 // —— 这一点很关键：定价、冻结、模态白名单、渠道能力判定今天都只认 OpenAI 字段，
 // 让它们各自去理解第二种协议就等于写出第二、第三份真相源。
 func relayRequestIn(c *gin.Context, kind endpointKind, codec ingressCodec) {
+	relayRequestFlow(c, kind, codec, false)
+}
+
+// relayRequestFlow 允许 noBilling 跳过网关自身的冻结/结算：
+// 画布统一任务内核在创建批次时已完成预扣，执行期只走预检、选路与派发。
+func relayRequestFlow(c *gin.Context, kind endpointKind, codec ingressCodec, noBilling bool) {
 	// startedAt 是**本次请求的真实入口时刻**：总耗时的唯一正确起点。
 	//
 	// 原实现把 time.Now() 写在派发重试循环内部（每次尝试一个 start），
@@ -339,89 +345,99 @@ func relayRequestIn(c *gin.Context, kind endpointKind, codec ingressCodec) {
 		wireBody = audioIn.jsonBody()
 	}
 
-	idemKey := strings.TrimSpace(c.GetHeader("Idempotency-Key"))
-	if len([]rune(idemKey)) > 128 {
-		gateway.FailDef(c, errs.InvalidParam.WithMessage("Idempotency-Key 最多 128 个字符"))
-		return
-	}
-	// 两级原子预扣。
-	sess, err := billingService().Freeze(c.Request.Context(), billing.FreezeInput{
-		UserID: u.ID, KeyID: k.ID, Model: head.Model, Modality: modality, Group: group,
-		IP: c.ClientIP(), RequestID: c.GetHeader("X-Request-Id"), IsStream: head.Stream.Bool(),
-		Snapshot: snap, Amount: amount,
-		PromptEst: promptEst, CompletionEst: completionEst,
-		// 计费维度随冻结一起落库：回收期只有这一行可读（见 FreezeInput.Estimate）。
-		Estimate: specUsage,
-		// 入口时刻由 handler 传入：Freeze 发生在鉴权/读体/定价/选路之后，
-		// 在这里取 now() 会把这几个阶段的实际等待时间漏掉。
-		StartedAt: startedAt,
-		CallKind:  CallKindSync,
-		// 同步链路的幂等键：同一个 Key 在同一个端点上只建一次计费记录。
+	var sess *billing.Session
+	if !noBilling {
+		idemKey := strings.TrimSpace(c.GetHeader("Idempotency-Key"))
+		if len([]rune(idemKey)) > 128 {
+			gateway.FailDef(c, errs.InvalidParam.WithMessage("Idempotency-Key 最多 128 个字符"))
+			return
+		}
+		// 两级原子预扣。
+		sess, err = billingService().Freeze(c.Request.Context(), billing.FreezeInput{
+			UserID: u.ID, KeyID: k.ID, Model: head.Model, Modality: modality, Group: group,
+			// 项目归属只来自进程内 context（canvasapi 内部 relay 注入），不读请求头：
+			// 公开 /v1 请求没有该键，自然为空，不存在伪造归属的入口。
+			ProjectID:         c.GetString("project_id"),
+			ActorUserID:       c.GetUint64("actor_user_id"),
+			CanvasOperationID: c.GetString("canvas_operation_id"),
+			IP:                c.ClientIP(), RequestID: c.GetHeader("X-Request-Id"), IsStream: head.Stream.Bool(),
+			Snapshot: snap, Amount: amount,
+			PromptEst: promptEst, CompletionEst: completionEst,
+			// 计费维度随冻结一起落库：回收期只有这一行可读（见 FreezeInput.Estimate）。
+			Estimate: specUsage,
+			// 入口时刻由 handler 传入：Freeze 发生在鉴权/读体/定价/选路之后，
+			// 在这里取 now() 会把这几个阶段的实际等待时间漏掉。
+			StartedAt: startedAt,
+			CallKind:  CallKindSync,
+			// 同步链路的幂等键：同一个 Key 在同一个端点上只建一次计费记录。
+			//
+			// 作用域取路由模板（而不是完整路径）：`/v1/images/generations` 与
+			// `/v1/images/edits` 是两个不同的端点，同一个键在两边互不影响；
+			// 用模板还能避免把路径参数（任务号之类）算进作用域。
+			IdemKey:   idemKey,
+			IdemScope: strings.TrimSpace(c.FullPath()),
+		})
+		if err != nil {
+			// 重复提交：不扣第二次钱，把首次的记录号告诉调用方。
+			// 用 409 而不是 200 重放：同步端点可能返回 base64 图片（几 MB），
+			// 平台不存响应体，回放就必须再造一次，那是另一套真值源。
+			var idem *billing.ErrIdemReplay
+			if errors.As(err, &idem) {
+				// 重复提交也把首次的 usage id 交给客户端，账单页可直接打开同一条记录。
+				c.Header("X-Lingdong-Usage-Id", strconv.FormatUint(idem.UsageID, 10))
+				// 措辞不写"相同请求"：平台**没有存请求体**，无法判断这次是不是同一个请求。
+				// 同一个键换了参数再来，结论仍然是"这个键已经用过"（否则幂等就靠猜）。
+				gateway.FailDef(c, errs.IdempotentReplay.WithMessage(fmt.Sprintf(
+					"该 Idempotency-Key 已经用于本接口的一次请求（计费记录 #%d），本次未重复扣费；如需发起新请求请换一个 Key",
+					idem.UsageID)))
+				return
+			}
+			if errors.Is(err, billing.ErrKeyLimitBalanceCap) {
+				// 托管密钥顶额且提额已达余额硬顶：语义是"充值即可恢复"，
+				// 复用 402 码但给明确行动指引；必须放在 ErrInsufficientQuota 之前。
+				gateway.FailDef(c, errs.InsufficientBalance.WithMessage("密钥消费上限已达账户余额上限，充值后自动恢复"))
+				return
+			}
+			if errors.Is(err, billing.ErrInsufficientQuota) {
+				gateway.FailDef(c, errs.InsufficientBalance)
+				return
+			}
+			gateway.FailDef(c, errs.Internal)
+			return
+		}
+		// 冻结已成立：从这里到本函数返回，任何 panic 都必须把冻结退掉。
 		//
-		// 作用域取路由模板（而不是完整路径）：`/v1/images/generations` 与
-		// `/v1/images/edits` 是两个不同的端点，同一个键在两边互不影响；
-		// 用模板还能避免把路径参数（任务号之类）算进作用域。
-		IdemKey:   idemKey,
-		IdemScope: strings.TrimSpace(c.FullPath()),
-	})
-	if err != nil {
-		// 重复提交：不扣第二次钱，把首次的记录号告诉调用方。
-		// 用 409 而不是 200 重放：同步端点可能返回 base64 图片（几 MB），
-		// 平台不存响应体，回放就必须再造一次，那是另一套真值源。
-		var idem *billing.ErrIdemReplay
-		if errors.As(err, &idem) {
-			// 重复提交也把首次的 usage id 交给客户端，账单页可直接打开同一条记录。
-			c.Header("X-Lingdong-Usage-Id", strconv.FormatUint(idem.UsageID, 10))
-			// 措辞不写"相同请求"：平台**没有存请求体**，无法判断这次是不是同一个请求。
-			// 同一个键换了参数再来，结论仍然是"这个键已经用过"（否则幂等就靠猜）。
-			gateway.FailDef(c, errs.IdempotentReplay.WithMessage(fmt.Sprintf(
-				"该 Idempotency-Key 已经用于本接口的一次请求（计费记录 #%d），本次未重复扣费；如需发起新请求请换一个 Key",
-				idem.UsageID)))
-			return
-		}
-		if errors.Is(err, billing.ErrKeyLimitBalanceCap) {
-			// 托管密钥顶额且提额已达余额硬顶：语义是"充值即可恢复"，
-			// 复用 402 码但给明确行动指引；必须放在 ErrInsufficientQuota 之前。
-			gateway.FailDef(c, errs.InsufficientBalance.WithMessage("密钥消费上限已达账户余额上限，充值后自动恢复"))
-			return
-		}
-		if errors.Is(err, billing.ErrInsufficientQuota) {
-			gateway.FailDef(c, errs.InsufficientBalance)
-			return
-		}
-		gateway.FailDef(c, errs.Internal)
-		return
-	}
-	// 冻结已成立：从这里到本函数返回，任何 panic 都必须把冻结退掉。
-	//
-	// middleware.Recover 只回 500、不动账，于是 panic 的请求会停在 pending，
-	// 20 分钟后被回收任务按"估算"补账 —— 而那条路径在历史上是最坏值口径。
-	// 用户看到的是 500，账单却是一笔扣费，且没有任何地方能把两者对上。
-	//
-	// 不在这里判断"是否已结算"：Settle 成功与否由 ledger 的 status 决定，
-	// ReleaseByUsageID 自己对已终态的 usage 返回 released=false（幂等）。
-	defer guardFreezeOnPanic(c, sess)
-	// 计费记录号是所有客户端（同步/SSE）统一的对账入口；响应头在 dispatch 前
-	// 写出，流式客户端也能在首帧前读到。任务链路由 TaskFlat.usage_id 提供。
-	c.Header("X-Lingdong-Usage-Id", strconv.FormatUint(sess.UsageID, 10))
-	// 报文采集器绑定到本次 usage；正文在响应写出之后落库（不影响客户端等待时间）。
-	//
-	// 采集器拿的是**客户端原文**（req_raw）；实际出站报文由下面的传输层 tap
-	// 采集到 upstream_raw。两者分开存，排障时才能看出平台改了什么。
-	rec := newIORecorder(kind, u.ID, body, head.Stream.Bool(), startedAt)
-	if rec != nil {
-		rec.bindUsage(sess.UsageID)
-		attach(c, rec)
-		// 落库**只在这里**注册一个 defer，不再在每条返回路径上手写 persistIO。
+		// middleware.Recover 只回 500、不动账，于是 panic 的请求会停在 pending，
+		// 20 分钟后被回收任务按"估算"补账 —— 而那条路径在历史上是最坏值口径。
+		// 用户看到的是 500，账单却是一笔扣费，且没有任何地方能把两者对上。
 		//
-		// 为什么必须等到函数返回：错误响应体是 response.serialize 在返回前写出的，
-		// 早期那些「先 persist 再写响应」的调用点会让失败报文永远存不下来。
-		// 顺带把 36 处重复调用收成一处（原来漏一处就少落一条报文）。
-		defer persistIO(c)
-		// 出站报文由**传输层 tap**采集：覆盖 codec 转码、multipart 直链化、
-		// failover 换候选与各适配器自己的重建体 —— 手写埋点永远会漏某一条路径。
-		// tap 只读 req.GetBody()，不消费原 body（读掉它上游会收到空体）。
-		c.Request = c.Request.WithContext(netguard.WithBodyTap(c.Request.Context(), rec))
+		// 不在这里判断"是否已结算"：Settle 成功与否由 ledger 的 status 决定，
+		// ReleaseByUsageID 自己对已终态的 usage 返回 released=false（幂等）。
+		defer guardFreezeOnPanic(c, sess)
+		// 计费记录号是所有客户端（同步/SSE）统一的对账入口；响应头在 dispatch 前
+		// 写出，流式客户端也能在首帧前读到。任务链路由 TaskFlat.usage_id 提供。
+		c.Header("X-Lingdong-Usage-Id", strconv.FormatUint(sess.UsageID, 10))
+		// 报文采集器绑定到本次 usage；正文在响应写出之后落库（不影响客户端等待时间）。
+		//
+		// 采集器拿的是**客户端原文**（req_raw）；实际出站报文由下面的传输层 tap
+		// 采集到 upstream_raw。两者分开存，排障时才能看出平台改了什么。
+		rec := newIORecorder(kind, u.ID, body, head.Stream.Bool(), startedAt)
+		if rec != nil {
+			rec.bindUsage(sess.UsageID)
+			attach(c, rec)
+			// 落库**只在这里**注册一个 defer，不再在每条返回路径上手写 persistIO。
+			//
+			// 为什么必须等到函数返回：错误响应体是 response.serialize 在返回前写出的，
+			// 早期那些「先 persist 再写响应」的调用点会让失败报文永远存不下来。
+			// 顺带把 36 处重复调用收成一处（原来漏一处就少落一条报文）。
+			defer persistIO(c)
+			// 出站报文由**传输层 tap**采集：覆盖 codec 转码、multipart 直链化、
+			// failover 换候选与各适配器自己的重建体 —— 手写埋点永远会漏某一条路径。
+			// tap 只读 req.GetBody()，不消费原 body（读掉它上游会收到空体）。
+			c.Request = c.Request.WithContext(netguard.WithBodyTap(c.Request.Context(), rec))
+		}
+		// 冻结已成立：通知调用方释放配额准入锁（仅释放到自己 Freeze 完成，不覆盖上游耗时）。
+		runAfterFreeze(c.Request.Context())
 	}
 
 	// 对话端点的思考参数是“调用方可见、上游不可见”：在这里剥离并按模型预设注入。
@@ -429,9 +445,20 @@ func relayRequestIn(c *gin.Context, kind endpointKind, codec ingressCodec) {
 	if kind == kindChat && json.Valid(wireBody) {
 		wireBody = applyReasoningInjection(head.Model, wireBody)
 	}
-	dispatch(c, kind, sess, candidates, wireBody, contentType, specUsage, head.Stream.Bool(),
+	dispatch(c, kind, sess, candidates, wireBody, contentType, specUsage, head.Stream.Bool() && !noBilling,
 		promptCompletionEst{Prompt: promptEst, Completion: completionEst}, billingModeOf(item), head.Model, codec,
 		declaredImageCount(head, imageMaxN(snap.SpecPrice), snap.SpecPrice.MaxN != nil && *snap.SpecPrice.MaxN > 0), &imageSize)
+}
+
+// ExecuteCanvasImageNoBilling 以「创建批次时已预扣」的语义执行同步图片生成：
+// 完整保留预检、选路与派发（含渠道健康与 failover），只跳过网关自身的冻结与结算。
+func ExecuteCanvasImageNoBilling(c *gin.Context) {
+	relayRequestFlow(c, kindImagesGenerations, nil, true)
+}
+
+// ExecuteCanvasSpeechNoBilling 同上，用于同步语音合成。
+func ExecuteCanvasSpeechNoBilling(c *gin.Context) {
+	relayRequestFlow(c, kindAudioSpeech, nil, true)
 }
 
 // upstreamKind 把「协议变体端点」归一为上游实际使用的端点语义。

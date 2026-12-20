@@ -147,6 +147,28 @@ func CreateDoc(ctx context.Context, adminID uint64, in DocInput) (*model.AgentDo
 	return &row, true, nil
 }
 
+// FetchDocText 抓取并归一化一份 URL 文档（用户级助手复用；不含落库）。
+//
+// 与 CreateDoc 的 url 分支共用同一套抓取、去 HTML、二进制识别与上限，
+// 避免用户助手维护第二份“什么算可读文档”的判定。
+func FetchDocText(ctx context.Context, rawURL string) (text, title string, err error) {
+	fetched, _, err := fetchDoc(ctx, strings.TrimSpace(rawURL))
+	if err != nil {
+		return "", "", err
+	}
+	text = normalizeText(fetched)
+	if text == "" {
+		return "", "", ErrDocEmpty
+	}
+	if len(text) > MaxDocBytes {
+		return "", "", ErrDocTooLarge
+	}
+	if isProbablyBinary(text) {
+		return "", "", ErrDocBinary
+	}
+	return text, titleFromURL(rawURL), nil
+}
+
 // ListDocs 列出文档副本（目录用，不含正文）。
 func ListDocs(ctx context.Context) ([]model.AgentDoc, error) {
 	var rows []model.AgentDoc

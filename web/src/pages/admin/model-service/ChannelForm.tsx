@@ -52,6 +52,11 @@ import {
 } from "@/lib/duomiOptions";
 import { formatDateTime } from "@/lib/format";
 import {
+  mergeGrsaiAdapterOptions,
+  parseGrsaiOverrides,
+  stringifyGrsaiOverrides,
+} from "@/lib/grsaiOverrides";
+import {
   METASO_CONTEXT_IR_ITEMS,
   METASO_DEFAULT_QUERY_PATH,
   METASO_MAX_QUERY_PATH_LEN,
@@ -112,6 +117,8 @@ interface ChannelForm {
   metaso: MetasoOptionsForm;
   /** 多米API：四块（鉴权前缀 / 路径 / 透传白名单 / 模型覆盖），同样与另外两份互不串写 */
   duomi: DuomiOptionsForm;
+  /** Grsai：只编辑 model_overrides（其余 adapter_options 原样保留，不在此表单覆盖） */
+  grsaiOverridesText: string;
 }
 
 const emptyForm = (mode: MultiKeyMode = "random"): ChannelForm => ({
@@ -133,6 +140,7 @@ const emptyForm = (mode: MultiKeyMode = "random"): ChannelForm => ({
   opts: emptyAutoDLForm(),
   metaso: emptyMetasoForm(),
   duomi: emptyDuomiForm(),
+  grsaiOverridesText: "",
 });
 
 const formFromChannel = (ch: ChannelItem): ChannelForm => ({
@@ -160,6 +168,8 @@ const formFromChannel = (ch: ChannelItem): ChannelForm => ({
   metaso: metasoOptionsToForm(ch.adapter_options),
   // 第三份同理（多米四块配置与 Metaso/AutoDL 的键完全不重叠，互不影响）
   duomi: duomiOptionsToForm(ch.adapter_options),
+  // Grsai 只编辑 model_overrides；其余配置由保存时的合并逻辑原样保留
+  grsaiOverridesText: stringifyGrsaiOverrides(ch.adapter_options?.model_overrides),
 });
 /**
  * 渠道新建 / 编辑抽屉（模型服务的「新建渠道」与渠道条上的「编辑」共用）。
@@ -303,6 +313,10 @@ export function ChannelForm({
   const optsBuild = useMemo(() => buildAutoDLOptions(form.opts), [form.opts]);
   const metasoBuild = useMemo(() => buildMetasoOptions(form.metaso), [form.metaso]);
   const duomiBuild = useMemo(() => buildDuomiOptions(form.duomi), [form.duomi]);
+  const grsaiOverridesBuild = useMemo(
+    () => parseGrsaiOverrides(form.grsaiOverridesText),
+    [form.grsaiOverridesText],
+  );
   /**
    * 覆盖表的逐条错误合并成一行交给 `Field.hint`。
    *
@@ -344,7 +358,10 @@ export function ChannelForm({
    * （等于用 AutoDL 的默认值覆盖别人的配置）。此时保持「不传 = 不修改」。
    */
   const optionsKnown =
-    form.adapterId === "autodl" || form.adapterId === "metaso" || form.adapterId === "duomiapi";
+    form.adapterId === "autodl" ||
+    form.adapterId === "metaso" ||
+    form.adapterId === "duomiapi" ||
+    form.adapterId === "grsai";
   // 当前适配器该用哪一份：未知形状时两者皆空（不渲染、不校验、不下发）
   const optionsForm = optionsEnabled && optionsKnown ? form.adapterId : "";
   const optionsErrors: Record<string, string> =
@@ -354,7 +371,9 @@ export function ChannelForm({
         ? (duomiBuild.errors as Record<string, string>)
         : optionsForm === "autodl"
           ? (optsBuild.errors as Record<string, string>)
-          : {};
+          : optionsForm === "grsai" && grsaiOverridesBuild.error
+            ? { model_overrides: grsaiOverridesBuild.error }
+            : {};
   const optionsValue: Record<string, unknown> | null =
     optionsForm === "metaso"
       ? metasoBuild.value
@@ -362,7 +381,9 @@ export function ChannelForm({
         ? duomiBuild.value
         : optionsForm === "autodl"
           ? optsBuild.value
-          : null;
+          : optionsForm === "grsai" && grsaiOverridesBuild.value
+            ? mergeGrsaiAdapterOptions(channel?.adapter_options, grsaiOverridesBuild.value)
+            : null;
 
   // 下拉文案用中文名（规格是 `spec:<slug>`，直接显示等于让运营读标识符）；
   // 值永远是 id，回填与保存都只认 id。
@@ -997,6 +1018,34 @@ export function ChannelForm({
                 placeholder={'{\n  "my-seedance-lite": { "protocol": "seedance", "upstream_model": "doubao-seedance-lite-260101" }\n}'}
                 value={form.duomi.overridesText}
                 onChange={(e) => setDuomi("overridesText", e.target.value)}
+              />
+            </Field>
+          </>
+        ) : null}
+
+        {optionsForm === "grsai" ? (
+          <>
+            <div className="blk-title">
+              模型协议覆盖（可选，JSON）
+              <span className="hint-inline">
+                <Tip text="内置档案只是默认推断，不是白名单。新模型若命名无法推断协议，在这里按平台模型 ID 指定 protocol；其余 Grsai 配置（鉴权/路径/档位映射）保持原值不变。" />
+              </span>
+            </div>
+            <Field
+              label="model_overrides"
+              htmlFor="chz-grsai-ov"
+              tip={'形状：{"平台模型ID": {"protocol": "..."}}；留空 = 不配置；上限 4096 字节'}
+              hint={grsaiOverridesBuild.error}
+              hintWarn={!!grsaiOverridesBuild.error}
+            >
+              <textarea
+                id="chz-grsai-ov"
+                className="mono"
+                rows={8}
+                spellCheck={false}
+                placeholder={'{\n  "my-video-model": { "protocol": "video.wan" }\n}'}
+                value={form.grsaiOverridesText}
+                onChange={(e) => setField("grsaiOverridesText", e.target.value)}
               />
             </Field>
           </>

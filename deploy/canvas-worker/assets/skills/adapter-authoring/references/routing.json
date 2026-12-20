@@ -1,0 +1,37 @@
+{
+  "schema_version": 2,
+  "description": "适配器作者知识包（2.0）索引。always_read 由系统提示全文注入；read_on_demand 按症状选读，不要通读。",
+  "always_read": ["references/contract.md", "references/ops-handlers.md"],
+  "read_on_demand": {
+    "references/wire-requests.md": "拼 URL/body/multipart、遇到 404 或 /v1 双拼、要处理 SSE 整包",
+    "references/field-placement.md": "不确定时长/画幅/分辨率/参考图放哪，或想问 encoding 是否生效",
+    "references/errors.md": "要抛错、要映射 HTTP、429 或轮询 404 拿不准",
+    "references/limits.md": "体积/超时/域名/并发/熔断相关",
+    "references/checklist.md": "源码写完，准备 writeDraft 前逐条自检",
+    "references/troubleshooting.md": "validate 通过但跑不通，或同一错误反复出现",
+    "references/template.mjs.md": "需要一份能跑的最小骨架",
+    "references/recipes/async-image.md": "图片接口只回任务号，要轮询才出图",
+    "references/recipes/video-poll.md": "视频/音乐是提交 + 轮询，需要状态词映射",
+    "references/recipes/base-path.md": "baseUrl 带不带 /v1、路径 404、网关要加前缀、要转交给另一个包",
+    "references/recipes/composite-taskid.md": "一次提交返回多个任务号，或任务号要带端点/变体信息",
+    "references/recipes/artifact-delivery.md": "产物 URL 有有效期、防盗链、相对路径、base64",
+    "references/recipes/auth-variants.md": "鉴权不是 Bearer、要签名、key 放 query、两个头",
+    "references/recipes/cancel-404.md": "有取消接口，或 404 不知道算未就绪还是过期",
+    "references/recipes/multipart-upload.md": "要传文件、字段名带 []、需要先上传换 file_id"
+  },
+  "hard_rules": [
+    "meta 必须是纯字面量，且以行首 } 收尾",
+    "meta.id 必须等于文件名；ops 必须等于 dialects[].ops 的并集",
+    "单文件零依赖：禁止 import / require / node: / process / Buffer / globalThis / eval / 裸 fetch",
+    "body 接受 string / 普通对象（宿主自动 JSON）/ {base64,mime} / {multipart}；变量形态不确定时显式 JSON.stringify",
+    "产物 URL 必须是 http(s) 绝对地址",
+    "失败必须 throw 带 code 与 phase，禁止 catch {} 吞错",
+    "每个声明的 op 都要有 handler，或统一用 invoke",
+    "不要使用 ctx.config.modelId / ctx.config.path（不存在）",
+    "不要依赖 encoding 组装字段（custom 方言只认 refs 与 count）",
+    "create/draft 场景不要调用 plugin.install，导入交给用户",
+    "plugin.validate 未通过不得 install；新导入插件至少一个 dialect 与一个 op",
+    "绝不把 ctx.config.apiKey 写进日志、错误消息或回显；只有文档要求时才拼 query key",
+    "源码较长时先写 meta + 骨架，再逐步补 handler；输出被截断时拆小重试"
+  ]
+}

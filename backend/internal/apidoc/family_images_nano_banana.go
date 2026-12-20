@@ -11,6 +11,13 @@ package apidoc
 //   - 尺寸的官方字段名是 `image_size`，只收 1K / 2K / 4K（K 必须大写），没有像素写法；
 //   - 画幅是独立字段 `aspect_ratio`（11 个取值），不是 size 的写法。
 
+// NanoBananaAspectValues 是 Nano Banana 系列对外声明的画幅枚举（唯一来源）。
+// 预设能力（nano-banana-3 的 aspects）与文档枚举都由它派生/由测试对齐，避免两处漂移。
+var NanoBananaAspectValues = []string{
+	"auto", "1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9",
+	"1:4", "4:1", "1:8", "8:1",
+}
+
 var docsImagesNanoBanana = []FamilyEndpoint{
 	{
 		Doc: DocumentKey{Kind: KindImagesGenerations},
@@ -26,10 +33,11 @@ var docsImagesNanoBanana = []FamilyEndpoint{
 				plat("size", TypeString, ReqOptional, "模型默认", "输出分辨率：1K / 2K / 4K（K 必须大写）。").
 					withNote("官方字段名是 `image_size`，平台两种写法都认，出站统一发 `image_size`。" +
 						"像素写法会原样转发，但官方只承诺档位词——写了像素由模型提供方判定。" +
-						"只有 gemini-3-pro-image-preview（nano-banana-pro）与 gemini-3.1-flash-image-preview（nano-banana-2）接受该参数。"),
+						"nano-banana-pro / nano-banana-2 / nano-banana-3 等型号接受该参数。"),
 				std("aspect_ratio", TypeString, ReqOptional, "auto", "画幅比例。").
-					withEnum("auto", "1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9").
-					withNote("官方原文：不传则自适应，**单参考图尽量不要传这个参数**（会强行改变构图）。"),
+					withEnum(NanoBananaAspectValues...).
+					withNote("官方原文：不传则自适应，**单参考图尽量不要传这个参数**（会强行改变构图）。" +
+						"`1:4 / 4:1 / 1:8 / 8:1` 仅 nano-banana-2 / 2.1 / 3 支持。"),
 				std("image", TypeAny, ReqOptional, "—", "参考图：公网 http(s) 直链组成的数组（最多 10 张）。").
 					withNote("官方字段名是 `image_urls`，平台两种写法都认；**不支持 base64**（官方原文：只支持链接形式）。" +
 						"本地文件请用「图生图（图片编辑）」上传。带参考图时平台自动切到编辑端点，字段集不变。"),
@@ -128,7 +136,7 @@ var docsImagesNanoBanana = []FamilyEndpoint{
 				formParam(plat("prompt", TypeString, ReqRequired, "—", "修改指令。")),
 				formParam(std("size", TypeString, ReqOptional, "模型默认", "输出分辨率：1K / 2K / 4K。")),
 				formParam(std("aspect_ratio", TypeString, ReqOptional, "auto", "画幅比例，取值同「文生图」。")).
-					withEnum("auto", "1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9"),
+					withEnum(NanoBananaAspectValues...),
 				formParam(std("n", TypeInteger, ReqOptional, "1", "张数：原样转发，按实际交付张数结算。")),
 				formParam(std("response_format", TypeString, ReqOptional, "url", "返回链接还是内嵌 base64（平台字段，不发给模型）。")).
 					withEnum("url", "b64_json"),

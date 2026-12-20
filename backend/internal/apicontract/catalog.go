@@ -381,6 +381,14 @@ var catalog = []Endpoint{
 			"标识可枚举，所以「不存在」与「标识格式不合法」返回同一个码。",
 	},
 	{
+		Key: "apps.docs", Group: GroupApp, Title: "查询应用协议与关于文档",
+		Method: "GET", Path: "/api/apps/:slug/docs", Auth: AuthOpen,
+		Media:  MediaJSON,
+		Public: &PublicPolicy{RouteLimit: 300, MaxAge: 60},
+		Notes: "**不需要凭证**。返回四份法律文档与「关于我们」的生效正文（自定义优先，否则内置通用模板）；" +
+			"单独成端点是为了避免几十 KB 长正文拖累 profile 冷启动，缓存策略独立。",
+	},
+	{
 		Key: "apps.notices", Group: GroupApp, Title: "查询应用生效公告",
 		Method: "GET", Path: "/api/apps/:slug/notices", Auth: AuthOpen,
 		Media:  MediaJSON,
@@ -400,21 +408,110 @@ var catalog = []Endpoint{
 			"无已发布版本时 `release` 为 `null`，终端据此隐藏「检查更新」。",
 	},
 	{
-		Key: "apps.site", Group: GroupApp, Title: "查询应用官网公开配置",
-		Method: "GET", Path: "/api/apps/:slug/site", Auth: AuthOpen,
+		Key: "apps.plugin_catalog", Group: GroupApp, Title: "查询应用插件目录",
+		Method: "GET", Path: "/api/apps/:slug/plugin-catalog", Auth: AuthOpen,
 		Media:  MediaJSON,
 		Public: &PublicPolicy{RouteLimit: 300, MaxAge: 30},
-		Notes: "**不需要凭证**。返回官网所需的品牌、首屏、作品、教程、导航、下载、SEO、联系与备案配置。" +
-			"品牌字段复用应用品牌；下载版本来自最近发布；媒资地址是**绝对地址**，可直接用于独立部署的官网。" +
-			"官网关闭时返回 `{enabled:false, brandName}` 兼容形态。",
+		Notes: "**不需要凭证**。返回应用公开插件目录：只含已发布版本的插件组，" +
+			"每组最多 10 个已发布版本、最多 100 组；媒资地址是**绝对地址**。",
 	},
 	{
-		Key: "apps.asset", Group: GroupApp, Title: "读取应用官网友好媒资",
+		Key: "apps.asset", Group: GroupApp, Title: "读取应用插件资产",
 		Method: "GET", Path: "/api/apps/:slug/assets/:assetID", Auth: AuthOpen,
 		Media:  MediaBinary,
 		Public: &PublicPolicy{RouteLimit: 600, MaxAge: 31536000},
-		Notes: "**不需要凭证**。官网模块上传的图片/视频，按内容 sha256 发 ETag；" +
-			"支持 Range/206（视频拖动）。云端存储可直接 302 到公开地址，本地存储流式输出。",
+		Notes: "**不需要凭证**。应用插件包与插件图标，按内容 sha256 发 ETag；" +
+			"支持 Range/206。云端存储可直接 302 到公开地址，本地存储流式输出。",
+	},
+	{
+		Key: "apps.works_meta", Group: GroupApp, Title: "查询作品分享引导",
+		Method: "GET", Path: "/api/apps/:slug/works/meta", Auth: AuthOpen,
+		Media:  MediaJSON,
+		Public: &PublicPolicy{RouteLimit: 300, MaxAge: 30},
+		Notes: "**不需要凭证**。返回作品分类与发布限额（封面/视频/项目包上限与允许后缀）；" +
+			"后缀集合由平台 uploads 配置派生，客户端不得另写一份。",
+	},
+	{
+		Key: "apps.works_list", Group: GroupApp, Title: "查询灵感广场作品",
+		Method: "GET", Path: "/api/apps/:slug/works", Auth: AuthOpen,
+		Media:  MediaJSON,
+		Public: &PublicPolicy{RouteLimit: 300, MaxAge: 30},
+		Notes: "**不需要凭证**。只返回**审核通过**的作品；支持 category/q/page/page_size（≤48）；" +
+			"列表只含作者名与封面路径，不含头像或绝对地址。",
+	},
+	{
+		Key: "apps.works_detail", Group: GroupApp, Title: "查询作品详情",
+		Method: "GET", Path: "/api/apps/:slug/works/:wid", Auth: AuthOpen,
+		Media:  MediaJSON,
+		Public: &PublicPolicy{RouteLimit: 300, MaxAge: 30},
+		Notes: "**不需要凭证**。未通过审核 / 不存在 / 已下架统一 404（不暴露存在性）；" +
+			"项目大小来自 project 资产，不存在重复列。",
+	},
+	{
+		Key: "apps.works_asset_cover", Group: GroupApp, Title: "读取作品封面",
+		Method: "GET", Path: "/api/apps/:slug/works/:wid/assets/cover", Auth: AuthOpen,
+		Media:  MediaBinary,
+		Public: &PublicPolicy{RouteLimit: 600, MaxAge: 3600},
+		Notes:  "**不需要凭证**。按内容 sha256 发 ETag；仅审核通过的作品可读，其余 404。",
+	},
+	{
+		Key: "apps.works_asset_video", Group: GroupApp, Title: "读取作品演示视频",
+		Method: "GET", Path: "/api/apps/:slug/works/:wid/assets/video", Auth: AuthOpen,
+		Media:  MediaBinary,
+		Public: &PublicPolicy{RouteLimit: 600, MaxAge: 3600},
+		Notes:  "**不需要凭证**。按内容 sha256 发 ETag，支持 Range/206（视频拖动）。",
+	},
+	{
+		Key: "apps.works_download", Group: GroupApp, Title: "下载作品项目包",
+		Method: "GET", Path: "/api/apps/:slug/works/:wid/download", Auth: AuthOpen,
+		Media:  MediaBinary,
+		Public: &PublicPolicy{RouteLimit: 60, MaxAge: 60},
+		Notes: "**不需要凭证**。只允许已通过审核的作品；下载即累加克隆数；" +
+			"响应头由 handler 覆盖为 `no-store`，文件名按 RFC 5987 编码。",
+	},
+	{
+		Key: "works.mine", Group: GroupApp, Title: "查询我的分享",
+		Method: "GET", Path: "/api/apps/:slug/works/mine", Auth: AuthReader,
+		Media: MediaJSON,
+		Notes: "Bearer 会话票或 API KEY；返回本人在该应用下的全部作品（含草稿/驳回/下架）与驳回原因。",
+	},
+	{
+		Key: "works.create", Group: GroupApp, Title: "创建作品分享草稿",
+		Method: "POST", Path: "/api/apps/:slug/works", Auth: AuthSession,
+		Media: MediaJSON,
+		Notes: "**只接受会话票**（API KEY 一律 403 session_required）。" +
+			"请求体携带打包阶段得到的项目名/版本/摘要；服务端据此去重（同项目待审/已发布拒绝）。",
+	},
+	{
+		Key: "works.asset_cover", Group: GroupApp, Title: "上传作品封面",
+		Method: "PUT", Path: "/api/apps/:slug/works/:wid/assets/cover", Auth: AuthSession,
+		Media: MediaJSON,
+		Notes: "原始字节流（非 multipart）；必须携带 Content-Length 与 X-File-Ext；" +
+			"扩展名与魔数双校验，上限由 works/meta 下发。",
+	},
+	{
+		Key: "works.asset_video", Group: GroupApp, Title: "上传作品演示视频",
+		Method: "PUT", Path: "/api/apps/:slug/works/:wid/assets/video", Auth: AuthSession,
+		Media: MediaJSON,
+		Notes: "同封面；视频上限更高，服务端只做容器/魔数/大小校验，可播性由审核拦截。",
+	},
+	{
+		Key: "works.asset_project", Group: GroupApp, Title: "上传作品项目包",
+		Method: "PUT", Path: "/api/apps/:slug/works/:wid/assets/project", Auth: AuthSession,
+		Media: MediaJSON,
+		Notes: "ZIP 原始流；服务端只校验 ZIP 魔数与大小，不在服务端解压；摘要用于提交时与草稿声明比对。",
+	},
+	{
+		Key: "works.submit", Group: GroupApp, Title: "提交作品审核",
+		Method: "POST", Path: "/api/apps/:slug/works/:wid/submit", Auth: AuthSession,
+		Media: MediaJSON,
+		Notes: "三件资产齐全且项目包摘要与草稿一致才可提交；日提交数上限由服务端常量控制。",
+	},
+	{
+		Key: "works.delete", Group: GroupApp, Title: "删除我的作品草稿",
+		Method: "DELETE", Path: "/api/apps/:slug/works/:wid", Auth: AuthSession,
+		Media: MediaEmpty,
+		Notes: "**仅 draft/rejected 可删**；已通过/已下架只能由管理员下架或删除。删除同时清理存储对象。",
 	},
 	{
 		Key: "apps.list", Group: GroupApp, Title: "查询我已接入的应用",

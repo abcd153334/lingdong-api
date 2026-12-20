@@ -1,0 +1,9 @@
+{
+  "schema_version": 2,
+  "base_fields": ["mechanicalBlock", "shotFactsBlock"],
+  "variant_fields": {},
+  "conditional_fields": [
+    { "key": "repairBlock", "when": "nonempty" },
+    { "key": "videoPromptFormatBlock", "when": "nonempty" }
+  ]
+}

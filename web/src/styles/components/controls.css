@@ -852,3 +852,101 @@ textarea {
     width: 100%;
   }
 }
+
+/* 品牌页签：微信二维码上传 + 协议/关于 5 列按钮 */
+.brand-qr-field {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.brand-qr-preview {
+  width: 96px;
+  height: 96px;
+  object-fit: contain;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--bg-2, transparent);
+}
+.brand-qr-empty {
+  display: grid;
+  place-items: center;
+  width: 96px;
+  height: 96px;
+  border: 1px dashed var(--border);
+  border-radius: var(--r-sm);
+  color: var(--t3);
+  font-size: 12px;
+}
+.brand-qr-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.brand-doc-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 4px;
+}
+.brand-doc-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.brand-doc-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--t1);
+}
+.brand-doc-row {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+}
+.brand-doc-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--bg-2, transparent);
+  color: var(--t1);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+.brand-doc-btn:hover {
+  border-color: var(--primary);
+}
+.brand-doc-btn__title {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 500;
+}
+.brand-doc-btn__state {
+  font-size: 11px;
+  color: var(--t3);
+}
+.brand-doc-btn__state.is-custom {
+  color: var(--primary);
+}
+@media (max-width: 1023px) {
+  .brand-doc-row {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (max-width: 767px) {
+  .brand-doc-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

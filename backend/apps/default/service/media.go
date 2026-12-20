@@ -1,6 +1,7 @@
 package service
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -8,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path"
 	"strings"
 	"time"
 
@@ -20,19 +22,26 @@ import (
 	"lingdong-api/internal/service/upload"
 )
 
-// MaxMediaBytes 是官网单个媒资的上限（64MB，与旧官网一致）。
-const MaxMediaBytes = 64 << 20
+// MaxPackageBytes 是内容包体的上限（20MB，与桌面安装器一致）。
+const MaxPackageBytes = 20 << 20
+
+// MaxIconBytes 是插件图标的上限（2MB）。
+const MaxIconBytes = 2 << 20
 
 var (
-	ErrMediaEmpty       = errors.New("site media: 文件内容为空")
-	ErrMediaTooLarge    = errors.New("site media: 文件超过 64MB")
-	ErrMediaType        = errors.New("site media: 只支持 PNG/JPEG/WEBP/GIF/MP4/WEBM")
-	ErrMediaNotFound    = errors.New("site media: 媒资不存在")
-	ErrStorageNotReady  = errors.New("site media: 平台尚未配置存储位置")
-	ErrStorageUnhealthy = errors.New("site media: 存储服务不可用")
+	ErrMediaEmpty       = errors.New("content media: 文件内容为空")
+	ErrMediaNotFound    = errors.New("content media: 媒资不存在")
+	ErrStorageNotReady  = errors.New("content media: 平台尚未配置存储位置")
+	ErrStorageUnhealthy = errors.New("content media: 存储服务不可用")
+
+	ErrPackageTooLarge = errors.New("content package: 文件超过 20MB")
+	ErrPackageType     = errors.New("content package: 只支持 zip")
+
+	ErrIconTooLarge = errors.New("content icon: 图标超过 2MB")
+	ErrIconType     = errors.New("content icon: 图标必须是图片")
 )
 
-// MediaInput 是一次官网媒资上传。
+// MediaInput 是一次插件包或插件图标上传。
 type MediaInput struct {
 	AppID        uint64
 	CreatedBy    uint64
@@ -41,25 +50,74 @@ type MediaInput struct {
 	Reader       io.Reader
 }
 
-// SaveMedia 保存一个媒资并返回记录（同应用同 sha256 幂等复用）。
-func SaveMedia(ctx context.Context, gdb *gorm.DB, in MediaInput) (*dm.Media, error) {
-	if in.Size > MaxMediaBytes {
-		return nil, ErrMediaTooLarge
+// SavePackageMedia 保存一个内容包体（zip），同应用同 sha256 幂等复用。
+//
+// 只读根清单派生身份，不落盘解压；解压安全由桌面安装器唯一负责。
+func SavePackageMedia(ctx context.Context, gdb *gorm.DB, in MediaInput) (*dm.Media, PackageDetected, error) {
+	if in.Size > MaxPackageBytes {
+		return nil, PackageDetected{}, ErrPackageTooLarge
 	}
-	body, err := io.ReadAll(io.LimitReader(in.Reader, MaxMediaBytes+1))
+	body, err := io.ReadAll(io.LimitReader(in.Reader, MaxPackageBytes+1))
+	if err != nil {
+		return nil, PackageDetected{}, err
+	}
+	if err := validateZipPackage(body); err != nil {
+		return nil, PackageDetected{}, err
+	}
+	detected, err := DetectPackage(body)
+	if err != nil {
+		return nil, PackageDetected{}, err
+	}
+	in.OriginalName = cleanPackageFileName(in.OriginalName)
+	rec, err := persistMedia(ctx, gdb, in, body, dm.MediaKindPackage, "application/zip", "zip", "app-default/packages")
+	return rec, detected, err
+}
+
+// SaveIconMedia 保存插件图标（图片，2MB 上限），同应用同 sha256 幂等复用。
+func SaveIconMedia(ctx context.Context, gdb *gorm.DB, in MediaInput) (*dm.Media, error) {
+	if in.Size > MaxIconBytes {
+		return nil, ErrIconTooLarge
+	}
+	body, err := io.ReadAll(io.LimitReader(in.Reader, MaxIconBytes+1))
 	if err != nil {
 		return nil, err
 	}
 	if len(body) == 0 {
 		return nil, ErrMediaEmpty
 	}
-	if len(body) > MaxMediaBytes {
-		return nil, ErrMediaTooLarge
+	if len(body) > MaxIconBytes {
+		return nil, ErrIconTooLarge
 	}
 	kind, mime, ext, ok := detectMedia(body)
-	if !ok {
-		return nil, ErrMediaType
+	if !ok || kind != dm.MediaKindImage {
+		return nil, ErrIconType
 	}
+	in.OriginalName = cleanPackageFileName(in.OriginalName)
+	return persistMedia(ctx, gdb, in, body, dm.MediaKindImage, mime, ext, "app-default/icons")
+}
+
+// validateZipPackage 只确认是 zip 且中央目录可读，不展开条目。
+func validateZipPackage(body []byte) error {
+	if len(body) == 0 {
+		return ErrMediaEmpty
+	}
+	if !(bytes.HasPrefix(body, []byte("PK\x03\x04")) || bytes.HasPrefix(body, []byte("PK\x05\x06"))) {
+		return ErrPackageType
+	}
+	if _, err := zip.NewReader(bytes.NewReader(body), int64(len(body))); err != nil {
+		return ErrPackageType
+	}
+	return nil
+}
+
+// persistMedia 是唯一写存储 + 写 media 的入口：sha 复用、PutActive、唯一冲突回查、失败删对象。
+func persistMedia(
+	ctx context.Context,
+	gdb *gorm.DB,
+	in MediaInput,
+	body []byte,
+	kind, mime, ext, prefix string,
+) (*dm.Media, error) {
 	sum := sha256.Sum256(body)
 	sha := hex.EncodeToString(sum[:])
 
@@ -72,7 +130,7 @@ func SaveMedia(ctx context.Context, gdb *gorm.DB, in MediaInput) (*dm.Media, err
 	}
 
 	id := strings.ToLower(ulid.New())
-	key := fmt.Sprintf("app-default/site/%s/%s.%s", time.Now().UTC().Format("20060102"), id, ext)
+	key := fmt.Sprintf("%s/%s/%s.%s", prefix, time.Now().UTC().Format("20060102"), id, ext)
 	ref, perr := storage.PutActive(ctx, key, bytes.NewReader(body), int64(len(body)), mime)
 	if perr != nil {
 		if errors.Is(perr, storage.ErrNotConfigured) {
@@ -85,7 +143,7 @@ func SaveMedia(ctx context.Context, gdb *gorm.DB, in MediaInput) (*dm.Media, err
 		StorageBackend: ref.Backend, StorageBucket: ref.Bucket, StorageKey: ref.Key,
 		OriginalName: strings.TrimSpace(in.OriginalName), CreatedBy: in.CreatedBy, CreatedAt: time.Now().UTC(),
 	}
-	err = gdb.WithContext(ctx).Table(rec.TableName()).Create(map[string]any{
+	err := gdb.WithContext(ctx).Table(rec.TableName()).Create(map[string]any{
 		"id": rec.ID, "app_id": rec.AppID, "kind": rec.Kind, "mime": rec.MIME,
 		"size": rec.Size, "sha256": rec.SHA256,
 		"storage_backend": rec.StorageBackend, "storage_bucket": rec.StorageBucket, "storage_key": rec.StorageKey,
@@ -103,6 +161,30 @@ func SaveMedia(ctx context.Context, gdb *gorm.DB, in MediaInput) (*dm.Media, err
 		return nil, err
 	}
 	return rec, nil
+}
+
+// cleanPackageFileName 只保留文件名本身，去掉路径、控制字符并限制长度。
+func cleanPackageFileName(name string) string {
+	name = strings.ReplaceAll(strings.TrimSpace(name), "\\", "/")
+	name = path.Base(name)
+	if name == "." || name == "/" {
+		name = ""
+	}
+	name = strings.Map(func(r rune) rune {
+		if r < 32 || r == 127 {
+			return -1
+		}
+		return r
+	}, name)
+	name = strings.Join(strings.Fields(name), " ")
+	runes := []rune(name)
+	if len(runes) > 120 {
+		name = string(runes[:120])
+	}
+	if name == "" {
+		return "package.zip"
+	}
+	return name
 }
 
 // LookupMedia 按应用 + 媒资 ID 取记录。
@@ -133,7 +215,7 @@ func detectMedia(body []byte) (kind, mime, ext string, ok bool) {
 	if len(head) > 512 {
 		head = head[:512]
 	}
-	family, danger := upload.DetectFamily(head)
+	_, danger := upload.DetectFamily(head)
 	if danger {
 		return "", "", "", false
 	}
@@ -146,10 +228,6 @@ func detectMedia(body []byte) (kind, mime, ext string, ok bool) {
 		return dm.MediaKindImage, "image/gif", "gif", true
 	case bytes.HasPrefix(head, []byte("RIFF")) && len(head) >= 12 && bytes.Equal(head[8:12], []byte("WEBP")):
 		return dm.MediaKindImage, "image/webp", "webp", true
-	case family == "ftyp":
-		return dm.MediaKindVideo, "video/mp4", "mp4", true
-	case family == "webm":
-		return dm.MediaKindVideo, "video/webm", "webm", true
 	default:
 		return "", "", "", false
 	}

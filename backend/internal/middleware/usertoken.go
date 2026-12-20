@@ -211,7 +211,7 @@ func attachSessionUser(c *gin.Context, ticket string) bool {
 		return false
 	}
 	if u.Status == 2 {
-		response.FailDef(c, errs.Forbidden)
+		response.FailDef(c, errs.UserDisabled)
 		return false
 	}
 	// 临时口令闸：/api/user/* 与门户共用同一份判据与白名单（auth.go）。
@@ -223,6 +223,7 @@ func attachSessionUser(c *gin.Context, ticket string) bool {
 	c.Set("role", int(u.Role))
 	c.Set("username", u.Username)
 	c.Set("session_id", sess.ID)
+	c.Set("session_expires_at", sess.ExpiresAt)
 	c.Set("auth_channel", "session-token")
 	// 续期与门户共用同一条节流路径：token 客户端同样是"活跃即续期"，
 	// 否则 7 天绝对过期会让长期运行的脚本毫无预兆地掉线。
@@ -262,7 +263,7 @@ func attachKeyUser(c *gin.Context, token string) (func(), bool) {
 		return func() {}, false
 	}
 	if u.Status == 2 {
-		response.FailDef(c, errs.Forbidden)
+		response.FailDef(c, errs.UserDisabled)
 		return func() {}, false
 	}
 	// 临时口令闸（与 attachSessionUser 同一判据）。放在 RPM/并发闸**之前**：

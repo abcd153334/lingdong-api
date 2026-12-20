@@ -47,6 +47,7 @@ const (
 	// 与"改个后台名字"不是一个追责等级。尤其是 app.maintenance ——
 	// 一次误开就是全应用 503，必须能单独筛出来。
 	ActionAppBrandUpdate   = "app.brand.update"
+	ActionAppBrandDocUpdate = "app.brand.doc.update"
 	ActionAppNoticeCreate  = "app.notice.create"
 	ActionAppNoticeUpdate  = "app.notice.update"
 	ActionAppNoticeDelete  = "app.notice.delete"
@@ -55,9 +56,14 @@ const (
 	ActionAppReleaseStatus = "app.release.status"
 	ActionAppReleaseDelete = "app.release.delete"
 	ActionAppMaintenance   = "app.maintenance"
-	// 官网配置与应用包媒资。官网直接面向外部访客，改动必须可追责。
-	ActionAppSiteUpdate      = "app.site.update"
-	ActionAppSiteAssetUpload = "app.site.asset.upload"
+	// 应用插件管理与插件资产上传。插件目录面向外部用户，改动必须可追责。
+	ActionAppContentPluginUpdate = "app.content_plugin.update"
+	ActionAppContentAssetUpload  = "app.content_asset.upload"
+	// 分享作品审核：通过/驳回会直接改变灵感广场的可见内容，下架与硬删不可逆，
+	// 三个动作分开登记，事后能回答「谁让这个作品出现/消失」。
+	ActionWorksReview  = "works.review"
+	ActionWorksOffline = "works.offline"
+	ActionWorksDelete  = "works.delete"
 	// 运营配置：自定义本地模型使用策略。
 	//
 	// 该开关决定终端用户能否在桌面端使用本地模型，属于**权限开关**，
@@ -105,6 +111,19 @@ const (
 	// 为什么单独登记：规格是「数据驱动的适配器代码」，改一份会立刻影响所有引用它的渠道，
 	// 敏感度与 channel.* 同级。四个动作不合并：
 	// create/update 改的是行为，status 只改"是否参与选路"，delete 是不可逆的（渠道随即失联）。
+	// 画布云项目（管理台「云项目」页签）：停用/恢复与硬删除都必须可追溯。
+	//
+	// 与「用户自己删项目」分开：管理台删除会连带清理长期存储对象，
+	// 事后排查「我的素材怎么没了」时必须能定位到是谁执行的管理动作。
+	ActionCanvasProjectStatus = "canvas_project.status"
+	ActionCanvasProjectDelete = "canvas_project.delete"
+
+	// 本地模型权重（管理台「本地模型」页签）：安装/卸载/启停会立刻改变全平台的可执行能力，
+	// 事后必须能回答「谁把某个模型装上、卸掉或停掉了」。
+	ActionCanvasLocalModelInstall   = "canvas_local_model.install"
+	ActionCanvasLocalModelUninstall = "canvas_local_model.uninstall"
+	ActionCanvasLocalModelStatus    = "canvas_local_model.status"
+
 	ActionAdapterSpecCreate = "adapter_spec.create"
 	ActionAdapterSpecUpdate = "adapter_spec.update"
 	ActionAdapterSpecStatus = "adapter_spec.status"
@@ -207,11 +226,13 @@ var AllowedActions = []string{
 
 	ActionAppCreate, ActionAppUpdate, ActionAppStatus,
 	ActionAppBrandUpdate,
+	ActionAppBrandDocUpdate,
 	ActionAppNoticeCreate, ActionAppNoticeUpdate, ActionAppNoticeDelete,
 	ActionAppReleaseCreate, ActionAppReleaseUpdate, ActionAppReleaseStatus, ActionAppReleaseDelete,
 	ActionAppMaintenance,
-	ActionAppSiteUpdate, ActionAppSiteAssetUpload,
+	ActionAppContentPluginUpdate, ActionAppContentAssetUpload,
 	ActionAppOperationsUpdate,
+	ActionWorksReview, ActionWorksOffline, ActionWorksDelete,
 
 	ActionVendorCreate, ActionVendorUpdate, ActionVendorDelete, ActionModelVendorProvenance,
 
@@ -229,6 +250,10 @@ var AllowedActions = []string{
 	ActionConfigAuth,
 
 	ActionAdapterSpecCreate, ActionAdapterSpecUpdate, ActionAdapterSpecStatus, ActionAdapterSpecDelete,
+
+	ActionCanvasProjectStatus, ActionCanvasProjectDelete,
+
+	ActionCanvasLocalModelInstall, ActionCanvasLocalModelUninstall, ActionCanvasLocalModelStatus,
 
 	ActionAgentApply, ActionAgentRollback, ActionAgentProposalReject,
 	ActionAgentDocCreate, ActionAgentDocDelete, ActionAgentSettings,

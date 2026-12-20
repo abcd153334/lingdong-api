@@ -50,6 +50,7 @@ var errPublicSnapshot = errors.New("app: 公开面快照不可用")
 var loadPublicApps = func(ctx context.Context) (map[string]*model.App, error) {
 	rows := make([]model.App, 0, 32)
 	if err := db.DB.WithContext(ctx).
+		Omit("LegalTerms", "LegalPrivacy", "LegalRecharge", "LegalDisclaimer", "AboutContent").
 		Order("id").
 		Limit(publicAppsLimit).Find(&rows).Error; err != nil {
 		return nil, err

@@ -16,12 +16,12 @@ import type { AdminAppBrand, AdminAppItem } from "@/types";
 const base: AdminAppItem = {
   id: 2,
   slug: "web-portal",
-  name: "官网门户",
+  name: "示例应用",
   description: "面向 C 端用户的站点",
   status: 1,
   allow_self_issue: true,
   access_mode: "self_service",
-  display_name: "官网门户",
+  display_name: "示例应用",
   tagline: "面向 C 端用户的站点",
   logo_url: "",
   maintenance_mode: false,
@@ -82,9 +82,12 @@ describe("brand validation", () => {
     logoIcon: "",
     contactName: "",
     contactEmail: "",
-    supportURL: "",
-    privacyURL: "",
-    termsURL: "",
+    helpURL: "",
+    wechatQrIcon: "",
+    qq: "",
+    icpFiling: "",
+    wangxinFiling: "",
+    modelFiling: "",
   };
 
   it("展示名称必填", () => {
@@ -92,13 +95,23 @@ describe("brand validation", () => {
   });
 
   it("只接受 http(s) 绝对地址", () => {
-    expect(validateBrand({ ...ok, supportURL: "/help" }).supportURL).toBeTruthy();
-    expect(validateBrand({ ...ok, supportURL: "javascript:alert(1)" }).supportURL).toBeTruthy();
-    expect(hasError(validateBrand({ ...ok, supportURL: "https://x.com/help" }))).toBe(false);
+    expect(validateBrand({ ...ok, helpURL: "/help" }).helpURL).toBeTruthy();
+    expect(validateBrand({ ...ok, helpURL: "javascript:alert(1)" }).helpURL).toBeTruthy();
+    expect(hasError(validateBrand({ ...ok, helpURL: "https://x.com/help" }))).toBe(false);
   });
 
   it("邮箱格式", () => {
     expect(validateBrand({ ...ok, contactEmail: "bad" }).contactEmail).toBeTruthy();
+  });
+
+  it("QQ 号仅接受 5-15 位数字", () => {
+    expect(validateBrand({ ...ok, qq: "abc123" }).qq).toBeTruthy();
+    expect(validateBrand({ ...ok, qq: "1234" }).qq).toBeTruthy();
+    expect(validateBrand({ ...ok, qq: "123456789" }).qq).toBeUndefined();
+  });
+
+  it("备案超长拦截", () => {
+    expect(validateBrand({ ...ok, icpFiling: "备".repeat(129) }).icpFiling).toBeTruthy();
   });
 });
 
@@ -110,16 +123,21 @@ describe("brand validation", () => {
  */
 describe("brand dirty tracking", () => {
   const server: AdminAppBrand = {
-    display_name: "官网门户",
+    display_name: "示例应用",
     tagline: "面向 C 端",
     intro: "",
     logo_icon: "",
     logo_url: "",
     contact_name: "",
     contact_email: "ops@example.com",
-    support_url: "",
-    privacy_url: "",
-    terms_url: "",
+    help_url: "",
+    wechat_qr_icon: "",
+    wechat_qr_url: "",
+    qq: "",
+    icp_filing: "",
+    wangxin_filing: "",
+    model_filing: "",
+    docs: [],
   };
 
   it("刚加载时不是脏的", () => {

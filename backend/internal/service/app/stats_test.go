@@ -71,7 +71,7 @@ func TestAdminBrandOfCarriesIconToken(t *testing.T) {
 		LogoIcon: "upload:abc", Tagline: "标语",
 	}
 
-	admin := AdminBrandOf(a, "https://cdn.example.com/i.png")
+	admin := AdminBrandOf(a, "https://cdn.example.com/i.png", "https://cdn.example.com/qr.png")
 	if admin.LogoIcon != "upload:abc" {
 		t.Fatalf("管理端品牌缺图标令牌: %+v", admin)
 	}
@@ -83,7 +83,7 @@ func TestAdminBrandOfCarriesIconToken(t *testing.T) {
 		t.Fatalf("展示名应回落后台名称，实际 %q", admin.DisplayName)
 	}
 
-	pub := BrandOf(a, "https://cdn.example.com/i.png")
+	pub := BrandOf(a, "https://cdn.example.com/i.png", "https://cdn.example.com/qr.png")
 	if pub.DisplayName != "后台名" {
 		t.Fatalf("公开面与后台必须用同一条回落规则，实际 %q", pub.DisplayName)
 	}

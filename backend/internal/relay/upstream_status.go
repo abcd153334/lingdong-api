@@ -15,7 +15,6 @@ package relay
 // 登记的码上）。因此 413 对外是 400 —— 文案里保留真实上游码，便于定位。
 
 import (
-	"fmt"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -44,12 +43,6 @@ func failUpstreamCaller(c *gin.Context, status int) bool {
 	if !ok {
 		return false
 	}
-	msg := fmt.Sprintf("上游拒绝了本次请求（HTTP %d），本次未扣费", status)
-	if status == http.StatusRequestEntityTooLarge {
-		msg += "：请求体超过该渠道上限，请压缩或拆分后重试"
-	} else {
-		msg += "；请检查参数后重试"
-	}
-	gateway.FailDef(c, def.WithMessage(msg))
+	gateway.FailDef(c, def.WithMessage(friendlyCallerMessage(status)))
 	return true
 }

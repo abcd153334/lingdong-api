@@ -42,7 +42,7 @@ func TestAppPublicProfile(t *testing.T) {
 	appsvc.ResetMaintenanceForTest()
 
 	if err := db.DB.Model(&model.App{}).Where("id = ?", app.ID).
-		Updates(map[string]any{"display_name": "灵动画影", "tagline": "一句话"}).Error; err != nil {
+		Updates(map[string]any{"display_name": "灵动画影", "tagline": "一句话", "help_url": "https://example.com/help"}).Error; err != nil {
 		t.Fatalf("写品牌失败: %v", err)
 	}
 
@@ -63,8 +63,22 @@ func TestAppPublicProfile(t *testing.T) {
 		t.Fatalf("slug = %v，期望 %q", d["slug"], app.Slug)
 	}
 	brand, _ := d["brand"].(map[string]any)
-	if brand["display_name"] != "灵动画影" || brand["tagline"] != "一句话" {
+	if brand["display_name"] != "灵动画影" || brand["tagline"] != "一句话" || brand["help_url"] != "https://example.com/help" {
 		t.Fatalf("品牌字段不对: %v", brand)
+	}
+	if _, ok := brand["support_url"]; ok {
+		t.Fatal("旧字段 support_url 已迁移为 help_url，不得继续下发")
+	}
+	if _, ok := brand["privacy_url"]; ok {
+		t.Fatal("旧字段 privacy_url 已迁移为品牌文档配置，不得继续下发")
+	}
+	if _, ok := brand["terms_url"]; ok {
+		t.Fatal("旧字段 terms_url 已迁移为品牌文档配置，不得继续下发")
+	}
+	for _, key := range []string{"wechat_qr_url", "qq", "icp_filing", "wangxin_filing", "model_filing"} {
+		if _, ok := brand[key]; !ok {
+			t.Fatalf("公开品牌缺少新字段 %s: %v", key, brand)
+		}
 	}
 	maint, _ := d["maintenance"].(map[string]any)
 	if maint["enabled"] != false {
@@ -77,6 +91,49 @@ func TestAppPublicProfile(t *testing.T) {
 	}
 	if _, ok := d["name"]; ok {
 		t.Fatal("公开面不得下发后台辨识名（brand.display_name 已覆盖展示需求）")
+	}
+}
+
+// TestAppPublicDocs 协议/关于文档独立公开端点：默认模板、自定义覆盖与缓存策略。
+func TestAppPublicDocs(t *testing.T) {
+	r, _ := setupUserAPI(t)
+	app := seedApp(t, "pub-docs")
+	appsvc.ResetPublicCacheForTest()
+
+	if err := db.DB.Model(&model.App{}).Where("id = ?", app.ID).
+		Updates(map[string]any{"display_name": "文档应用", "legal_terms": "## 自定义协议\n\n正文"}).Error; err != nil {
+		t.Fatalf("写文档失败: %v", err)
+	}
+
+	rec := publicGet(t, r, "/api/apps/"+app.Slug+"/docs", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("应 200，实际 %d %s", rec.Code, rec.Body.String())
+	}
+	if cc := rec.Header().Get("Cache-Control"); cc != "public, max-age=60" {
+		t.Fatalf("Cache-Control = %q，期望 public, max-age=60", cc)
+	}
+	d := dataOf(t, rec)
+	docs, _ := d["docs"].([]any)
+	if len(docs) != 5 {
+		t.Fatalf("文档数 = %d，期望 5", len(docs))
+	}
+	byKey := map[string]map[string]any{}
+	for _, raw := range docs {
+		item, _ := raw.(map[string]any)
+		key, _ := item["key"].(string)
+		byKey[key] = item
+	}
+	if byKey["terms"]["content"] != "## 自定义协议\n\n正文" {
+		t.Fatalf("terms 自定义正文未生效: %v", byKey["terms"])
+	}
+	privacy, _ := byKey["privacy"]["content"].(string)
+	if privacy == "" || !strings.Contains(privacy, "文档应用") {
+		t.Fatalf("privacy 应返回替换 app_name 的默认模板: %q", privacy)
+	}
+
+	notFound := publicGet(t, r, "/api/apps/no-such-app/docs", "")
+	if notFound.Code != http.StatusNotFound {
+		t.Fatalf("未知应用 docs 应 404，实际 %d", notFound.Code)
 	}
 }
 
@@ -255,10 +312,14 @@ func TestAppPublicRoutes(t *testing.T) {
 		"HEAD /api/apps/:slug/profile",
 		"GET /api/apps/:slug/notices",
 		"GET /api/apps/:slug/release",
+		"GET /api/apps/:slug/plugin-catalog",
 	} {
 		if !live[want] {
 			t.Fatalf("缺少路由 %s", want)
 		}
+	}
+	if live["GET /api/apps/:slug/site"] || live["HEAD /api/apps/:slug/site"] {
+		t.Fatal("旧官网站点路由 /api/apps/:slug/site 必须删除")
 	}
 	if live["GET /api/apps/:slug/runtime"] {
 		t.Fatal("旧聚合路由 /api/apps/:slug/runtime 必须删除（它会把在线状态交给匿名调用方）")

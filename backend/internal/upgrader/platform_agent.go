@@ -86,6 +86,66 @@ func readKV(path string) (map[string]string, error) {
 	return out, nil
 }
 
+// SyncReleaseEpoch 在一键更新成功后校正 deploy/.release 的 data_epoch。
+//
+// 自动更新走 `upgrade.sh --no-health`：切换后脚本立即记账，此时新后端可能还在
+// 执行数据迁移，tag-release --record-only 读到的仍是迁移前的旧指纹。健康校验
+// 通过后由 Go 用真实的迁移指纹覆盖，避免机器记录与库内 data_migrations 漂移。
+func (a *agentPlatform) SyncReleaseEpoch(epoch string) error {
+	epoch = strings.TrimSpace(epoch)
+	if epoch == "" {
+		return nil
+	}
+	// .release 是单行字段集；.release.history 是追加块，最后一次迁移指纹在末块。
+	for _, name := range []string{".release", ".release.history"} {
+		p := filepath.Join(a.p.DeployDir, name)
+		raw, err := os.ReadFile(p)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		text := string(raw)
+		changed := false
+		if name == ".release" {
+			lines := strings.Split(text, "\n")
+			for i, line := range lines {
+				if strings.HasPrefix(line, "data_epoch=") {
+					lines[i] = "data_epoch=" + epoch
+					changed = true
+				}
+			}
+			if changed {
+				text = strings.Join(lines, "\n")
+			}
+		} else {
+			i := strings.LastIndex(text, "data_epoch=")
+			if i >= 0 {
+				j := strings.IndexByte(text[i:], '\n')
+				if j < 0 {
+					text = text[:i] + "data_epoch=" + epoch
+				} else {
+					text = text[:i] + "data_epoch=" + epoch + text[i+j:]
+				}
+				changed = true
+			}
+		}
+		if !changed {
+			continue
+		}
+		tmp := p + ".tmp"
+		if err := os.WriteFile(tmp, []byte(text), 0o644); err != nil {
+			return err
+		}
+		if err := os.Rename(tmp, p); err != nil {
+			_ = os.Remove(tmp)
+			return err
+		}
+	}
+	return nil
+}
+
 // releaseInfo 读 `deploy/.release`（"这台机器现在跑的是哪一版"）。
 func (a *agentPlatform) releaseInfo() (releaseInfo, error) {
 	kv, err := readKV(filepath.Join(a.p.DeployDir, ".release"))
@@ -680,10 +740,6 @@ func (a *agentPlatform) PruneImages(ctx context.Context) {
 		return
 	}
 	repo := repoOf(rel.Image)
-	out, err := a.p.output(ctx, "", "docker", "images", repo, "--format", "{{.Tag}}")
-	if err != nil || out == "" {
-		return
-	}
 	// 暂存镜像的 tag 也要保留（它可能不是当前版本）。
 	stagedTag := ""
 	if _, img, e := a.stagedImage(); e == nil && img != "" && repoOf(img) == repo {
@@ -695,11 +751,30 @@ func (a *agentPlatform) PruneImages(ctx context.Context) {
 	if stagedTag != "" {
 		keep[stagedTag] = true
 	}
+	a.pruneImageRepo(ctx, repo, keep)
+	// 辅助服务镜像（plugin-runner / canvas-worker）与 backend 同 tag 发布、同属
+	// 更新产物，同样会每版累积；只回收 backend 会让它们把磁盘撑到阈值以下。
+	// 仓库名从 .env 读取（与 init-env.sh / compose 同一来源），缺失时跳过。
+	envKV, _ := readKV(filepath.Join(a.p.DeployDir, ".env"))
+	for _, key := range []string{"LD_RUNNER_IMAGE", "LD_CANVAS_WORKER_IMAGE"} {
+		auxRepo := repoOf(strings.TrimSpace(envKV[key]))
+		if auxRepo == "" || auxRepo == repo {
+			continue
+		}
+		a.pruneImageRepo(ctx, auxRepo, keep)
+	}
+}
 
+// pruneImageRepo 回收单个镜像仓库的旧 tag（保留集合与最近两版余量）。
+func (a *agentPlatform) pruneImageRepo(ctx context.Context, repo string, keep map[string]bool) {
+	out, err := a.p.output(ctx, "", "docker", "images", repo, "--format", "{{.Tag}}")
+	if err != nil || out == "" {
+		return
+	}
 	// docker images 默认按创建时间倒序：前两个非保留项就是"最近两版"，留着。
 	spare := 2
 	for _, tag := range strings.Fields(out) {
-		if keep[tag] {
+		if tag == "<none>" || keep[tag] {
 			continue
 		}
 		if spare > 0 {
@@ -708,7 +783,7 @@ func (a *agentPlatform) PruneImages(ctx context.Context) {
 		}
 		if err := a.p.run(ctx, "", "docker", "rmi", repo+":"+tag); err != nil {
 			// 删不掉不是失败：镜像可能正被一个已停止的容器引用。
-			logger.L().Warn("回收旧镜像失败（不影响本次更新）", zap.String("tag", tag), zap.Error(err))
+			logger.L().Warn("回收旧镜像失败（不影响本次更新）", zap.String("repo", repo), zap.String("tag", tag), zap.Error(err))
 		}
 	}
 }

@@ -69,6 +69,14 @@ func Handler() gin.HandlerFunc {
 	return newServer(dist).handle
 }
 
+// HandlerFrom 让其他内嵌产物（画布 Web `/canvas/`）复用同一套静态服务逻辑。
+//
+// 只导出「按 FS 构建处理器」，不改本包的嵌入产物与回落规则：
+// 两处若各写一份 SPA 回落，`/assets/` 拼错时的表现就会不一致（一处 404、一处 200+HTML）。
+func HandlerFrom(fsys fs.FS) gin.HandlerFunc {
+	return newServer(fsys).handle
+}
+
 // newServer 从 FS 建索引。FS 为空（只剩 .keep）是合法状态：index 为 nil，
 // 运行时返回 503 并给出成因，编译与单测都不受影响。
 func newServer(fsys fs.FS) *server {

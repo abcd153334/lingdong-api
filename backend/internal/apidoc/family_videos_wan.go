@@ -32,18 +32,19 @@ var docsVideosWan = []FamilyEndpoint{
 					"seconds":    ReqRequired,
 					"resolution": ReqRequired,
 				},
-				SecondsNote: "整数秒，取值 2–30。越界在提交时直接报错，不截断、不自动降档" +
+				SecondsNote: "整数秒：wan-3.0 取值 2–30，happywan 取值 2–45。越界在提交时直接报错，不截断、不自动降档" +
 					"（截断会让账单与成片长度对不上）。",
-				// 本模型没有 adaptive：画幅只有这 6 个比例，且缺省即 16:9。
+				// happywan 文档支持 adaptive；wan-3.0 文档只有 6 个比例（预设能力不暴露 adaptive）。
 				AspectDefault: "16:9",
-				AspectEnum:    []string{"21:9", "16:9", "4:3", "1:1", "3:4", "9:16"},
-				AspectNote: "只接受这 6 个比例，没有「跟随素材」的写法；不传时按 16:9 生成。" +
-					"要贴着参考图的构图出片，请把参考图的比例写在这里。",
-				// 静态枚举而不是模型档位表：本模型的清晰度只有这三档，
+				AspectEnum:    []string{"adaptive", "21:9", "16:9", "4:3", "1:1", "3:4", "9:16"},
+				AspectNote: "happywan 支持 `adaptive`（跟随首个参考素材画幅）；wan-3.0 请写具体比例。" +
+					"不传时按 16:9 生成。",
+				// 静态枚举而不是模型档位表：本族清晰度只有这三档，
 				// 与"运营给这个模型配了哪几档价目"是两件事。
 				ResolutionEnum: []string{"480p", "720p", "1080p"},
-				RefNote: "参考图最多 10 张、参考音频最多 5 段（单段 ≤15 秒）；参考视频最多 5 段、" +
-					"总时长 ≤15 秒，平台在提交前会探测素材时长。公网 http(s) 直链；" +
+				RefNote: "参考图最多：wan-3.0 10 张、happywan 50 张；参考音频最多：wan-3.0 5 段（单段 ≤15 秒）、" +
+					"happywan 10 段（单段 ≤45 秒）；参考视频最多：wan-3.0 5 段（总时长 ≤15 秒）、" +
+					"happywan 10 段（总时长 ≤45 秒）。平台在提交前会探测素材时长。公网 http(s) 直链；" +
 					"不接受 `data:` 内联（平台要按素材计费、并在重试时原样重放）。",
 				// 默认那句讲的是「按张计费」——本模型不按素材收费，照抄会让读者多算一笔不存在的账。
 				ImageNote: "参考图用于画面、主体与风格参考，**不额外计费**（已含在档位秒价里）。" +
@@ -56,7 +57,10 @@ var docsVideosWan = []FamilyEndpoint{
 				Omit: []string{"input_reference", "watermark", "callback_url"},
 			}), vendor("seed", TypeInteger, ReqOptional, "随机",
 				"随机种子：相同种子生成结果相近（不保证完全一致）。只对本模型有效，其它模型会忽略它。",
-				"wan-3.0")),
+				"wan-3.0"),
+				vendor("generate_audio", TypeBoolean, ReqOptional, "true",
+					"是否生成有声视频。平台顶层 `audio` 字段表示参考音频，本开关请写 `generate_audio`。",
+					"HappyWan")),
 			Returns: TaskFlatFields(),
 			Response: ResponseSpec{
 				Variants: []ResponseVariant{{

@@ -112,9 +112,9 @@ func imageSizesMixed(sizes []string) bool {
 func (o imageOutcome) UserMessage() string {
 	switch o.Verdict {
 	case imageUpstreamRejected:
-		return "内容未通过上游审核，本次未扣费"
+		return "内容未通过安全审核，本次未扣费"
 	default:
-		return "上游未能生成任何图片（已全额释放），请稍后重试"
+		return "本次未能生成任何图片（已全额释放），请稍后重试"
 	}
 }
 

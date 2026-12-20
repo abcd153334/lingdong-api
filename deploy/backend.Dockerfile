@@ -12,10 +12,13 @@
 # ---------- 阶段 1：前端产物 ----------
 FROM node:22-alpine AS web
 
-# 国内 npm 镜像（构建期网络受限环境必需）；可用 build-arg NPM_REGISTRY 覆盖
+# 国内 npm 镜像（构建期网络受限环境必需）；可用 build-arg NPM_REGISTRY 覆盖。
+# 两个变量都要给：npm 只认 npm_config_registry，pnpm 12 只认 pnpm_config_registry；
+# 只给前者时 pnpm 会静默回落 registry.npmjs.org，国内链路下表现为反复超时重试。
 ARG NPM_REGISTRY=https://registry.npmmirror.com
 ENV COREPACK_NPM_REGISTRY=$NPM_REGISTRY
 ENV npm_config_registry=$NPM_REGISTRY
+ENV pnpm_config_registry=$NPM_REGISTRY
 # npm/pnpm 的下载重试：国内链路抖动时不要一次失败就整次构建失败
 ENV npm_config_fetch_retries=5
 ENV npm_config_fetch_timeout=120000
@@ -55,7 +58,7 @@ ARG VERSION=dev
 ENV LD_VERSION=$VERSION
 RUN pnpm build
 
-# ---------- 阶段 2：后端二进制（内嵌前端） ----------
+# ---------- 阶段 2：后端二进制（内嵌管理台/门户；Web 创作端独立部署） ----------
 # 构建镜像的 Go 版本必须 **≥ go.mod 的 go 指令**。用 1.23 编译 1.22 模块是正常且受支持的；
 # 反过来会直接失败。门禁 check-version.sh 断言的是「≥」而不是「相等」。
 FROM golang:1.23-alpine AS builder
@@ -84,6 +87,9 @@ COPY backend/ ./
 # 前端产物落在 go:embed 的路径上。仓库里只有一个 .keep 占位，
 # 保证纯净 clone 下 `go build ./...` 能过；真正的 dist 只存在于镜像构建期。
 COPY --from=web /web/dist ./internal/webui/dist
+
+# 画布 Web 端已独立部署到独立静态域名（配置由主仓库 pnpm build:web 生成），服务端镜像不再内嵌
+# `canvasui` 静态产物；API 域名只提供接口与管理台/门户。
 
 # -X 只能覆盖字符串 **var**：controller.Version 写成 const 时链接器会静默忽略，
 # 镜像里的版本号永远是源码字面量（回滚无法确认跑的是哪个 tag）。
@@ -125,8 +131,10 @@ COPY --from=builder /out/server /app/server
 # 非 root 运行：进程被攻破时不再拥有容器内 root，
 # 且 STORAGE_DIR 的落盘文件归 uid 10001 所有（备份/迁移不必再 sudo）。
 # 先建目录并 chown，再切用户 —— 否则挂载卷的属主是 root，应用写入直接 EACCES。
+# /models 同理：权重卷由 backend 写，必须在镜像里就声明属主，否则卷的初始属主取决于
+# 哪个容器先挂载（执行节点镜像里也声明同一个属主，保证两种启动顺序结果一致）。
 RUN addgroup -g 10001 -S app && adduser -u 10001 -S app -G app \
- && mkdir -p /app/data && chown -R 10001:10001 /app
+ && mkdir -p /app/data /models && chown -R 10001:10001 /app /models
 USER 10001:10001
 
 EXPOSE 8080

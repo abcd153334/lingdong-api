@@ -35,6 +35,10 @@ type Icon struct {
 	// StorageBucket 与 files/uploads 同形：换桶之后图标仍留在旧桶里，
 	// 只按 backend 路由会让所有老图标同时 404（而库里每行都完好）。
 	StorageBucket string `gorm:"size:128;not null;default:''"`
+	// Purpose 区分图片用途：icon = 图标库选择器可选图标（默认）；
+	// brand_qr = 应用品牌微信二维码，不出现在管理台图标库选择器里。
+	// 公开读取 /api/icons/u/:id 与令牌校验不按用途过滤，两类都能正常出图。
+	Purpose string `gorm:"column:purpose;size:16;not null;default:'icon'"`
 	// CreatedBy 是上传者管理员 user_id（仅审计用，不参与权限判定）。
 	CreatedBy uint64    `gorm:"index"`
 	CreatedAt time.Time `gorm:"type:timestamptz;not null"`

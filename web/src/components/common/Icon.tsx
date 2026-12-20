@@ -22,14 +22,17 @@ import {
   EyeOff,
   FileText,
   Filter,
+  Folder,
   Gauge,
   Gem,
   Globe,
   Grid3x3,
+  Hash,
   HelpCircle,
   Home,
   Image as ImageIcon,
   Key,
+  Layers,
   LayoutGrid,
   Library,
   Link2,
@@ -43,6 +46,7 @@ import {
   Moon,
   MoreHorizontal,
   Music,
+  Package,
   Paperclip,
   Pencil,
   Pin,
@@ -110,6 +114,11 @@ export const ICON_MAP = {
   chevronDown: ChevronDown,
   chevronUp: ChevronUp,
   download: Download,
+  /* 分享作品元信息：项目包 / 项目版本（卡面与详情共用，语义一对一） */
+  package: Package,
+  layers: Layers,
+  folder: Folder,
+  hash: Hash,
   /* 管理台菜单分组与台账用的语义图标 */
   users: Users,
   creditCard: CreditCard,
@@ -144,7 +153,7 @@ export const ICON_MAP = {
   gem: Gem,
   medal: Medal,
   crown: Crown,
-  /* 应用管理左分区导航：品牌 / 官网 */
+  /* 应用管理左分区导航：品牌 / 模块 */
   tag: Tag,
   globe: Globe,
   /* 模型能力表单分区：与语义一一对应，避免各面板拿近似图标硬凑 */

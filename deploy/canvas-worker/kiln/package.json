@@ -1,0 +1,8 @@
+{
+  "name": "lingdong-kiln-runtime",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@instruktlabs/kiln": "1.6.0"
+  }
+}

@@ -313,6 +313,19 @@ func (j *TaskPollingJob) markPolled(ctx context.Context, id uint64) {
 	}
 }
 
+// recordProgress 落上游自报进度。
+//
+// 用不带取消的 context：leader 切换/优雅退出时更需要把进度落下来，
+// 否则重启后画布节点会退回到「50%」再重新爬。失败只告警，不影响任务推进。
+func (j *TaskPollingJob) recordProgress(ctx context.Context, id uint64, progress int) {
+	err := db.DB.WithContext(context.WithoutCancel(ctx)).
+		Model(&model.Task{}).Where("id = ?", id).
+		Update("progress", progress).Error
+	if err != nil {
+		logger.L().Warn("更新任务进度失败", zap.Uint64("task_id", id), zap.Int("progress", progress), zap.Error(err))
+	}
+}
+
 // pollChannel 是一次出站要用的渠道上下文（渠道行 + 授权配置 + 选中的密钥）。
 //
 // 打成一个结构体而不是四个返回值：密钥必须与渠道成对出现，
@@ -454,6 +467,15 @@ func (j *TaskPollingJob) poll(ctx context.Context, t *model.Task, pf *channelPre
 	// 从连败中恢复：配对记一条成功样本，让渠道失败率不被单任务的连败拉满。
 	if n := clearTaskPollFail(t.ID); n > 0 {
 		relay.RecordChannelSuccess(ch)
+	}
+	// 进度落库（画布节点的百分比与任务读面共用这一列）。
+	// 只在「上游给了非零值且与库里不同」时写：每 5 秒无条件 UPDATE 会把 tasks 变成高频写表。
+	if p := st.Progress; p > 0 && p != int(t.Progress) {
+		if p > 100 {
+			p = 100
+		}
+		j.recordProgress(ctx, t.ID, p)
+		t.Progress = int16(p)
 	}
 	// 状态词不认识：仍然按 running 等（钱已冻结、上游可能真在跑），
 	// 但必须能被看见 —— 否则 status_map 少写一个值的表现是"任务一直跑到 deadline"，

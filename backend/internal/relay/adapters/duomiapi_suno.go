@@ -33,10 +33,12 @@ const (
 
 	// duomiSunoMaxLyricsPrompt 是歌词 prompt 的上限（文档：≤2000 字符）。
 	duomiSunoMaxLyricsPrompt = 2000
-	// duomiMaxMusicPromptRunes 是音乐 prompt 的本地上限（防止出站体失控）。
-	duomiMaxMusicPromptRunes = 4000
-	// duomiMaxMusicTagsRunes / duomiMaxMusicTitleRunes 是自定义模式下的长度上限。
-	duomiMaxMusicTagsRunes  = 500
+	// 音乐文本上限按上游文档：灵感模式 prompt ≤200，自定义模式歌词 ≤3000，
+	// tags ≤120。超过上游会直接 400，本地先拦住并给人话文案。
+	duomiMaxMusicInspirationPromptRunes = 200
+	duomiMaxMusicLyricsRunes            = 3000
+	duomiMaxMusicTagsRunes              = 120
+	// duomiMaxMusicTitleRunes 是歌名的本地护栏（上游未声明硬上限）。
 	duomiMaxMusicTitleRunes = 200
 )
 
@@ -191,19 +193,27 @@ func submitDuomiSunoMusic(ctx context.Context, cfg *relay.ChannelConfig, opts *d
 		customMode = true
 	}
 	if customMode && lyrics == "" {
-		// 自定义模式下没有歌词 → 上游会用空 prompt 生成，等于白花钱。
+		// 平台自定义模式的契约是「prompt 字段承载歌词」（见本文件 upstreamPrompt）。
+		// 画布在模型没有 lyrics 字段时也约定把歌词写在提示词里：这里按歌词处理，
+		// 而不是报一个用户无法理解、也无法修复的「必须提供 lyrics」。
+		lyrics = prompt
+	}
+	if customMode && lyrics == "" {
+		// 自定义模式下仍然没有歌词 → 上游会用空 prompt 生成，等于白花钱。
 		return "", "", &relay.CallerParamError{Msg: "自定义模式（custom_mode）必须提供 lyrics"}
 	}
 	if !customMode && prompt == "" {
 		return "", "", &relay.CallerParamError{Msg: "音乐任务必须提供 prompt（风格/主题描述）"}
 	}
-	if n := len([]rune(prompt)); n > duomiMaxMusicPromptRunes {
+	// 长度上限按模式拆分：灵感模式 prompt ≤200；自定义模式 lyrics ≤3000。
+	if customMode {
+		if n := len([]rune(lyrics)); n > duomiMaxMusicLyricsRunes {
+			return "", "", &relay.CallerParamError{Msg: fmt.Sprintf(
+				"歌词过长（%d 字符，上限 %d）", n, duomiMaxMusicLyricsRunes)}
+		}
+	} else if n := len([]rune(prompt)); n > duomiMaxMusicInspirationPromptRunes {
 		return "", "", &relay.CallerParamError{Msg: fmt.Sprintf(
-			"prompt 过长（%d 字符，上限 %d）", n, duomiMaxMusicPromptRunes)}
-	}
-	if n := len([]rune(lyrics)); n > duomiMaxMusicPromptRunes {
-		return "", "", &relay.CallerParamError{Msg: fmt.Sprintf(
-			"lyrics 过长（%d 字符，上限 %d）", n, duomiMaxMusicPromptRunes)}
+			"prompt 过长（%d 字符，上限 %d）", n, duomiMaxMusicInspirationPromptRunes)}
 	}
 	tags := strings.TrimSpace(body.Tags)
 	if n := len([]rune(tags)); n > duomiMaxMusicTagsRunes {
@@ -233,22 +243,21 @@ func submitDuomiSunoMusic(ctx context.Context, cfg *relay.ChannelConfig, opts *d
 	}
 
 	fields := [][2]string{
-		{"custom_mode", duomiBoolStr(customMode)},
-		{"make_instrumental", duomiBoolStr(instrumental)},
+		// 上游要求 integer 0/1（不是 "true"/"false"）：字符串会被上游按真值/转换
+		// 规则误读，表现为「纯音乐开关无效」「歌词模式无效」。
+		{"custom_mode", duomiFormFlag(customMode)},
+		{"make_instrumental", duomiFormFlag(instrumental)},
 		{"prompt", upstreamPrompt},
 	}
 	if mv != "" {
 		fields = append(fields, [2]string{"mv", mv})
 	}
-	// tags / title 只在自定义模式有意义：非自定义模式下上游会忽略，传了也无害，
-	// 但显式只在需要时下发能让抓包一眼看出模式。
-	if customMode {
-		if tags != "" {
-			fields = append(fields, [2]string{"tags", tags})
-		}
-		if title != "" {
-			fields = append(fields, [2]string{"title", title})
-		}
+	// tags / title 有值即下发：上游文档未限制模式，桌面剪辑页在灵感模式也会带风格标签。
+	if tags != "" {
+		fields = append(fields, [2]string{"tags", tags})
+	}
+	if title != "" {
+		fields = append(fields, [2]string{"title", title})
 	}
 
 	fields = duomiFormFieldsWithUnmapped(fields, body.raw, duomiSunoMusicLocalOnly...)
@@ -413,12 +422,15 @@ func duomiSunoFeedPathFor(opts *duomiOptions, id string) string {
 	return duomiWithQuery(base, "task_id="+url.QueryEscape(id))
 }
 
-// duomiBoolStr 把布尔转成表单需要的字面量。
-func duomiBoolStr(v bool) string {
+// duomiFormFlag 把布尔转成 SUNO 表单要求的整数 0/1。
+//
+// 上游文档的开关类型是 integer（必填），发 "true"/"false" 会被按真值或数字
+// 转换规则误读，用户看到的是「开关不生效」。
+func duomiFormFlag(v bool) string {
 	if v {
-		return "true"
+		return "1"
 	}
-	return "false"
+	return "0"
 }
 
 // duomiCollectKeyStrings 收集任意层级下某键的字符串值（用于逐曲状态集合）。

@@ -69,6 +69,9 @@ type PortalItem struct {
 	ErrorSummary string `json:"error_summary,omitempty"`
 	// Anomaly 只含 reclaimed（其余风控标记不下发）。
 	Anomaly string `json:"anomaly,omitempty"`
+	// BillingSource 是**派生**的计费来源：cloud（平台渠道）/ byok（用户自有 Key）。
+	// 原始 usage_source（upstream 等内部语义）永不下发。
+	BillingSource string `json:"billing_source,omitempty"`
 	// 视频/档位维度：门户要用它解释「为什么按 N 秒收」。
 	VideoResolution string `json:"video_resolution,omitempty"`
 	VideoSeconds    int64  `json:"video_seconds,omitempty"`
@@ -233,6 +236,11 @@ func PortalDetail(d *Detail) *PortalDetailView {
 		RefVideoSeconds:   d.RefVideoSeconds,
 		Frozen:            d.Frozen,
 		Task:              d.Task,
+	}
+	if strings.EqualFold(strings.TrimSpace(d.Item.UsageSource), "byok") {
+		out.BillingSource = "byok"
+	} else {
+		out.BillingSource = "cloud"
 	}
 	if d.IO != nil {
 		out.IO = portalIOOf(d.IO)

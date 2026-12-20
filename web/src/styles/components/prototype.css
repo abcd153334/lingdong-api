@@ -892,7 +892,7 @@ textarea.src {
   flex: 1 1 auto;
   min-height: 0;
 }
-/* 必须用直接子选择器：SiteTab 内部还有一层 PageTabs，
+/* 必须用直接子选择器：页签内部若再嵌套 PageTabs，
    后代写法会把内层 .tab-panel 也变成滚动容器，形成嵌套滚动与双层 padding。 */
 .app-manage-pane > .page-tabs > .tab-panel {
   flex: 1 1 auto;
@@ -901,12 +901,6 @@ textarea.src {
   overscroll-behavior: contain;
   padding: 20px;
   border-radius: 0 0 calc(var(--r-lg) - 1px) 0;
-}
-/* 应用包页签自己管理上下留白（官网顶部吸附层必须贴住滚动容器上沿，
-   否则外层 20px 内边距会被内容从顶部透出）。 */
-.app-manage-pane > .page-tabs > .tab-panel.tab-panel--flush {
-  padding: 0;
-  border-radius: 0;
 }
 @media (max-width: 900px) {
   .app-manage {
@@ -964,27 +958,7 @@ textarea.src {
     padding: 16px calc(16px + env(safe-area-inset-right, 0px)) calc(16px + env(safe-area-inset-bottom, 0px))
       calc(16px + env(safe-area-inset-left, 0px));
   }
-  .app-manage-pane > .page-tabs > .tab-panel.tab-panel--flush {
-    padding: 0;
-  }
-  .site-config .page-tabs-bar {
-    padding: 0 16px 12px;
-  }
-  .site-config .page-tabs > .tab-panel {
-    padding: 0 16px calc(16px + env(safe-area-inset-bottom, 0px));
-  }
-  .media-field {
-    padding: 8px;
-  }
-  .media-thumb {
-    flex-basis: 96px;
-    width: 96px;
-  }
-  .media-thumb--square {
-    flex-basis: 72px;
-    width: 72px;
-  }
-  .site-tab-foot {
+  .app-tab-foot {
     flex-wrap: wrap;
   }
   /* 概览动作行里 Tag + 多个按钮在 375px 下会超过可用宽度，`.btn` 是 nowrap 不会自己缩。

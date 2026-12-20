@@ -54,6 +54,22 @@ func CSRF() gin.HandlerFunc {
 	}
 }
 
+// CSRFForCookie 只对「Cookie 会话鉴权」的写请求做 CSRF 校验。
+//
+// 用于同时接受 Bearer 与 Cookie 的双通道路由组：Bearer 面没有 Cookie 罐，
+// 浏览器不会自动附带凭证，天然没有 CSRF 面；统一校验会把桌面主进程与脚本调用方全部 403。
+// 必须挂在鉴权中间件**之后**（依赖它写入的 `auth_channel`）。
+func CSRFForCookie() gin.HandlerFunc {
+	csrf := CSRF()
+	return func(c *gin.Context) {
+		if safeMethods[c.Request.Method] || c.GetString("auth_channel") != "session" {
+			c.Next()
+			return
+		}
+		csrf(c)
+	}
+}
+
 // CSRFPublic 是公开写端点（登录 / 注册 / 找回密码）的来源校验。
 //
 // 这些端点没有会话，无法用双提交令牌 —— 但**仍然必须校验来源**：
@@ -98,7 +114,9 @@ func originAllowed(c *gin.Context) bool {
 			// none = 地址栏直接输入/书签打开，不含跨站发起者。
 			return true
 		case "cross-site":
-			return false
+			// 不同注册域名的跨站请求不能直接拒绝：若 Origin 精确命中 LD_ALLOWED_ORIGINS，
+			// 仍走后面的 Origin + 双提交令牌校验；未命中则下面比对失败拒绝。
+			// 不能只凭 cross-site 放行，也不能在检查白名单前就拒绝。
 			// same-site 继续往下比对：兄弟子域属于 same-site 但仍是跨站，
 			// 而公开写端点没有双提交令牌兜底，不能只凭它放行。
 		}
@@ -122,10 +140,8 @@ func originAllowed(c *gin.Context) bool {
 	if sameOrigin(u, siteurl.FromRequest(c)) {
 		return true
 	}
-	for _, allowed := range strings.Split(conf.EnvConfig().AllowedOrigins, ",") {
-		if allowed = strings.TrimSpace(allowed); allowed != "" && strings.EqualFold(allowed, origin) {
-			return true
-		}
+	if siteurl.BrowserOriginAllowed(origin) {
+		return true
 	}
 	// dev/test：页面与接口经常不同端口、不同网卡地址（127.0.0.1 / 局域网 IP /
 	// 容器内网名），无法枚举成白名单。此时放宽到「不含公网域名」的来源。

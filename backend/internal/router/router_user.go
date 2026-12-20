@@ -227,6 +227,8 @@ func mountUserAPI(r *gin.Engine, portal *gin.RouterGroup) {
 	// 门户调用汇总（设计 §4.3.7 L468）：按模型聚合，作用域恒为当前 JWT 用户
 	portal.GET("/usage/summary", relay.PortalUsageSummary)
 	portal.GET("/usage/:id", relay.PortalUsageDetail)
+	// 项目级用量统计（只读）：作用域恒为当前 JWT 用户；项目归属校验在 handler 内。
+	portal.GET("/projects/:pid/usage", relay.PortalProjectUsage)
 	// 同步调用的产物代理（上游直链不能下发：域名本身就是供应链信息）。
 	// 前端「记录 id + 序号」即可取图/取视频，Range 透传支持拖动。
 	portal.GET("/usage/:id/media/:index", controller.PortalUsageMedia)
@@ -240,6 +242,10 @@ func mountUserAPI(r *gin.Engine, portal *gin.RouterGroup) {
 
 	// 门户主页聚合（S15）：余额/冻结 + 今日/本月用量 + 趋势 + 在途任务数
 	portal.GET("/overview", controller.PortalOverview)
+
+	// 门户自定义模型策略（与 /api/user/apps/:slug/local-models 同一 handler/同一 service）：
+	// Web 只有 Cookie 会话，/api/user 面挂的是 UserTokenAuth，读不到；这里补一条 Cookie 读口。
+	portal.GET("/apps/:slug/local-models", controller.UserAppLocalModels)
 
 	// 门户公告时间线（S10）：时间线读取 + 按 id 锚标记已读
 	portal.GET("/announcements", controller.PortalAnnouncements)
@@ -263,6 +269,18 @@ func mountUserAPI(r *gin.Engine, portal *gin.RouterGroup) {
 	// 门户钱包与邀请返利（S9）：套餐 / 下单 / 订单 / 续付 / 兑换 / 邀请
 	portal.GET("/packages", controller.PortalPackages)
 	portal.GET("/orders", controller.PortalOrderList)
+	// 门户下单：与 `/api/user/orders` **同一个 handler**（带 client_order_no 幂等、
+	// 响应含 status），只是凭证面不同 —— 浏览器手里只有 httpOnly 会话 Cookie，
+	// 打 `/api/user/*`（只认 Bearer、刻意不读 Cookie）必然 401，而 401 在前端是
+	// 「会话失效」的全局语义，一次下单失败会被放大成「登录后立刻退出」。
+	//
+	// 限流单独分桶：组上的 RateLimit() 按「IP + FullPath」计数，而 FullPath **不含
+	// 方法** —— `GET /orders`（列表轮询）与 `POST /orders` 落在同一个 60rpm 桶里
+	// 互相挤占。写面再压到 20/分/用户（与 /redeem 同口径）。
+	portal.POST("/orders", middleware.RateLimitN(20, "portal_order"), controller.UserCreateOrder)
+	// 订单详情（轮询支付结果用）：同一 handler，归属校验在 order.GetForUser 内
+	// （不是本人订单一律 404，不给订单号枚举留口子）。
+	portal.GET("/orders/:id", controller.UserOrderGet)
 	portal.POST("/orders/:id/continue", controller.PortalOrderContinue)
 	// 支付三件套：重试创建（同一单号）/ 主动核对 / 二维码数据。
 	portal.POST("/orders/:id/pay", controller.PortalOrderRetryPay)
@@ -270,6 +288,9 @@ func mountUserAPI(r *gin.Engine, portal *gin.RouterGroup) {
 	portal.GET("/orders/:id/qrcode", controller.PortalOrderQRCode)
 	portal.POST("/topup", controller.PortalTopup)
 	portal.POST("/redeem", middleware.RateLimitN(20, "redeem"), controller.PortalRedeem)
+	// 我的兑换记录：与 `/api/user/redeems` 同一个 handler（作用域恒为当前会话用户），
+	// 浏览器同样只有 Cookie 凭证面。
+	portal.GET("/redeems", controller.UserRedeemList)
 	portal.GET("/transactions", controller.PortalTransactionList)
 	portal.GET("/aff", controller.PortalAff)
 	portal.POST("/aff/transfer", controller.PortalAffTransfer)
@@ -284,8 +305,8 @@ func mountUserAPI(r *gin.Engine, portal *gin.RouterGroup) {
 	portal.GET("/keys/:id/plaintext", controller.RevealKey)
 	portal.DELETE("/keys/:id", controller.DeleteKey)
 
-	// 门户侧托管密钥签发/轮换（与 `/api/user/apps/:slug/hosted-key` **同一个
-	// handler**，只是凭证面不同）。
+	// 门户侧托管密钥读/签发/轮换（与 `/api/user/apps*` **同一个 handler**，
+	// 只是凭证面不同）。
 	//
 	// 为什么不能省掉这条、让浏览器直接打 `/api/user/...`：
 	// `/api/user/*` 整面只认 `Authorization: Bearer`（刻意不读 Cookie，见
@@ -297,11 +318,12 @@ func mountUserAPI(r *gin.Engine, portal *gin.RouterGroup) {
 	// 凭证面不能混组（混挂 Cookie+Bearer 就是 CSRF 绕过的起点），所以按
 	// 门户既有的双面模式各注册一条路径，handler 复用。
 	//
-	// 只保留**写**面：读面（应用清单）已由密钥列表直出 app_slug/app_name，
-	// 浏览器不再需要它；留一条没有调用方、也没有测试覆盖的 Cookie 读端点，
-	// 只是多一个无人验证的鉴权面。
-	//
-	// 限流 5/分/用户：slug 是无随机化的人类可读串，不限速就能把平台接入的
+	// 读面（我已接入的应用 / 托管密钥元数据）同样按凭证面各注册一条：与
+	// `/api/user/apps` **同一个 handler**，只返回本人已持有托管密钥的应用
+	// （平台接入拓扑不外泄）。Web 端要靠 app_id / key_prefix / 权限集判断
+	// 「这把钥现在能不能用」，而密钥列表只直出 app_slug/app_name。
+	portal.GET("/apps", controller.UserAppList)
+	// 写面限流 5/分/用户：slug 是无随机化的人类可读串，不限速就能把平台接入的
 	// 应用清单遍历一遍（与 `/api/user/apps/:slug/hosted-key` 同口径）。
 	portal.POST("/apps/:slug/hosted-key",
 		middleware.RateLimitN(5, "portal_app_issue"), controller.UserHostedKeyIssue)

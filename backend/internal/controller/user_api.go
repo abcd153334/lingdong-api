@@ -187,6 +187,8 @@ func UserSelf(c *gin.Context) {
 	}
 	// 让调用方知道"这次用的是哪一类凭证"（读能力一致，写能力不同）。
 	payload["auth_channel"] = c.GetString("auth_channel")
+	// 会话票路径追加会话绝对过期时间；API KEY 路径上下文无该值，字段省略。
+	appendSessionExpiry(c, payload)
 	response.OK(c, payload)
 }
 

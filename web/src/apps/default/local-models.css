@@ -1,0 +1,102 @@
+.lm-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.lm-stat {
+  display: flex;
+  gap: 16px;
+  color: var(--t2);
+  font-size: 12px;
+}
+
+.lm-stat b {
+  color: var(--t1);
+  font-variant-numeric: tabular-nums;
+}
+
+.lm-row {
+  display: grid;
+  grid-template-columns: minmax(200px, 2.4fr) 1.2fr 0.8fr 1.5fr 0.9fr 1.6fr;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+}
+
+.lm-row--head {
+  color: var(--t3);
+  font-size: 12px;
+  font-weight: 500;
+  background: var(--bg-2);
+  border-bottom: 1px solid var(--border);
+}
+
+.lm-row__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--t1);
+}
+
+.lm-row__name small {
+  margin-left: 6px;
+  color: var(--t3);
+}
+
+.lm-row__actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+.lm-row__actions button {
+  border: 0;
+  background: transparent;
+  color: var(--t2);
+  cursor: pointer;
+  font-size: 12px;
+  padding: 2px 4px;
+  border-radius: 4px;
+}
+
+.lm-row__actions button:hover:not(:disabled) {
+  color: var(--t1);
+  background: var(--bg-2);
+}
+
+.lm-row__actions button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.lm-row__actions button.danger {
+  color: var(--danger);
+}
+
+/* 安装进度：进度条复用全局 `.progress`，这里只排版。 */
+.lm-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px 10px;
+  color: var(--t2);
+  font-size: 12px;
+}
+
+.lm-progress .progress {
+  flex: 1;
+}
+
+.lm-progress .mono {
+  flex-shrink: 0;
+}
+
+.lm-progress--failed {
+  color: var(--danger);
+}

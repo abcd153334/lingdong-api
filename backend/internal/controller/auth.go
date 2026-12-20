@@ -195,6 +195,7 @@ func mfaSetCookies(c *gin.Context, res *auth.LoginResult) {
 	}
 	ttl := int(authcfg.Session().AbsoluteTTL.Seconds())
 	authcookie.SetSession(c, res.Ticket, res.CSRF, ttl)
+	c.Header("Cache-Control", "no-store")
 	response.OK(c, gin.H{
 		"user":       auth.ViewOf(res.User),
 		"expires_in": ttl,
@@ -488,7 +489,30 @@ func Me(c *gin.Context) {
 		respondErr(c, err)
 		return
 	}
+	appendSessionExpiry(c, payload)
+	// 会话 Cookie 滑动：服务端 Touch 续期的是会话表 expires_at，浏览器侧 Cookie 的
+	// MaxAge 不会自动跟着变；这里用当前票据与 CSRF 重签一次，保持两端过期时间一致。
+	// 缺少任一 Cookie 时跳过，避免生成与原请求不匹配的新令牌。
+	if ticket, csrf := authcookie.Ticket(c), authcookie.CSRF(c); ticket != "" && csrf != "" {
+		ttl := int(authcfg.Session().AbsoluteTTL.Seconds())
+		authcookie.SetSession(c, ticket, csrf, ttl)
+		c.Header("Cache-Control", "no-store")
+	}
 	response.OK(c, payload)
+}
+
+// appendSessionExpiry 把会话绝对过期时间（RFC3339）追加到响应顶层。
+// 仅会话凭证路径会写上下文；API KEY 路径没有该值，字段省略。
+func appendSessionExpiry(c *gin.Context, payload gin.H) {
+	v, ok := c.Get("session_expires_at")
+	if !ok {
+		return
+	}
+	t, ok := v.(time.Time)
+	if !ok || t.IsZero() {
+		return
+	}
+	payload["session_expires_at"] = t.UTC().Format(time.RFC3339)
 }
 
 // selfPayload 是「当前用户」的唯一投影（`/api/portal/me` 与 `/api/user/self` 共用）。

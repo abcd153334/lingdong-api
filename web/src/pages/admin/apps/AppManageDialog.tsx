@@ -35,6 +35,7 @@ const APP_SECTIONS: readonly { key: StaticAppTabKey; label: string; icon: IconNa
 /** 应用包页签：由 registry.gen.ts 生成，key 以 module: 前缀收敛。 */
 type ModuleTabKey = `module:${string}`;
 type AppTabKey = StaticAppTabKey | ModuleTabKey;
+type ModuleTab = PageTab<AppTabKey>;
 
 /** 页签与面板共用的 id 前缀（同一次渲染里必须唯一）。 */
 const TAB_ID = "app-manage";
@@ -111,12 +112,16 @@ export function AppManageDialog({
 
   // 应用包页签：只有 apps.slug 命中已注册模块时出现；删除模块目录并重新生成后自然消失。
   const moduleSlug = app?.has_module ? app.slug : "";
-  const moduleTabs = useMemo<PageTab<AppTabKey>[]>(() => {
+  const moduleTabs = useMemo<ModuleTab[]>(() => {
     const mod = moduleSlug ? appModuleOf(moduleSlug) : null;
     return (mod?.tabs ?? [])
       .slice()
       .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
-      .map((t) => ({ key: moduleTabKey(t.key), label: t.label, icon: t.icon ?? "globe" }));
+      .map((t) => ({
+        key: moduleTabKey(t.key),
+        label: t.label,
+        icon: t.icon ?? "globe",
+      }));
   }, [moduleSlug]);
 
   /** 顺序不变量：核心四项 → 应用包页签。 */
@@ -258,7 +263,6 @@ export function AppManageDialog({
               value={activeTab}
               idPrefix={TAB_ID}
               keys={tabKeys}
-              panelClassName={(k) => (isModuleTab(k) ? "tab-panel--flush" : undefined)}
               // 保活已访问过的分区：品牌九个字段、维护文案都是长表单，
               // 切去看一眼公告再回来内容就没了，用户只会当成 bug 重填一遍。
               keepMounted

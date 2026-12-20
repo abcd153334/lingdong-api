@@ -1,11 +1,11 @@
 ﻿# 灵动 API · 单机部署编排（v2.2.0）
 #
-#   bash deploy/ld.sh up        # 一条命令：生成配置 → 起 3 个容器 → 等健康
+#   bash deploy/ld.sh up        # 一条命令：生成配置 → 起服务栈 → 等健康
 #
-# 形态：**3 个容器** —— backend（Go 单进程，前端产物内嵌）、postgres、redis。
-# 对外只有**一个端口**：宿主 127.0.0.1:8088（`APP_PORT` 可改）。
-# 为什么只有一个：静态页与 API 在同一个进程里，同源，没有第二层反代，
-# 也就不存在「转发头配错导致登录 403」这一类故障。
+# 形态：backend（Go 单进程，内嵌管理台/门户；Web 创作端独立部署到独立静态域名）、
+# postgres、redis、plugin-runner 与 5 个 canvas-worker-* 执行节点。
+# 对外只有**一个 API 端口**：宿主 127.0.0.1:8088（`APP_PORT` 可改）。
+# Web 静态站独立域名通过 config.js 指向 API 域名；服务端自动信任管理台 site_url（LD_ALLOWED_ORIGINS 仅额外多域名可选）。
 #
 # 8088 只绑回环是刻意的：前面必须有一层终止 TLS 的入口，二选一
 #   ① 宝塔面板「网站 → 反向代理」→ http://127.0.0.1:8088   （见 deploy/edge/bt/）
@@ -151,8 +151,19 @@ services:
       # 入口在另一台机器时，把那台机器的地址也加进 .env 的 LD_TRUSTED_PROXIES。
       LD_TRUSTED_PROXIES: "${LD_TRUSTED_PROXIES:-172.29.0.0/24,127.0.0.1/32}"
       STORAGE_DIR: "${STORAGE_DIR:-/app/data}"
+      # 工具 runner（独立容器，见下方 plugin-runner）。
+      # 未部署/不可达时 backend 不报错：host-capabilities 回 toolRunner=false，
+      # 工具执行入口保持“需桌面端执行”。
+      PLUGIN_RUNNER_URL: "${PLUGIN_RUNNER_URL:-http://plugin-runner:8090}"
+      PLUGIN_RUNNER_TOKEN: "${PLUGIN_RUNNER_TOKEN:-}"
+      # 画布执行面共享密钥：与 canvas-worker 服务同值；未配置时内部通道 503。
+      LD_CANVAS_WORKER_SECRET: "${LD_CANVAS_WORKER_SECRET:-}"
+      # run token 有效期（覆盖单轮助手最大运行时长）。
+      LD_CANVAS_AGENT_TOKEN_TTL: "${LD_CANVAS_AGENT_TOKEN_TTL:-6h}"
       # 内置出厂预设（默认写入，全部停用 + 空密钥）。置 0 表示不要任何出厂内容。
       LD_BUILTIN_PRESETS: "${LD_BUILTIN_PRESETS:-1}"
+      # 本地模型权重卷：管理面安装/上传写这里，执行节点只读挂同一卷（不随镜像分发权重）。
+      LD_CANVAS_LOCAL_MODELS_ROOT: "/models"
     # 整套系统**唯一**的宿主端口。
     # 换端口只改 .env 的 APP_PORT，不要改这一行 —— 脚本、体检、文档读同一个变量。
     #
@@ -161,6 +172,7 @@ services:
       - "127.0.0.1:${APP_PORT:-8088}:8080"
     volumes:
       - storagedata:/app/data
+      - models:/models
     healthcheck:
       # deep=1 会真的探 DB 与 Redis：进程活着但依赖全挂时，容器不该继续报 healthy
       test: ["CMD-SHELL", "wget -qO- 'http://127.0.0.1:8080/api/health?deep=1' >/dev/null 2>&1 || exit 1"]
@@ -178,11 +190,251 @@ services:
         max-file: "5"
     networks:
       - lingdong
+      # 只有 backend 与 plugin-runner 在 runner-net：runner 连不到 postgres/redis。
+      - runner-net
+      # 本地模型执行池的内部通道（只读权重卷 + 回连 backend，无公网出口）。
+      - models-net
+
+  # 不写 cpus 硬上限：Docker 会拒绝超过宿主核数的 quota（2 核机 cpus:4 直接创建失败），
+  # 并发已由各服务的 LD_CANVAS_*_SLOTS 控制；内存/进程数仍用 mem_limit/pids_limit 约束。
+  plugin-runner:
+    # 工具插件执行容器：与 backend 分镜像（Node 22），只读挂插件对象卷。
+    # 产物由桌面仓库 `node scripts/build-plugin-runner-service.mjs` 生成并提交。
+    build:
+      context: ..
+      dockerfile: deploy/plugin-runner.Dockerfile
+    image: "${LD_RUNNER_IMAGE:-lingdong-plugin-runner}:${TAG:-latest}"
+    container_name: lingdong-plugin-runner
+    restart: unless-stopped
+    # runner 不可用时不影响整站；工具执行能力位会退化为 false。
+    stop_grace_period: 15s
+    environment:
+      # 缺 token 时容器拒绝启动（避免一个无鉴权的代码执行端口）。
+      PLUGIN_RUNNER_TOKEN: "${PLUGIN_RUNNER_TOKEN:?PLUGIN_RUNNER_TOKEN 必须显式配置，ld.sh init 会自动生成}"
+      PLUGIN_RUNNER_PORT: "8090"
+      # 与 backend 的 pluginstore.ObjectsRoot() 对齐：storagedata 卷根 + canvas-plugins。
+      PLUGIN_RUNNER_PLUGINS_ROOT: "/plugins/canvas-plugins"
+    # 插件对象目录只读挂载：插件代码可见，但改不了自己的包。
+    volumes:
+      - storagedata:/plugins:ro
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 512m
+    pids_limit: 128
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:8090/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+    networks:
+      # internal 网络：没有默认网关到公网，原生 net 也出不去。
+      - runner-net
+
+  # 画布助手执行节点：只领 agent_run，避免长对话饿死导出。
+  canvas-worker-agent:
+    build:
+      context: ..
+      dockerfile: deploy/canvas-worker.Dockerfile
+    image: "${LD_CANVAS_WORKER_IMAGE:-lingdong-canvas-worker}:${TAG:-latest}"
+    container_name: lingdong-canvas-worker-agent
+    restart: unless-stopped
+    stop_grace_period: 120s
+    environment:
+      LD_CANVAS_WORKER_SECRET: "${LD_CANVAS_WORKER_SECRET:?LD_CANVAS_WORKER_SECRET 必须显式配置}"
+      LD_CANVAS_API_BASE: "http://backend:8080"
+      LD_CANVAS_WORKER_KINDS: "agent_run"
+      LD_CANVAS_WORKER_CAPS: "agent"
+      LD_CANVAS_WORKER_SLOTS: "${LD_CANVAS_AGENT_SLOTS:-2}"
+      LD_CANVAS_WORKER_WORKSPACE: "/work"
+      PLUGIN_RUNNER_URL: "http://plugin-runner:8090"
+      PLUGIN_RUNNER_TOKEN: "${PLUGIN_RUNNER_TOKEN:?PLUGIN_RUNNER_TOKEN 必须显式配置}"
+    volumes:
+      # 插件对象/技能/智能体只读挂载；工作区镜像放可写卷。
+      - storagedata:/plugins:ro
+      - canvaswork:/work
+    read_only: true
+    tmpfs:
+      - /tmp:size=128m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 1g
+    pids_limit: 256
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+    networks:
+      - lingdong
+      - runner-net
+
+  # 白模预演节点：只领 previz_run（长作业），与助手/导出分池，避免互相饿死。
+  canvas-worker-previz:
+    build:
+      context: ..
+      dockerfile: deploy/canvas-worker.Dockerfile
+    image: "${LD_CANVAS_WORKER_IMAGE:-lingdong-canvas-worker}:${TAG:-latest}"
+    container_name: lingdong-canvas-worker-previz
+    restart: unless-stopped
+    stop_grace_period: 180s
+    environment:
+      LD_CANVAS_WORKER_SECRET: "${LD_CANVAS_WORKER_SECRET:?LD_CANVAS_WORKER_SECRET 必须显式配置}"
+      LD_CANVAS_API_BASE: "http://backend:8080"
+      LD_CANVAS_WORKER_KINDS: "previz_run"
+      LD_CANVAS_WORKER_CAPS: "previz"
+      LD_CANVAS_WORKER_SLOTS: "${LD_CANVAS_PREVIZ_SLOTS:-2}"
+      LD_CANVAS_WORKER_WORKSPACE: "/work"
+    volumes:
+      # 技能/插件对象只读挂载（与助手节点一致）；工作区镜像放可写卷。
+      - storagedata:/plugins:ro
+      - canvaswork:/work
+    read_only: true
+    tmpfs:
+      - /tmp:size=256m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 2g
+    pids_limit: 256
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+    networks:
+      - lingdong
+
+  # Kiln 执行池：只领 kiln 作业，容器内 Node 子进程编译模型（无插件、无 runner 网络）。
+  canvas-worker-kiln:
+    build:
+      context: ..
+      dockerfile: deploy/canvas-worker.Dockerfile
+    image: "${LD_CANVAS_WORKER_IMAGE:-lingdong-canvas-worker}:${TAG:-latest}"
+    container_name: lingdong-canvas-worker-kiln
+    restart: unless-stopped
+    stop_grace_period: 120s
+    environment:
+      LD_CANVAS_WORKER_SECRET: "${LD_CANVAS_WORKER_SECRET:?LD_CANVAS_WORKER_SECRET 必须显式配置}"
+      LD_CANVAS_API_BASE: "http://backend:8080"
+      LD_CANVAS_WORKER_KINDS: "kiln"
+      LD_CANVAS_WORKER_CAPS: "kiln"
+      LD_CANVAS_WORKER_SLOTS: "${LD_CANVAS_KILN_SLOTS:-1}"
+      LD_CANVAS_WORKER_KILN_SLOTS: "${LD_CANVAS_KILN_COMPILE_SLOTS:-1}"
+      LD_CANVAS_WORKER_KILN_ROOT: "/app/kiln"
+      LD_CANVAS_WORKER_WORKSPACE: "/work"
+    volumes:
+      - canvaswork:/work
+    read_only: true
+    tmpfs:
+      - /tmp:size=512m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 2g
+    pids_limit: 256
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+    networks:
+      - lingdong
+
+  # FFmpeg 导出节点：同一镜像，只领 ffmpeg，给足 CPU/内存。
+  canvas-worker-ffmpeg:
+    build:
+      context: ..
+      dockerfile: deploy/canvas-worker.Dockerfile
+    image: "${LD_CANVAS_WORKER_IMAGE:-lingdong-canvas-worker}:${TAG:-latest}"
+    container_name: lingdong-canvas-worker-ffmpeg
+    restart: unless-stopped
+    stop_grace_period: 180s
+    environment:
+      LD_CANVAS_WORKER_SECRET: "${LD_CANVAS_WORKER_SECRET:?LD_CANVAS_WORKER_SECRET 必须显式配置}"
+      LD_CANVAS_API_BASE: "http://backend:8080"
+      LD_CANVAS_WORKER_KINDS: "ffmpeg"
+      LD_CANVAS_WORKER_CAPS: "ffmpeg"
+      LD_CANVAS_WORKER_SLOTS: "${LD_CANVAS_FFMPEG_SLOTS:-2}"
+      LD_CANVAS_WORKER_WORKSPACE: "/work"
+    volumes:
+      - canvaswork:/work
+    read_only: true
+    tmpfs:
+      - /tmp:size=128m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 4g
+    pids_limit: 512
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+    networks:
+      - lingdong
+
+  # 本地模型执行池：只领 local_model，权重卷只读，CPU 推理给足内存与核数。
+  # 网络只接 models-net（internal）：能回连 backend，不需要公网出口（权重由 backend 安装）。
+  canvas-worker-models:
+    build:
+      context: ..
+      dockerfile: deploy/canvas-worker.Dockerfile
+    image: "${LD_CANVAS_WORKER_IMAGE:-lingdong-canvas-worker}:${TAG:-latest}"
+    container_name: lingdong-canvas-worker-models
+    restart: unless-stopped
+    stop_grace_period: 180s
+    environment:
+      LD_CANVAS_WORKER_SECRET: "${LD_CANVAS_WORKER_SECRET:?LD_CANVAS_WORKER_SECRET 必须显式配置}"
+      LD_CANVAS_API_BASE: "http://backend:8080"
+      LD_CANVAS_WORKER_KINDS: "local_model"
+      LD_CANVAS_WORKER_CAPS: "localModels"
+      LD_CANVAS_WORKER_SLOTS: "${LD_CANVAS_MODELS_SLOTS:-1}"
+      LD_CANVAS_WORKER_WORKSPACE: "/work"
+      LD_CANVAS_WORKER_MODELS_ROOT: "/models"
+    volumes:
+      - canvaswork:/work
+      - models:/models:ro
+    read_only: true
+    tmpfs:
+      - /tmp:size=1g
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 4g
+    pids_limit: 512
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+    networks:
+      - models-net
 
 volumes:
   pgdata:
   redisdata:
   storagedata:
+  canvaswork:
+  # 本地模型权重：backend 读写（管理面安装/上传），执行节点只读。
+  models:
 
 networks:
   lingdong:
@@ -192,3 +444,11 @@ networks:
     ipam:
       config:
         - subnet: "${LD_SUBNET:-172.29.0.0/24}"
+  runner-net:
+    driver: bridge
+    # internal: 只做 backend ↔ plugin-runner 的内部通道，不接公网出口。
+    internal: true
+  models-net:
+    driver: bridge
+    # internal: 本地模型执行池只回连 backend（权重走只读卷），不需要公网出口。
+    internal: true

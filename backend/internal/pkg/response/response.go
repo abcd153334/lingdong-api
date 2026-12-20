@@ -26,6 +26,8 @@ type Body struct {
 	Code      int    `json:"code"`
 	Message   string `json:"message"`
 	ErrorCode string `json:"error_code,omitempty"`
+	// RequestID 仅失败响应下发（复用 logger 中间件注入的 request_id），成功响应保持逐字节兼容。
+	RequestID string `json:"request_id,omitempty"`
 	Data      any    `json:"data"`
 }
 
@@ -55,7 +57,7 @@ func OKMsg(c *gin.Context, message string, data any) {
 // FailDef 按错误码定义返回失败响应（同时下发业务错误码 error_code）。
 func FailDef(c *gin.Context, def errs.Def) {
 	gateway.MarkErrorCode(c, def.Code)
-	c.AbortWithStatusJSON(def.HTTP, Body{Code: def.HTTP, Message: def.Message, ErrorCode: def.Code, Data: nil})
+	c.AbortWithStatusJSON(def.HTTP, Body{Code: def.HTTP, Message: def.Message, ErrorCode: def.Code, RequestID: gateway.RequestIDOf(c), Data: nil})
 }
 
 // FailDefMsg 与 FailDef 相同，但用 msg 覆盖文案（错误码不变）。
@@ -66,7 +68,7 @@ func FailDef(c *gin.Context, def errs.Def) {
 // errs，前端错误码表里就多出一行"后端有话说，前端只能显示泛化提示"。
 func FailDefMsg(c *gin.Context, def errs.Def, msg string) {
 	gateway.MarkErrorCode(c, def.Code)
-	c.AbortWithStatusJSON(def.HTTP, Body{Code: def.HTTP, Message: msg, ErrorCode: def.Code, Data: nil})
+	c.AbortWithStatusJSON(def.HTTP, Body{Code: def.HTTP, Message: msg, ErrorCode: def.Code, RequestID: gateway.RequestIDOf(c), Data: nil})
 }
 
 // FailDefData 与 FailDef 相同，但额外下发结构化 data。
@@ -74,7 +76,7 @@ func FailDefMsg(c *gin.Context, def errs.Def, msg string) {
 // 把这些信息塞进 message 会让前端只能整段展示，无法逐条给按钮。
 func FailDefData(c *gin.Context, def errs.Def, data any) {
 	gateway.MarkErrorCode(c, def.Code)
-	c.AbortWithStatusJSON(def.HTTP, Body{Code: def.HTTP, Message: def.Message, ErrorCode: def.Code, Data: data})
+	c.AbortWithStatusJSON(def.HTTP, Body{Code: def.HTTP, Message: def.Message, ErrorCode: def.Code, RequestID: gateway.RequestIDOf(c), Data: data})
 }
 
 // NotFound 是控制面 404 兜底（统一错误结构）。

@@ -59,10 +59,10 @@ const publicNoticeLimit = 20
 
 // ProfileOf 组装 profile。logoURL 由 controller 用 iconref 派生后传入
 // （本包不依赖 gin，也不该知道站点基址从哪来）。
-func ProfileOf(a *model.App, logoURL, maintMsg string, maintEnabled bool) ProfileView {
+func ProfileOf(a *model.App, logoURL, wechatQRURL, maintMsg string, maintEnabled bool) ProfileView {
 	return ProfileView{
 		Slug:        a.Slug,
-		Brand:       BrandOf(a, logoURL),
+		Brand:       BrandOf(a, logoURL, wechatQRURL),
 		Maintenance: MaintenanceView{Enabled: maintEnabled, Message: maintMsg},
 	}
 }

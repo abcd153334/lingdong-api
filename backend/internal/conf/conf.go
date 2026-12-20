@@ -142,6 +142,9 @@ type Env struct {
 	// 代价是：入口忘了传 X-Forwarded-Proto 时，https 请求会拿到不带 Secure 的 Cookie
 	// —— 所以模板里必须有那一行（deploy/edge/nginx/snippets/proxy-common.conf 已带）。
 	CookieSecureMode string
+	// CookieSameSiteMode 是 LD_COOKIE_SAMESITE 的归一值：lax（默认）/ none / strict。
+	// 同站子域（app.example.com ↔ api.example.com）用 lax；真正跨站才需要 none（必须 Secure）。
+	CookieSameSiteMode string
 	// AllowedOrigins 是允许跨域携带凭证的来源（LD_ALLOWED_ORIGINS，逗号分隔）。
 	//
 	// 空 = 只允许同源（默认）。同源部署（nginx 反代）下 CSRF 靠 Origin 校验即可，
@@ -179,6 +182,19 @@ func cookieSecureMode() string {
 		return "true"
 	}
 	return "auto"
+}
+
+// cookieSameSiteMode 归一 LD_COOKIE_SAMESITE。非法值原样返回，由 ValidateSecrets 拒绝启动，
+// 避免配置写错却静默回落到 Lax（跨站部署会表现为“登录后写请求全 403”）。
+func cookieSameSiteMode() string {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("LD_COOKIE_SAMESITE"))) {
+	case "", "lax":
+		return "lax"
+	case "none", "strict":
+		return strings.ToLower(strings.TrimSpace(os.Getenv("LD_COOKIE_SAMESITE")))
+	default:
+		return strings.ToLower(strings.TrimSpace(os.Getenv("LD_COOKIE_SAMESITE")))
+	}
 }
 
 var current Env
@@ -242,10 +258,11 @@ func Load() Env {
 		BuiltinPresets: getenvBool("LD_BUILTIN_PRESETS", true),
 
 		// CookieSecure 只作为粗粒度判断（prod 视为 true）；真正写 Cookie 用 CookieSecureMode。
-		CookieSecure:     csMode == "true" || (csMode == "auto" && defaultCookieSecure()),
-		CookieSecureMode: csMode,
-		AllowedOrigins:   strings.TrimSpace(os.Getenv("LD_ALLOWED_ORIGINS")),
-		CaptchaTestCode:  strings.TrimSpace(os.Getenv("LD_CAPTCHA_TEST_CODE")),
+		CookieSecure:       csMode == "true" || (csMode == "auto" && defaultCookieSecure()),
+		CookieSecureMode:   csMode,
+		CookieSameSiteMode: cookieSameSiteMode(),
+		AllowedOrigins:     strings.TrimSpace(os.Getenv("LD_ALLOWED_ORIGINS")),
+		CaptchaTestCode:    strings.TrimSpace(os.Getenv("LD_CAPTCHA_TEST_CODE")),
 	}
 	return current
 }
@@ -257,6 +274,9 @@ func EnvConfig() Env {
 	// 生产路径上 Load 一定会填，这里只是保证 /api/health 的 mode 恒为 full|api。
 	if e.NodeMode == "" {
 		e.NodeMode = NodeModeFull
+	}
+	if e.CookieSameSiteMode == "" {
+		e.CookieSameSiteMode = "lax"
 	}
 	return e
 }

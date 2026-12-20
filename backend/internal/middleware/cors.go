@@ -6,7 +6,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"lingdong-api/internal/conf"
+	"lingdong-api/internal/pkg/siteurl"
 )
 
 // CORS 设置跨域响应头并处理预检请求。
@@ -30,11 +30,14 @@ func CORS() gin.HandlerFunc {
 			originMatches(c, origin) {
 			c.Header("Access-Control-Allow-Origin", origin)
 			c.Header("Access-Control-Allow-Credentials", "true")
-			c.Header("Access-Control-Allow-Methods", "GET,POST,PUT,PATCH,DELETE,OPTIONS")
+			c.Header("Access-Control-Allow-Methods", "GET,POST,PUT,PATCH,DELETE,HEAD,OPTIONS")
 			// Anthropic SDK（浏览器版）会带 x-api-key 与 anthropic-version，
 			// 部分客户端还会带 anthropic-beta。少一个就会在预检阶段被浏览器拦下，
 			// 而预检失败在页面上只表现为"请求没发出去"，看不出是 CORS。
-			c.Header("Access-Control-Allow-Headers", "Authorization,Content-Type,X-API-Key,X-CSRF-Token,Anthropic-Version,Anthropic-Beta,Range")
+			c.Header("Access-Control-Allow-Headers", "Authorization,Content-Type,X-API-Key,X-CSRF-Token,Idempotency-Key,If-None-Match,If-Modified-Since,Anthropic-Version,Anthropic-Beta,Range")
+			// 跨域 JS 只能读取 safelisted 响应头；请求 ID / CSRF 令牌 / ETag / 429 退避 /
+			// 下载文件名与 Range 信息必须显式暴露，否则浏览器读到 null（表现为下载失败/重试失效）。
+			c.Header("Access-Control-Expose-Headers", "X-Request-ID,X-CSRF-Token,ETag,Retry-After,Content-Range,Content-Disposition")
 			c.Header("Access-Control-Max-Age", "86400")
 		}
 
@@ -53,10 +56,5 @@ func originMatches(c *gin.Context, origin string) bool {
 	if strings.EqualFold(origin, "http://"+host) || strings.EqualFold(origin, "https://"+host) {
 		return true
 	}
-	for _, w := range strings.Split(conf.EnvConfig().AllowedOrigins, ",") {
-		if w = strings.TrimSpace(w); w != "" && strings.EqualFold(origin, w) {
-			return true
-		}
-	}
-	return false
+	return siteurl.BrowserOriginAllowed(origin)
 }

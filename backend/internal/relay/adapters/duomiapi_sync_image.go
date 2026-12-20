@@ -256,6 +256,7 @@ func duomiSyncImageURLs(raw json.RawMessage) ([]string, error) {
 	if json.Unmarshal(raw, &arr) == nil {
 		return duomiRefImageURLs(arr, duomiMaxNanoRefImages, "image")
 	}
+	logRefFieldShape("image", raw)
 	return nil, &relay.CallerParamError{Msg: "image 必须是字符串或字符串数组（公网直链）"}
 }
 

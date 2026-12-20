@@ -9,9 +9,21 @@
  * toast 一句"参数不合法"运营不知道该改哪。
  */
 
-import type { AdminAppBrand } from "@/types";
+import type { AdminAppBrand, BrandDocKey } from "@/types";
 
 export type FormErrors = Record<string, string>;
+
+/** 品牌页签「协议与关于」一行 5 列的固定元数据（顺序即按钮顺序）。 */
+export const BRAND_DOC_META: readonly { key: BrandDocKey; title: string }[] = [
+  { key: "terms", title: "用户协议" },
+  { key: "privacy", title: "隐私政策" },
+  { key: "recharge", title: "充值服务协议" },
+  { key: "disclaimer", title: "免责声明" },
+  { key: "about", title: "关于我们" },
+];
+
+/** 单份协议/关于正文上限（与服务端 MaxBrandDocRunes 一致）。 */
+export const DOC_MAX_RUNES = 20000;
 
 export interface BrandForm {
   displayName: string;
@@ -20,9 +32,12 @@ export interface BrandForm {
   logoIcon: string;
   contactName: string;
   contactEmail: string;
-  supportURL: string;
-  privacyURL: string;
-  termsURL: string;
+  helpURL: string;
+  wechatQrIcon: string;
+  qq: string;
+  icpFiling: string;
+  wangxinFiling: string;
+  modelFiling: string;
 }
 
 export interface NoticeForm {
@@ -116,15 +131,19 @@ export function validateBrand(v: BrandForm): FormErrors {
   if (runeLen(v.contactName.trim()) > 64) e.contactName = "不超过 64 个字符";
   if (runeLen(v.contactEmail.trim()) > 128) e.contactEmail = "不超过 128 个字符";
   else if (v.contactEmail.trim() !== "" && !v.contactEmail.includes("@")) e.contactEmail = "邮箱格式不正确";
-  if (!isHTTPUrl(v.supportURL.trim())) e.supportURL = "必须是 http(s) 地址";
-  if (!isHTTPUrl(v.privacyURL.trim())) e.privacyURL = "必须是 http(s) 地址";
-  if (!isHTTPUrl(v.termsURL.trim())) e.termsURL = "必须是 http(s) 地址";
-  // 长度是后端硬限（三条 URL 各 512、图标令牌 64）：先判长度，再判格式，
+  if (!isHTTPUrl(v.helpURL.trim())) e.helpURL = "必须是 http(s) 地址";
+  // 长度是后端硬限（链接 512、图标令牌 64、QQ 32、备案各 128）：先判长度，再判格式，
   // 与后端 NormalizeBrand 的顺序一致，避免"格式对了但被截断"的二次往返。
-  for (const k of ["supportURL", "privacyURL", "termsURL"] as const) {
-    if (!e[k] && runeLen(v[k].trim()) > 512) e[k] = "链接不超过 512 个字符";
-  }
+  if (!e.helpURL && runeLen(v.helpURL.trim()) > 512) e.helpURL = "链接不超过 512 个字符";
   if (runeLen(v.logoIcon.trim()) > 64) e.logoIcon = "图标标识不合法";
+  if (runeLen(v.wechatQrIcon.trim()) > 64) e.wechatQrIcon = "微信二维码标识不合法";
+  if (runeLen(v.qq.trim()) > 32) e.qq = "QQ 号不超过 32 个字符";
+  else if (v.qq.trim() !== "" && !/^[0-9]{5,15}$/.test(v.qq.trim())) {
+    e.qq = "QQ 号应为 5-15 位数字";
+  }
+  if (runeLen(v.icpFiling.trim()) > 128) e.icpFiling = "ICP 备案不超过 128 个字符";
+  if (runeLen(v.wangxinFiling.trim()) > 128) e.wangxinFiling = "网信算备不超过 128 个字符";
+  if (runeLen(v.modelFiling.trim()) > 128) e.modelFiling = "模型备案不超过 128 个字符";
   return e;
 }
 
@@ -190,9 +209,12 @@ export function brandFormOf(b: AdminAppBrand): BrandForm {
     logoIcon: b.logo_icon,
     contactName: b.contact_name,
     contactEmail: b.contact_email,
-    supportURL: b.support_url,
-    privacyURL: b.privacy_url,
-    termsURL: b.terms_url,
+    helpURL: b.help_url,
+    wechatQrIcon: b.wechat_qr_icon ?? "",
+    qq: b.qq ?? "",
+    icpFiling: b.icp_filing ?? "",
+    wangxinFiling: b.wangxin_filing ?? "",
+    modelFiling: b.model_filing ?? "",
   };
 }
 

@@ -29,7 +29,6 @@ import (
 	"lingdong-api/internal/service/apikey"
 	appsvc "lingdong-api/internal/service/app"
 	"lingdong-api/internal/service/audit"
-	"lingdong-api/internal/service/iconref"
 )
 
 // adminAppItem 是应用列表的一行（含聚合口径与卡片所需的展示字段）。
@@ -78,7 +77,6 @@ type adminAppItem struct {
 	// 没有模块的应用仍可用核心能力（密钥/公告/版本/维护），只是没有模块页签。
 	HasModule  bool   `json:"has_module"`
 	ModuleName string `json:"module_name"`
-
 }
 
 // adminAppLatestRelease 是卡片角标用的极简版本信息。
@@ -175,8 +173,6 @@ func AdminAppList(c *gin.Context) {
 		response.FailDef(c, errs.Internal)
 		return
 	}
-	base := iconref.BrowserBase
-
 	items := make([]adminAppItem, 0, len(apps))
 	for i := range apps {
 		a := apps[i]
@@ -187,7 +183,7 @@ func AdminAppList(c *gin.Context) {
 			AccessMode:      appsvc.AccessModeOf(a.AllowSelfIssue),
 			DisplayName:     appsvc.DisplayNameOf(&a),
 			Tagline:         a.Tagline,
-			LogoURL:         iconref.URL(base, a.LogoIcon),
+			LogoURL:         adminIconPath(a.LogoIcon),
 			MaintenanceMode: a.MaintenanceMode, MaintenanceMessage: a.MaintenanceMessage,
 			CreatedAt: rfc3339(a.CreatedAt),
 			KeyCount:  s.KeyCount, ActiveKeyCount: s.ActiveKeyCount,
@@ -418,9 +414,8 @@ type adminAppKeyItem struct {
 // 管理员要帮接入方恢复凭证时，正确动作是让接入方自己轮换（rotate=true），
 // 而不是由后台导出别人的应用凭证。
 func AdminAppKeys(c *gin.Context) {
-	id, ok := uintParam(c, "id")
+	a, ok := appOf(c)
 	if !ok {
-		response.FailDef(c, errs.InvalidParam)
 		return
 	}
 	p, err := pagination.Parse(c)
@@ -429,7 +424,7 @@ func AdminAppKeys(c *gin.Context) {
 		return
 	}
 	q := db.DB.WithContext(c.Request.Context()).Model(&model.APIKey{}).
-		Where("app_id = ? AND kind = ?", id, model.KeyKindHosted)
+		Where("app_id = ? AND kind = ?", a.ID, model.KeyKindHosted)
 	var total int64
 	if err := q.Count(&total).Error; err != nil {
 		response.FailDef(c, errs.Internal)

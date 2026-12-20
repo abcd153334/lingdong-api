@@ -168,24 +168,24 @@ var docsMusicSuno = []FamilyEndpoint{
 				plat("prompt", TypeString, ReqConditional, "—",
 					"音乐：风格 / 主题描述；写词：写词要求。").
 					withReq("music 的非自定义模式必填；lyrics 与 `gpt_description_prompt` 二选一。").
-					withLim("max_len", 4000, "≤ 4000 字符"),
+					withLim("max_len", 200, "≤ 200 字符（自定义模式改用 lyrics，≤ 3000）"),
 				alias("gpt_description_prompt", TypeString, ReqConditional, "—",
 					"`prompt` 的另一个写法（两种写法都收）。").
 					withReq("与 `prompt` 二选一。").
 					withNote("与 `prompt` 同时给时以 `prompt` 为准。"),
 				plat("lyrics", TypeString, ReqConditional, "—", "自定义歌词。").
 					withReq("`custom_mode=true` 时必填（或由 `prompt` 充当歌词）。").
-					withLim("max_len", 4000, "≤ 4000 字符").
+					withLim("max_len", 3000, "≤ 3000 字符").
 					withNote("填了本字段即进入自定义模式。分段用 [Verse] / [Chorus] 这类标签。"),
 				plat("custom_mode", TypeBoolean, ReqOptional, "false",
 					"是否自定义填词模式。").
 					withNote("为 true 但没给 `lyrics` 时，平台把 `prompt` 当歌词；" +
-						"false 时 tags / title 不生效。"),
+						"平台提交时把它翻译成整数 0/1。"),
 				plat("make_instrumental", TypeBoolean, ReqOptional, "false", "纯音乐（不唱）。").
 					withNote("与 `lyrics` 互斥，同时给直接报错；为 true 时 `prompt` 只作风格描述。"),
-				vendor("tags", TypeString, ReqOptional, "—", "风格标签，仅自定义模式生效。", "SUNO").
-					withLim("max_len", 500, "≤ 500 字符"),
-				vendor("title", TypeString, ReqOptional, "—", "歌曲标题，仅自定义模式生效。", "SUNO").
+				vendor("tags", TypeString, ReqOptional, "—", "风格标签（有值即下发）。", "SUNO").
+					withLim("max_len", 120, "≤ 120 字符"),
+				vendor("title", TypeString, ReqOptional, "—", "歌曲标题（有值即下发）。", "SUNO").
 					withLim("max_len", 200, "≤ 200 字符"),
 				std("mv", TypeString, ReqOptional, "模型默认版本",
 					"模型版本串（原样随请求下发）。").

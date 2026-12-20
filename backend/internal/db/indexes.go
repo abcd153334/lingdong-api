@@ -29,6 +29,103 @@ var indexes = []struct {
 	// required 为 true 时：创建遇重复数据、或自检发现缺失/INVALID 一律返回 error。
 	required bool
 }{
+	// ---- 云端画布（canvas_projects）----
+	{
+		// 项目级用量统计：按用户 + 项目 + 时间倒序命中。
+		// 部分索引只覆盖已归属的行（历史行 project_id 为空，不占索引）。
+		// 大表上线请走运维 runbook（CONCURRENTLY + 校验 indisvalid），本函数保留兜底。
+		name: "idx_usages_user_project_created",
+		sql: `CREATE INDEX IF NOT EXISTS idx_usages_user_project_created
+		      ON usages (user_id, project_id, created_at DESC)
+		      WHERE project_id <> ''`,
+	},
+	{
+		// 画布成员配额：按项目 + 操作者 + 时间窗口聚合（只覆盖画布归属行）。
+		name: "idx_usages_canvas_actor_project_created",
+		sql: `CREATE INDEX IF NOT EXISTS idx_usages_canvas_actor_project_created
+		      ON usages (project_id, actor_user_id, created_at DESC)
+		      WHERE project_id <> '' AND actor_user_id > 0`,
+	},
+	{
+		// 管理台列表：按应用过滤、按更新时间倒序。
+		name: "idx_canvas_projects_app",
+		sql:  `CREATE INDEX IF NOT EXISTS idx_canvas_projects_app ON canvas_projects (app_id, updated_at DESC)`,
+	},
+	// ---- 素材库（canvas_media_groups / canvas_media_items）----
+	{
+		// 素材 ↔ 长期文件一对一：禁止共享对象 key（素材库与画布项目之间一律复制对象）。
+		// required：缺了它，两个素材可以指向同一个对象，删除其中一个会连带删掉另一个的字节。
+		name:     "uq_canvas_media_items_longterm",
+		required: true,
+		sql: `CREATE UNIQUE INDEX IF NOT EXISTS uq_canvas_media_items_longterm
+		      ON canvas_media_items (longterm_file_id)`,
+	},
+	{
+		// 列表默认排序：WHERE user_id = ? ORDER BY created_at DESC, id DESC（稳定排序，反向扫描）。
+		name: "idx_canvas_media_items_user_created",
+		sql: `CREATE INDEX IF NOT EXISTS idx_canvas_media_items_user_created
+		      ON canvas_media_items (user_id, created_at, id)`,
+	},
+	{
+		// 按分组筛选（未分组 = group_id IS NULL）。
+		name: "idx_canvas_media_items_user_group",
+		sql: `CREATE INDEX IF NOT EXISTS idx_canvas_media_items_user_group
+		      ON canvas_media_items (user_id, group_id)`,
+	},
+	{
+		// 同一用户分组名唯一：左栏按名字定位分组，重名会让「改名/删除」作用到随机一行。
+		name:     "uq_canvas_media_groups_user_name",
+		required: true,
+		sql: `CREATE UNIQUE INDEX IF NOT EXISTS uq_canvas_media_groups_user_name
+		      ON canvas_media_groups (user_id, name)`,
+	},
+	// ---- 画布执行面（canvas_calls / canvas_worker_instances）----
+	{
+		// 同项目同一时间只允许一条会话写操作：会话文件是 append-only JSONL，
+		// 两个 worker 并发改同一项目会互相覆盖（换名/删除/分支最危险）。
+		// 只限制写类 op；list/get/skills 等只读仍可并发。
+		name: "uq_canvas_calls_project_write",
+		sql: `CREATE UNIQUE INDEX IF NOT EXISTS uq_canvas_calls_project_write
+		      ON canvas_calls (project_id)
+		      WHERE status = 'pending' AND op IN (
+		        'session.create','session.rename','session.remove','session.command',
+		        'session.steer','session.editQueued','session.deleteQueued',
+		        'session.deleteMessage','session.branch'
+		      )`,
+	},
+	{
+		// 同一应用的同一模型只有一条安装记录：安装/启停都按 (app_id, model_id) 定位。
+		name:     "uq_canvas_local_models_model",
+		required: true,
+		sql: `CREATE UNIQUE INDEX IF NOT EXISTS uq_canvas_local_models_model
+		      ON canvas_local_models (app_id, model_id)`,
+	},
+	// ---- 用户级键值数据（user_data / user_data_clock / canvas_plugin_installs）----
+	{
+		// 同一用户同一应用下，一个命名空间键只能有一行：写入靠它做 upsert。
+		// required：缺了它会静默产生重复行，读取哪一行取决于行序。
+		name:     "uq_user_data_key",
+		required: true,
+		sql: `CREATE UNIQUE INDEX IF NOT EXISTS uq_user_data_key
+		      ON user_data (user_id, app_id, namespace, item_key)`,
+	},
+	{
+		// 增量同步：WHERE user_id = ? AND app_id = ? AND revision > ? ORDER BY revision。
+		name: "idx_user_data_sync",
+		sql:  `CREATE INDEX IF NOT EXISTS idx_user_data_sync ON user_data (user_id, app_id, revision)`,
+	},
+	{
+		// 同一用户同一插件只有一条安装记录（重装覆盖版本）。
+		name:     "uq_canvas_plugin_installs",
+		required: true,
+		sql: `CREATE UNIQUE INDEX IF NOT EXISTS uq_canvas_plugin_installs
+		      ON canvas_plugin_installs (user_id, app_id, plugin_key)`,
+	},
+	{
+		// 包体 GC 按 sha256 引用计数反查。
+		name: "idx_canvas_plugin_installs_sha",
+		sql:  `CREATE INDEX IF NOT EXISTS idx_canvas_plugin_installs_sha ON canvas_plugin_installs (sha256)`,
+	},
 	{
 		name: "idx_usages_pending",
 		sql:  `CREATE INDEX IF NOT EXISTS idx_usages_pending ON usages (created_at) WHERE status = 'pending'`,
@@ -678,6 +775,88 @@ var indexes = []struct {
 		name: "idx_release_update_recent",
 		sql:  `CREATE INDEX IF NOT EXISTS idx_release_update_recent ON release_update_jobs (requested_at DESC)`,
 	},
+	// ---- 多端团队实时协作（project_members / invitations / chat / doc / tasks）----
+	{
+		// 每个项目有且仅有一个 owner：最后 owner 不变量由事务 + 该部分唯一索引双重保证。
+		name:     "uq_project_members_owner",
+		required: true,
+		sql: `CREATE UNIQUE INDEX IF NOT EXISTS uq_project_members_owner
+		      ON project_members (project_id) WHERE role = 'owner'`,
+	},
+	{
+		// 项目列表按成员关系查询：用户 → 项目。
+		name: "idx_project_members_user",
+		sql:  `CREATE INDEX IF NOT EXISTS idx_project_members_user ON project_members (user_id, updated_at DESC)`,
+	},
+	{
+		// 邀请链接 token 哈希唯一（同一项目内）；直接邀请 token_hash 为 NULL 不参与。
+		name:     "uq_project_invitations_token",
+		required: true,
+		sql: `CREATE UNIQUE INDEX IF NOT EXISTS uq_project_invitations_token
+		      ON project_invitations (project_id, token_hash) WHERE token_hash IS NOT NULL`,
+	},
+	{
+		name: "idx_project_invitations_project",
+		sql:  `CREATE INDEX IF NOT EXISTS idx_project_invitations_project ON project_invitations (project_id, revoked_at, expires_at)`,
+	},
+	{
+		name: "idx_user_notifications_user",
+		sql:  `CREATE INDEX IF NOT EXISTS idx_user_notifications_user ON user_notifications (user_id, read_at, created_at DESC)`,
+	},
+	{
+		name: "idx_project_activity_project",
+		sql:  `CREATE INDEX IF NOT EXISTS idx_project_activity_project ON project_activity (project_id, created_at DESC)`,
+	},
+	{
+		// 聊天消息按项目单调 seq 唯一，并发发送靠它防重复定序。
+		name:     "uq_project_chat_messages_seq",
+		required: true,
+		sql:      `CREATE UNIQUE INDEX IF NOT EXISTS uq_project_chat_messages_seq ON project_chat_messages (project_id, seq)`,
+	},
+	{
+		// 客户端重试幂等：同发送者同 client_message_id 只落一条。
+		name:     "uq_project_chat_messages_client",
+		required: true,
+		sql: `CREATE UNIQUE INDEX IF NOT EXISTS uq_project_chat_messages_client
+		      ON project_chat_messages (project_id, sender_id, client_message_id) WHERE client_message_id <> ''`,
+	},
+	{
+		name:     "uq_doc_updates_seq",
+		required: true,
+		sql:      `CREATE UNIQUE INDEX IF NOT EXISTS uq_doc_updates_seq ON doc_updates (project_id, seq)`,
+	},
+	{
+		name:     "uq_canvas_tasks_idem",
+		required: true,
+		sql: `CREATE UNIQUE INDEX IF NOT EXISTS uq_canvas_tasks_idem
+		      ON canvas_tasks (created_by, project_id, idempotency_key) WHERE idempotency_key <> ''`,
+	},
+	{
+		name:     "uq_canvas_task_batches_idem",
+		required: true,
+		sql: `CREATE UNIQUE INDEX IF NOT EXISTS uq_canvas_task_batches_idem
+		      ON canvas_task_batches (created_by, project_id, idempotency_key) WHERE idempotency_key <> ''`,
+	},
+	{
+		name: "idx_canvas_tasks_project_status",
+		sql:  `CREATE INDEX IF NOT EXISTS idx_canvas_tasks_project_status ON canvas_tasks (project_id, status, created_at)`,
+	},
+	{
+		name: "idx_canvas_tasks_status_lease",
+		sql:  `CREATE INDEX IF NOT EXISTS idx_canvas_tasks_status_lease ON canvas_tasks (status, lease_expires_at)`,
+	},
+	{
+		name: "idx_task_outbox_pending",
+		sql:  `CREATE INDEX IF NOT EXISTS idx_task_outbox_pending ON task_outbox (processed_at, id) WHERE processed_at IS NULL`,
+	},
+	{
+		name: "idx_task_outbox_claim",
+		sql:  `CREATE INDEX IF NOT EXISTS idx_task_outbox_claim ON task_outbox (claimed_at, id) WHERE processed_at IS NULL`,
+	},
+	{
+		name: "idx_doc_snapshots_project_version",
+		sql:  `CREATE INDEX IF NOT EXISTS idx_doc_snapshots_project_version ON doc_snapshots (project_id, version DESC)`,
+	},
 }
 
 // nameUniqueTargets 是「同名不允许并存」的配置表（B3 索引项）。
@@ -749,6 +928,10 @@ var obsoleteIndexes = []string{
 	// 正常情况下 prev_key_hash 列被 DROP 时它随列消失；这里登记兜底，
 	// 覆盖"列删除失败/未跑迁移但代码已新"的中间态（DROP 幂等）。
 	"idx_api_keys_prev_hash",
+	// 素材库标签能力已整体移除：表由 MigrateCanvasMediaTagsDrop 删除，
+	// 这里登记兜底（DROP 幂等），覆盖"表删除失败/未跑迁移但代码已新"的中间态。
+	"uq_canvas_media_tags_user_name",
+	"idx_canvas_media_tag_links_tag",
 }
 
 // IndexSQL 按名字取一个索引的定义 SQL（不存在时 ok=false）。

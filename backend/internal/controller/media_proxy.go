@@ -17,6 +17,7 @@ import (
 	"lingdong-api/internal/pkg/mediaurl"
 	"lingdong-api/internal/pkg/memlimit"
 	"lingdong-api/internal/pkg/netguard"
+	"lingdong-api/internal/pkg/safecontent"
 	"lingdong-api/internal/service/task"
 )
 
@@ -161,7 +162,7 @@ func MediaProxy(c *gin.Context) {
 		return
 	}
 
-	safeType, inline := safeArtifactContentType(resp.Header.Get("Content-Type"))
+	safeType, inline := safecontent.ContentType(resp.Header.Get("Content-Type"))
 	c.Header("Content-Type", safeType)
 	c.Header("X-Content-Type-Options", "nosniff")
 	// 能力 URL 自带时效，可以放心让浏览器缓存一小时：同一张图在会话里被反复渲染时

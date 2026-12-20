@@ -279,7 +279,7 @@ test.describe("S7 异步任务 · 统一详情抽屉", () => {
 
 /** 应用筛选：选项来自 /admin/apps/options，选中后 app_id 必须进查询串。 */
 const APP_OPTIONS_TASK = [
-  { id: 5, slug: "web-portal", name: "web-portal", display_name: "官网门户", status: 1 },
+  { id: 5, slug: "web-portal", name: "web-portal", display_name: "示例应用", status: 1 },
   { id: 9, slug: "shadow", name: "影画", display_name: "", status: 2 },
 ];
 
@@ -303,7 +303,7 @@ test.describe("S7 异步任务 · 按应用筛选", () => {
 
     // 「应用」是唯一带这个可访问名的 combobox
     await page.getByRole("combobox", { name: "应用" }).click();
-    await page.getByRole("option", { name: /官网门户/ }).click();
+    await page.getByRole("option", { name: /示例应用/ }).click();
 
     await expect.poll(() => seen.some((u) => u.includes("app_id=5"))).toBe(true);
   });

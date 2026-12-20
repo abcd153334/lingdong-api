@@ -6,7 +6,9 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"lingdong-api/internal/collab/blobs"
 	"lingdong-api/internal/pkg/uploadcfg"
+	"lingdong-api/internal/pkg/workslimits"
 )
 
 // 请求体上限分两档，**按路径**判定（不看 Content-Type）。
@@ -30,6 +32,15 @@ import (
 // **新增大体积上传路由必须登记到 uploadExactPaths**，否则会被 1 MiB 卡住。
 const (
 	portalBodyLimit = 1 << 20
+	// userDataBodyLimit 是用户数据批量写入的精确档（2 MiB）。
+	// AI 设置单行上限 512KB，一次 PUT 可能带多条；用默认 1 MiB 会在业务校验前截断。
+	userDataBodyLimit = 2 << 20
+	// canvasJSONBodyLimit 是画布生成类 JSON 端点的档位（32 MiB）。
+	//
+	// 白模预演的 run / tool-result / answer 与助手的 run / canvas-result 走 JSON：
+	// 载荷已引用化，正常用量远小于 1 MiB，但场景文档与工具结果仍可能超过默认门，
+	// 不登记就会在业务校验前被截断成 413。
+	canvasJSONBodyLimit = 32 << 20
 	// MaxRelayBodyBytes 是 /v1/* JSON 形态请求体的内层上限（relay.readRequest 执行）。
 	MaxRelayBodyBytes = 16 << 20
 )
@@ -45,7 +56,7 @@ var uploadPrefixes = []string{"/v1/", "/v1beta/", "/suno/"}
 // 已枚举全部 FormFile/ParseMultipartForm：file.go(/v1/files)、portal_file.go、
 // avatar.go（portal 与 user 两个面的头像端点）、icon.go、video.go(/v1/video/*)、
 // relay multipart(/v1/images/edits、/v1/audio/*)、suno.go(/suno/*) ——
-// 除下列四条外都在前缀档里。官网媒资走独立的带参路径，见 bodyLimitFor。
+// 除下列四条外都在前缀档里。插件内容资产走独立的带参路径，见 bodyLimitFor。
 var uploadExactPaths = []string{
 	"/api/portal/files",
 	"/api/portal/me/avatar",
@@ -59,8 +70,72 @@ var uploadExactPaths = []string{
 // relay 在丢弃超限 part 时复用同一个数，不再各写一个常量。
 func UploadBodyCap() int64 { return uploadcfg.RequestCapCached() }
 
+// worksAssetBodyLimit 识别作品分享的三种资产上传（PUT .../works/:wid/assets/<kind>）。
+//
+// 这三条是原始流 PUT，不是 multipart：路径含 app slug 与作品 ID，无法精确枚举，
+// 只能按「/api/apps/ + /works/ + 固定后缀」识别。上限与 apps/default/service
+// 共用 internal/pkg/workslimits，避免「业务允许 5MB、门只放 1MB」这类分叉。
+func worksAssetBodyLimit(path string) (int64, bool) {
+	if !strings.HasPrefix(path, "/api/apps/") || !strings.Contains(path, "/works/") {
+		return 0, false
+	}
+	switch {
+	case strings.HasSuffix(path, "/assets/cover"):
+		return workslimits.CoverBytes, true
+	case strings.HasSuffix(path, "/assets/video"):
+		return workslimits.VideoBytes, true
+	case strings.HasSuffix(path, "/assets/project"):
+		return workslimits.ProjectBytes, true
+	}
+	return 0, false
+}
+
+// canvasBodyLimit 是画布与执行节点通道的档位登记。
+//
+// 三类入口必须放开，否则会被默认 1 MiB 门截断（handler 内部再包的大上限不生效，
+// 因为全局中间件已经在外层限死）：
+//   - 工作区/素材库上传与执行节点产物入库（multipart / 原始流）→ 上传总上限；
+//   - 项目不可变 blob 原始流上传（`POST .../blobs`）→ blobs.MaxBlobBytes（与 handler 上限同源）；
+//   - 白模预演与助手的生成类 JSON（run / tool-result / answer / canvas-result）→ 32 MiB；
+//   - 执行节点内部通道（文件读写、产物入库）→ 上传总上限（仅内网可达 + 共享密钥）。
+//
+// 只登记这些具体路径：画布其余 JSON 端点仍是 1 MiB，避免把整组端点的防护一起放宽。
+func canvasBodyLimit(path string) (int64, bool) {
+	if strings.HasPrefix(path, "/internal/canvas/") {
+		return UploadBodyCap(), true
+	}
+	if !strings.HasPrefix(path, "/api/canvas/") && !strings.HasPrefix(path, "/api/canvas-desktop/") {
+		return 0, false
+	}
+	switch {
+	case strings.HasSuffix(path, "/storage/files"),
+		strings.Contains(path, "/media-library"):
+		return UploadBodyCap(), true
+	case strings.HasSuffix(path, "/blobs"):
+		return blobs.MaxBlobBytes, true
+	case strings.HasSuffix(path, "/previz/run"),
+		strings.HasSuffix(path, "/previz/tool-result"),
+		strings.HasSuffix(path, "/previz/answer"),
+		strings.HasSuffix(path, "/agent/run"),
+		strings.HasSuffix(path, "/agent/canvas-result"),
+		strings.HasSuffix(path, "/local-models/jobs"):
+		return canvasJSONBodyLimit, true
+	}
+	return 0, false
+}
+
 // bodyLimitFor 返回该路径的请求体上限。
 func bodyLimitFor(path string) int64 {
+	if cap, ok := worksAssetBodyLimit(path); ok {
+		return cap
+	}
+	// 用户数据写入：两条凭证面各一条精确路径（Cookie 面 / Bearer 面）。
+	if path == "/api/canvas/user-data" || path == "/api/canvas-desktop/user-data" {
+		return userDataBodyLimit
+	}
+	if cap, ok := canvasBodyLimit(path); ok {
+		return cap
+	}
 	for _, p := range uploadPrefixes {
 		if strings.HasPrefix(path, p) {
 			return UploadBodyCap()
@@ -71,9 +146,15 @@ func bodyLimitFor(path string) int64 {
 			return UploadBodyCap()
 		}
 	}
-	// 官网友好媒资：/api/admin/apps/:id/site/assets。路径含应用 ID，不能进精确表；
-	// 漏登记会被 1 MiB 门截断，视频上传在浏览器侧表现为 ERR_CONNECTION_RESET。
-	if strings.HasPrefix(path, "/api/admin/apps/") && strings.HasSuffix(path, "/site/assets") {
+	// 插件内容资产：/api/admin/apps/:id/content-assets。路径含应用 ID，不能进精确表；
+	// 漏登记会被 1 MiB 门截断，上传在浏览器侧表现为 ERR_CONNECTION_RESET。
+	if strings.HasPrefix(path, "/api/admin/apps/") && strings.HasSuffix(path, "/content-assets") {
+		return UploadBodyCap()
+	}
+	// 管理台本地模型权重上传（multipart POST .../local-models/:modelId/upload）：
+	// 权重可达上百 MB，漏登记会被 1 MiB 门截断；只登记这一条路径形状，不放宽用户上传白名单。
+	if strings.HasPrefix(path, "/api/admin/apps/") && strings.Contains(path, "/local-models/") &&
+		strings.HasSuffix(path, "/upload") {
 		return UploadBodyCap()
 	}
 	return portalBodyLimit

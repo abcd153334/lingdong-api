@@ -36,5 +36,18 @@ func Jobs() []Job {
 		// 没有它，"有没有新版本"就只取决于管理员有没有点过「检查更新」——
 		// 而进程内缓存在重启后是空的，侧栏红点永远不会自己出现。
 		NewReleaseCheckJob(),
+		// 画布插件包清理：对象目录按 sha256 引用计数回收，暂存目录按 TTL 删除。
+		NewCanvasPluginGCJob(),
+		// 画布执行面回收：过期租约退回 queued、过期邮箱消息与离线节点清理。
+		NewCanvasJobReaperJob(),
+		// 统一任务内核：派发排队任务与回收过期租约。
+		NewCanvasTaskDispatchJob(),
+		NewCanvasTaskReapJob(),
+		// 素材库级联回收：长期文件已被 LongTermPurgeJob 删掉后，清掉只剩空壳的素材行。
+		NewCanvasMediaOrphanJob(),
+		// 素材库硬删兜底：素材行已删但对象/长期文件行未清掉的，反复真删到确认消失。
+		NewCanvasMediaPendingDeleteJob(),
+		// 画布项目残留兜底：项目已删除但执行面行/媒体映射/磁盘目录仍在的，按项目收敛清理。
+		NewCanvasProjectOrphanJob(),
 	}
 }

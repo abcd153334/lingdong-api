@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -17,7 +18,7 @@ import (
 	"lingdong-api/internal/relay"
 )
 
-// 本文件是 Grsai 适配器的**模拟请求测试**：httptest 扮演上游，九个模型逐个走真实的
+// 本文件是 Grsai 适配器的**模拟请求测试**：httptest 扮演上游，内置模型逐个走真实的
 // SubmitTask / PollTaskDetailed / Forward，断言出站报文的每一个字段。
 //
 // 为什么必须逐字段断言而不是"打一次看有没有报错"：本适配器的全部价值就在于
@@ -187,11 +188,11 @@ func TestGrsaiContracts(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------- 九个模型的提交
+// ---------------------------------------------------------------- 内置模型的提交
 
-// TestGrsaiNineModelsSubmit 是本次交付的**主用例**：九个模型逐个走真实提交，
-// 断言出站报文的每个字段。
-func TestGrsaiNineModelsSubmit(t *testing.T) {
+// TestGrsaiBuiltinModelsSubmit 是主用例：内置默认档案逐个走真实提交，
+// 断言出站报文的每个字段（新增模型自动纳入；模型清单不是白名单）。
+func TestGrsaiBuiltinModelsSubmit(t *testing.T) {
 	cases := []struct {
 		name        string
 		modelID     string
@@ -259,6 +260,21 @@ func TestGrsaiNineModelsSubmit(t *testing.T) {
 				// 大整数种子必须原样下发，不能被 float64 改写。
 				"seed": float64(1234567890123),
 			},
+		},
+		{
+			name: "happywan adaptive + generate_audio", modelID: "happywan",
+			body: `{"model":"happywan","prompt":"雨夜街头","seconds":45,"resolution":"1080p","aspect_ratio":"adaptive",
+			        "generate_audio":false,"referenceTaskType":"auto","seed":1234567890123,
+			        "input_reference":[{"type":"image","image_url":"https://cdn.example.com/a.png"}]}`,
+			seconds: 45, wantSubKind: grsaiProtoVideoWan,
+			want: map[string]any{
+				"model": "happywan", "duration": 45, "resolution": "1080p",
+				"aspectRatio": "adaptive", "audio": false, "referenceTaskType": "auto",
+				"images": []any{"https://cdn.example.com/a.png"},
+				"seed":   float64(1234567890123),
+			},
+			// generate_audio 必须翻译成上游 audio，不能再以平台键原样透传。
+			forbid: []string{"generate_audio", "aspect_ratio", "input_reference"},
 		},
 
 		// ── 视频：agnes-video-2.5 ──
@@ -368,6 +384,42 @@ func TestGrsaiNineModelsSubmit(t *testing.T) {
 				"aspectRatio": "3840x1648",
 			},
 		},
+		{
+			name: "nano-banana-3 2K 16:9 带参考图", endpoint: "images/generations", modelID: "nano-banana-3",
+			body: `{"model":"nano-banana-3","prompt":"海报","size":"2K","aspect_ratio":"16:9",
+			        "image":"https://cdn.example.com/ref.png","n":1}`,
+			wantSubKind: grsaiProtoImageNano,
+			want: map[string]any{
+				"model": "nano-banana-3", "imageSize": "2K", "aspectRatio": "16:9",
+				"images": []any{"https://cdn.example.com/ref.png"}, "replyType": "async",
+			},
+			forbid: []string{"n", "size", "image_size", "aspect_ratio", "image", "response_format"},
+		},
+		{
+			name: "nano-banana-3 4K 1:8", endpoint: "images/generations", modelID: "nano-banana-3",
+			body:        `{"model":"nano-banana-3","prompt":"竖长图","size":"4K","aspect_ratio":"1:8"}`,
+			wantSubKind: grsaiProtoImageNano,
+			want: map[string]any{
+				"imageSize": "4K", "aspectRatio": "1:8",
+			},
+		},
+		{
+			name: "nano-banana-3 像素写法原样透传", endpoint: "images/generations", modelID: "nano-banana-3",
+			body:        `{"model":"nano-banana-3","prompt":"像素","size":"2048x1152"}`,
+			wantSubKind: grsaiProtoImageNano,
+			want: map[string]any{
+				"imageSize": "2048x1152", "aspectRatio": "16:9",
+			},
+		},
+		{
+			name: "nano-banana-3 显式 auto 画幅", endpoint: "images/generations", modelID: "nano-banana-3",
+			body:        `{"model":"nano-banana-3","prompt":"自适应","aspect_ratio":"auto"}`,
+			wantSubKind: grsaiProtoImageNano,
+			want: map[string]any{
+				"aspectRatio": "auto",
+			},
+			forbid: []string{"imageSize"},
+		},
 	}
 
 	for _, c := range cases {
@@ -406,7 +458,7 @@ func TestGrsaiNineModelsSubmit(t *testing.T) {
 				grsaiWantField(t, rec.body, k, want)
 			}
 			grsaiWantAbsent(t, rec.body, c.forbid...)
-			// ④ 九个模型都必须显式要求异步轮询：json 是阻塞到出结果（单张实测 540s）。
+			// ④ 所有模型都必须显式要求异步轮询：json 是阻塞到出结果（单张实测 540s）。
 			if c.want["replyType"] == nil {
 				grsaiWantField(t, rec.body, "replyType", "async")
 			}
@@ -497,9 +549,24 @@ func TestGrsaiRejectsBadParamsBeforeEgress(t *testing.T) {
 			body: `{"model":"wan-3.0","prompt":"x","seconds":5,"resolution":"2k"}`, sec: 5, want: "可用",
 		},
 		{
-			name: "wan 不支持 adaptive", model: "wan-3.0",
-			body: `{"model":"wan-3.0","prompt":"x","seconds":5,"resolution":"480p","aspect_ratio":"adaptive"}`,
+			name: "agnes 不支持 adaptive", model: "agnes-video-2.5",
+			body: `{"model":"agnes-video-2.5","prompt":"x","seconds":5,"resolution":"720p","aspect_ratio":"adaptive"}`,
 			sec:  5, want: "adaptive",
+		},
+		{
+			name: "generate_audio 只对 wan-video 有效", model: "agnes-video-2.5",
+			body: `{"model":"agnes-video-2.5","prompt":"x","seconds":5,"resolution":"720p","generate_audio":false}`,
+			sec:  5, want: "generate_audio",
+		},
+		{
+			name: "generate_audio 非布尔值", model: "happywan",
+			body: `{"model":"happywan","prompt":"x","seconds":5,"resolution":"480p","generate_audio":"yes"}`,
+			sec:  5, want: "generate_audio",
+		},
+		{
+			name: "nano-banana-3 不支持蒙版", model: "nano-banana-3",
+			body: `{"model":"nano-banana-3","prompt":"x","mask_url":"https://cdn.example.com/m.png"}`,
+			want: "蒙版",
 		},
 		{
 			name: "视频里直写 images", model: "wan-3.0",
@@ -570,10 +637,15 @@ func TestGrsaiUnknownModelNeedsOverride(t *testing.T) {
 func TestGrsaiFamilyInference(t *testing.T) {
 	for _, c := range []struct{ id, protocol string }{
 		{"wan-3.1", grsaiProtoVideoWan},
+		{"happywan", grsaiProtoVideoWan},
+		{"happywan-2", grsaiProtoVideoWan},
 		{"agnes-video-3", grsaiProtoVideoAgnes},
 		{"minimax-h4", grsaiProtoVideoMinimax},
 		{"gpt-image-2.7", grsaiProtoImage},
 		{"gpt-image-2.7-sunburst", grsaiProtoImage},
+		{"nano-banana-3", grsaiProtoImageNano},
+		{"nano-banana-pro", grsaiProtoImageNano},
+		{"nano-banana-2-4k-cl", grsaiProtoImageNano},
 	} {
 		p, id, err := grsaiResolveProfile(mustGrsaiOptions(t, nil), c.id, "")
 		if err != nil {
@@ -866,6 +938,7 @@ func TestGrsaiOptionsValidation(t *testing.T) {
 		{`{"paths":{"submit":"v1/api/generate"}}`, "以 / 开头"},
 		{`{"paths":{"result":"/v1/api/result?id="}}`, "查询串"},
 		{`{"resolution_map":{"image":{"1K":"1K"}}}`, "视频子协议"},
+		{`{"resolution_map":{"image.nano-banana":{"1K":"1K"}}}`, "视频子协议"},
 		{`{"resolution_map":{"video.wan":{"8k":"8k"}}}`, "未知的平台档位"},
 		{`{"resolution_map":{"video.wan":{"720p":"768P"}}}`, "上游字面量"},
 	}
@@ -887,6 +960,15 @@ func TestGrsaiPreflightModel(t *testing.T) {
 	}
 	if p := (Grsai{}).PreflightModel("gpt-image-2.6-flare", nil); !p.OK || p.Family != grsaiProtoImage {
 		t.Fatalf("gpt-image-2.6-flare 应可承接：%+v", p)
+	}
+	if p := (Grsai{}).PreflightModel("happywan", nil); !p.OK || p.Family != grsaiProtoVideoWan {
+		t.Fatalf("happywan 应可承接：%+v", p)
+	}
+	if p := (Grsai{}).PreflightModel("nano-banana-3", nil); !p.OK || p.Family != grsaiProtoImageNano {
+		t.Fatalf("nano-banana-3 应可承接：%+v", p)
+	}
+	if p := (Grsai{}).PreflightModel("my-video", []byte(`{"model_overrides":{"my-video":{"protocol":"video.wan"}}}`)); !p.OK {
+		t.Fatalf("未知模型配 model_overrides 应预检通过：%+v", p)
 	}
 	if p := (Grsai{}).PreflightModel("sora-9", nil); p.OK || p.Reason == "" {
 		t.Fatalf("未知模型应给出原因：%+v", p)
@@ -966,6 +1048,98 @@ func TestGrsaiSyncImageEditsRequiresRef(t *testing.T) {
 			Body: []byte(`{"model":"gpt-image-2.6","prompt":"改图"}`)},
 		"/v1/images/edits")
 	wantGrsaiCaller(t, err, "参考图")
+}
+
+// TestGrsaiRefLimitsUseWidestModel 守住素材上限取最宽模型（happywan 50/10/10），
+// 本地只拦必然超量，不按模型判能力。
+func TestGrsaiRefLimitsUseWidestModel(t *testing.T) {
+	makeRefs := func(typ, key string, n int) string {
+		parts := make([]string, 0, n)
+		for i := 0; i < n; i++ {
+			parts = append(parts, fmt.Sprintf(`{"type":%q,%q:"https://cdn.example.com/%d.bin"}`, typ, key, i))
+		}
+		return "[" + strings.Join(parts, ",") + "]"
+	}
+	body := func(refs string) string {
+		return fmt.Sprintf(`{"model":"happywan","prompt":"x","seconds":5,"resolution":"480p","input_reference":%s}`, refs)
+	}
+	cases := []struct {
+		name string
+		refs string
+		ok   bool
+		want string
+	}{
+		{"50 图通过", makeRefs("image", "image_url", 50), true, ""},
+		{"51 图拒绝", makeRefs("image", "image_url", 51), false, "参考图最多 50"},
+		{"10 音频通过", makeRefs("audio", "audio_url", 10), true, ""},
+		{"11 音频拒绝", makeRefs("audio", "audio_url", 11), false, "参考音频最多 10"},
+		{"10 视频通过", makeRefs("video", "video_url", 10), true, ""},
+		{"11 视频拒绝", makeRefs("video", "video_url", 11), false, "参考视频最多 10"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			srv, rec := startGrsai(t, func(w http.ResponseWriter, _ *http.Request) {
+				grsaiJSON(w, 200, grsaiSubmitOK)
+			})
+			_, _, err := submitGrsai(t, grsaiCfg(srv.URL, nil), "happywan", body(c.refs), 5, false)
+			if c.ok {
+				if err != nil {
+					t.Fatalf("应通过：%v", err)
+				}
+				return
+			}
+			wantGrsaiCaller(t, err, c.want)
+			if n := rec.hits.Load(); n != 0 {
+				t.Fatalf("超限必须零出站，实际请求 %d 次", n)
+			}
+		})
+	}
+}
+
+// TestGrsaiNanoSyncImageBridge 守住 Nano Banana 的同步桥出站字段与 OpenAI 响应。
+func TestGrsaiNanoSyncImageBridge(t *testing.T) {
+	var submit map[string]any
+	var srvURL string
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost:
+			buf, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+			_ = json.Unmarshal(buf, &submit)
+			grsaiJSON(w, 200, grsaiSubmitOK)
+		case r.URL.Path == "/artifact.png":
+			w.Header().Set("Content-Type", "image/png")
+			_, _ = w.Write([]byte("PNG-BYTES"))
+		case r.URL.Path == grsaiResultPath:
+			grsaiJSON(w, 200, `{"id":"14-abc","status":"succeeded","results":[{"url":"`+srvURL+`/artifact.png"}]}`)
+		default:
+			grsaiJSON(w, 404, `{"error":"not found"}`)
+		}
+	}))
+	t.Cleanup(ts.Close)
+	srvURL = ts.URL
+
+	body := `{"model":"nano-banana-3","prompt":"改图","image":"https://cdn.example.com/ref.png",
+	          "size":"2K","aspect_ratio":"16:9","response_format":"b64_json","n":1}`
+	resp, err := (Grsai{}).Forward(context.Background(), grsaiCfg(ts.URL, nil),
+		&relay.RelayRequest{Model: "nano-banana-3", ModelID: "nano-banana-3", Body: []byte(body)},
+		"/v1/images/generations")
+	if err != nil {
+		t.Fatalf("Nano 同步桥应成功：%v", err)
+	}
+	grsaiWantField(t, submit, "imageSize", "2K")
+	grsaiWantField(t, submit, "aspectRatio", "16:9")
+	grsaiWantField(t, submit, "images", []any{"https://cdn.example.com/ref.png"})
+	grsaiWantField(t, submit, "replyType", "async")
+	grsaiWantAbsent(t, submit, "n", "size", "aspect_ratio", "image_size", "image", "response_format")
+
+	var out struct {
+		Data []struct {
+			B64 string `json:"b64_json"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(resp.Body, &out); err != nil || len(out.Data) != 1 || out.Data[0].B64 == "" {
+		t.Fatalf("应返回 b64_json：%s（err=%v）", resp.Body, err)
+	}
 }
 
 // TestGrsaiSyncImageRejectsVideoModel 守住「视频模型不能走图像端点」。

@@ -533,7 +533,7 @@ func overBudget(budget, spent, next int) bool {
 }
 
 // contentOf 取上游半途而废时已流出的正文（out 可能为 nil）。
-func contentOf(out *chatOutcome) string {
+func contentOf(out *ChatOutcome) string {
 	if out == nil {
 		return ""
 	}

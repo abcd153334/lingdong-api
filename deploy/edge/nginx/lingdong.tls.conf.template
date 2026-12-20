@@ -13,6 +13,13 @@
 # 不要开 http3 / listen 443 quic：QUIC 空闲超时固定 60s 且无指令可调，
 # 同步等图的 780s 会在第 60 秒被掐断。
 
+# 实时协作/任务/聊天/助手事件统一走 WebSocket（/api/canvas/realtime）。
+# snippets/proxy-common.conf 引用该变量：普通请求回空 Connection，升级请求透传 upgrade。
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
 server {
     listen 80;
     server_name __DOMAIN__;
@@ -47,6 +54,9 @@ server {
     # 浏览器记住一年，撤回只能 max-age=0，且对已缓存的客户端无效。
     # add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
     # nosniff 是入口层唯一保留的安全头（应用只在部分响应上设置）。
+    # 应用已自带该头的响应（如内嵌管理台/门户静态资源）必须先隐藏上游头，否则会出现
+    # 两条 `X-Content-Type-Options: nosniff`，合成值 `nosniff, nosniff` 会被浏览器判为无效而失去保护。
+    proxy_hide_header X-Content-Type-Options;
     add_header X-Content-Type-Options "nosniff" always;
 
     # 图标路由单独一段：它没有扩展名，落进通用 location 会被
@@ -55,10 +65,12 @@ server {
     location ^~ /api/icons/ {
         include /etc/nginx/snippets/proxy-common.conf;
         include /etc/nginx/snippets/timeouts.conf;
-        proxy_read_timeout 60s;
-        proxy_send_timeout 60s;
+        # 超时与体积统一由 timeouts.conf 提供；此处不再覆盖同名指令，否则 nginx -t 报 duplicate。
         proxy_pass __UPSTREAM__;
     }
+
+    # 执行节点内部通道（/internal/canvas/*）仅限容器网络内直连后端，公网入口一律 404。
+    location ^~ /internal/ { return 404; }
 
     # 其余全部交给应用（静态 + /api + /v1 + /f/ 同进程）
     location / {

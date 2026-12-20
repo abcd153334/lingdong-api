@@ -51,8 +51,9 @@ func videoSubmitDocs() []videoDocRef {
 // 手写清单而不是从生成器反推：门禁要能发现"生成器被改了、少了一个字段"，
 // 用它自己的产出当期望值就永远不会失败。
 //
-// 这 10 个就是"一个请求体覆盖全部能力"的全部：5 个描述/规格 + 5 个素材。
-// 素材这 5 个之间没有枚举、没有 mode、没有 type —— 生成方式由"哪些有值"决定。
+// 这 11 个就是"一个请求体覆盖全部能力"的全部：5 个描述/规格 + 5 个素材 +
+// 1 个控制字段（video_mode，只做形状校验与计费归类，不转发上游）。
+// 素材这 5 个之间没有枚举、没有 type —— 生成方式的**落位**由模式决定。
 var videoCoreFieldNames = []string{
 	"model",
 	"prompt",
@@ -62,6 +63,7 @@ var videoCoreFieldNames = []string{
 	"image",
 	"first_frame",
 	"last_frame",
+	"video_mode",
 	"audio",
 	"video",
 }
@@ -84,12 +86,12 @@ func videoAllCoreNames() map[string]bool {
 	return out
 }
 
-// TestVideoPlatformFieldBudget 守住「平台字段不超过 13 个」。
+// TestVideoPlatformFieldBudget 守住「平台字段不超过 14 个」。
 //
 // 为什么要一个数：读者抱怨的不是"字段多"，是"同一件事有好几种写法"。
 // 预算会逼着下一个想加字段的人先回答"能不能并进已有的字段里"。
 //
-// 13 = 10 个骨架 + 3 个可选，已经是当前并集，没有余量。
+// 14 = 11 个骨架（含 video_mode）+ 3 个可选，已经是当前并集，没有余量。
 func TestVideoPlatformFieldBudget(t *testing.T) {
 	seen := map[string]bool{}
 	for _, d := range videoSubmitDocs() {
@@ -115,10 +117,10 @@ func TestVideoPlatformFieldBudget(t *testing.T) {
 			all[f.Name] = true
 		}
 	}
-	t.Logf("视频提交文档 %d 篇：字段定义 %d 条，去重后 %d 个名字，其中平台字段 %d 个（预算 13）",
+	t.Logf("视频提交文档 %d 篇：字段定义 %d 条，去重后 %d 个名字，其中平台字段 %d 个（预算 14）",
 		len(docs), defs, len(all), len(names))
-	if len(names) > 13 {
-		t.Fatalf("视频提交的平台字段去重后有 %d 个（预算 13）：%s\n"+
+	if len(names) > 14 {
+		t.Fatalf("视频提交的平台字段去重后有 %d 个（预算 14）：%s\n"+
 			"新增前先问：能不能并进现有字段？如果确实需要，请同步调高预算并说明理由。",
 			len(names), strings.Join(names, " / "))
 	}
@@ -410,8 +412,10 @@ func TestVideoCoreFieldsOverrides(t *testing.T) {
 
 // 视频提交的字段名里不允许再出现这两类概念。
 //
-// role 是"第二套同义词表"（对 type 的再包装），mode 是"让调用方自己声明生成方式"——
-// 后者正是本平台刻意不做的事：方式由素材推断，读者不需要选。
+// role 是"第二套同义词表"（对 type 的再包装），mode 是"让调用方自己选生成方式"——
+// 后者仍是平台刻意不做的事：**用户可见的模式选择器**不允许出现。
+// 唯一例外是 `video_mode` 控制字段：它不渲染成选择器、不参与落位选择，只由运行时
+// 按已解析的模式附加，用于服务端形状校验与计费归类（i2v 主图按 frame 计）。
 var (
 	videoBannedFieldName = regexp.MustCompile(`\b(role|mode)\b`)
 	videoBannedFieldDesc = regexp.MustCompile(`\b(role|mode)\b`)
@@ -423,7 +427,7 @@ var (
 func TestVideoNoRoleOrMode(t *testing.T) {
 	for _, d := range videoSubmitDocs() {
 		for _, f := range d.Spec.Fields {
-			if videoBannedFieldName.MatchString(f.Name) {
+			if f.Name != "video_mode" && videoBannedFieldName.MatchString(f.Name) {
 				t.Errorf("族 %q 的字段名 %q 出现了 role/mode：生成方式应由素材推断，"+
 					"用途由字段名本身表达（first_frame / last_frame）", d.Family, f.Name)
 			}
@@ -477,6 +481,8 @@ var videoConsumedTopKeys = map[string]bool{
 	"image": true, "audio": true, "video": true,
 	"first_frame": true, "last_frame": true,
 	"watermark": true, "callback_url": true,
+	// 控制字段：由平台视频入口（task.ParseVideoSubmit）读取并删除，不进入适配器。
+	"video_mode": true,
 }
 
 // TestVideoDocFieldsAreConsumed 守住「文档写的字段真的有人读」。

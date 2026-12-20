@@ -118,6 +118,44 @@ func TestClientBlocksLoopbackByDefault(t *testing.T) {
 	}
 }
 
+func TestClientWithRedirectsFollowsAndValidatesEachHop(t *testing.T) {
+	var hits int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		switch r.URL.Path {
+		case "/a":
+			http.Redirect(w, r, "/b", http.StatusFound)
+		case "/b":
+			http.Redirect(w, r, "/c", http.StatusFound)
+		default:
+			w.WriteHeader(http.StatusOK)
+		}
+	}))
+	defer srv.Close()
+
+	// 测试服务在 127.0.0.1 上，需显式放行回环；重定向策略与 IP 策略无关。
+	c := ClientWithRedirects(3*time.Second, Policy{AllowPrivate: true, AllowLoopback: true}, 3)
+	resp, err := c.Get(srv.URL + "/a")
+	if err != nil {
+		t.Fatalf("请求失败：%v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK || hits != 3 {
+		t.Fatalf("应跟随两跳到 200，实际 status=%d hits=%d", resp.StatusCode, hits)
+	}
+
+	// 跳数超限必须报错，而不是无限跟随。
+	if _, err := ClientWithRedirects(3*time.Second, Policy{AllowPrivate: true, AllowLoopback: true}, 1).
+		Get(srv.URL + "/a"); err == nil {
+		t.Fatal("超过跳数上限应报错")
+	}
+
+	// 跳到私网目标必须被逐跳校验拦下（302 到内网是最典型的 SSRF 绕道）。
+	if _, err := ClientWithRedirects(3*time.Second, Policy{}, 3).Get(srv.URL + "/a"); err == nil {
+		t.Fatal("默认策略下不应连上回环地址")
+	}
+}
+
 func TestTransportReusedPerPolicy(t *testing.T) {
 	a := Client(5*time.Second, Policy{})
 	b := Client(5*time.Second, Policy{})

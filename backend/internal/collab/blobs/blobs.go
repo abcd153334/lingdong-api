@@ -1,0 +1,611 @@
+// Package blobs 是画布协作的不可变内容寻址对象与路径/输出投影服务。
+//
+// 原则：
+//   - blob 以 sha256 为唯一键，写入幂等、内容不可变、无 ETag 补丁；
+//   - 对象字节走既有 storage 适配层（OSS/COS/S3/本地），记录三元组定位；
+//   - 工作区路径与节点输出是服务端派生的只读索引，不依赖客户端租约或磁盘目录。
+package blobs
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"io"
+	"os"
+	"path"
+	"strings"
+	"time"
+
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+
+	"lingdong-api/internal/collab/events"
+	"lingdong-api/internal/model"
+	"lingdong-api/internal/pkg/errs"
+	"lingdong-api/internal/pkg/ulid"
+	"lingdong-api/internal/service/storage"
+)
+
+const (
+	MaxBlobBytes    = 512 * 1024 * 1024
+	MaxPathLen      = 512
+	MaxProjectPaths = 100000
+)
+
+type Service struct {
+	DB *gorm.DB
+}
+
+func NewService(gdb *gorm.DB) *Service { return &Service{DB: gdb} }
+
+// LinkProjectBlob 登记项目对 blob 的归属（幂等，只追加）。
+func (s *Service) LinkProjectBlob(ctx context.Context, projectID, blobID string) error {
+	if strings.TrimSpace(projectID) == "" || len(blobID) != 64 {
+		return nil
+	}
+	return linkProjectBlobTx(s.DB.WithContext(ctx), projectID, blobID)
+}
+
+// ProjectHasBlob 判断 blob 是否归属该项目；项目读取权限的唯一裁决口径。
+func (s *Service) ProjectHasBlob(ctx context.Context, projectID, blobID string) (bool, error) {
+	if strings.TrimSpace(projectID) == "" || len(blobID) != 64 {
+		return false, nil
+	}
+	var count int64
+	if err := s.DB.WithContext(ctx).Model(&model.ProjectBlob{}).
+		Where("project_id = ? AND blob_id = ?", projectID, blobID).Count(&count).Error; err != nil {
+		return false, err
+	}
+	return count > 0, nil
+}
+
+// linkProjectBlobTx 在事务内登记项目-blob 归属（ON CONFLICT DO NOTHING）。
+func linkProjectBlobTx(tx *gorm.DB, projectID, blobID string) error {
+	if blobID == "" {
+		return nil
+	}
+	row := model.ProjectBlob{ProjectID: projectID, BlobID: blobID, CreatedAt: time.Now()}
+	return tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&row).Error
+}
+
+// Put 流式计算 sha256 并写入不可变 blob；同 hash 已存在直接返回（幂等）。
+func (s *Service) Put(ctx context.Context, ownerID uint64, r io.Reader, size int64, mime, source string) (*model.Blob, error) {
+	if size <= 0 {
+		return nil, errs.InvalidParam.WithMessage("文件内容为空")
+	}
+	if size > MaxBlobBytes {
+		return nil, errs.InvalidParam.WithMessage("文件超过单文件上限")
+	}
+	tmp, err := os.CreateTemp("", "ld-blob-*")
+	if err != nil {
+		return nil, errs.Internal
+	}
+	tmpName := tmp.Name()
+	defer func() {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+	}()
+	hasher := sha256.New()
+	written, err := io.Copy(io.MultiWriter(tmp, hasher), io.LimitReader(r, MaxBlobBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if written > MaxBlobBytes {
+		return nil, errs.InvalidParam.WithMessage("文件超过单文件上限")
+	}
+	if written != size {
+		return nil, errs.InvalidParam.WithMessage("文件长度与声明不一致")
+	}
+	sum := hex.EncodeToString(hasher.Sum(nil))
+	var existing model.Blob
+	if err := s.DB.WithContext(ctx).Where("sha256 = ?", sum).First(&existing).Error; err == nil {
+		return &existing, nil
+	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, err
+	}
+	if _, err := tmp.Seek(0, io.SeekStart); err != nil {
+		return nil, errs.Internal
+	}
+	key := "blobs/" + sum
+	ref, err := storage.PutActive(ctx, key, tmp, size, mime)
+	if err != nil {
+		return nil, err
+	}
+	if mime == "" {
+		mime = "application/octet-stream"
+	}
+	blob := model.Blob{
+		Sha256: sum, Size: size, Mime: mime,
+		Backend: ref.Backend, Bucket: ref.Bucket, StorageKey: ref.Key,
+		OwnerID: ownerID, Source: source, CreatedAt: time.Now(),
+	}
+	if err := s.DB.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&blob).Error; err != nil {
+		return nil, err
+	}
+	// 并发写入同 hash：回读已存在行保证返回唯一记录。
+	if err := s.DB.WithContext(ctx).Where("sha256 = ?", sum).First(&blob).Error; err != nil {
+		return nil, err
+	}
+	return &blob, nil
+}
+
+// Open 打开 blob 内容流。
+func (s *Service) Open(ctx context.Context, sha string) (*model.Blob, io.ReadCloser, int64, error) {
+	sha = strings.ToLower(strings.TrimSpace(sha))
+	if len(sha) != 64 || !isHex(sha) {
+		return nil, nil, 0, errs.InvalidParam.WithMessage("blob 引用不合法")
+	}
+	var blob model.Blob
+	if err := s.DB.WithContext(ctx).Where("sha256 = ?", sha).First(&blob).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, nil, 0, errs.NotFound
+		}
+		return nil, nil, 0, err
+	}
+	rc, size, err := storage.OpenRef(ctx, storage.Ref{Backend: blob.Backend, Bucket: blob.Bucket, Key: blob.StorageKey})
+	if err != nil {
+		return nil, nil, 0, err
+	}
+	if size <= 0 {
+		size = blob.Size
+	}
+	return &blob, rc, size, nil
+}
+
+// OpenRange 按区间打开 blob（视频拖动/断点续传）；后端不支持区间时返回 ErrRangeUnsupported。
+func (s *Service) OpenRange(ctx context.Context, sha string, offset, length int64) (*model.Blob, io.ReadCloser, error) {
+	sha = strings.ToLower(strings.TrimSpace(sha))
+	if len(sha) != 64 || !isHex(sha) {
+		return nil, nil, errs.InvalidParam.WithMessage("blob 引用不合法")
+	}
+	var blob model.Blob
+	if err := s.DB.WithContext(ctx).Where("sha256 = ?", sha).First(&blob).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, nil, errs.NotFound
+		}
+		return nil, nil, err
+	}
+	rc, err := storage.OpenRangeRef(ctx, storage.Ref{Backend: blob.Backend, Bucket: blob.Bucket, Key: blob.StorageKey}, offset, length)
+	if err != nil {
+		return nil, nil, err
+	}
+	return &blob, rc, nil
+}
+
+// bumpProjectRevisionTx 在事务内递增项目 revision 并刷新 updated_at。
+//
+// blobs 包不 import canvasapi（避免循环依赖），因此直接更新 canvas_projects 表；
+// 口径与 canvasapi.bumpRevision 一致：路径/输出/封面任何写变更都递增 revision 并入队投影事件。
+func bumpProjectRevisionTx(tx *gorm.DB, projectID string) error {
+	return tx.Table("canvas_projects").Where("id = ?", projectID).
+		Updates(map[string]any{
+			"revision":   gorm.Expr("revision + 1"),
+			"updated_at": time.Now(),
+		}).Error
+}
+
+func isHex(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return false
+		}
+	}
+	return true
+}
+
+// NormalizeProjectPath 校验并归一项目内工作区路径（相对、禁止 .. 与越界）。
+func NormalizeProjectPath(raw string) (string, error) {
+	p := strings.TrimSpace(strings.ReplaceAll(raw, "\\", "/"))
+	p = strings.TrimPrefix(p, "/")
+	if p == "" || len(p) > MaxPathLen {
+		return "", errs.CanvasPathInvalid
+	}
+	if strings.ContainsRune(p, 0) {
+		return "", errs.CanvasPathInvalid
+	}
+	clean := path.Clean(p)
+	if clean == "." || clean == ".." || strings.HasPrefix(clean, "../") || strings.Contains(clean, "/../") {
+		return "", errs.CanvasPathInvalid
+	}
+	if strings.HasPrefix(clean, "/") {
+		return "", errs.CanvasPathInvalid
+	}
+	return clean, nil
+}
+
+func isContentMarkdownPath(lower string) bool {
+	if !strings.HasPrefix(lower, "assets/") || !strings.HasSuffix(lower, "/content.md") {
+		return false
+	}
+	rest := strings.TrimSuffix(strings.TrimPrefix(lower, "assets/"), "/content.md")
+	return rest != "" && !strings.Contains(rest, "/")
+}
+
+// IsReservedDocumentPath 判断路径是否属于只能由专用通道（Y.Doc / 服务端投影器）写入的保留文档路径：
+// project.json、.agent/**、.preview/**、画布 JSON（非 assets 等保留目录下的 *.json）、
+// 文本节点正文 assets/<nodeId>/content.md。客户端 /paths 写入/删除必须拒绝。
+func IsReservedDocumentPath(raw string) bool {
+	p, err := NormalizeProjectPath(raw)
+	if err != nil {
+		return true
+	}
+	lower := strings.ToLower(p)
+	if lower == "project.json" {
+		return true
+	}
+	if strings.HasPrefix(lower, ".agent/") || strings.HasPrefix(lower, ".preview/") {
+		return true
+	}
+	if isContentMarkdownPath(lower) {
+		return true
+	}
+	if strings.HasSuffix(lower, ".json") && !strings.HasPrefix(lower, "assets/") {
+		return true
+	}
+	return false
+}
+
+// IsWorkerWritablePath 判断执行节点内部文件通道是否允许写该路径：
+// 允许 .agent/** 运行时文件与素材/产物路径（含 assets 下的会话/场景 JSON）；
+// 禁止 project.json、画布 JSON、assets/<nodeId>/content.md。
+func IsWorkerWritablePath(raw string) bool {
+	p, err := NormalizeProjectPath(raw)
+	if err != nil {
+		return false
+	}
+	lower := strings.ToLower(p)
+	if strings.HasPrefix(lower, ".agent/") {
+		return true
+	}
+	if lower == "project.json" || strings.HasPrefix(lower, ".preview/") {
+		return false
+	}
+	if isContentMarkdownPath(lower) {
+		return false
+	}
+	if strings.HasSuffix(lower, ".json") && !strings.HasPrefix(lower, "assets/") {
+		return false
+	}
+	return true
+}
+
+// PathView 是路径索引的对外视图。
+type PathView struct {
+	ProjectID string `json:"projectId"`
+	Path      string `json:"path"`
+	Kind      string `json:"kind"`
+	BlobID    string `json:"blobId"`
+	Mime      string `json:"mime,omitempty"`
+	Size      int64  `json:"size,omitempty"`
+	Version   int64  `json:"version"`
+	UpdatedAt string `json:"updatedAt"`
+}
+
+// IsInternalPath 判断是否执行节点内部运行时路径：不参与项目 revision/通用投影事件广播。
+func IsInternalPath(raw string) bool {
+	p, err := NormalizeProjectPath(raw)
+	if err != nil {
+		return true
+	}
+	return strings.HasPrefix(strings.ToLower(p), ".agent/") || strings.HasPrefix(strings.ToLower(p), ".preview/")
+}
+
+// PathCategoryOf 返回路径事件分类，供前端按主题路由（agent-session/asset/canvas/cover/file）。
+func PathCategoryOf(raw string) string {
+	p, err := NormalizeProjectPath(raw)
+	if err != nil {
+		return "file"
+	}
+	lower := strings.ToLower(p)
+	switch {
+	case strings.HasPrefix(lower, ".agent/"):
+		return "agent-session"
+	case strings.HasPrefix(lower, ".preview/"):
+		return "internal"
+	case lower == "project.json":
+		return "project"
+	case strings.HasPrefix(lower, "assets/"):
+		return "asset"
+	case strings.HasSuffix(lower, ".json"):
+		return "canvas"
+	default:
+		return "file"
+	}
+}
+
+func blobHashOf(blobID string) string {
+	if len(blobID) > 32 {
+		return blobID[:32]
+	}
+	return blobID
+}
+
+// putPath 是 PutPath / PutPathWithExpectedHash 的统一实现。
+// expectedVersion > 0 按版本 CAS；expectedHash 非空按 blob 前 32 位 CAS（worker ifMatch）。
+func (s *Service) putPath(ctx context.Context, projectID, rawPath, kind, blobID string, actorID uint64, expectedVersion int64, expectedHash string) (*PathView, error) {
+	p, err := NormalizeProjectPath(rawPath)
+	if err != nil {
+		return nil, err
+	}
+	if kind == "" {
+		kind = "file"
+	}
+	if blobID != "" {
+		var count int64
+		if err := s.DB.WithContext(ctx).Table("blobs").Where("sha256 = ?", blobID).Count(&count).Error; err != nil {
+			return nil, err
+		}
+		if count == 0 {
+			return nil, errs.InvalidParam.WithMessage("引用的 blob 不存在")
+		}
+	}
+	now := time.Now()
+	row := model.WorkspacePath{
+		ProjectID: projectID, Path: p, Kind: kind, BlobID: blobID,
+		Version: 1, UpdatedBy: actorID, UpdatedAt: now,
+	}
+	internal := IsInternalPath(p)
+	err = s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// 路径写入/无变化短路都先补项目-blob 归属，兼容旧数据。
+		if err := linkProjectBlobTx(tx, projectID, blobID); err != nil {
+			return err
+		}
+		var existing model.WorkspacePath
+		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("project_id = ? AND path = ?", projectID, p).First(&existing).Error
+		if err == nil {
+			if expectedVersion > 0 && existing.Version != expectedVersion {
+				return errs.CanvasRevisionConflict
+			}
+			if expectedHash != "" && blobHashOf(existing.BlobID) != expectedHash {
+				return errs.CanvasRevisionConflict
+			}
+			// 无变化写短路：同 kind + 同 blob 不递增版本、不发事件。
+			if existing.Kind == kind && existing.BlobID == blobID {
+				row.Version = existing.Version
+				row.UpdatedAt = existing.UpdatedAt
+				return nil
+			}
+			nextVersion := existing.Version + 1
+			if err := tx.Model(&model.WorkspacePath{}).
+				Where("project_id = ? AND path = ?", projectID, p).
+				Updates(map[string]any{
+					"kind": kind, "blob_id": blobID, "version": nextVersion,
+					"updated_by": actorID, "updated_at": now,
+				}).Error; err != nil {
+				return err
+			}
+			row.Version = nextVersion
+		} else if errors.Is(err, gorm.ErrRecordNotFound) {
+			if expectedVersion > 0 || expectedHash != "" {
+				return errs.CanvasRevisionConflict
+			}
+			var count int64
+			if err := tx.Model(&model.WorkspacePath{}).Where("project_id = ?", projectID).Count(&count).Error; err != nil {
+				return err
+			}
+			if count >= MaxProjectPaths {
+				return errs.CanvasStorageQuota
+			}
+			if err := tx.Create(&row).Error; err != nil {
+				return err
+			}
+		} else {
+			return err
+		}
+		// 内部运行时路径（.agent/.preview）只更新路径索引，不递增项目 revision、不发通用投影事件。
+		if internal {
+			return nil
+		}
+		if err := bumpProjectRevisionTx(tx, projectID); err != nil {
+			return err
+		}
+		_, err = events.Enqueue(tx, projectID, "", events.EventProjectionChanged, map[string]any{
+			"event": "path_updated", "path": p, "category": PathCategoryOf(p),
+			"blobId": blobID, "version": row.Version,
+		})
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	var blob model.Blob
+	if blobID != "" && s.DB.WithContext(ctx).Select("size", "mime").Where("sha256 = ?", blobID).First(&blob).Error == nil {
+		// 仅用于返回视图。
+	}
+	return &PathView{
+		ProjectID: projectID, Path: p, Kind: kind, BlobID: blobID,
+		Mime: blob.Mime, Size: blob.Size, Version: row.Version,
+		UpdatedAt: row.UpdatedAt.UTC().Format(time.RFC3339),
+	}, nil
+}
+
+// PutPath 写入/更新项目路径索引（服务端命令）。同路径替换内容递增 version，不依赖客户端缓存失效。
+//
+// expectedVersion > 0 时做乐观并发：与当前 version 不一致返回 CanvasRevisionConflict，
+// 供文本类文件复用 v1 的 CAS 语义（画布 JSON/正文已由 Y.Doc 承担，不再走这里）。
+func (s *Service) PutPath(ctx context.Context, projectID, rawPath, kind, blobID string, actorID uint64, expectedVersion int64) (*PathView, error) {
+	return s.putPath(ctx, projectID, rawPath, kind, blobID, actorID, expectedVersion, "")
+}
+
+// PutPathWithExpectedHash 按 blob hash 做原子 CAS（worker 会话同步 ifMatch）。
+func (s *Service) PutPathWithExpectedHash(ctx context.Context, projectID, rawPath, kind, blobID string, actorID uint64, expectedHash string) (*PathView, error) {
+	return s.putPath(ctx, projectID, rawPath, kind, blobID, actorID, 0, strings.TrimSpace(expectedHash))
+}
+
+// DeletePath 删除路径索引（幂等）；真正删除时递增 revision 并入队投影事件。
+// internalPath 为 true 时（.agent/.preview）只删除索引，不广播通用投影事件。
+func (s *Service) DeletePath(ctx context.Context, projectID, rawPath string) error {
+	return s.deletePath(ctx, projectID, rawPath, "")
+}
+
+// DeletePathWithExpectedHash 按 blob hash 做原子 CAS 删除（worker 会话删除 ifMatch）。
+func (s *Service) DeletePathWithExpectedHash(ctx context.Context, projectID, rawPath, expectedHash string) error {
+	return s.deletePath(ctx, projectID, rawPath, strings.TrimSpace(expectedHash))
+}
+
+func (s *Service) deletePath(ctx context.Context, projectID, rawPath, expectedHash string) error {
+	p, err := NormalizeProjectPath(rawPath)
+	if err != nil {
+		return err
+	}
+	return s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if expectedHash != "" {
+			var existing model.WorkspacePath
+			err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+				Where("project_id = ? AND path = ?", projectID, p).First(&existing).Error
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			if blobHashOf(existing.BlobID) != expectedHash {
+				return errs.CanvasRevisionConflict
+			}
+		}
+		res := tx.Where("project_id = ? AND path = ?", projectID, p).Delete(&model.WorkspacePath{})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return nil
+		}
+		if IsInternalPath(p) {
+			return nil
+		}
+		if err := bumpProjectRevisionTx(tx, projectID); err != nil {
+			return err
+		}
+		_, err := events.Enqueue(tx, projectID, "", events.EventProjectionChanged, map[string]any{
+			"event": "path_deleted", "path": p, "category": PathCategoryOf(p),
+		})
+		return err
+	})
+}
+
+// ListPaths 列出项目路径索引（可按前缀过滤）。
+//
+// 上限 5000：客户端目录列举需要一次拿到整层，
+// 200 会静默截断素材目录。
+func (s *Service) ListPaths(ctx context.Context, projectID, prefix string, limit int) ([]PathView, error) {
+	if limit <= 0 || limit > 5000 {
+		limit = 200
+	}
+	q := s.DB.WithContext(ctx).Where("project_id = ?", projectID)
+	if prefix != "" {
+		q = q.Where("path LIKE ?", prefix+"%")
+	}
+	var rows []model.WorkspacePath
+	if err := q.Order("path ASC").Limit(limit).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	out := make([]PathView, 0, len(rows))
+	for _, r := range rows {
+		v := PathView{
+			ProjectID: r.ProjectID, Path: r.Path, Kind: r.Kind, BlobID: r.BlobID,
+			Version: r.Version, UpdatedAt: r.UpdatedAt.UTC().Format(time.RFC3339),
+		}
+		if r.BlobID != "" {
+			var b model.Blob
+			if err := s.DB.WithContext(ctx).Select("size", "mime").Where("sha256 = ?", r.BlobID).First(&b).Error; err == nil {
+				v.Mime, v.Size = b.Mime, b.Size
+			}
+		}
+		out = append(out, v)
+	}
+	return out, nil
+}
+
+// OutputView 是节点输出投影视图。
+type OutputView struct {
+	ProjectID    string `json:"projectId"`
+	NodeID       string `json:"nodeId"`
+	Port         string `json:"port"`
+	BlobID       string `json:"blobId"`
+	Path         string `json:"path,omitempty"`
+	Mime         string `json:"mime,omitempty"`
+	SourceTaskID string `json:"sourceTaskId,omitempty"`
+	Version      int64  `json:"version"`
+	AppliedAt    string `json:"appliedAt"`
+}
+
+// UpsertOutput 由服务端投影器写入节点输出（客户端只读）。
+func (s *Service) UpsertOutput(ctx context.Context, projectID, nodeID, port, path, blobID, mime, sourceTaskID string) (*OutputView, error) {
+	if strings.TrimSpace(nodeID) == "" || strings.TrimSpace(port) == "" || len(blobID) != 64 {
+		return nil, errs.InvalidParam.WithMessage("输出投影参数不合法")
+	}
+	now := time.Now()
+	var version int64 = 1
+	err := s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := linkProjectBlobTx(tx, projectID, blobID); err != nil {
+			return err
+		}
+		var existing model.ProjectOutput
+		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("project_id = ? AND node_id = ? AND port = ?", projectID, nodeID, port).First(&existing).Error
+		if err == nil {
+			version = existing.Version + 1
+			if err := tx.Model(&model.ProjectOutput{}).
+				Where("project_id = ? AND node_id = ? AND port = ?", projectID, nodeID, port).
+				Updates(map[string]any{
+					"blob_id": blobID, "path": path, "mime": mime, "source_task_id": sourceTaskID,
+					"version": version, "applied_at": now, "archived_at": nil,
+				}).Error; err != nil {
+				return err
+			}
+		} else if errors.Is(err, gorm.ErrRecordNotFound) {
+			if err := tx.Create(&model.ProjectOutput{
+				ProjectID: projectID, NodeID: nodeID, Port: port, BlobID: blobID,
+				Mime: mime, SourceTaskID: sourceTaskID, Version: 1, AppliedAt: now, Path: path,
+			}).Error; err != nil {
+				return err
+			}
+		} else {
+			return err
+		}
+		view := OutputView{
+			ProjectID: projectID, NodeID: nodeID, Port: port, BlobID: blobID, Path: path,
+			Mime: mime, SourceTaskID: sourceTaskID, Version: version,
+			AppliedAt: now.UTC().Format(time.RFC3339),
+		}
+		if err := bumpProjectRevisionTx(tx, projectID); err != nil {
+			return err
+		}
+		_, err = events.Enqueue(tx, projectID, sourceTaskID, events.EventProjectionChanged, map[string]any{
+			"event": "output_updated", "output": view,
+		})
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &OutputView{
+		ProjectID: projectID, NodeID: nodeID, Port: port, BlobID: blobID, Path: path,
+		Mime: mime, SourceTaskID: sourceTaskID, Version: version,
+		AppliedAt: now.UTC().Format(time.RFC3339),
+	}, nil
+}
+
+// ListOutputs 列出项目全部节点输出投影。
+func (s *Service) ListOutputs(ctx context.Context, projectID string) ([]OutputView, error) {
+	var rows []model.ProjectOutput
+	if err := s.DB.WithContext(ctx).Where("project_id = ? AND archived_at IS NULL", projectID).
+		Order("node_id ASC, port ASC").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	out := make([]OutputView, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, OutputView{
+			ProjectID: r.ProjectID, NodeID: r.NodeID, Port: r.Port, BlobID: r.BlobID, Path: r.Path,
+			Mime: r.Mime, SourceTaskID: r.SourceTaskID, Version: r.Version,
+			AppliedAt: r.AppliedAt.UTC().Format(time.RFC3339),
+		})
+	}
+	return out, nil
+}
+
+// NewObjectID 生成对象标识（供导出/预览等需要独立命名的场景使用）。
+func NewObjectID() string { return ulid.New() }

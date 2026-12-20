@@ -341,9 +341,19 @@ func TestDuomiMusicSubmitMultipart(t *testing.T) {
 			t.Fatalf("表单缺少 %q：%s", want, gotBody)
 		}
 	}
-	// 非自定义模式下不建议下发 tags/title（上游会忽略，传了徒增噪音）。
-	if strings.Contains(gotBody, `name="tags"`) {
-		t.Fatalf("非自定义模式不应下发 tags：%s", gotBody)
+	// 上游要求 integer 0/1：灵感模式两个开关都必须是 "0"。
+	if got := formValueOf(t, gotBody, "custom_mode"); got != "0" {
+		t.Fatalf("custom_mode 必须是整数 0，实际 %q：%s", got, gotBody)
+	}
+	if got := formValueOf(t, gotBody, "make_instrumental"); got != "0" {
+		t.Fatalf("make_instrumental 必须是整数 0，实际 %q：%s", got, gotBody)
+	}
+	// tags/title 有值即下发：上游文档未限制模式，剪辑页灵感模式也带风格。
+	if got := formValueOf(t, gotBody, "tags"); got != "lofi,jazz" {
+		t.Fatalf("灵感模式也应下发 tags，实际 %q：%s", got, gotBody)
+	}
+	if got := formValueOf(t, gotBody, "title"); got != "Rainy" {
+		t.Fatalf("灵感模式也应下发 title，实际 %q：%s", got, gotBody)
 	}
 }
 
@@ -359,8 +369,8 @@ func TestDuomiMusicCustomModeCarriesLyrics(t *testing.T) {
 		`{"model":"chirp-v4","prompt":"秋天","lyrics":"第一句\n第二句","tags":"folk","title":"秋"}`); err != nil {
 		t.Fatalf("提交失败：%v", err)
 	}
-	if !strings.Contains(gotBody, `name="custom_mode"`) || !strings.Contains(gotBody, "true") {
-		t.Fatalf("给了歌词应自动进入自定义模式：%s", gotBody)
+	if !strings.Contains(gotBody, `name="custom_mode"`) || formValueOf(t, gotBody, "custom_mode") != "1" {
+		t.Fatalf("给了歌词应自动进入自定义模式（custom_mode=1）：%s", gotBody)
 	}
 	if !strings.Contains(gotBody, "第一句") {
 		t.Fatalf("自定义模式下歌词应放进 prompt 字段：%s", gotBody)
@@ -380,6 +390,95 @@ func TestDuomiMusicRejectsInstrumentalWithLyrics(t *testing.T) {
 	if rec.hits.Load() != 0 {
 		t.Fatalf("本地拒绝前不得出网，实际 %d 次", rec.hits.Load())
 	}
+}
+
+// 显式关闭纯音乐/自定义模式时，出站表单必须是整数 0，不能落回渠道默认值。
+func TestDuomiMusicExplicitFalseSwitches(t *testing.T) {
+	var gotBody string
+	srv, _ := startDuomiCapture(t, func(w http.ResponseWriter, _ *http.Request, raw string) {
+		gotBody = raw
+		duomiJSON(w, 200, `{"code":0,"data":{"task_id":"m-false"}}`)
+	})
+	cfg := duomiCfg(srv.URL, nil)
+	if _, _, err := submitDuomi(t, cfg, "chirp-v4",
+		`{"model":"chirp-v4","prompt":"jazz","instrumental":false,"custom_mode":false}`); err != nil {
+		t.Fatalf("提交失败：%v", err)
+	}
+	if !strings.Contains(gotBody, `name="make_instrumental"`) || !strings.Contains(gotBody, `name="custom_mode"`) {
+		t.Fatalf("必须下发两个开关：%s", gotBody)
+	}
+	if got := formValueOf(t, gotBody, "custom_mode"); got != "0" {
+		t.Fatalf("custom_mode 必须是整数 0，实际 %q：%s", got, gotBody)
+	}
+	if got := formValueOf(t, gotBody, "make_instrumental"); got != "0" {
+		t.Fatalf("make_instrumental 必须是整数 0，实际 %q：%s", got, gotBody)
+	}
+	if strings.Contains(gotBody, "true") || strings.Contains(gotBody, "false") {
+		t.Fatalf("开关不得再发字符串字面量：%s", gotBody)
+	}
+}
+
+// 自定义模式下调用方只给 prompt（画布约定歌词写在提示词里）也要能生成。
+func TestDuomiMusicCustomModePromptCarriesLyrics(t *testing.T) {
+	var gotBody string
+	srv, _ := startDuomiCapture(t, func(w http.ResponseWriter, _ *http.Request, raw string) {
+		gotBody = raw
+		duomiJSON(w, 200, `{"code":0,"data":{"task_id":"m-custom"}}`)
+	})
+	cfg := duomiCfg(srv.URL, nil)
+	if _, _, err := submitDuomi(t, cfg, "chirp-v4",
+		`{"model":"chirp-v4","prompt":"第一句\n第二句","custom_mode":true}`); err != nil {
+		t.Fatalf("自定义模式应把 prompt 当歌词：%v", err)
+	}
+	if !strings.Contains(gotBody, `name="custom_mode"`) || formValueOf(t, gotBody, "custom_mode") != "1" {
+		t.Fatalf("自定义模式表单不符：%s", gotBody)
+	}
+	if !strings.Contains(gotBody, "第一句") {
+		t.Fatalf("自定义模式应把 prompt 当歌词：%s", gotBody)
+	}
+}
+
+// 长度上限必须与上游文档一致：灵感 prompt 200、自定义歌词 3000、tags 120。
+func TestDuomiMusicTextLimits(t *testing.T) {
+	srv, rec := startDuomi(t, func(w http.ResponseWriter, _ *http.Request) {
+		t.Error("超长文本应本地拒绝")
+	})
+	cfg := duomiCfg(srv.URL, nil)
+	tooLong := strings.Repeat("字", duomiMaxMusicInspirationPromptRunes+1)
+	wantDuomiCaller(t, mustDuomiErr(t, cfg, "chirp-v4",
+		`{"model":"chirp-v4","prompt":"`+tooLong+`"}`), "过长")
+
+	tooManyLyrics := strings.Repeat("字", duomiMaxMusicLyricsRunes+1)
+	wantDuomiCaller(t, mustDuomiErr(t, cfg, "chirp-v4",
+		`{"model":"chirp-v4","custom_mode":true,"prompt":"`+tooManyLyrics+`"}`), "过长")
+
+	tooManyTags := strings.Repeat("字", duomiMaxMusicTagsRunes+1)
+	wantDuomiCaller(t, mustDuomiErr(t, cfg, "chirp-v4",
+		`{"model":"chirp-v4","prompt":"jazz","tags":"`+tooManyTags+`"}`), "过长")
+
+	if rec.hits.Load() != 0 {
+		t.Fatalf("本地拒绝前不得出网，实际 %d 次", rec.hits.Load())
+	}
+}
+
+// formValueOf 从 multipart 原始体里取一个文本字段值（测试专用，不解析文件段）。
+func formValueOf(t *testing.T, body, name string) string {
+	t.Helper()
+	marker := `name="` + name + `"`
+	idx := strings.Index(body, marker)
+	if idx < 0 {
+		return ""
+	}
+	rest := body[idx+len(marker):]
+	sep := strings.Index(rest, "\r\n\r\n")
+	if sep < 0 {
+		return ""
+	}
+	rest = rest[sep+4:]
+	if end := strings.Index(rest, "\r\n"); end >= 0 {
+		return rest[:end]
+	}
+	return rest
 }
 
 func TestDuomiMusicMultiArtifactKeepsWaiting(t *testing.T) {
@@ -662,7 +761,7 @@ func TestDuomiNanoImageSizeDispatchesBySource(t *testing.T) {
 		{"没写", billing.ImageSize{}, ""},
 	}
 	for _, c := range cases {
-		if got := duomiNanoImageSize(c.in); got != c.want {
+		if got := nanoImageSizeOf(c.in); got != c.want {
 			t.Fatalf("%s：got %q want %q", c.name, got, c.want)
 		}
 	}

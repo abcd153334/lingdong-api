@@ -1,0 +1,252 @@
+{
+  "schema": 1,
+  "skills": [
+    {
+      "slug": "canvas-foundation",
+      "displayName": "画布基础框架",
+      "description": "画布操作与红线：读现状、建节点、连线、素材引用、生成前核对能力、后台任务、交付核对；禁改 JSON、不轮询、生成前先问。当用户要在画布上做事时使用。",
+      "version": "1.0.0",
+      "agents": [
+        "canvas"
+      ],
+      "kind": "framework",
+      "category": "框架",
+      "tags": [],
+      "entry": "SKILL.md"
+    },
+    {
+      "slug": "video-workflow",
+      "displayName": "视频制作流程",
+      "description": "制作流程主干：该不该接、确认偏好与画风、SOP 路由、阶段口径 S0–S7、定稿落盘、交稿自查、依据优先级。当用户要把想法做成视频或问下一步时使用。",
+      "version": "1.0.0",
+      "agents": [
+        "canvas"
+      ],
+      "kind": "workflow",
+      "category": "流程",
+      "tags": [],
+      "entry": "SKILL.md"
+    },
+    {
+      "slug": "video-methods",
+      "displayName": "创作方法论",
+      "description": "写故事、分镜、资产、提示词写法、脚本旁白、分段拼接、生成修订、画布交付、光影、表演、声音时读。当处于对应创作阶段需要方法时使用。",
+      "version": "1.0.0",
+      "agents": [
+        "canvas"
+      ],
+      "kind": "capability",
+      "category": "方法",
+      "tags": [],
+      "entry": "SKILL.md"
+    },
+    {
+      "slug": "prompt-formats",
+      "displayName": "提示词结构规则",
+      "description": "写生成提示词前必读：Seedance、MiniMax H3、资产图、剧本的结构规则与交稿自查清单。当要写生成提示词或交稿核对时使用。",
+      "version": "1.0.0",
+      "agents": [
+        "canvas"
+      ],
+      "kind": "capability",
+      "category": "提示词",
+      "tags": [],
+      "entry": "SKILL.md"
+    },
+    {
+      "slug": "video-sop-shortdrama",
+      "displayName": "短剧 SOP",
+      "description": "竖屏短剧、横屏短剧、AI 漫剧、动态漫、互动剧、情景喜剧：当用户要做短剧/漫剧/连续剧时使用。",
+      "version": "1.0.0",
+      "agents": [
+        "canvas"
+      ],
+      "kind": "scenario",
+      "category": "场景",
+      "tags": [],
+      "entry": "SKILL.md"
+    },
+    {
+      "slug": "video-sop-promotionalvideos",
+      "displayName": "宣传片 SOP",
+      "description": "产品宣传、企业宣传、政府宣传、城市文旅、公益宣传、招聘宣传。当用户要做宣传片类视频时使用。",
+      "version": "1.0.0",
+      "agents": [
+        "canvas"
+      ],
+      "kind": "scenario",
+      "category": "场景",
+      "tags": [],
+      "entry": "SKILL.md"
+    },
+    {
+      "slug": "video-sop-ecommerceads",
+      "displayName": "电商广告 SOP",
+      "description": "品牌广告、信息流广告、直播切片、产品推荐、产品视频、销售口播。当用户要做电商广告类视频时使用。",
+      "version": "1.0.0",
+      "agents": [
+        "canvas"
+      ],
+      "kind": "scenario",
+      "category": "场景",
+      "tags": [],
+      "entry": "SKILL.md"
+    },
+    {
+      "slug": "video-sop-educationalvideos",
+      "displayName": "教育科普 SOP",
+      "description": "课程视频、影视解说、访谈播客、讲座切片、科普讲解、技能教程。当用户要做教育科普类视频时使用。",
+      "version": "1.0.0",
+      "agents": [
+        "canvas"
+      ],
+      "kind": "scenario",
+      "category": "场景",
+      "tags": [],
+      "entry": "SKILL.md"
+    },
+    {
+      "slug": "video-sop-documentariesandevents",
+      "displayName": "纪录片与活动 SOP",
+      "description": "个人/流程/旅行/婚礼纪录片、年度活动回顾、活动开场。当用户要做纪录片或活动类视频时使用。",
+      "version": "1.0.0",
+      "agents": [
+        "canvas"
+      ],
+      "kind": "scenario",
+      "category": "场景",
+      "tags": [],
+      "entry": "SKILL.md"
+    },
+    {
+      "slug": "video-sop-musicandmotion",
+      "displayName": "音乐与动效 SOP",
+      "description": "MV、歌词视频、卡点混剪、动态海报、片头、预告片。当用户要做音乐或动效类视频时使用。",
+      "version": "1.0.0",
+      "agents": [
+        "canvas"
+      ],
+      "kind": "scenario",
+      "category": "场景",
+      "tags": [],
+      "entry": "SKILL.md"
+    },
+    {
+      "slug": "video-sop-foodandlifestyle",
+      "displayName": "美食与生活 SOP",
+      "description": "美食视频、生活 Vlog、产品开箱、探店。当用户要做美食或生活类视频时使用。",
+      "version": "1.0.0",
+      "agents": [
+        "canvas"
+      ],
+      "kind": "scenario",
+      "category": "场景",
+      "tags": [],
+      "entry": "SKILL.md"
+    },
+    {
+      "slug": "video-sop-gamingandanime",
+      "displayName": "游戏与动漫 SOP",
+      "description": "游戏宣传、实况剪辑、角色短片、粉丝二创。当用户要做游戏或动漫类视频时使用。",
+      "version": "1.0.0",
+      "agents": [
+        "canvas"
+      ],
+      "kind": "scenario",
+      "category": "场景",
+      "tags": [],
+      "entry": "SKILL.md"
+    },
+    {
+      "slug": "video-sop-sportsandevents",
+      "displayName": "体育与赛事 SOP",
+      "description": "赛事集锦、赛事预告、应援视频、体育教学。当用户要做体育或赛事类视频时使用。",
+      "version": "1.0.0",
+      "agents": [
+        "canvas"
+      ],
+      "kind": "scenario",
+      "category": "场景",
+      "tags": [],
+      "entry": "SKILL.md"
+    },
+    {
+      "slug": "storyboard-media-prompt-engineer",
+      "displayName": "分镜媒体提示词工程师",
+      "description": "项目级分镜媒体提示词工程师。五管线十变体，扁平 references，输出固定二键 JSON；视频按注入的【视频提示词格式】块三选一族（H3 官方六段 / H3 官方三字段 / 中文三段），三族互斥加载。当需要为分镜生成可入库的媒体提示词时使用。",
+      "version": "1.0.0",
+      "agents": [
+        "storyboard"
+      ],
+      "kind": "capability",
+      "category": "分镜",
+      "tags": [],
+      "entry": "SKILL.md"
+    },
+    {
+      "slug": "cover-design",
+      "displayName": "项目封面设计",
+      "description": "当用户要做/换/设为项目封面、封面图、海报或主视觉时使用；快速盘点画布素材并出图，画幅固定 3:4，主标题用画布项目名称。",
+      "version": "1.1.0",
+      "agents": [
+        "canvas"
+      ],
+      "kind": "capability",
+      "category": "",
+      "tags": [],
+      "entry": "SKILL.md"
+    },
+    {
+      "slug": "comfyui-graph-adapter",
+      "displayName": "ComfyUI 图适配",
+      "description": "把用户自己的 ComfyUI API 格式图（graph.json）适配成本产品的标准接口描述（profile v1）。当用户导入自己的工作流需要适配时使用。",
+      "version": "1.3.5",
+      "agents": [
+        "comfyui"
+      ],
+      "kind": "capability",
+      "category": "适配",
+      "tags": [],
+      "entry": "SKILL.md"
+    },
+    {
+      "slug": "adapter-authoring-legacy",
+      "displayName": "适配器接入（v1）",
+      "description": "第三方 AI 服务 → .mjs 适配器插件（video/image/music/text）的作者知识包。当需要接入新的第三方服务时使用。",
+      "version": "1.0.0",
+      "agents": [
+        "adapter-authoring"
+      ],
+      "kind": "capability",
+      "category": "接入",
+      "tags": [],
+      "entry": "SKILL.md"
+    },
+    {
+      "slug": "adapter-authoring",
+      "displayName": "适配器接入",
+      "description": "把用户给的 API 文档写成可运行的适配器插件（单文件 .mjs），或修好现有插件。当需要接入第三方 AI 服务时使用。",
+      "version": "2.0.0",
+      "agents": [
+        "adapter-authoring"
+      ],
+      "kind": "capability",
+      "category": "接入",
+      "tags": [],
+      "entry": "SKILL.md"
+    },
+    {
+      "slug": "video-editing",
+      "displayName": "剪辑台操作",
+      "description": "用于剪辑台 Pro 节点的多轨剪辑、特效滤镜转场、字幕、关键帧与成片导出；当用户要剪辑画布上的视频或操作剪辑台节点时使用。",
+      "version": "1.0.0",
+      "agents": [
+        "canvas"
+      ],
+      "kind": "capability",
+      "category": "",
+      "tags": [],
+      "entry": "SKILL.md"
+    }
+  ]
+}

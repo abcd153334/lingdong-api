@@ -2,6 +2,7 @@ package billing
 
 import (
 	"errors"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -105,6 +106,32 @@ type FreezeInput struct {
 	// IdemScope 是幂等作用域（端点路径）。同一个 Key 在不同端点上互不影响：
 	// 客户端给一批请求复用同一个键是常见写法，只按 Key 判重会误伤。
 	IdemScope string
+	// ProjectID 是调用归属的云端画布项目（ULID）。用于归属聚合与画布配额统计；
+	// 空串 = 未归属（公开 /v1 请求不设置）。
+	ProjectID string
+	// ActorUserID 是画布操作者（成员）；0 = 非画布或历史请求。
+	ActorUserID uint64
+	// CanvasOperationID 是画布生成操作标识（任务 ID / 聊天操作号），用于配额按操作去重。
+	CanvasOperationID string
+}
+
+// normalizeProjectID 把项目归属收敛为「合法 ULID 或空串」。
+//
+// 写入侧只有这一处判据：usages.project_id 是 varchar(26)，超长或含非法字符
+// 直接丢弃，避免一次正常计费因为归属字段写成 DB 错误。它不是权限判据。
+func normalizeProjectID(raw string) string {
+	id := strings.TrimSpace(raw)
+	if id == "" || len(id) > 26 {
+		return ""
+	}
+	for i := 0; i < len(id); i++ {
+		c := id[i]
+		if (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') {
+			continue
+		}
+		return ""
+	}
+	return id
 }
 
 // ErrIdemReplay 表示「这个幂等键已经用过」，本次请求没有再次扣费。
@@ -152,6 +179,9 @@ type SettleInput struct {
 	TaskID uint64
 	// VideoSecondsSource 说明秒数来源：request / upstream / reclaimed。
 	VideoSecondsSource string
+	// FixedCharge 非 nil 时按调用方锁定的金额结算（画布统一任务内核在创建时已按快照
+	// 精确报价，执行器只做无计费调用；结算不再从零用量反推，避免 per_clip 等口径算成 0）。
+	FixedCharge *int64
 }
 
 // SettleResult 是结算的实收结果，供调用方展示（如 tasks.settled）。

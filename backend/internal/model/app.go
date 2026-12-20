@@ -58,9 +58,21 @@ type App struct {
 	// ContactEmail 等属于"接入方对终端用户的客服信息"，不是平台账号的联系方式。
 	ContactName  string `gorm:"size:64;not null;default:''"`
 	ContactEmail string `gorm:"size:128;not null;default:''"`
-	SupportURL   string `gorm:"size:512;not null;default:''"`
-	PrivacyURL   string `gorm:"size:512;not null;default:''"`
-	TermsURL     string `gorm:"size:512;not null;default:''"`
+	HelpURL      string `gorm:"column:help_url;size:512;not null;default:''"`
+	// 微信二维码（upload:<ulid> 令牌）、QQ 号与三项备案信息。
+	// 旧 privacy_url / terms_url 列已停止读写（保留列用于回滚兼容，后续版本再清理）。
+	WechatQRIcon  string `gorm:"column:wechat_qr_icon;size:64;not null;default:''"`
+	QQ            string `gorm:"column:qq;size:32;not null;default:''"`
+	ICPFiling     string `gorm:"column:icp_filing;size:128;not null;default:''"`
+	WangxinFiling string `gorm:"column:wangxin_filing;size:128;not null;default:''"`
+	ModelFiling   string `gorm:"column:model_filing;size:128;not null;default:''"`
+	// 协议/关于正文自定义内容：空串表示使用服务端内置模板（见 service/app/brand_docs.go）。
+	// 公开面快照会 Omit 这些长文本列，避免每次刷新应用快照都载入全部正文。
+	LegalTerms      string `gorm:"column:legal_terms;type:text;not null;default:''"`
+	LegalPrivacy    string `gorm:"column:legal_privacy;type:text;not null;default:''"`
+	LegalRecharge   string `gorm:"column:legal_recharge;type:text;not null;default:''"`
+	LegalDisclaimer string `gorm:"column:legal_disclaimer;type:text;not null;default:''"`
+	AboutContent    string `gorm:"column:about_content;type:text;not null;default:''"`
 	// ---- 维护模式（与 Status 正交）----
 	//
 	// Status=2（停用）只拦"新签发"，存量密钥照跑（既有语义，不得改）；

@@ -123,7 +123,7 @@ func columnExists(gdb *gorm.DB, table, column string) (bool, error) {
 	var n int64
 	err := gdb.Raw(
 		`SELECT count(*) FROM information_schema.columns
-		 WHERE table_name = ? AND column_name = ?`, table, column,
+		 WHERE table_schema = current_schema() AND table_name = ? AND column_name = ?`, table, column,
 	).Scan(&n).Error
 	if err != nil {
 		return false, fmt.Errorf("db: 读取表结构失败: %w", err)

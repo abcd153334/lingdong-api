@@ -30,6 +30,8 @@ POSTGRES_PASSWORD=dummy_password_for_config
 REDIS_PASSWORD=dummy_password_for_config
 APP_ENCRYPTION_KEY=0123456789abcdef0123456789abcdef
 LD_IMAGE=ghcr.io/abcd153334/lingdong-api
+PLUGIN_RUNNER_TOKEN=dummy_runner_token_for_config
+LD_CANVAS_WORKER_SECRET=dummy_worker_secret_for_config
 # 集群编排要求的共享依赖与节点角色（仅用于 config 解析）。
 DATABASE_URL=postgres://postgres:postgres@db:5432/ld?sslmode=disable
 REDIS_ADDR=redis:6379
@@ -42,7 +44,8 @@ EOF
 # 这里临时造一份再删，绝不触碰使用者真实的 .env。
 CREATED_ENV=0
 cleanup() {
-  rm -f "$TMP_ENV" "$TMP_ENV.nodsn" "$TMP_ENV.noredis" "$TMP_ENV.nokey" "$TMP_ENV.nokey-ext"
+  rm -f "$TMP_ENV" "$TMP_ENV.nodsn" "$TMP_ENV.noredis" "$TMP_ENV.nokey" "$TMP_ENV.nokey-ext" \
+        "$TMP_ENV.norunner" "$TMP_ENV.noworker"
   if [ "$CREATED_ENV" = "1" ]; then rm -f .env; fi
 }
 trap cleanup EXIT
@@ -60,7 +63,7 @@ else
 fi
 
 echo "== 正向：集群节点编排"
-# v2.2.0 起节点里不再有 web/edge 容器（前端内嵌在应用里），所以没有 profile 之分，
+# 节点里没有 web/edge 容器（管理台/门户内嵌在应用里；Web 创作端独立静态部署），
 # 「完整节点 / 纯 API」只由 LD_NODE_MODE 决定。
 if TAG=v0.0.0 docker compose --env-file "$TMP_ENV" -f optional/cluster/docker-compose.node.yml \
      config -q 2>/tmp/ld-c2.err; then
@@ -132,6 +135,24 @@ if docker compose --env-file "$TMP_ENV.nokey-ext" -f docker-compose.external.yml
   fail=1
 else
   echo "PASS 外部编排缺 APP_ENCRYPTION_KEY 被拒绝"
+fi
+
+echo "== 负向：缺 PLUGIN_RUNNER_TOKEN 必须失败"
+sed '/^PLUGIN_RUNNER_TOKEN=/d' "$TMP_ENV" > "$TMP_ENV.norunner"
+if docker compose --env-file "$TMP_ENV.norunner" -f docker-compose.yml config -q >/dev/null 2>&1; then
+  echo "FAIL 缺 PLUGIN_RUNNER_TOKEN 仍然解析成功：runner 鉴权闸门失效"
+  fail=1
+else
+  echo "PASS 缺 PLUGIN_RUNNER_TOKEN 被拒绝"
+fi
+
+echo "== 负向：缺 LD_CANVAS_WORKER_SECRET 必须失败"
+sed '/^LD_CANVAS_WORKER_SECRET=/d' "$TMP_ENV" > "$TMP_ENV.noworker"
+if docker compose --env-file "$TMP_ENV.noworker" -f docker-compose.yml config -q >/dev/null 2>&1; then
+  echo "FAIL 缺 LD_CANVAS_WORKER_SECRET 仍然解析成功：执行面密钥闸门失效"
+  fail=1
+else
+  echo "PASS 缺 LD_CANVAS_WORKER_SECRET 被拒绝"
 fi
 
 echo "== 一致性：内置/外部 backend 公共字段"

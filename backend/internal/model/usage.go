@@ -8,8 +8,19 @@ type Usage struct {
 	ID        uint64    `gorm:"primaryKey"`
 	CreatedAt time.Time `gorm:"type:timestamptz;index"`
 	UserID    uint64    `gorm:"index"`
-	KeyID     uint64    `gorm:"index"`
-	ChannelID uint64    `gorm:"index"`
+	// ProjectID 是调用归属的云端画布项目（26 位 ULID）。空串 = 未归属。
+	//
+	// 归属聚合与画布成员/项目配额统计；历史行保持空，不回填。
+	// 刻意不加 index：UsageArchive 内嵌本结构会复制索引，大表启动期建普通索引会锁表；
+	// 查询索引在 db/indexes.go 以部分索引创建。
+	ProjectID string `gorm:"size:26;not null;default:''"`
+	// ActorUserID 是画布生成操作者（task.CreatedBy / 发起成员）；0=历史或非画布调用。
+	ActorUserID uint64 `gorm:"not null;default:0"`
+	// CanvasOperationID 是画布生成操作标识（任务 ID / 聊天操作号），用于配额按操作去重；
+	// 空串 = 非画布或历史记录。索引在 db/indexes.go 以部分索引创建。
+	CanvasOperationID string `gorm:"size:64;not null;default:''"`
+	KeyID     uint64 `gorm:"index"`
+	ChannelID uint64 `gorm:"index"`
 	// ChannelKeyID 是本次实际使用的**上游渠道密钥**的稳定标识（HMAC 指纹，非明文）。
 	//
 	// 只用于溯源与对账（"这一单走的是渠道里的哪把 key"），**绝不参与金额计算**。

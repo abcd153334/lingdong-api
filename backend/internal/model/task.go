@@ -41,12 +41,18 @@ type Task struct {
 	//
 	// 有了这一列，重试的语义变成「原样重发，只换 model / 平台决定项」，
 	// 与同步链路的透传口径一致。为空 = 该行创建于本列上线之前（兜底走一次重建）。
-	SubmitBody      JSON    `gorm:"type:jsonb"`
-	PricingSnapshot JSON    `gorm:"type:jsonb"`
-	Frozen          int64   `gorm:"column:frozen;not null;default:0"`
-	Settled         int64   `gorm:"column:settled;not null;default:0"`
-	ResultFileID    *uint64 `gorm:"index"`
-	Kind            string  `gorm:"size:16"`
+	SubmitBody      JSON  `gorm:"type:jsonb"`
+	PricingSnapshot JSON  `gorm:"type:jsonb"`
+	Frozen          int64 `gorm:"column:frozen;not null;default:0"`
+	Settled         int64 `gorm:"column:settled;not null;default:0"`
+	// Progress 是**上游自报进度**（0-100），每轮询刷新一次；0 表示上游没给。
+	//
+	// 为什么必须落列：`ProgressOf(status)` 只能派生 queued=0/running=50/终态=100，
+	// 画布节点要显示真实百分比就只能另建一份状态（第二真相源）。落列后任务读面与画布
+	// 读同一列；派生值仅在 `progress=0` 时兜底。
+	Progress     int16   `gorm:"column:progress;not null;default:0"`
+	ResultFileID *uint64 `gorm:"index"`
+	Kind         string  `gorm:"size:16"`
 	// ArtifactCount 是本任务成功转存的产物个数（稠密编号 0..n-1，单产物为 1）。
 	//
 	// 不存上游产物链接：上游多为短效签名 URL，存下来既会过期，也等于把「绕过平台保留策略、

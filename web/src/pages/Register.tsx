@@ -214,7 +214,7 @@ export function Register() {
       <span className="icon-corner">
         <ThemeToggle />
       </span>
-      <div>
+      <div className="auth-shell">
         <div ref={cardRef} className="auth-card">
           <div className="brand">
             <SiteLogo />
@@ -234,22 +234,43 @@ export function Register() {
               本站要求验证联系方式，但管理员尚未配置可用的发送通道，暂时无法注册。
             </div>
           ) : (
-            <form onSubmit={form.handleSubmit(submit, onInvalid)}>
-              <Field
-                label="用户名"
-                req
-                htmlFor="rg-username"
-                labelExtra={<span className="cnt">{username.length} / 20</span>}
-              >
-                <input
-                  id="rg-username"
-                  type="text"
-                  placeholder="3-20 位字母、数字或下划线"
-                  maxLength={20}
-                  autoComplete="username"
-                  {...form.register("username")}
-                />
-              </Field>
+            <form className="auth-form" onSubmit={form.handleSubmit(submit, onInvalid)}>
+              <div className="auth-form-grid">
+                <Field
+                  label="用户名"
+                  req
+                  htmlFor="rg-username"
+                  labelExtra={<span className="cnt">{username.length} / 20</span>}
+                >
+                  <input
+                    id="rg-username"
+                    type="text"
+                    placeholder="3-20 位字母、数字或下划线"
+                    maxLength={20}
+                    autoComplete="username"
+                    {...form.register("username")}
+                  />
+                </Field>
+
+                <Field
+                  label="邀请码"
+                  req={inviteOnly}
+                  htmlFor="rg-aff"
+                  labelExtra={
+                    <span className="hint hint-inline">
+                      {inviteOnly ? "（本站仅限邀请注册）" : "（选填：好友邀请码）"}
+                    </span>
+                  }
+                >
+                  <input
+                    id="rg-aff"
+                    type="text"
+                    placeholder="例如 LD-AFF-8K2M"
+                    autoComplete="off"
+                    {...form.register("aff_code")}
+                  />
+                </Field>
+              </div>
 
               {meta && (
                 <>
@@ -314,44 +335,25 @@ export function Register() {
                 </>
               )}
 
-              <Field
-                label="邀请码"
-                req={inviteOnly}
-                htmlFor="rg-aff"
-                labelExtra={
-                  <span className="hint hint-inline">
-                    {inviteOnly ? "（本站仅限邀请注册）" : "（选填：好友邀请码）"}
-                  </span>
-                }
-              >
-                <input
-                  id="rg-aff"
-                  type="text"
-                  placeholder="例如 LD-AFF-8K2M"
-                  autoComplete="off"
-                  {...form.register("aff_code")}
+              <div className="auth-form-grid">
+                <PasswordField
+                  id="rg-password"
+                  label="密码"
+                  placeholder="至少 8 位密码"
+                  autoComplete="new-password"
+                  registration={form.register("password")}
+                  strength={passwordStrength(password)}
+                  hint={`密码强度：${STRENGTH_LABELS[passwordStrength(password)]}`}
                 />
-              </Field>
 
-              <PasswordField
-                id="rg-password"
-                label="密码"
-                placeholder="至少 8 位，建议混合大小写 / 数字 / 符号"
-                autoComplete="new-password"
-                registration={form.register("password")}
-                strength={passwordStrength(password)}
-                hint={`密码强度：${STRENGTH_LABELS[passwordStrength(password)]}`}
-              />
-
-              <PasswordField
-                id="rg-password2"
-                label="确认密码"
-                placeholder="再次输入密码"
-                autoComplete="new-password"
-                registration={form.register("confirm_password")}
-              />
-
-
+                <PasswordField
+                  id="rg-password2"
+                  label="确认密码"
+                  placeholder="再次输入密码"
+                  autoComplete="new-password"
+                  registration={form.register("confirm_password")}
+                />
+              </div>
 
               <CaptchaField id="rg-captcha" state={captcha} disabled={registerMutation.isPending} />
 
@@ -362,7 +364,7 @@ export function Register() {
                 </div>
               )}
 
-              <label className="link-row">
+              <label className="link-row auth-agree">
                 <input
                   type="checkbox"
                   checked={agreed}

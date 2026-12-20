@@ -136,6 +136,45 @@ elif ! docker image inspect "$IMG" >/dev/null 2>&1; then
   fi
 fi
 
+APP_SERVICES="$(app_services)"
+[ -n "$APP_SERVICES" ] || APP_SERVICES="backend"
+
+# 辅助服务镜像（plugin-runner / canvas-worker）必须与 backend 同 tag 就绪：
+#   - 暂存应用（--from-staged）只认本地已有镜像，缺了直接报错（不联网）；
+#   - 手工升级/回滚：缺 tag 时按期望版本（--expect-version）回退本地 tag 或拉取，
+#     覆盖「回滚兜底 tag 为 revert-<id>、但辅助镜像仍按上一版 tag 存在」的场景。
+ensure_aux_image() {
+  local svc="$1" repo="$2" tag="$3" expect="$4"
+  if docker image inspect "$repo:$tag" >/dev/null 2>&1; then
+    return 0
+  fi
+  if [ "$FROM_STAGED" = "1" ]; then
+    return 1
+  fi
+  if [ -n "$expect" ] && [ "$expect" != "$tag" ]; then
+    if ! docker image inspect "$repo:$expect" >/dev/null 2>&1; then
+      docker pull "$repo:$expect" >/dev/null 2>&1 || true
+    fi
+    if docker image inspect "$repo:$expect" >/dev/null 2>&1; then
+      docker tag "$repo:$expect" "$repo:$tag" && return 0
+    fi
+  fi
+  if TAG="$tag" compose pull "$svc" >/dev/null 2>&1 && docker image inspect "$repo:$tag" >/dev/null 2>&1; then
+    return 0
+  fi
+  return 1
+}
+if printf '%s\n' "$APP_SERVICES" | grep -qx 'plugin-runner'; then
+  runner_repo="$(read_env LD_RUNNER_IMAGE '')"
+  [ -n "$runner_repo" ] || runner_repo="lingdong-plugin-runner"
+  worker_repo="$(read_env LD_CANVAS_WORKER_IMAGE '')"
+  [ -n "$worker_repo" ] || worker_repo="lingdong-canvas-worker"
+  ensure_aux_image plugin-runner "$runner_repo" "$TAG_ARG" "$EXPECT_VER" \
+    || die "缺少辅助服务镜像 $runner_repo:$TAG_ARG —— 暂存包不完整请重新下载；手工升级请先 tag-release.sh $TAG_ARG --pull"
+  ensure_aux_image canvas-worker-agent "$worker_repo" "$TAG_ARG" "$EXPECT_VER" \
+    || die "缺少辅助服务镜像 $worker_repo:$TAG_ARG —— 暂存包不完整请重新下载；手工升级请先 tag-release.sh $TAG_ARG --pull"
+fi
+
 if [ "$DO_PREFLIGHT" = "1" ]; then
   bash "$SCRIPT_DIR/preflight.sh" || die "preflight 未通过，已中止升级"
 fi
@@ -167,7 +206,9 @@ epoch_now="$(grep -E '^data_epoch=' "$DEPLOY_DIR/.release" 2>/dev/null | cut -d=
 if [ "$APP_ONLY" = "1" ]; then scope="仅应用容器"; else scope="全量"; fi
 log "切换镜像 → TAG=$TAG_ARG（$scope）"
 if [ "$APP_ONLY" = "1" ]; then
-  compose_tag "$TAG_ARG" up -d --no-deps backend
+  # 仅应用容器：排除 postgres/redis，但必须覆盖全部应用服务（backend + runner + worker），
+  # 只起 backend 会让新版本新增能力在升级后静默缺席。
+  compose_tag "$TAG_ARG" up -d --no-deps $APP_SERVICES
 else
   compose_tag "$TAG_ARG" up -d
 fi
@@ -182,6 +223,13 @@ backend_cid="$(compose ps -q backend 2>/dev/null | head -n1 | tr -d '\r' || true
 if [ "$(docker inspect -f '{{.State.Running}}' "$backend_cid" 2>/dev/null)" != "true" ]; then
   die "后端容器未处于运行态（建出来即退出）—— 先看 docker compose logs backend"
 fi
+for svc in $APP_SERVICES; do
+  [ "$svc" = "backend" ] && continue
+  svc_cid="$(compose ps -q "$svc" 2>/dev/null | head -n1 | tr -d '\r' || true)"
+  if [ -n "$svc_cid" ] && [ "$(docker inspect -f '{{.State.Running}}' "$svc_cid" 2>/dev/null)" != "true" ]; then
+    warn "服务 $svc 未处于运行态（不影响核心接口，但相关能力会降级）—— 看 docker compose logs $svc"
+  fi
+done
 
 case "$HEALTH_WAIT" in
   ''|*[!0-9]*) die "--health-wait 必须是整数秒（收到：$HEALTH_WAIT）" ;;
@@ -210,6 +258,17 @@ EOF
   fi
 else
   warn "--no-health：跳过脚本内健康校验（调用方必须自行校验版本与数据库）"
+fi
+
+# 自动更新路径（--no-health）由调用方做唯一健康判定，但记账前必须尽量等后端完成
+# 启动迁移：否则 tag-release --record-only 读到的 data_migrations 还是迁移前的旧集合，
+# .release 的 data_epoch 会长期停在旧值（与库内指纹漂移）。这里只做有界等待，
+# 超时不阻断，健康判定仍由调用方负责。
+if [ "$DO_HEALTH" = "0" ]; then
+  log "记账前等待后端就绪（最多 60s，超时不阻断）"
+  if ! bash "$SCRIPT_DIR/healthcheck.sh" --wait 60 --expect-version "$TAG_ARG" --require-db >/dev/null 2>&1; then
+    warn "后端在 60s 内尚未就绪：data_epoch 可能记录为迁移前值（由调用方健康校验兜底）"
+  fi
 fi
 
 # 记账：upgrade 以前只切镜像、不写 .release，于是**窗口期最长的两条路**（手工升级与

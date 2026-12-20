@@ -11,6 +11,9 @@ import (
 	"strconv"
 	"strings"
 
+	"go.uber.org/zap"
+
+	"lingdong-api/internal/pkg/logger"
 	"lingdong-api/internal/pkg/taskstate"
 	"lingdong-api/internal/relay"
 )
@@ -617,4 +620,42 @@ const duomiAdapterID = "duomiapi"
 func isJSONAbsent(raw json.RawMessage) bool {
 	s := strings.TrimSpace(string(raw))
 	return s == "" || s == "null"
+}
+
+// refFieldShape 返回参考素材字段的 JSON 顶层类型（仅日志归因用）。
+func refFieldShape(raw json.RawMessage) string {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return "empty"
+	}
+	switch trimmed[0] {
+	case '"':
+		return "string"
+	case '[':
+		return "array"
+	case '{':
+		return "object"
+	case 'n':
+		return "null"
+	case 't', 'f':
+		return "bool"
+	default:
+		return "number"
+	}
+}
+
+// logRefFieldShape 记录参考素材字段形状无法解析：字段名 + 顶层类型 + 元素数。
+//
+// 只写日志、不改返回文案：调用方看到的仍是「必须字符串或字符串数组」，
+// 运维据此区分「传了嵌套数组」与「传了对象」。
+func logRefFieldShape(field string, raw json.RawMessage) {
+	elements := -1
+	var list []json.RawMessage
+	if json.Unmarshal(raw, &list) == nil {
+		elements = len(list)
+	}
+	logger.L().Warn("参考素材字段形状无法解析",
+		zap.String("field", field),
+		zap.String("topType", refFieldShape(raw)),
+		zap.Int("elements", elements))
 }

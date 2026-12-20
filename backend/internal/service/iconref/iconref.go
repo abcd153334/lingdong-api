@@ -14,18 +14,18 @@ import (
 	"strings"
 
 	"lingdong-api/internal/assets/brandicon"
+	"lingdong-api/internal/pkg/siteurl"
 )
 
 const (
 	builtinPrefix = "/api/icons/b/"
 	uploadPrefix  = "/api/icons/u/"
 
-	// BrowserBase 表示「图标地址由浏览器按当前页面 origin 解析」。
-	//
-	// 浏览器渲染面（管理台 / 门户 / 应用工作台）必须传它：这些页面与 API 同源，
-	// 相对路径不会被站点配置的对外 API 域名改写。配置的 api_base_urls 一坏，
-	// 绝对地址会让整片图标静默回退首字母，而相对路径不受影响。
-	// 机器消费面（/v1 网关、回调、产物直链、文档示例）仍传 siteurl.Base(c)。
+	// BrowserBase 表示「浏览器面自动选择基址」：
+	//   - 配置了 api_base_urls（独立跨域部署）时，URL() 会回落到配置的 API origin，
+	//     保证 Web 端在 app.example.com 也能加载 api.example.com 的图标；
+	//   - 未配置时保持空串，返回同源相对路径（开发/旧内嵌部署）。
+	// 机器消费面（/v1 网关、回调、产物直链、文档示例）仍显式传 siteurl.Base(c)。
 	BrowserBase = ""
 )
 
@@ -76,6 +76,10 @@ func URL(base, token string) string {
 		return ""
 	}
 	b := strings.TrimRight(strings.TrimSpace(base), "/")
+	if b == "" {
+		// BrowserBase 自动模式：配置了 API 对外域名时返回绝对地址；未配置保持相对。
+		b = strings.TrimRight(siteurl.ConfiguredBrowserBase(), "/")
+	}
 	if !validBase(b) {
 		return p
 	}

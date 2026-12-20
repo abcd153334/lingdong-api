@@ -421,7 +421,8 @@ func musicParams(params []modelcontract.ParamElement, rules modelcap.Rules) []mo
 	params = dropParamsUnless(params, "instrumental", generate && rules.Music.Instrumental)
 	params = dropParamsUnless(params, "custom_mode", generate && rules.Music.CustomMode)
 	if !generate {
-		params = dropParams(params, "title")
+		// 不能作曲时，歌名/风格标签都没有落点。
+		params = dropParams(params, "title", "tags")
 	}
 	return params
 }

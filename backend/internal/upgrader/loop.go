@@ -471,6 +471,15 @@ func (r *Runner) execute(ctx context.Context, job *model.ReleaseUpdateJob) (exit
 	if epochErr != nil {
 		logger.L().Warn("更新后读取迁移指纹失败（结果仍记为成功）", zap.Error(epochErr))
 	}
+	// 自动更新（--no-health）里 upgrade.sh 记账时新后端可能还没跑完迁移，
+	// 会把旧 data_epoch 写进 .release；这里用健康校验后的真实指纹校正。
+	if epochAfter != "" {
+		if rec, ok := r.plat.(interface{ SyncReleaseEpoch(string) error }); ok {
+			if err := rec.SyncReleaseEpoch(epochAfter); err != nil {
+				logger.L().Warn("更新后校正 deploy/.release 的 data_epoch 失败（不影响运行）", zap.Error(err))
+			}
+		}
+	}
 	// 走到这里说明更新**已经成功**：Switch 无错、healthWait 通过。
 	//
 	// 即使期间跑过数据迁移，也不该记成 manual_required —— 那样每次带迁移的成功

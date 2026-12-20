@@ -1,0 +1,56 @@
+{
+  "variant_to_pipeline": {
+    "grid_paired": "storyboard_grid",
+    "grid_video_only": "storyboard_grid",
+    "single_paired": "image_to_video",
+    "single_video_only": "image_to_video",
+    "two_view_paired": "start_end_frame",
+    "two_view_video_only": "start_end_frame",
+    "slot_start": "start_end_frame",
+    "slot_end": "start_end_frame",
+    "text_video_only": "text_to_video",
+    "library_video_only": "library_multi_ref"
+  },
+  "variant_overlays": {},
+  "always_load": [
+    "rules-core.md",
+    "planning.md",
+    "final-check.md"
+  ],
+  "conditional_load": {
+    "video-template.md": {
+      "output_key": "video_generation_prompt",
+      "exclude_input_any_nonempty": ["videoPromptFormatBlock"]
+    },
+    "h3-ref2va-format.md": {
+      "all_input_nonempty": ["videoPromptFormatBlock"],
+      "input_matches": { "videoPromptFormatBlock": "格式族：h3_ref2va" }
+    },
+    "h3-base-format.md": {
+      "all_input_nonempty": ["videoPromptFormatBlock"],
+      "input_matches": { "videoPromptFormatBlock": "格式族：h3_base" }
+    },
+    "audio-system.md": { "output_key": "video_generation_prompt" },
+    "static-template.md": {
+      "any_output_key": ["prompt_core"]
+    },
+    "examples.md": {
+      "type": "example",
+      "input_any_nonempty": ["repairBlock"],
+      "exclude_input_any_nonempty": ["videoPromptFormatBlock"]
+    },
+    "examples-h3.md": {
+      "type": "example",
+      "input_any_nonempty": ["repairBlock"],
+      "all_input_nonempty": ["videoPromptFormatBlock"],
+      "input_matches": { "videoPromptFormatBlock": "格式族：h3_ref2va" }
+    },
+    "examples-h3-base.md": {
+      "type": "example",
+      "input_any_nonempty": ["repairBlock"],
+      "all_input_nonempty": ["videoPromptFormatBlock"],
+      "input_matches": { "videoPromptFormatBlock": "格式族：h3_base" }
+    }
+  },
+  "forbidden_without_match": []
+}

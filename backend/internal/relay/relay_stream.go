@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"strings"
 	"sync"
@@ -118,11 +117,11 @@ func streamDispatch(c *gin.Context, ctx context.Context, sess *billing.Session, 
 			if ctx.Err() == nil {
 				anomaly = joinFlags([]string{anomaly, model.AnomalyStreamInterrupted})
 			}
-			cm.setErr(msg, msg, cand.Channel, ref.Key)
+			cm.setErr(msg, callerTextStreamInterrupted, cand.Channel, ref.Key)
 			// 先告诉客户端"这条流断了"，再结算：
 			// 不发 error 事件的话，客户端会把半截回答当成正常结束。
 			if enc != nil {
-				_ = enc.Fail(msg)
+				_ = enc.Fail(callerTextStreamInterrupted)
 			}
 			settleSession(c, sess, cand, billUsage, http.StatusOK, start, "", digest(body), source, anomaly, cm)
 			c.Abort()
@@ -133,7 +132,7 @@ func streamDispatch(c *gin.Context, ctx context.Context, sess *billing.Session, 
 		// 立刻 400 并透出原因，与同步链路同一口径。
 		var callerErr *CallerParamError
 		if errors.As(err, &callerErr) {
-			cm.setErr(callerErr.Error(), CallerMessageOf(err, cand.Channel, ref.Key), cand.Channel, ref.Key)
+			cm.setErr(callerErr.Error(), callerTextParamInvalid, cand.Channel, ref.Key)
 			msg := cm.errMsg
 			releaseSession(c, sess, http.StatusBadRequest, cand, "", start, msg, cm)
 			gateway.FailDef(c, errs.InvalidParam.WithMessage(msg))
@@ -145,7 +144,7 @@ func streamDispatch(c *gin.Context, ctx context.Context, sess *billing.Session, 
 		recordAttempt(cand, ref, classify(res.StatusCode, nil, false), res.StatusCode)
 		// settleSession 的 ErrorMsg 取自 cm.errMsg：只写 respErr 的话，
 		// "交付了 N 张后上游断流"在账单上会是完美成功、error_msg 空。
-		cm.setErr(res.ErrorMsg, res.ErrorMsg, cand.Channel, ref.Key)
+		cm.setErr(res.ErrorMsg, friendlyUpstreamStatusMessage(res.StatusCode), cand.Channel, ref.Key)
 		if started {
 			releaseSession(c, sess, res.StatusCode, cand, "", start, cm.errMsg, cm)
 			c.Abort()
@@ -156,8 +155,7 @@ func streamDispatch(c *gin.Context, ctx context.Context, sess *billing.Session, 
 		}
 		releaseSession(c, sess, res.StatusCode, cand, "", start, cm.errMsg, cm)
 		if !failUpstreamCaller(c, res.StatusCode) {
-			gateway.FailDef(c, errs.ServiceUnavailable.WithMessage(fmt.Sprintf(
-				"服务暂时不可用（HTTP %d），本次未扣费，请稍后重试", res.StatusCode)))
+			gateway.FailDef(c, errs.ServiceUnavailable)
 		}
 		return true
 	}
@@ -169,7 +167,7 @@ func streamDispatch(c *gin.Context, ctx context.Context, sess *billing.Session, 
 		// 以前这里一律全额释放，于是「上游推了 30 帧再报错」变成免费交付，
 		// 而上游成本已经发生 —— 与同文件另一条分支的结论正好相反。
 		recordAttempt(cand, ref, outcomeUpstream, res.StatusCode)
-		cm.setErr(res.ErrorMsg, res.ErrorMsg, cand.Channel, ref.Key)
+		cm.setErr(res.ErrorMsg, callerTextStreamInterrupted, cand.Channel, ref.Key)
 		if enc != nil {
 			_ = enc.Fail(cm.errMsg)
 		}
@@ -192,7 +190,7 @@ func streamDispatch(c *gin.Context, ctx context.Context, sess *billing.Session, 
 	if res.Frames == 0 {
 		recordAttempt(cand, ref, outcomeUpstream, res.StatusCode)
 		releaseSession(c, sess, http.StatusBadGateway, cand, res.UpstreamRequestID, start,
-			"upstream_empty_stream：上游返回零数据帧", cm)
+			callerTextEmptyStream, cm)
 		if !started {
 			// 客户端还没收到任何响应头：回明确的错误体，别让它以为是空答案。
 			// 走 response 包而不是直写 JSON —— 直写就绕过了线格式判定，
@@ -378,7 +376,7 @@ func streamForwardDispatch(c *gin.Context, ctx context.Context, sess *billing.Se
 			if ctx.Err() == nil {
 				anomaly = joinFlags([]string{anomaly, model.AnomalyStreamInterrupted})
 			}
-			cm.setErr(msg, msg, cand.Channel, ref.Key)
+			cm.setErr(msg, callerTextStreamInterrupted, cand.Channel, ref.Key)
 			settleSession(c, sess, cand, billUsage, http.StatusOK, start, "", digest(body), source, anomaly, cm)
 			c.Abort()
 			return true
@@ -386,7 +384,7 @@ func streamForwardDispatch(c *gin.Context, ctx context.Context, sess *billing.Se
 		recordAttempt(cand, ref, classify(0, err, false), 0)
 		var callerErr *CallerParamError
 		if errors.As(err, &callerErr) {
-			cm.setErr(callerErr.Error(), CallerMessageOf(err, cand.Channel, ref.Key), cand.Channel, ref.Key)
+			cm.setErr(callerErr.Error(), callerTextParamInvalid, cand.Channel, ref.Key)
 			msg := cm.errMsg
 			releaseSession(c, sess, http.StatusBadRequest, cand, "", start, msg, cm)
 			gateway.FailDef(c, errs.InvalidParam.WithMessage(msg))
@@ -396,7 +394,7 @@ func streamForwardDispatch(c *gin.Context, ctx context.Context, sess *billing.Se
 	}
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
 		recordAttempt(cand, ref, classify(res.StatusCode, nil, false), res.StatusCode)
-		cm.setErr(res.ErrorMsg, res.ErrorMsg, cand.Channel, ref.Key)
+		cm.setErr(res.ErrorMsg, friendlyUpstreamStatusMessage(res.StatusCode), cand.Channel, ref.Key)
 		if started {
 			releaseSession(c, sess, res.StatusCode, cand, "", start, cm.errMsg, cm)
 			c.Abort()
@@ -407,8 +405,7 @@ func streamForwardDispatch(c *gin.Context, ctx context.Context, sess *billing.Se
 		}
 		releaseSession(c, sess, res.StatusCode, cand, "", start, cm.errMsg, cm)
 		if !failUpstreamCaller(c, res.StatusCode) {
-			gateway.FailDef(c, errs.ServiceUnavailable.WithMessage(fmt.Sprintf(
-				"服务暂时不可用（HTTP %d），本次未扣费，请稍后重试", res.StatusCode)))
+			gateway.FailDef(c, errs.ServiceUnavailable)
 		}
 		return true
 	}
@@ -420,9 +417,9 @@ func streamForwardDispatch(c *gin.Context, ctx context.Context, sess *billing.Se
 		recordAttempt(cand, ref, outcomeUpstream, res.StatusCode)
 		msg := failMsg
 		if msg == "" {
-			msg = "上游流式返回失败（未给出原因）"
+			msg = "stream_failed"
 		}
-		cm.setErr(msg, redactUpstream(msg, cand.Channel, ref.Key), cand.Channel, ref.Key)
+		cm.setErr(msg, callerTextResponseInvalid, cand.Channel, ref.Key)
 		if frames > 0 {
 			// 已经交付了内容：按已收结算 + stream_interrupted（与 chat 流同一口径：
 			// 用户拿到了东西就不能全退，但账单要能解释为什么只算了半截）。
@@ -435,7 +432,7 @@ func streamForwardDispatch(c *gin.Context, ctx context.Context, sess *billing.Se
 		}
 		releaseSession(c, sess, http.StatusBadGateway, cand, res.UpstreamRequestID, start, cm.errMsg, cm)
 		if !started {
-			gateway.FailDef(c, errs.UpstreamBodyError.WithMessage(cm.errMsg))
+			gateway.FailDef(c, errs.UpstreamBodyError)
 			return true
 		}
 		c.Abort()
@@ -446,7 +443,7 @@ func streamForwardDispatch(c *gin.Context, ctx context.Context, sess *billing.Se
 	if frames == 0 {
 		recordAttempt(cand, ref, outcomeUpstream, res.StatusCode)
 		releaseSession(c, sess, http.StatusBadGateway, cand, res.UpstreamRequestID, start,
-			"upstream_empty_stream：上游返回零数据帧", cm)
+			callerTextEmptyStream, cm)
 		if !started {
 			gateway.FailDef(c, errs.EmptyResponse)
 			return true
@@ -648,7 +645,7 @@ func streamImageDispatch(c *gin.Context, ctx context.Context, sess *billing.Sess
 		// 调用方参数错（例如该模型不支持 stream、size 非法）：换渠道不会变好，立刻 400。
 		var callerErr *CallerParamError
 		if errors.As(err, &callerErr) {
-			cm.setErr(callerErr.Error(), CallerMessageOf(err, cand.Channel, ref.Key), cand.Channel, ref.Key)
+			cm.setErr(callerErr.Error(), callerTextParamInvalid, cand.Channel, ref.Key)
 			msg := cm.errMsg
 			releaseSession(c, sess, http.StatusBadRequest, cand, "", start, msg, cm)
 			gateway.FailDef(c, errs.InvalidParam.WithMessage(msg))
@@ -656,20 +653,19 @@ func streamImageDispatch(c *gin.Context, ctx context.Context, sess *billing.Sess
 		}
 		if res != nil && (res.StatusCode < 200 || res.StatusCode >= 300) {
 			recordAttempt(cand, ref, classify(res.StatusCode, nil, false), res.StatusCode)
-			cm.setErr(res.ErrorMsg, res.ErrorMsg, cand.Channel, ref.Key)
+			cm.setErr(res.ErrorMsg, friendlyUpstreamStatusMessage(res.StatusCode), cand.Channel, ref.Key)
 			if retryableStatus(res.StatusCode) {
 				return false
 			}
 			releaseSession(c, sess, res.StatusCode, cand, "", start, cm.errMsg, cm)
 			if !failUpstreamCaller(c, res.StatusCode) {
-				gateway.FailDef(c, errs.ServiceUnavailable.WithMessage(fmt.Sprintf(
-					"服务暂时不可用（HTTP %d），本次未扣费，请稍后重试", res.StatusCode)))
+				gateway.FailDef(c, errs.ServiceUnavailable)
 			}
 			return true
 		}
 		// 网络层错误（连接/超时/上游体超限）：记一次上游失败，交给 failover。
 		recordAttempt(cand, ref, classify(0, err, false), 0)
-		cm.setErr(errText(err), errText(err), cand.Channel, ref.Key)
+		cm.setErr(errText(err), callerTextResponseInvalid, cand.Channel, ref.Key)
 		return false
 	}
 
@@ -692,7 +688,7 @@ func streamImageDispatch(c *gin.Context, ctx context.Context, sess *billing.Sess
 		// 必须 502 empty_response + 全额释放。
 		recordAttempt(cand, ref, outcomeUpstream, res.StatusCode)
 		releaseSession(c, sess, http.StatusBadGateway, cand, "", start,
-			"upstream_empty_stream：上游返回零数据帧", cm)
+			callerTextEmptyStream, cm)
 		c.Abort()
 		return true
 	}
@@ -700,7 +696,7 @@ func streamImageDispatch(c *gin.Context, ctx context.Context, sess *billing.Sess
 	billUsage, source, anomaly := imageStreamBillUsage(specUsage, res, declaredN)
 	if err != nil {
 		recordAttempt(cand, ref, classify(0, err, ctx.Err() != nil), 0)
-		cm.setErr(errText(err), errText(err), cand.Channel, ref.Key)
+		cm.setErr(errText(err), callerTextResponseInvalid, cand.Channel, ref.Key)
 	} else {
 		recordAttempt(cand, ref, outcomeSuccess, res.StatusCode)
 	}
@@ -748,7 +744,7 @@ func imageStreamJSONFallback(c *gin.Context, sess *billing.Session, cand Candida
 		recordAttempt(cand, ref, outcomeUpstream, code)
 		// 上游原文进 call_io：对客户只回一句中性话，原文留给运营。
 		// 进 usages.error_msg 的那一份必须脱敏（上游 code/message 里常带上游主机名）。
-		cm.setErr(string(raw), out.Code+": "+out.Message, cand.Channel, ref.Key)
+		cm.setErr(string(raw), out.UserMessage(), cand.Channel, ref.Key)
 		if !c.Writer.Written() {
 			c.Header("Content-Type", "application/json")
 			gateway.FailDef(c, def.WithMessage(out.UserMessage()))
@@ -758,7 +754,7 @@ func imageStreamJSONFallback(c *gin.Context, sess *billing.Session, cand Candida
 			// 合规解析器会整段丢弃，客户端只看到「一条正常结束的空流」，
 			// 与「白送一次生成」同症状，且没人能从客户端侧发现。
 			payload, _ := json.Marshal(map[string]any{
-				"error": map[string]string{"code": "upstream_error", "message": out.UserMessage()},
+				"error": map[string]string{"code": "generation_failed", "message": out.UserMessage()},
 			})
 			buf := make([]byte, 0, len(payload)+16)
 			buf = append(buf, "data: "...)

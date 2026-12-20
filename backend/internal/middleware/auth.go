@@ -182,7 +182,7 @@ func authenticate(c *gin.Context) (*model.User, *model.UserSession, bool) {
 	}
 	if u.Status == 2 {
 		// 禁用不清 Cookie：管理员恢复账号后用户不需要重新登录（避免抖动）。
-		response.FailDef(c, errs.Forbidden)
+		response.FailDef(c, errs.UserDisabled)
 		return nil, nil, false
 	}
 	// 门户端关闭后，只有管理员能持有门户会话（会员只能走 API 面的 Bearer/KEY）。
@@ -208,6 +208,7 @@ func setUserContext(c *gin.Context, u *model.User, sess *model.UserSession) {
 	c.Set("role", int(u.Role))
 	c.Set("username", u.Username)
 	c.Set("session_id", sess.ID)
+	c.Set("session_expires_at", sess.ExpiresAt)
 	c.Set("auth_channel", "session")
 	// 续期（内部按 touch_interval 节流，绝大多数请求不会写库）。
 	session.New(db.DB).Touch(c.Request.Context(), sess)
@@ -273,7 +274,7 @@ func TokenAuth() gin.HandlerFunc {
 			}
 		}
 		if u.Status == 2 {
-			gateway.FailDef(c, errs.Forbidden)
+			gateway.FailDef(c, errs.UserDisabled)
 			return
 		}
 		// 临时口令闸：与门户/账号面同一判据（mustChangeBlocked），只是错误体换成

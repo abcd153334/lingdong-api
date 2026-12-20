@@ -49,6 +49,12 @@ type SubmitRequest struct {
 	// 只用于提交前的公网校验：不落 params、不计入素材费、不参与重放。
 	// 出站字段名仍由适配器归一（两者都会写成 mask_url）。
 	MaskURL string
+
+	// VideoMode 是客户端声明的视频模式（`video_mode` 控制字段）。
+	//
+	// 不转发给上游：入口解析后即删除，仅用于形状校验与计费归类
+	// （i2v 主图按 frame 计，与修复前价格一致）。缺省 = 老客户端，行为不变。
+	VideoMode string
 }
 
 // inputRefItem 是 input_reference 的一项（type + 三种链接字段）。
@@ -88,6 +94,8 @@ type params struct {
 	Resolution string         `json:"resolution"`
 	References []RefSummary   `json:"references,omitempty"`
 	Metadata   map[string]any `json:"metadata,omitempty"` // 厂商私有参数透传快照（D3：对齐 new-api 响应模型）
+	// VideoMode 是视频模式审计字段（不参与重放、不影响计费：计费看 References[].kind）。
+	VideoMode string `json:"video_mode,omitempty"`
 	// InputRef 是 http(s) 素材引用（不含内联素材），供重试重建请求（v2 修复错账）。
 	InputRef []InputRefSummary `json:"input_ref,omitempty"`
 	// HasInline 表示请求里含 data: 内联素材：这类任务无法重放（内联体不落库），必须拒绝重试。

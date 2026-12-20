@@ -1,0 +1,1029 @@
+{
+  "schema": 1,
+  "assets": [
+    {
+      "id": "sherpaAsr",
+      "name": "StreamingZipformerZh",
+      "displayName": "中文流式语音输入",
+      "version": "multi-zh-hans 2023-12-12 int8",
+      "fileName": "sherpa-streaming-multi-zh-hans-encoder.int8.onnx",
+      "size": 70109350,
+      "sha256": "1870fad66d2d7b0d9ea8045859ddd32621d505d363b3242a9de13183809751cb",
+      "sources": [
+        {
+          "id": "hfMirrorNet",
+          "label": "HF-Mirror.net",
+          "url": "https://hf-mirror.net/k2-fsa/sherpa-onnx-streaming-zipformer-multi-zh-hans-2023-12-12/resolve/main/encoder-epoch-20-avg-1-chunk-16-left-128.int8.onnx"
+        },
+        {
+          "id": "hfMirror",
+          "label": "HF Mirror",
+          "url": "https://hf-mirror.com/k2-fsa/sherpa-onnx-streaming-zipformer-multi-zh-hans-2023-12-12/resolve/main/encoder-epoch-20-avg-1-chunk-16-left-128.int8.onnx"
+        },
+        {
+          "id": "sufy",
+          "label": "Sufy CDN",
+          "url": "https://hf-cdn.sufy.com/k2-fsa/sherpa-onnx-streaming-zipformer-multi-zh-hans-2023-12-12/resolve/main/encoder-epoch-20-avg-1-chunk-16-left-128.int8.onnx"
+        },
+        {
+          "id": "huggingface",
+          "label": "Hugging Face",
+          "url": "https://huggingface.co/k2-fsa/sherpa-onnx-streaming-zipformer-multi-zh-hans-2023-12-12/resolve/main/encoder-epoch-20-avg-1-chunk-16-left-128.int8.onnx"
+        }
+      ],
+      "internal": false,
+      "runtime": "onnx",
+      "requires": [
+        "sherpaAsrDecoder",
+        "sherpaAsrJoiner",
+        "sherpaAsrTokens"
+      ],
+      "platform": "win32-x64",
+      "serverRunnable": false
+    },
+    {
+      "id": "sherpaAsrDecoder",
+      "name": "StreamingZipformerZhDecoder",
+      "displayName": "中文流式语音输入 · 解码器",
+      "version": "multi-zh-hans 2023-12-12 fp32",
+      "fileName": "sherpa-streaming-multi-zh-hans-decoder.onnx",
+      "size": 5165083,
+      "sha256": "67d37eedeb20aca87ea41682849649c174601b45e3dbdf16c2170de7f3b4b89d",
+      "sources": [
+        {
+          "id": "hfMirrorNet",
+          "label": "HF-Mirror.net",
+          "url": "https://hf-mirror.net/k2-fsa/sherpa-onnx-streaming-zipformer-multi-zh-hans-2023-12-12/resolve/main/decoder-epoch-20-avg-1-chunk-16-left-128.onnx"
+        },
+        {
+          "id": "hfMirror",
+          "label": "HF Mirror",
+          "url": "https://hf-mirror.com/k2-fsa/sherpa-onnx-streaming-zipformer-multi-zh-hans-2023-12-12/resolve/main/decoder-epoch-20-avg-1-chunk-16-left-128.onnx"
+        },
+        {
+          "id": "sufy",
+          "label": "Sufy CDN",
+          "url": "https://hf-cdn.sufy.com/k2-fsa/sherpa-onnx-streaming-zipformer-multi-zh-hans-2023-12-12/resolve/main/decoder-epoch-20-avg-1-chunk-16-left-128.onnx"
+        },
+        {
+          "id": "huggingface",
+          "label": "Hugging Face",
+          "url": "https://huggingface.co/k2-fsa/sherpa-onnx-streaming-zipformer-multi-zh-hans-2023-12-12/resolve/main/decoder-epoch-20-avg-1-chunk-16-left-128.onnx"
+        }
+      ],
+      "internal": true,
+      "runtime": "onnx",
+      "requires": [],
+      "platform": "win32-x64",
+      "serverRunnable": false
+    },
+    {
+      "id": "sherpaAsrJoiner",
+      "name": "StreamingZipformerZhJoiner",
+      "displayName": "中文流式语音输入 · 连接器",
+      "version": "multi-zh-hans 2023-12-12 int8",
+      "fileName": "sherpa-streaming-multi-zh-hans-joiner.int8.onnx",
+      "size": 1033416,
+      "sha256": "7c00afc5450290d0e0df2bda461a20c6891110b9f111291396ed57559db8b4e9",
+      "sources": [
+        {
+          "id": "hfMirrorNet",
+          "label": "HF-Mirror.net",
+          "url": "https://hf-mirror.net/k2-fsa/sherpa-onnx-streaming-zipformer-multi-zh-hans-2023-12-12/resolve/main/joiner-epoch-20-avg-1-chunk-16-left-128.int8.onnx"
+        },
+        {
+          "id": "hfMirror",
+          "label": "HF Mirror",
+          "url": "https://hf-mirror.com/k2-fsa/sherpa-onnx-streaming-zipformer-multi-zh-hans-2023-12-12/resolve/main/joiner-epoch-20-avg-1-chunk-16-left-128.int8.onnx"
+        },
+        {
+          "id": "sufy",
+          "label": "Sufy CDN",
+          "url": "https://hf-cdn.sufy.com/k2-fsa/sherpa-onnx-streaming-zipformer-multi-zh-hans-2023-12-12/resolve/main/joiner-epoch-20-avg-1-chunk-16-left-128.int8.onnx"
+        },
+        {
+          "id": "huggingface",
+          "label": "Hugging Face",
+          "url": "https://huggingface.co/k2-fsa/sherpa-onnx-streaming-zipformer-multi-zh-hans-2023-12-12/resolve/main/joiner-epoch-20-avg-1-chunk-16-left-128.int8.onnx"
+        }
+      ],
+      "internal": true,
+      "runtime": "onnx",
+      "requires": [],
+      "platform": "win32-x64",
+      "serverRunnable": false
+    },
+    {
+      "id": "sherpaAsrTokens",
+      "name": "StreamingZipformerZhTokens",
+      "displayName": "中文流式语音输入 · 词表",
+      "version": "multi-zh-hans 2023-12-12",
+      "fileName": "sherpa-streaming-multi-zh-hans-tokens.txt",
+      "size": 18626,
+      "sha256": "6722bd1585f46f84456b29c3550a343a3cc375b971645773c02ed8e0b4e2405c",
+      "sources": [
+        {
+          "id": "hfMirrorNet",
+          "label": "HF-Mirror.net",
+          "url": "https://hf-mirror.net/k2-fsa/sherpa-onnx-streaming-zipformer-multi-zh-hans-2023-12-12/resolve/main/tokens.txt"
+        },
+        {
+          "id": "hfMirror",
+          "label": "HF Mirror",
+          "url": "https://hf-mirror.com/k2-fsa/sherpa-onnx-streaming-zipformer-multi-zh-hans-2023-12-12/resolve/main/tokens.txt"
+        },
+        {
+          "id": "sufy",
+          "label": "Sufy CDN",
+          "url": "https://hf-cdn.sufy.com/k2-fsa/sherpa-onnx-streaming-zipformer-multi-zh-hans-2023-12-12/resolve/main/tokens.txt"
+        },
+        {
+          "id": "huggingface",
+          "label": "Hugging Face",
+          "url": "https://huggingface.co/k2-fsa/sherpa-onnx-streaming-zipformer-multi-zh-hans-2023-12-12/resolve/main/tokens.txt"
+        }
+      ],
+      "internal": true,
+      "runtime": "",
+      "requires": [],
+      "platform": "win32-x64",
+      "serverRunnable": false
+    },
+    {
+      "id": "whisperRuntime",
+      "name": "whisper.cpp",
+      "displayName": "离线字幕运行库",
+      "version": "1.8.2",
+      "fileName": "whisper-bin-x64.zip",
+      "size": 3832432,
+      "sha256": "b1514ebc099765e39fa37eb780b92a140a94c86bb0b3b3d98226b38825979732",
+      "sources": [
+        {
+          "id": "ghfast",
+          "label": "GHFast",
+          "url": "https://ghfast.top/https://github.com/ggml-org/whisper.cpp/releases/download/v1.8.2/whisper-bin-x64.zip"
+        },
+        {
+          "id": "ghproxy",
+          "label": "GHProxy",
+          "url": "https://ghproxy.net/https://github.com/ggml-org/whisper.cpp/releases/download/v1.8.2/whisper-bin-x64.zip"
+        },
+        {
+          "id": "github",
+          "label": "GitHub",
+          "url": "https://github.com/ggml-org/whisper.cpp/releases/download/v1.8.2/whisper-bin-x64.zip"
+        }
+      ],
+      "internal": false,
+      "runtime": "",
+      "requires": [],
+      "platform": "win32-x64",
+      "serverRunnable": false
+    },
+    {
+      "id": "deepFilterNet",
+      "name": "DeepFilterNet3",
+      "displayName": "对白降噪",
+      "version": "0.5.6",
+      "fileName": "deep-filter-0.5.6-x86_64-pc-windows-msvc.exe",
+      "size": 26912256,
+      "sha256": "75e11fa16445f560cb6b021521ddb89e89270d13b83089705d98776f58fd7915",
+      "sources": [
+        {
+          "id": "ghfast",
+          "label": "GHFast",
+          "url": "https://ghfast.top/https://github.com/Rikorose/DeepFilterNet/releases/download/v0.5.6/deep-filter-0.5.6-x86_64-pc-windows-msvc.exe"
+        },
+        {
+          "id": "ghproxy",
+          "label": "GHProxy",
+          "url": "https://ghproxy.net/https://github.com/Rikorose/DeepFilterNet/releases/download/v0.5.6/deep-filter-0.5.6-x86_64-pc-windows-msvc.exe"
+        },
+        {
+          "id": "github",
+          "label": "GitHub",
+          "url": "https://github.com/Rikorose/DeepFilterNet/releases/download/v0.5.6/deep-filter-0.5.6-x86_64-pc-windows-msvc.exe"
+        }
+      ],
+      "internal": false,
+      "runtime": "deepfilter",
+      "requires": [],
+      "platform": "win32-x64",
+      "serverRunnable": false
+    },
+    {
+      "id": "deepFilterNet",
+      "name": "DeepFilterNet3",
+      "displayName": "对白降噪",
+      "version": "0.5.6",
+      "fileName": "deep-filter-0.5.6-aarch64-apple-darwin",
+      "size": 27877081,
+      "sha256": "4601e7f4e4c03e59a4c5b5000216ef3add3e808799cfccd95e14e83ea4611081",
+      "sources": [
+        {
+          "id": "ghfast",
+          "label": "GHFast",
+          "url": "https://ghfast.top/https://github.com/Rikorose/DeepFilterNet/releases/download/v0.5.6/deep-filter-0.5.6-aarch64-apple-darwin"
+        },
+        {
+          "id": "ghproxy",
+          "label": "GHProxy",
+          "url": "https://ghproxy.net/https://github.com/Rikorose/DeepFilterNet/releases/download/v0.5.6/deep-filter-0.5.6-aarch64-apple-darwin"
+        },
+        {
+          "id": "github",
+          "label": "GitHub",
+          "url": "https://github.com/Rikorose/DeepFilterNet/releases/download/v0.5.6/deep-filter-0.5.6-aarch64-apple-darwin"
+        }
+      ],
+      "internal": false,
+      "runtime": "deepfilter",
+      "requires": [],
+      "platform": "darwin-arm64",
+      "serverRunnable": false
+    },
+    {
+      "id": "deepFilterNet",
+      "name": "DeepFilterNet3",
+      "displayName": "对白降噪",
+      "version": "0.5.6",
+      "fileName": "deep-filter-0.5.6-x86_64-apple-darwin",
+      "size": 29933512,
+      "sha256": "d3be84003acb7c23e738ad7f70a158ec779a8d233a82e7fa3e717d112eb5b50f",
+      "sources": [
+        {
+          "id": "ghfast",
+          "label": "GHFast",
+          "url": "https://ghfast.top/https://github.com/Rikorose/DeepFilterNet/releases/download/v0.5.6/deep-filter-0.5.6-x86_64-apple-darwin"
+        },
+        {
+          "id": "ghproxy",
+          "label": "GHProxy",
+          "url": "https://ghproxy.net/https://github.com/Rikorose/DeepFilterNet/releases/download/v0.5.6/deep-filter-0.5.6-x86_64-apple-darwin"
+        },
+        {
+          "id": "github",
+          "label": "GitHub",
+          "url": "https://github.com/Rikorose/DeepFilterNet/releases/download/v0.5.6/deep-filter-0.5.6-x86_64-apple-darwin"
+        }
+      ],
+      "internal": false,
+      "runtime": "deepfilter",
+      "requires": [],
+      "platform": "darwin-x64",
+      "serverRunnable": false
+    },
+    {
+      "id": "deepFilterNet",
+      "name": "DeepFilterNet3",
+      "displayName": "对白降噪",
+      "version": "0.5.6",
+      "fileName": "deep-filter-0.5.6-x86_64-unknown-linux-musl",
+      "size": 36417296,
+      "sha256": "70775e251eee44c0f2451a1e833326cf8bcbbe304d3e7cd12851e6fce72ef7da",
+      "sources": [
+        {
+          "id": "ghfast",
+          "label": "GHFast",
+          "url": "https://ghfast.top/https://github.com/Rikorose/DeepFilterNet/releases/download/v0.5.6/deep-filter-0.5.6-x86_64-unknown-linux-musl"
+        },
+        {
+          "id": "ghproxy",
+          "label": "GHProxy",
+          "url": "https://ghproxy.net/https://github.com/Rikorose/DeepFilterNet/releases/download/v0.5.6/deep-filter-0.5.6-x86_64-unknown-linux-musl"
+        },
+        {
+          "id": "github",
+          "label": "GitHub",
+          "url": "https://github.com/Rikorose/DeepFilterNet/releases/download/v0.5.6/deep-filter-0.5.6-x86_64-unknown-linux-musl"
+        }
+      ],
+      "internal": false,
+      "runtime": "deepfilter",
+      "requires": [],
+      "platform": "linux-x64",
+      "serverRunnable": false
+    },
+    {
+      "id": "deepFilterNet",
+      "name": "DeepFilterNet3",
+      "displayName": "对白降噪",
+      "version": "0.5.6",
+      "fileName": "deep-filter-0.5.6-aarch64-unknown-linux-gnu",
+      "size": 39238496,
+      "sha256": "14e02a1c0028f3ca0bdf83b62b3336e56ba0556894ef295a95e8573f06557166",
+      "sources": [
+        {
+          "id": "ghfast",
+          "label": "GHFast",
+          "url": "https://ghfast.top/https://github.com/Rikorose/DeepFilterNet/releases/download/v0.5.6/deep-filter-0.5.6-aarch64-unknown-linux-gnu"
+        },
+        {
+          "id": "ghproxy",
+          "label": "GHProxy",
+          "url": "https://ghproxy.net/https://github.com/Rikorose/DeepFilterNet/releases/download/v0.5.6/deep-filter-0.5.6-aarch64-unknown-linux-gnu"
+        },
+        {
+          "id": "github",
+          "label": "GitHub",
+          "url": "https://github.com/Rikorose/DeepFilterNet/releases/download/v0.5.6/deep-filter-0.5.6-aarch64-unknown-linux-gnu"
+        }
+      ],
+      "internal": false,
+      "runtime": "deepfilter",
+      "requires": [],
+      "platform": "linux-arm64",
+      "serverRunnable": false
+    },
+    {
+      "id": "deepFilterNet",
+      "name": "DeepFilterNet3",
+      "displayName": "对白降噪",
+      "version": "0.5.6",
+      "fileName": "deep-filter-0.5.6-armv7-unknown-linux-gnueabihf",
+      "size": 35353724,
+      "sha256": "29feffdfacbaa30ff7811bd275f252d405d43ad6e5523ffcedeaf3ff5bb8335b",
+      "sources": [
+        {
+          "id": "ghfast",
+          "label": "GHFast",
+          "url": "https://ghfast.top/https://github.com/Rikorose/DeepFilterNet/releases/download/v0.5.6/deep-filter-0.5.6-armv7-unknown-linux-gnueabihf"
+        },
+        {
+          "id": "ghproxy",
+          "label": "GHProxy",
+          "url": "https://ghproxy.net/https://github.com/Rikorose/DeepFilterNet/releases/download/v0.5.6/deep-filter-0.5.6-armv7-unknown-linux-gnueabihf"
+        },
+        {
+          "id": "github",
+          "label": "GitHub",
+          "url": "https://github.com/Rikorose/DeepFilterNet/releases/download/v0.5.6/deep-filter-0.5.6-armv7-unknown-linux-gnueabihf"
+        }
+      ],
+      "internal": false,
+      "runtime": "deepfilter",
+      "requires": [],
+      "platform": "linux-arm",
+      "serverRunnable": false
+    },
+    {
+      "id": "whisper",
+      "name": "Whisper",
+      "displayName": "离线语音转字幕",
+      "version": "Base Q5_1",
+      "fileName": "ggml-base-q5_1.bin",
+      "size": 59707625,
+      "sha256": "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898",
+      "sources": [
+        {
+          "id": "modelScope",
+          "label": "魔搭社区",
+          "url": "https://modelscope.cn/models/cjc1887415157/whisper.cpp/resolve/ac12dbec310c2fd6e67398e808c40d80210ce4d0/ggml-base-q5_1.bin"
+        },
+        {
+          "id": "hfMirror",
+          "label": "HF Mirror",
+          "url": "https://hf-mirror.com/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base-q5_1.bin"
+        },
+        {
+          "id": "sufy",
+          "label": "Sufy CDN",
+          "url": "https://hf-cdn.sufy.com/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base-q5_1.bin"
+        },
+        {
+          "id": "huggingface",
+          "label": "Hugging Face",
+          "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base-q5_1.bin"
+        }
+      ],
+      "internal": false,
+      "runtime": "whisper",
+      "requires": [
+        "whisperRuntime"
+      ],
+      "platform": "",
+      "serverRunnable": false
+    },
+    {
+      "id": "sileroVad",
+      "name": "Silero VAD",
+      "displayName": "对白与停顿检测",
+      "version": "6.2.2",
+      "fileName": "silero_vad_16k_sequence.onnx",
+      "size": 1246165,
+      "sha256": "9ccdacc4719d8aa7e45a77536bfabec45a03ba1f2fad5e241ab4060b24238a85",
+      "sources": [
+        {
+          "id": "ghfast",
+          "label": "GHFast",
+          "url": "https://ghfast.top/https://github.com/snakers4/silero-vad/raw/60b7ffa243625ebdc1070275a29f18c87843786a/src/silero_vad/data/silero_vad_16k_sequence.onnx"
+        },
+        {
+          "id": "ghproxy",
+          "label": "GHProxy",
+          "url": "https://ghproxy.net/https://github.com/snakers4/silero-vad/raw/60b7ffa243625ebdc1070275a29f18c87843786a/src/silero_vad/data/silero_vad_16k_sequence.onnx"
+        },
+        {
+          "id": "github",
+          "label": "GitHub",
+          "url": "https://github.com/snakers4/silero-vad/raw/60b7ffa243625ebdc1070275a29f18c87843786a/src/silero_vad/data/silero_vad_16k_sequence.onnx"
+        }
+      ],
+      "internal": false,
+      "runtime": "onnx",
+      "requires": [],
+      "platform": "",
+      "serverRunnable": true
+    },
+    {
+      "id": "teed",
+      "name": "TEED",
+      "displayName": "画面轮廓与线稿提取",
+      "version": "BIPED",
+      "fileName": "teed.onnx",
+      "size": 252280,
+      "sha256": "0ad443441475c06192309b0649b86ab6e6c1cc88cc6441e08ce7a6afa2c3e78c",
+      "sources": [
+        {
+          "id": "hfMirrorNet",
+          "label": "HF-Mirror.net",
+          "url": "https://hf-mirror.net/5atoya/asciiartme-models/resolve/fbf65632d589b434eeb1a110783e2208b19e4c69/teed.onnx"
+        },
+        {
+          "id": "hfMirror",
+          "label": "HF Mirror",
+          "url": "https://hf-mirror.com/5atoya/asciiartme-models/resolve/fbf65632d589b434eeb1a110783e2208b19e4c69/teed.onnx"
+        },
+        {
+          "id": "sufy",
+          "label": "Sufy CDN",
+          "url": "https://hf-cdn.sufy.com/5atoya/asciiartme-models/resolve/fbf65632d589b434eeb1a110783e2208b19e4c69/teed.onnx"
+        },
+        {
+          "id": "huggingface",
+          "label": "Hugging Face",
+          "url": "https://huggingface.co/5atoya/asciiartme-models/resolve/fbf65632d589b434eeb1a110783e2208b19e4c69/teed.onnx"
+        }
+      ],
+      "internal": false,
+      "runtime": "onnx",
+      "requires": [],
+      "platform": "",
+      "serverRunnable": true
+    },
+    {
+      "id": "animeFace",
+      "name": "Anime Face Segmentation",
+      "displayName": "动漫人脸分区蒙版",
+      "version": "U-Net",
+      "fileName": "face_unet.onnx",
+      "size": 6209211,
+      "sha256": "acc4b2c0a246a93bb643c8f626ebf4042e1113657fcc22d6286a79f74e656efe",
+      "sources": [
+        {
+          "id": "hfMirrorNet",
+          "label": "HF-Mirror.net",
+          "url": "https://hf-mirror.net/5atoya/asciiartme-models/resolve/fbf65632d589b434eeb1a110783e2208b19e4c69/face_unet.onnx"
+        },
+        {
+          "id": "hfMirror",
+          "label": "HF Mirror",
+          "url": "https://hf-mirror.com/5atoya/asciiartme-models/resolve/fbf65632d589b434eeb1a110783e2208b19e4c69/face_unet.onnx"
+        },
+        {
+          "id": "sufy",
+          "label": "Sufy CDN",
+          "url": "https://hf-cdn.sufy.com/5atoya/asciiartme-models/resolve/fbf65632d589b434eeb1a110783e2208b19e4c69/face_unet.onnx"
+        },
+        {
+          "id": "huggingface",
+          "label": "Hugging Face",
+          "url": "https://huggingface.co/5atoya/asciiartme-models/resolve/fbf65632d589b434eeb1a110783e2208b19e4c69/face_unet.onnx"
+        }
+      ],
+      "internal": false,
+      "runtime": "onnx",
+      "requires": [],
+      "platform": "",
+      "serverRunnable": true
+    },
+    {
+      "id": "palmDetection",
+      "name": "MediaPipe Palm Detection",
+      "displayName": "手掌定位",
+      "version": "2023.02",
+      "fileName": "palm_detection_mediapipe_2023feb.onnx",
+      "size": 3905734,
+      "sha256": "78ff51c38496b7fc8b8ebdb6cc8c1abb02fa6c38427c6848254cdaba57fcce7c",
+      "sources": [
+        {
+          "id": "hfMirrorNet",
+          "label": "HF-Mirror.net",
+          "url": "https://hf-mirror.net/opencv/palm_detection_mediapipe/resolve/233e619dcea1759bf6de707b9b904fe30881ea55/palm_detection_mediapipe_2023feb.onnx"
+        },
+        {
+          "id": "hfMirror",
+          "label": "HF Mirror",
+          "url": "https://hf-mirror.com/opencv/palm_detection_mediapipe/resolve/233e619dcea1759bf6de707b9b904fe30881ea55/palm_detection_mediapipe_2023feb.onnx"
+        },
+        {
+          "id": "sufy",
+          "label": "Sufy CDN",
+          "url": "https://hf-cdn.sufy.com/opencv/palm_detection_mediapipe/resolve/233e619dcea1759bf6de707b9b904fe30881ea55/palm_detection_mediapipe_2023feb.onnx"
+        },
+        {
+          "id": "huggingface",
+          "label": "Hugging Face",
+          "url": "https://huggingface.co/opencv/palm_detection_mediapipe/resolve/233e619dcea1759bf6de707b9b904fe30881ea55/palm_detection_mediapipe_2023feb.onnx"
+        }
+      ],
+      "internal": false,
+      "runtime": "onnx",
+      "requires": [],
+      "platform": "",
+      "serverRunnable": true
+    },
+    {
+      "id": "handPose",
+      "name": "MediaPipe Hand Landmarks",
+      "displayName": "手部姿势骨架",
+      "version": "2023.02",
+      "fileName": "handpose_estimation_mediapipe_2023feb.onnx",
+      "size": 4099621,
+      "sha256": "db0898ae717b76b075d9bf563af315b29562e11f8df5027a1ef07b02bef6d81c",
+      "sources": [
+        {
+          "id": "hfMirrorNet",
+          "label": "HF-Mirror.net",
+          "url": "https://hf-mirror.net/opencv/handpose_estimation_mediapipe/resolve/4b2a0b446e5cf2f11fb6b2c7251091c035d2c1f7/handpose_estimation_mediapipe_2023feb.onnx"
+        },
+        {
+          "id": "hfMirror",
+          "label": "HF Mirror",
+          "url": "https://hf-mirror.com/opencv/handpose_estimation_mediapipe/resolve/4b2a0b446e5cf2f11fb6b2c7251091c035d2c1f7/handpose_estimation_mediapipe_2023feb.onnx"
+        },
+        {
+          "id": "sufy",
+          "label": "Sufy CDN",
+          "url": "https://hf-cdn.sufy.com/opencv/handpose_estimation_mediapipe/resolve/4b2a0b446e5cf2f11fb6b2c7251091c035d2c1f7/handpose_estimation_mediapipe_2023feb.onnx"
+        },
+        {
+          "id": "huggingface",
+          "label": "Hugging Face",
+          "url": "https://huggingface.co/opencv/handpose_estimation_mediapipe/resolve/4b2a0b446e5cf2f11fb6b2c7251091c035d2c1f7/handpose_estimation_mediapipe_2023feb.onnx"
+        }
+      ],
+      "internal": false,
+      "runtime": "onnx",
+      "requires": [
+        "palmDetection"
+      ],
+      "platform": "",
+      "serverRunnable": true
+    },
+    {
+      "id": "rife",
+      "name": "RIFE",
+      "displayName": "视频补帧",
+      "version": "4.25 Lite",
+      "fileName": "rife_v425lite.onnx",
+      "size": 22677513,
+      "sha256": "702802d0862ab78f2d72133c6bc3768e7e89b81756f7cd51d1055a2fe3d06577",
+      "sources": [
+        {
+          "id": "hfMirrorNet",
+          "label": "HF-Mirror.net",
+          "url": "https://hf-mirror.net/t9749/rife-4.25-lite-onnx/resolve/8d1488a82e19fd2f2ca5b3ee1d1bfacd6787b9df/rife_v425lite.onnx"
+        },
+        {
+          "id": "hfMirror",
+          "label": "HF Mirror",
+          "url": "https://hf-mirror.com/t9749/rife-4.25-lite-onnx/resolve/8d1488a82e19fd2f2ca5b3ee1d1bfacd6787b9df/rife_v425lite.onnx"
+        },
+        {
+          "id": "sufy",
+          "label": "Sufy CDN",
+          "url": "https://hf-cdn.sufy.com/t9749/rife-4.25-lite-onnx/resolve/8d1488a82e19fd2f2ca5b3ee1d1bfacd6787b9df/rife_v425lite.onnx"
+        },
+        {
+          "id": "huggingface",
+          "label": "Hugging Face",
+          "url": "https://huggingface.co/t9749/rife-4.25-lite-onnx/resolve/8d1488a82e19fd2f2ca5b3ee1d1bfacd6787b9df/rife_v425lite.onnx"
+        }
+      ],
+      "internal": false,
+      "runtime": "onnx",
+      "requires": [],
+      "platform": "",
+      "serverRunnable": false
+    },
+    {
+      "id": "realEsrgan",
+      "name": "Real-ESRGAN",
+      "displayName": "图片与视频高清放大",
+      "version": "×4",
+      "fileName": "realesrgan-x4.onnx",
+      "size": 67051787,
+      "sha256": "fa18ce70de3a55f3149d0cc898d335d2d69fca29edc0692cb362c856b2942c3f",
+      "sources": [
+        {
+          "id": "hfMirrorNet",
+          "label": "HF-Mirror.net",
+          "url": "https://hf-mirror.net/imgdesignart/realesrgan-x4-onnx/resolve/138909edd364e7da67b5803c3918281e0428d19b/onnx/model.onnx"
+        },
+        {
+          "id": "hfMirror",
+          "label": "HF Mirror",
+          "url": "https://hf-mirror.com/imgdesignart/realesrgan-x4-onnx/resolve/138909edd364e7da67b5803c3918281e0428d19b/onnx/model.onnx"
+        },
+        {
+          "id": "sufy",
+          "label": "Sufy CDN",
+          "url": "https://hf-cdn.sufy.com/imgdesignart/realesrgan-x4-onnx/resolve/138909edd364e7da67b5803c3918281e0428d19b/onnx/model.onnx"
+        },
+        {
+          "id": "huggingface",
+          "label": "Hugging Face",
+          "url": "https://huggingface.co/imgdesignart/realesrgan-x4-onnx/resolve/138909edd364e7da67b5803c3918281e0428d19b/onnx/model.onnx"
+        }
+      ],
+      "internal": false,
+      "runtime": "onnx",
+      "requires": [],
+      "platform": "",
+      "serverRunnable": false
+    },
+    {
+      "id": "depthAnything",
+      "name": "Depth Anything",
+      "displayName": "图片深度估计",
+      "version": "V2 Small",
+      "fileName": "depth_anything_v2_vits.onnx",
+      "size": 99060839,
+      "sha256": "afb6a5c28f3b6bf1618c6e43f02073ef9dfdc70e937502d51603e57b0a1df10c",
+      "sources": [
+        {
+          "id": "modelScope",
+          "label": "魔搭社区",
+          "url": "https://modelscope.cn/models/onnx-community/depth-anything-v2-small/resolve/412694b964262937af8683baa8a5433485787a9a/onnx/model.onnx"
+        },
+        {
+          "id": "hfMirror",
+          "label": "HF Mirror",
+          "url": "https://hf-mirror.com/onnx-community/depth-anything-v2-small/resolve/4472b7362082ad9968fee890ca0f1e5aca36b93d/onnx/model.onnx"
+        },
+        {
+          "id": "sufy",
+          "label": "Sufy CDN",
+          "url": "https://hf-cdn.sufy.com/onnx-community/depth-anything-v2-small/resolve/4472b7362082ad9968fee890ca0f1e5aca36b93d/onnx/model.onnx"
+        },
+        {
+          "id": "huggingface",
+          "label": "Hugging Face",
+          "url": "https://huggingface.co/onnx-community/depth-anything-v2-small/resolve/4472b7362082ad9968fee890ca0f1e5aca36b93d/onnx/model.onnx"
+        }
+      ],
+      "internal": false,
+      "runtime": "onnx",
+      "requires": [],
+      "platform": "",
+      "serverRunnable": false
+    },
+    {
+      "id": "ormbg",
+      "name": "ORMBG",
+      "displayName": "图片抠图与视频主体分割",
+      "version": "FP32",
+      "fileName": "ormbg.onnx",
+      "size": 176182050,
+      "sha256": "89b47dd4fa46a76e91b06affeb5ec7881894a27792e41f7dfaf69987653f31d3",
+      "sources": [
+        {
+          "id": "modelScope",
+          "label": "魔搭社区",
+          "url": "https://modelscope.cn/models/AI-ModelScope/ormbg/resolve/32867082cbfec9f1de21f81d2c23f043be38f95c/ormbg.onnx"
+        },
+        {
+          "id": "hfMirror",
+          "label": "HF Mirror",
+          "url": "https://hf-mirror.com/schirrmacher/ormbg/resolve/6253b318240ef7a8670017b88d242f9f87f5abeb/ormbg.onnx"
+        },
+        {
+          "id": "sufy",
+          "label": "Sufy CDN",
+          "url": "https://hf-cdn.sufy.com/schirrmacher/ormbg/resolve/6253b318240ef7a8670017b88d242f9f87f5abeb/ormbg.onnx"
+        },
+        {
+          "id": "huggingface",
+          "label": "Hugging Face",
+          "url": "https://huggingface.co/schirrmacher/ormbg/resolve/6253b318240ef7a8670017b88d242f9f87f5abeb/ormbg.onnx"
+        }
+      ],
+      "internal": false,
+      "runtime": "onnx",
+      "requires": [],
+      "platform": "",
+      "serverRunnable": false
+    },
+    {
+      "id": "migan",
+      "name": "MI-GAN",
+      "displayName": "图片局部擦除与修复",
+      "version": "ONNX",
+      "fileName": "migan.onnx",
+      "size": 29546882,
+      "sha256": "593eba0b7e04730f1b61c0a3cbca68d97d8d6a7ff5c6a44a7b9d7fcd880fc5ae",
+      "sources": [
+        {
+          "id": "modelScope",
+          "label": "魔搭社区",
+          "url": "https://modelscope.cn/models/mengfanlei/migan/resolve/8422212c25367ea0ba6807835dc55a37d090f101/migan.onnx"
+        },
+        {
+          "id": "hfMirror",
+          "label": "HF Mirror",
+          "url": "https://hf-mirror.com/andraniksargsyan/migan/resolve/406830d0fa60666da0071c342ad2fbc8f30c5c64/migan.onnx"
+        },
+        {
+          "id": "sufy",
+          "label": "Sufy CDN",
+          "url": "https://hf-cdn.sufy.com/andraniksargsyan/migan/resolve/406830d0fa60666da0071c342ad2fbc8f30c5c64/migan.onnx"
+        },
+        {
+          "id": "huggingface",
+          "label": "Hugging Face",
+          "url": "https://huggingface.co/andraniksargsyan/migan/resolve/406830d0fa60666da0071c342ad2fbc8f30c5c64/migan.onnx"
+        }
+      ],
+      "internal": false,
+      "runtime": "onnx",
+      "requires": [],
+      "platform": "",
+      "serverRunnable": false
+    },
+    {
+      "id": "demucs",
+      "name": "Demucs",
+      "displayName": "人声与伴奏分离",
+      "version": "HTDemucs",
+      "fileName": "htdemucs_embedded.onnx",
+      "size": 180534758,
+      "sha256": "e5e425c17683f163a472462eb5f5a4ffcd11c31858d57fbd0833b012d8b88077",
+      "sources": [
+        {
+          "id": "modelScope",
+          "label": "魔搭社区",
+          "url": "https://modelscope.cn/models/hebe700/htdemucs-embedded-onnx/resolve/9668a50fe6ffb908270d5f69f848f78582864676/htdemucs_embedded.onnx"
+        },
+        {
+          "id": "hfMirror",
+          "label": "HF Mirror",
+          "url": "https://hf-mirror.com/timcsy/demucs-web-onnx/resolve/92e33df61cfc9eb820272aaa62d2ef6dcf4d950d/htdemucs_embedded.onnx"
+        },
+        {
+          "id": "sufy",
+          "label": "Sufy CDN",
+          "url": "https://hf-cdn.sufy.com/timcsy/demucs-web-onnx/resolve/92e33df61cfc9eb820272aaa62d2ef6dcf4d950d/htdemucs_embedded.onnx"
+        },
+        {
+          "id": "huggingface",
+          "label": "Hugging Face",
+          "url": "https://huggingface.co/timcsy/demucs-web-onnx/resolve/92e33df61cfc9eb820272aaa62d2ef6dcf4d950d/htdemucs_embedded.onnx"
+        }
+      ],
+      "internal": false,
+      "runtime": "onnx",
+      "requires": [],
+      "platform": "",
+      "serverRunnable": false
+    },
+    {
+      "id": "deepBump",
+      "name": "DeepBump",
+      "displayName": "照片转法线图",
+      "version": "256",
+      "fileName": "deepbump256.onnx",
+      "size": 26706979,
+      "sha256": "3a2ababc5fa652b19040a0f3d639b71826368e52ad805cf70ffb0e7c96a54d67",
+      "sources": [
+        {
+          "id": "hfMirrorNet",
+          "label": "HF-Mirror.net",
+          "url": "https://hf-mirror.net/shiertier/deepbump/resolve/febe3942581cce2573fc57f0dafaa350a634f06d/deepbump256.onnx"
+        },
+        {
+          "id": "hfMirror",
+          "label": "HF Mirror",
+          "url": "https://hf-mirror.com/shiertier/deepbump/resolve/febe3942581cce2573fc57f0dafaa350a634f06d/deepbump256.onnx"
+        },
+        {
+          "id": "sufy",
+          "label": "Sufy CDN",
+          "url": "https://hf-cdn.sufy.com/shiertier/deepbump/resolve/febe3942581cce2573fc57f0dafaa350a634f06d/deepbump256.onnx"
+        },
+        {
+          "id": "huggingface",
+          "label": "Hugging Face",
+          "url": "https://huggingface.co/shiertier/deepbump/resolve/febe3942581cce2573fc57f0dafaa350a634f06d/deepbump256.onnx"
+        },
+        {
+          "id": "ghfast",
+          "label": "GHFast",
+          "url": "https://ghfast.top/https://github.com/HugoTini/DeepBump/raw/fad19ba87daed12b1d0410a57e74f3d79e82f78d/deepbump256.onnx"
+        },
+        {
+          "id": "ghproxy",
+          "label": "GHProxy",
+          "url": "https://ghproxy.net/https://github.com/HugoTini/DeepBump/raw/fad19ba87daed12b1d0410a57e74f3d79e82f78d/deepbump256.onnx"
+        },
+        {
+          "id": "github",
+          "label": "GitHub",
+          "url": "https://github.com/HugoTini/DeepBump/raw/fad19ba87daed12b1d0410a57e74f3d79e82f78d/deepbump256.onnx"
+        }
+      ],
+      "internal": false,
+      "runtime": "onnx",
+      "requires": [],
+      "platform": "",
+      "serverRunnable": false
+    },
+    {
+      "id": "rvmMobileNet",
+      "name": "Robust Video Matting",
+      "displayName": "视频人像抠像",
+      "version": "MobileNetV3 FP32",
+      "fileName": "rvm_mobilenetv3_fp32.onnx",
+      "size": 14975696,
+      "sha256": "88d4531297118f595bf2fd60f6f566aec2e559393802d1f436c380f0cbbd2828",
+      "sources": [
+        {
+          "id": "ghfast",
+          "label": "GHFast",
+          "url": "https://ghfast.top/https://github.com/PeterL1n/RobustVideoMatting/releases/download/v1.0.0/rvm_mobilenetv3_fp32.onnx"
+        },
+        {
+          "id": "ghproxy",
+          "label": "GHProxy",
+          "url": "https://ghproxy.net/https://github.com/PeterL1n/RobustVideoMatting/releases/download/v1.0.0/rvm_mobilenetv3_fp32.onnx"
+        },
+        {
+          "id": "github",
+          "label": "GitHub",
+          "url": "https://github.com/PeterL1n/RobustVideoMatting/releases/download/v1.0.0/rvm_mobilenetv3_fp32.onnx"
+        }
+      ],
+      "internal": false,
+      "runtime": "onnx",
+      "requires": [],
+      "platform": "",
+      "serverRunnable": false
+    },
+    {
+      "id": "ppOcrV5Det",
+      "name": "PP-OCRv5 Mobile Det",
+      "displayName": "定位画面中的字幕",
+      "version": "v5",
+      "fileName": "ppOcrV5Det.onnx",
+      "size": 4826518,
+      "sha256": "a431985659dc921974177a95adcfbb90fd9e51989a5e04d70d0b75f597b6e61d",
+      "sources": [
+        {
+          "id": "hfMirrorNet",
+          "label": "HF-Mirror.net",
+          "url": "https://hf-mirror.net/PaddlePaddle/PP-OCRv5_mobile_det_onnx/resolve/e6f4fa85f00e168c862bc462aebca69eef9b3d3d/inference.onnx"
+        },
+        {
+          "id": "hfMirror",
+          "label": "HF Mirror",
+          "url": "https://hf-mirror.com/PaddlePaddle/PP-OCRv5_mobile_det_onnx/resolve/e6f4fa85f00e168c862bc462aebca69eef9b3d3d/inference.onnx"
+        },
+        {
+          "id": "sufy",
+          "label": "Sufy CDN",
+          "url": "https://hf-cdn.sufy.com/PaddlePaddle/PP-OCRv5_mobile_det_onnx/resolve/e6f4fa85f00e168c862bc462aebca69eef9b3d3d/inference.onnx"
+        },
+        {
+          "id": "huggingface",
+          "label": "Hugging Face",
+          "url": "https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_det_onnx/resolve/e6f4fa85f00e168c862bc462aebca69eef9b3d3d/inference.onnx"
+        }
+      ],
+      "internal": false,
+      "runtime": "onnx",
+      "requires": [],
+      "platform": "",
+      "serverRunnable": false
+    },
+    {
+      "id": "ppOcrV5Rec",
+      "name": "PP-OCRv5 Mobile Rec",
+      "displayName": "读取画面中的字幕",
+      "version": "v5",
+      "fileName": "ppOcrV5Rec.onnx",
+      "size": 16534782,
+      "sha256": "da72dc72ca4dc220df0dfde68c1dedc31c58d3e76a25871122e5056227d50092",
+      "sources": [
+        {
+          "id": "hfMirrorNet",
+          "label": "HF-Mirror.net",
+          "url": "https://hf-mirror.net/PaddlePaddle/PP-OCRv5_mobile_rec_onnx/resolve/ed152b8b495f84de93cda5709d768548a9127622/inference.onnx"
+        },
+        {
+          "id": "hfMirror",
+          "label": "HF Mirror",
+          "url": "https://hf-mirror.com/PaddlePaddle/PP-OCRv5_mobile_rec_onnx/resolve/ed152b8b495f84de93cda5709d768548a9127622/inference.onnx"
+        },
+        {
+          "id": "sufy",
+          "label": "Sufy CDN",
+          "url": "https://hf-cdn.sufy.com/PaddlePaddle/PP-OCRv5_mobile_rec_onnx/resolve/ed152b8b495f84de93cda5709d768548a9127622/inference.onnx"
+        },
+        {
+          "id": "huggingface",
+          "label": "Hugging Face",
+          "url": "https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_rec_onnx/resolve/ed152b8b495f84de93cda5709d768548a9127622/inference.onnx"
+        }
+      ],
+      "internal": false,
+      "runtime": "onnx",
+      "requires": [
+        "ppOcrV5Det"
+      ],
+      "platform": "",
+      "serverRunnable": false
+    },
+    {
+      "id": "xfeat",
+      "name": "XFeat",
+      "displayName": "参考画面对齐",
+      "version": "FP32",
+      "fileName": "xfeat.onnx",
+      "size": 2761136,
+      "sha256": "85912f6fbc838bc1f01c55b2bf95493def40fd781ccbab19a07a71c72e9f4fff",
+      "sources": [
+        {
+          "id": "hfMirrorNet",
+          "label": "HF-Mirror.net",
+          "url": "https://hf-mirror.net/Inbolt/xfeat/resolve/7b3902da7f368f56649a4ca609da1c16ffa09a3d/xfeat_cpu.onnx"
+        },
+        {
+          "id": "hfMirror",
+          "label": "HF Mirror",
+          "url": "https://hf-mirror.com/Inbolt/xfeat/resolve/7b3902da7f368f56649a4ca609da1c16ffa09a3d/xfeat_cpu.onnx"
+        },
+        {
+          "id": "sufy",
+          "label": "Sufy CDN",
+          "url": "https://hf-cdn.sufy.com/Inbolt/xfeat/resolve/7b3902da7f368f56649a4ca609da1c16ffa09a3d/xfeat_cpu.onnx"
+        },
+        {
+          "id": "huggingface",
+          "label": "Hugging Face",
+          "url": "https://huggingface.co/Inbolt/xfeat/resolve/7b3902da7f368f56649a4ca609da1c16ffa09a3d/xfeat_cpu.onnx"
+        }
+      ],
+      "internal": false,
+      "runtime": "onnx",
+      "requires": [],
+      "platform": "",
+      "serverRunnable": false
+    },
+    {
+      "id": "vitTrack",
+      "name": "VitTrack",
+      "displayName": "视频主体跟踪",
+      "version": "2023.09",
+      "fileName": "vitTrack.onnx",
+      "size": 714726,
+      "sha256": "2990f0b7cd44d92afa48cd97db6de7be113fc1d9594fddb74e2725c10478e91d",
+      "sources": [
+        {
+          "id": "hfMirrorNet",
+          "label": "HF-Mirror.net",
+          "url": "https://hf-mirror.net/opencv/object_tracking_vittrack/resolve/868e4c941984c6363594ec34ee1c3ba0b75378a3/object_tracking_vittrack_2023sep.onnx"
+        },
+        {
+          "id": "hfMirror",
+          "label": "HF Mirror",
+          "url": "https://hf-mirror.com/opencv/object_tracking_vittrack/resolve/868e4c941984c6363594ec34ee1c3ba0b75378a3/object_tracking_vittrack_2023sep.onnx"
+        },
+        {
+          "id": "sufy",
+          "label": "Sufy CDN",
+          "url": "https://hf-cdn.sufy.com/opencv/object_tracking_vittrack/resolve/868e4c941984c6363594ec34ee1c3ba0b75378a3/object_tracking_vittrack_2023sep.onnx"
+        },
+        {
+          "id": "huggingface",
+          "label": "Hugging Face",
+          "url": "https://huggingface.co/opencv/object_tracking_vittrack/resolve/868e4c941984c6363594ec34ee1c3ba0b75378a3/object_tracking_vittrack_2023sep.onnx"
+        }
+      ],
+      "internal": false,
+      "runtime": "onnx",
+      "requires": [],
+      "platform": "",
+      "serverRunnable": false
+    }
+  ]
+}

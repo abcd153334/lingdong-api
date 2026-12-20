@@ -203,7 +203,7 @@ func submitDuomiNano(ctx context.Context, cfg *relay.ChannelConfig, opts *duomiO
 	// 尺寸只下发**用户声明过**的值：nano 的字段叫 image_size，取值原样透传
 	// （档位词 / 像素写法都照用户写的发，上游认不认由它决定）。
 	// 用户没写就不发 —— 平台不替上游决定默认分辨率，计费默认档由后台配置负责。
-	if v := duomiNanoImageSize(im); v != "" {
+	if v := nanoImageSizeOf(im); v != "" {
 		payload["image_size"] = v
 	}
 	if v := strings.TrimSpace(im.Ratio); v != "" {
@@ -229,32 +229,6 @@ func submitDuomiNano(ctx context.Context, cfg *relay.ChannelConfig, opts *duomiO
 		return "", "", ierr
 	}
 	return id, duomiProtoNano, nil
-}
-
-// duomiNanoImageSize 返回要下发的 image_size（空 = 不下发）。
-//
-// nano 的 image_size 只收档位词（1K/2K/4K，K 必须大写）。按**语义**分派，
-// 不给"顺手塞进去"留空间：
-//   - 像素写法 → 原文透传；
-//   - 档位写法 → 归一后的大写档位；
-//   - 画幅写法（`16:9`）→ **不下发**：它属于 aspect_ratio，塞进 image_size 是非法值；
-//   - auto / 没写 → 不下发（image_size 没有 auto 取值）；
-//   - 其余上游私有写法 → 原文透传，由上游判定。
-func duomiNanoImageSize(im billing.ImageSize) string {
-	switch im.Source {
-	case billing.ImageSizeSourcePixels:
-		return strings.TrimSpace(im.Raw)
-	case billing.ImageSizeSourceTier:
-		return strings.ToUpper(strings.TrimSpace(im.DeclaredTier))
-	case billing.ImageSizeSourceRatio, billing.ImageSizeSourceAuto:
-		// 画幅只进 aspect_ratio；auto 在 image_size 里没有取值。
-		// 这里按 Source（唯一语义）分派，不再用 `Unknown == Ratio` 这种隐式不变量：
-		// 一旦用户同时写了 size=16:9 与 aspect_ratio=4:3，Ratio 被后者覆盖，
-		// 旧判据就会失效并把 "16:9" 塞进 image_size（上游直接 400）。
-		return ""
-	}
-	// 其余（上游私有写法）：原文透传，由上游判定。
-	return strings.TrimSpace(im.Raw)
 }
 
 // duomiGPTImageSize 把**平台档位词 + 画幅**换成上游像素；像素 / 比例 / auto 一律原样透传。
@@ -680,6 +654,7 @@ func duomiImageField(raw json.RawMessage) (any, error) {
 		}
 		return urls, nil
 	}
+	logRefFieldShape("image", raw)
 	return nil, &relay.CallerParamError{Msg: "image 必须是字符串或字符串数组（公网直链）"}
 }
 

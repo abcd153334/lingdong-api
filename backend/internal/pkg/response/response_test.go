@@ -111,3 +111,47 @@ func TestFailHelpersAlwaysWriteErrorCode(t *testing.T) {
 		})
 	}
 }
+
+// TestFailHelpersWriteRequestID 失败信封必须带 request_id，成功响应保持不带该字段。
+func TestFailHelpersWriteRequestID(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	newContext := func() (*gin.Context, *httptest.ResponseRecorder) {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		req := httptest.NewRequest(http.MethodPost, "/", nil)
+		req.Header.Set("X-Request-Id", "req-123")
+		c.Request = req
+		return c, w
+	}
+
+	cases := []struct {
+		name string
+		call func(c *gin.Context)
+	}{
+		{"FailDef", func(c *gin.Context) { FailDef(c, errs.InvalidParam) }},
+		{"FailDefMsg", func(c *gin.Context) { FailDefMsg(c, errs.InvalidParam, "标题不能为空") }},
+		{"FailDefData", func(c *gin.Context) { FailDefData(c, errs.InvalidParam, gin.H{"x": 1}) }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c, w := newContext()
+			tc.call(c)
+			var body Body
+			if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+				t.Fatalf("响应不是合法 JSON: %v", err)
+			}
+			if body.RequestID != "req-123" {
+				t.Fatalf("request_id = %q，期望 req-123", body.RequestID)
+			}
+		})
+	}
+
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodGet, "/", nil)
+	OK(c, gin.H{"ok": true})
+	if bytes.Contains(w.Body.Bytes(), []byte("request_id")) {
+		t.Fatalf("成功响应不应新增 request_id 字段：%s", w.Body.String())
+	}
+}

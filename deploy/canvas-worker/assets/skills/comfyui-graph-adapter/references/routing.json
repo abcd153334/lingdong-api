@@ -1,0 +1,47 @@
+{
+  "schema_version": 3,
+  "description": "技能包文档索引。智能体自己用 kb.read 取文档；本文件只声明「哪两篇够开工」与「遇到什么症状读哪篇」。索引只作目录，不是阅读顺序。",
+  "always_read": ["references/profile-schema.md", "references/control-surfaces.md"],
+  "read_on_demand": {
+    "references/recognition-model.md": "不知道某个输入该算文本槽/素材槽/帧槽，或要理解识别证据顺序",
+    "references/media-contract.md": "涉及 /object_info v1/v2、isOptional、image_upload/video_upload、autogrow、文件名写入",
+    "references/text-and-control-slots.md": "找不到文本槽，或 duration/宽高/画幅/种子该写到哪个节点",
+    "references/mode-inference.md": "要决定声明哪些模式、first/last 是否 optional、为什么不能复用模板素材",
+    "references/duration.md": "图里有 length/frames/seconds 字面量或公式节点，或报 DURATION_OUT_OF_RANGE / EXPR_*",
+    "references/resolution.md": "要决定三档 megapixels、方言生几行档位、或要解释某档实际像素",
+    "references/prompt.md": "提示词里有 <Picture N> / <Audio N>，或报 PROMPT_TAG_OUT_OF_RANGE",
+    "references/slots.md": "有 ref_images/ref_audios 平铺键、报 SLOT_* / LOADER_INPUT_UNKNOWN",
+    "references/output.md": "产物键名或扩展名拿不准、报 OUTPUT_NOT_FOUND",
+    "references/graph-facts.md": "看不懂事实清单里某一段的意思",
+    "references/diagnostics.md": "上一次 propose/patch 被拒，或矩阵有失败格",
+    "references/failure-playbook.md": "矩阵有失败格、或同一个错误码连续出现两次，需要按顺序定位",
+    "references/node-families.md": "事实清单里出现不认识的 class_type，或要判断某个节点改了会不会影响产物",
+    "references/sampling-params.md": "准备把 seed/steps/cfg/sampler_name/scheduler/denoise 写进 profile 之前",
+    "references/version-differences.md": "准备往 profile 里写任何字符串枚举（combo/画幅/模型名）之前"
+  },
+  "examples": {
+    "text_only": "references/examples/text_only.md",
+    "text_only_literal_prompt": "references/examples/text_only_literal_prompt.md",
+    "text_only_gated": "references/examples/text_only_gated.md",
+    "image_to_video": "references/examples/image_to_video.md",
+    "first_last_frame": "references/examples/first_last_frame.md",
+    "first_last_frame_gated": "references/examples/first_last_frame_gated.md",
+    "multi_ref_aggregator": "references/examples/multi_ref_aggregator.md",
+    "multi_ref_9plus3": "references/examples/multi_ref_9plus3.md",
+    "note": "每份都是真实图的键级摘录。按「模式 + 方言」挑最接近的 1 份，不要连读"
+  },
+  "hard_rules": [
+    "duration.maxSec 字段必填，值写 null（不设上限）",
+    "分辨率写到权威节点（aspect_ratio+megapixels 或 width/height），不写生成节点的 width/height",
+    "opaque 节点不可作为 target/source，也不能当槽位消费端",
+    "loader.input 取不到就写 null，不许填默认值",
+    "tagImages 只在 requirements.<mode>.refImages.max > 0 时声明",
+    "优先在基线方案上 patch，不要从零重写",
+    "baseline.profile.slots 是宿主从图里算出的唯一槽位事实；propose 整份 profile 必须原样保留，否则 MEDIA_SLOT_MISSING",
+    "事实清单 ## 槽位 已给出 produce（hub/filename 或 hub/link）；不要从类名猜载体",
+    "槽位识别看 /object_info 类型/上传标记/autogrow/图内证据；类名只作最后一级缓存",
+    "不得因为类名含 Pick/Select/Reference 就认定素材 hub；媒体输出没人消费的参数节点不需要素材",
+    "首尾帧经选择器时写选择器的可写键（如 ref_image_0），不要写模型 first_frame/last_frame",
+    "输入是否 optional、缺失是否 None，只看能力报告/节点契约/KB，不得反问用户"
+  ]
+}

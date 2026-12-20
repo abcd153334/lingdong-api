@@ -14,12 +14,12 @@ const APPS = [
   {
     id: 2,
     slug: "web-portal",
-    name: "官网门户",
+    name: "示例应用",
     description: "面向 C 端用户的站点",
     status: 1,
     allow_self_issue: true,
     access_mode: "self_service",
-    display_name: "官网门户",
+    display_name: "示例应用",
     tagline: "面向 C 端用户的站点",
     logo_url: "",
     maintenance_mode: false,
@@ -62,18 +62,29 @@ const APPS = [
   },
 ];
 
-/** 品牌端点（GET 与 PUT 同形）：只有这 10 个字段。 */
+/** 品牌端点（GET 与 PUT 同形）。 */
 const APP_BRAND = {
-  display_name: "官网门户",
+  display_name: "示例应用",
   tagline: "面向 C 端用户的站点",
   intro: "门户应用简介",
   logo_icon: "",
   logo_url: "",
   contact_name: "张运营",
   contact_email: "ops@example.com",
-  support_url: "https://example.com/help",
-  privacy_url: "",
-  terms_url: "",
+  help_url: "https://example.com/help",
+  wechat_qr_icon: "",
+  wechat_qr_url: "",
+  qq: "",
+  icp_filing: "",
+  wangxin_filing: "",
+  model_filing: "",
+  docs: [
+    { key: "terms", title: "用户协议", is_default: true },
+    { key: "privacy", title: "隐私政策", is_default: true },
+    { key: "recharge", title: "充值服务协议", is_default: true },
+    { key: "disclaimer", title: "免责声明", is_default: true },
+    { key: "about", title: "关于我们", is_default: true },
+  ],
 };
 
 /**
@@ -308,7 +319,7 @@ test.describe("应用管理（卡片 + 弹窗）", () => {
     await expect(overview.getByRole("button", { name: "查看密钥" })).toBeVisible();
 
     await rail.getByRole("button", { name: "品牌", exact: true }).click();
-    await expect(dlg.getByLabel("展示名称")).toHaveValue("官网门户");
+    await expect(dlg.getByLabel("展示名称")).toHaveValue("示例应用");
 
     // 切回概览不应报错（分区是局部 state，不写 URL）
     await rail.getByRole("button", { name: "概览", exact: true }).click();
@@ -336,7 +347,9 @@ test.describe("应用管理（卡片 + 弹窗）", () => {
     expect(captured[0].body).toMatchObject({
       display_name: "灵动画影",
       contact_email: "ops@example.com",
-      support_url: "https://example.com/help",
+      help_url: "https://example.com/help",
+      wechat_qr_icon: "",
+      qq: "",
     });
   });
 

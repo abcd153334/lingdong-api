@@ -160,7 +160,12 @@ func ParseSubmit(body []byte) (*SubmitRequest, error) {
 // 为什么只在视频入口做：图像端点的 `image_urls` 是另一套语义（部分适配器把它当
 // 上游原生字段直接转发），在这里一并折叠会改变那些模型的行为。
 func ParseVideoSubmit(body []byte) (*SubmitRequest, error) {
-	body, err := foldVideoImageURLs(body)
+	// 模式是控制字段：先取出并删除，绝不随请求体转发给上游。
+	body, mode, err := takeVideoMode(body)
+	if err != nil {
+		return nil, err
+	}
+	body, err = foldVideoImageURLs(body)
 	if err != nil {
 		return nil, err
 	}
@@ -171,7 +176,52 @@ func ParseVideoSubmit(body []byte) (*SubmitRequest, error) {
 	if err != nil {
 		return nil, err
 	}
-	return ParseSubmit(body)
+	req, err := ParseSubmit(body)
+	if err != nil {
+		return nil, err
+	}
+	req.VideoMode = mode
+	req.Params.VideoMode = mode
+	return req, nil
+}
+
+// videoSubmitModes 是 `video_mode` 的封闭集；写错直接 400，不猜测。
+var videoSubmitModes = map[string]struct{}{
+	"text_only": {}, "image_to_video": {}, "first_last_frame": {},
+	"multi_ref": {}, "library_multi_ref": {},
+}
+
+// takeVideoMode 读取并移除视频模式控制字段。
+//
+// 为什么在这里删：`video_mode` 不是契约参数，也不是上游字段。
+// 留着会被适配器的未知键闸门拒绝（AutoDL），或者被原样透传给上游。
+func takeVideoMode(body []byte) ([]byte, string, error) {
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.UseNumber()
+	var m map[string]any
+	if err := dec.Decode(&m); err != nil {
+		return nil, "", ErrInvalidParam
+	}
+	raw, ok := m["video_mode"]
+	if !ok {
+		return body, "", nil
+	}
+	text, ok := raw.(string)
+	if !ok {
+		return nil, "", fmt.Errorf("%w：video_mode 必须是字符串", ErrInvalidParam)
+	}
+	mode := strings.TrimSpace(text)
+	if mode != "" {
+		if _, valid := videoSubmitModes[mode]; !valid {
+			return nil, "", fmt.Errorf("%w：video_mode 不支持 %q", ErrInvalidParam, mode)
+		}
+	}
+	delete(m, "video_mode")
+	out, err := json.Marshal(m)
+	if err != nil {
+		return nil, "", ErrInvalidParam
+	}
+	return out, mode, nil
 }
 
 // foldVideoImageURLs 把顶层 image_urls 折叠成 input_reference 并删掉原键。

@@ -30,7 +30,6 @@ import (
 	"lingdong-api/internal/model"
 	"lingdong-api/internal/pkg/errs"
 	"lingdong-api/internal/pkg/response"
-	"lingdong-api/internal/pkg/siteurl"
 	appsvc "lingdong-api/internal/service/app"
 )
 
@@ -48,12 +47,33 @@ func AppProfilePublic(c *gin.Context) {
 	msg, blocked := appsvc.MaintenanceOf(c.Request.Context(), a.ID)
 	respondCached(
 		c,
-		appsvc.ProfileOf(a, logoURLOf(c, a, siteurl.Base(c)), msg, blocked),
+		appsvc.ProfileOf(a, publicIconURL(c, a.LogoIcon), publicIconURL(c, a.WechatQRIcon), msg, blocked),
 		apicontract.MustPublicPolicy("apps.profile").MaxAge,
 	)
 }
 
 // AppNoticesPublic 处理 GET /api/apps/{slug}/notices。
+// AppDocsPublic 处理 GET /api/apps/{slug}/docs：四份法律文档 + 关于我们。
+//
+// 单独一条端点而不是塞进 profile：五份正文可能几十 KB，且只在打开协议/关于时
+// 才需要；独立缓存策略见 apicontract 的 apps.docs。
+func AppDocsPublic(c *gin.Context) {
+	a, ok := publicAppOf(c)
+	if !ok {
+		return
+	}
+	data, err := appsvc.DocsOf(c.Request.Context(), db.DB, a.ID)
+	if err != nil {
+		if errors.Is(err, appsvc.ErrNotFound) {
+			response.FailDef(c, errs.AppNotFound)
+			return
+		}
+		response.FailDef(c, errs.Internal)
+		return
+	}
+	respondCached(c, data, apicontract.MustPublicPolicy("apps.docs").MaxAge)
+}
+
 func AppNoticesPublic(c *gin.Context) {
 	a, ok := publicAppOf(c)
 	if !ok {

@@ -1,0 +1,289 @@
+package canvasapi
+
+import (
+	"io"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"github.com/gin-gonic/gin"
+
+	"lingdong-api/internal/collab/acl"
+	"lingdong-api/internal/collab/blobs"
+	"lingdong-api/internal/db"
+	"lingdong-api/internal/pkg/errs"
+	"lingdong-api/internal/pkg/response"
+	"lingdong-api/internal/pkg/safecontent"
+)
+
+func blobService() *blobs.Service { return blobs.NewService(db.DB) }
+
+type blobView struct {
+	Sha256 string `json:"sha256"`
+	Size   int64  `json:"size"`
+	Mime   string `json:"mime"`
+	URL    string `json:"url"`
+}
+
+func blobURL(projectID, sha string) string {
+	return "/api/canvas/projects/" + projectID + "/blobs/" + sha
+}
+
+// uploadProjectBlob POST /api/canvas/projects/:pid/blobs
+//
+// 请求体为原始文件字节，Content-Type 为 MIME；按 sha256 内容寻址幂等存储。
+func uploadProjectBlob(c *gin.Context) {
+	acc, ok := projectAccess(c, c.Param("pid"), acl.CapEdit)
+	if !ok {
+		return
+	}
+	size := c.Request.ContentLength
+	if size <= 0 {
+		response.FailDef(c, errs.InvalidParam.WithMessage("缺少 Content-Length 或文件为空"))
+		return
+	}
+	if size > blobs.MaxBlobBytes {
+		response.FailDef(c, errs.InvalidParam.WithMessage("文件超过单文件上限"))
+		return
+	}
+	ownerID, err := acl.OwnerUserID(db.DB, acc.Project.ID)
+	if err != nil {
+		failErr(c, err)
+		return
+	}
+	mime := strings.TrimSpace(strings.Split(c.GetHeader("Content-Type"), ";")[0])
+	if len(mime) > 128 {
+		mime = "application/octet-stream"
+	}
+	blob, err := blobService().Put(c.Request.Context(), ownerID, io.LimitReader(c.Request.Body, blobs.MaxBlobBytes+1), size, mime, "canvas_upload")
+	if err != nil {
+		failErr(c, err)
+		return
+	}
+	if err := blobService().LinkProjectBlob(c.Request.Context(), acc.Project.ID, blob.Sha256); err != nil {
+		failErr(c, err)
+		return
+	}
+	response.OK(c, blobView{
+		Sha256: blob.Sha256, Size: blob.Size, Mime: blob.Mime,
+		URL: blobURL(acc.Project.ID, blob.Sha256),
+	})
+}
+
+// getProjectBlob GET /api/canvas/projects/:pid/blobs/:sha
+func getProjectBlob(c *gin.Context) {
+	acc, ok := projectAccess(c, c.Param("pid"), acl.CapRead)
+	if !ok {
+		return
+	}
+	owned, err := blobService().ProjectHasBlob(c.Request.Context(), acc.Project.ID, c.Param("sha"))
+	if err != nil {
+		failErr(c, err)
+		return
+	}
+	if !owned {
+		response.FailDef(c, errs.NotFound)
+		return
+	}
+	blob, rc, size, err := blobService().Open(c.Request.Context(), c.Param("sha"))
+	if err != nil {
+		failErr(c, err)
+		return
+	}
+	defer rc.Close()
+	safeType, inline := safecontent.ContentType(blob.Mime)
+	c.Header("Content-Type", safeType)
+	c.Header("X-Content-Type-Options", "nosniff")
+	if inline {
+		c.Header("Content-Disposition", "inline")
+	} else {
+		c.Header("Content-Disposition", "attachment")
+	}
+	c.Header("Content-Length", strconv.FormatInt(size, 10))
+	c.Header("ETag", `"`+blob.Sha256+`"`)
+	c.Header("Cache-Control", "private, max-age=31536000, immutable")
+	c.Status(200)
+	_, _ = io.Copy(c.Writer, rc)
+}
+
+// getProjectBlobByPath GET /projects/:pid/blobs/by-path?path=
+//
+// 工作区路径 → blob 的只读出口：路径索引是唯一映射，
+// 内容按 sha 不可变；支持 Range（视频拖动）与版本 ETag（同路径覆盖后立即失效）。
+func getProjectBlobByPath(c *gin.Context) {
+	acc, ok := projectAccess(c, c.Param("pid"), acl.CapRead)
+	if !ok {
+		return
+	}
+	rel, err := blobs.NormalizeProjectPath(c.Query("path"))
+	if err != nil {
+		failErr(c, err)
+		return
+	}
+	// 前缀查询的第一条即精确路径本身（path ASC，短串在前）；不是则说明文件不存在。
+	items, err := blobService().ListPaths(c.Request.Context(), acc.Project.ID, rel, 1)
+	if err != nil {
+		failErr(c, err)
+		return
+	}
+	if len(items) == 0 || items[0].Path != rel {
+		response.FailDef(c, errs.NotFound)
+		return
+	}
+	item := items[0]
+	// ETag = 内容摘要 + 路径版本：内容不可变（可按 sha 命中缓存），同路径覆盖后版本递增立即失效。
+	etag := `"` + item.BlobID + `:` + strconv.FormatInt(item.Version, 10) + `"`
+	c.Header("X-Content-Type-Options", "nosniff")
+	c.Header("Accept-Ranges", "bytes")
+	c.Header("ETag", etag)
+	c.Header("Cache-Control", "private, max-age=0, must-revalidate")
+	contentType := item.Mime
+	if contentType == "" {
+		contentType = "application/octet-stream"
+	}
+	safeType, inline := safecontent.ContentType(contentType)
+	c.Header("Content-Type", safeType)
+	if inline {
+		c.Header("Content-Disposition", "inline")
+	} else {
+		c.Header("Content-Disposition", "attachment")
+	}
+	if match := c.GetHeader("If-None-Match"); match != "" && assetETagMatches(match, etag) {
+		c.Status(http.StatusNotModified)
+		return
+	}
+
+	// 空文件：路径索引存在但没有 blob（存储层不接受 0 字节对象），直接回 0 字节。
+	if item.BlobID == "" {
+		c.Header("Content-Length", "0")
+		c.Status(http.StatusOK)
+		return
+	}
+
+	ctx := c.Request.Context()
+	start, length, ranged := parseRange(c.GetHeader("Range"))
+	if ranged && start < item.Size {
+		_, rc, rangeErr := blobService().OpenRange(ctx, item.BlobID, start, length)
+		if rangeErr == nil {
+			defer rc.Close()
+			if length <= 0 || start+length > item.Size {
+				length = item.Size - start
+			}
+			c.Header("Content-Range", contentRange(start, length, item.Size))
+			c.Header("Content-Length", strconv.FormatInt(length, 10))
+			c.Status(http.StatusPartialContent)
+			if c.Request.Method == http.MethodHead {
+				return
+			}
+			_, _ = io.Copy(c.Writer, rc)
+			return
+		}
+		// 存储后端不支持区间时退回整文件（浏览器仍可播放，仅拖动退化为全量下载）。
+	}
+	if ranged && item.Size > 0 && start >= item.Size && c.Request.Method != http.MethodHead {
+		c.Header("Content-Range", "bytes */"+strconv.FormatInt(item.Size, 10))
+		response.FailDef(c, errs.RangeNotSatisfiable)
+		return
+	}
+	_, rc, _, openErr := blobService().Open(ctx, item.BlobID)
+	if openErr != nil {
+		failErr(c, openErr)
+		return
+	}
+	defer rc.Close()
+	if item.Size > 0 {
+		c.Header("Content-Length", strconv.FormatInt(item.Size, 10))
+	}
+	c.Status(http.StatusOK)
+	if c.Request.Method == http.MethodHead {
+		return
+	}
+	_, _ = io.Copy(c.Writer, rc)
+}
+
+type putPathReq struct {
+	Path   string `json:"path"`
+	Kind   string `json:"kind"`
+	BlobID string `json:"blobId"`
+	// ExpectedVersion > 0 时做乐观并发校验（v1 文本 CAS 语义）。
+	ExpectedVersion int64 `json:"expectedVersion"`
+}
+
+// putProjectPath PUT /api/canvas/projects/:pid/paths
+func putProjectPath(c *gin.Context) {
+	acc, ok := projectAccess(c, c.Param("pid"), acl.CapEdit)
+	if !ok {
+		return
+	}
+	var req putPathReq
+	if !jsonBody(c, &req) {
+		return
+	}
+	if blobs.IsReservedDocumentPath(req.Path) {
+		response.FailDef(c, errs.Forbidden.WithMessage("该路径为系统保留路径，不能直接写入"))
+		return
+	}
+	view, err := blobService().PutPath(c.Request.Context(), acc.Project.ID, req.Path, req.Kind, req.BlobID, acc.Member.UserID, req.ExpectedVersion)
+	if err != nil {
+		failErr(c, err)
+		return
+	}
+	response.OK(c, view)
+}
+
+// deleteProjectPath DELETE /api/canvas/projects/:pid/paths
+func deleteProjectPath(c *gin.Context) {
+	acc, ok := projectAccess(c, c.Param("pid"), acl.CapEdit)
+	if !ok {
+		return
+	}
+	var req struct {
+		Path string `json:"path"`
+	}
+	if !jsonBody(c, &req) {
+		return
+	}
+	if blobs.IsReservedDocumentPath(req.Path) {
+		response.FailDef(c, errs.Forbidden.WithMessage("该路径为系统保留路径，不能直接删除"))
+		return
+	}
+	if err := blobService().DeletePath(c.Request.Context(), acc.Project.ID, req.Path); err != nil {
+		failErr(c, err)
+		return
+	}
+	response.OK(c, gin.H{"ok": true})
+}
+
+// listProjectPaths GET /api/canvas/projects/:pid/paths
+func listProjectPaths(c *gin.Context) {
+	acc, ok := projectAccess(c, c.Param("pid"), acl.CapRead)
+	if !ok {
+		return
+	}
+	limit := 200
+	if raw := c.Query("limit"); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 && n <= 5000 {
+			limit = n
+		}
+	}
+	items, err := blobService().ListPaths(c.Request.Context(), acc.Project.ID, c.Query("prefix"), limit)
+	if err != nil {
+		failErr(c, err)
+		return
+	}
+	response.OK(c, gin.H{"paths": items})
+}
+
+// listProjectOutputs GET /api/canvas/projects/:pid/outputs
+func listProjectOutputs(c *gin.Context) {
+	acc, ok := projectAccess(c, c.Param("pid"), acl.CapRead)
+	if !ok {
+		return
+	}
+	items, err := blobService().ListOutputs(c.Request.Context(), acc.Project.ID)
+	if err != nil {
+		failErr(c, err)
+		return
+	}
+	response.OK(c, gin.H{"outputs": items})
+}

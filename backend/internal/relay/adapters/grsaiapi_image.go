@@ -151,6 +151,7 @@ func grsaiImageURLs(body *grsaiBody) ([]string, error) {
 		} else {
 			var arr []string
 			if err := json.Unmarshal(body.Image, &arr); err != nil {
+				logRefFieldShape("image", body.Image)
 				return nil, &relay.CallerParamError{Msg: "image 必须是字符串或字符串数组（公网直链）"}
 			}
 			urls, uerr := grsaiRefURLs(arr, 0, "image")
@@ -247,6 +248,69 @@ func grsaiBuildImagePayload(body *grsaiBody, upstream string, im billing.ImageSi
 	return payload, nil
 }
 
+// grsaiBuildNanoImagePayload 重建 Nano Banana 系列的上游图像报文。
+//
+// 与 gpt-image 的差异（协议必须分开的原因）：
+//   - 尺寸是 `imageSize`（1K/2K/4K）与 `aspectRatio`（比例/auto）两个独立字段，
+//     不是把档位+画幅换算成像素塞进 aspectRatio；
+//   - 参考图走 `images[]`（复用统一公网直链校验，拒 data:）；
+//   - 文档没有 mask，带蒙版必须明确报错而不是静默丢弃。
+func grsaiBuildNanoImagePayload(body *grsaiBody, upstream string, im billing.ImageSize) (map[string]any, error) {
+	prompt := strings.TrimSpace(body.Prompt)
+	if prompt == "" {
+		return nil, &relay.CallerParamError{Msg: "缺少 prompt（画面描述必填）"}
+	}
+	if n := utf8.RuneCountInString(prompt); n > apidoc.NanoPromptMaxRunes {
+		return nil, &relay.CallerParamError{Msg: fmt.Sprintf(
+			"prompt 超过 %d 字符上限（当前 %d）", apidoc.NanoPromptMaxRunes, n)}
+	}
+
+	payload := map[string]any{
+		"model":     upstream,
+		"prompt":    prompt,
+		"replyType": "async",
+	}
+	if size := nanoImageSizeOf(im); size != "" {
+		payload["imageSize"] = size
+	}
+	if aspect := grsaiNanoAspect(im, body); aspect != "" {
+		payload["aspectRatio"] = aspect
+	}
+	urls, err := grsaiImageURLs(body)
+	if err != nil {
+		return nil, err
+	}
+	if len(urls) > 0 {
+		payload["images"] = urls
+	}
+	mask, err := grsaiMaskOf(body)
+	if err != nil {
+		return nil, err
+	}
+	if mask != "" {
+		return nil, &relay.CallerParamError{Msg: "Nano Banana 系列不支持蒙版（mask_url / mask）"}
+	}
+
+	relay.ForwardUnmapped(payload, body.raw, grsaiImageLocalOnly...)
+	return payload, nil
+}
+
+// grsaiNanoAspect 取 Nano Banana 要下发的 aspectRatio（空 = 不下发，沿用上游默认 auto）。
+//
+// 平台把 aspect_ratio 解析进 im.Ratio；显式写 auto 时 Ratio 为空，需要从原文补回，
+// 否则用户明确要求的 auto 会被当成“没写”。
+func grsaiNanoAspect(im billing.ImageSize, body *grsaiBody) string {
+	if v := strings.TrimSpace(im.Ratio); v != "" {
+		return v
+	}
+	for _, raw := range []string{body.AspectRatio, body.Ratio} {
+		if strings.EqualFold(strings.TrimSpace(raw), "auto") {
+			return "auto"
+		}
+	}
+	return ""
+}
+
 // ---------------------------------------------------------------- 同步桥
 
 // grsaiForwardImage 是 generations / edits 的共同桥接入口。
@@ -281,7 +345,7 @@ func grsaiForwardImage(ctx context.Context, cfg *relay.ChannelConfig, req *relay
 	if err != nil {
 		return nil, err
 	}
-	if profile.Protocol != grsaiProtoImage {
+	if profile.Protocol != grsaiProtoImage && profile.Protocol != grsaiProtoImageNano {
 		return nil, &relay.CallerParamError{Msg: fmt.Sprintf(
 			"模型 %s 不是图像模型（协议 %s），不能通过 /v1/images/* 调用", modelID, profile.Protocol)}
 	}
@@ -302,7 +366,12 @@ func grsaiForwardImage(ctx context.Context, cfg *relay.ChannelConfig, req *relay
 	} else {
 		im = grsaiImageSizeOf(&in)
 	}
-	payload, err := grsaiBuildImagePayload(&in, upstream, im)
+	var payload map[string]any
+	if profile.Protocol == grsaiProtoImageNano {
+		payload, err = grsaiBuildNanoImagePayload(&in, upstream, im)
+	} else {
+		payload, err = grsaiBuildImagePayload(&in, upstream, im)
+	}
 	if err != nil {
 		return nil, err
 	}

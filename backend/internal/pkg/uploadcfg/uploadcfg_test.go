@@ -15,8 +15,8 @@ func TestDefaultsValid(t *testing.T) {
 	if err := d.Validate(); err != nil {
 		t.Fatalf("出厂配置未通过校验: %v", err)
 	}
-	if len(d.Types) != 19 {
-		t.Fatalf("出厂后缀应为 19 个，实际 %d", len(d.Types))
+	if len(d.Types) != len(defaultTypes) {
+		t.Fatalf("出厂后缀数应与 defaultTypes 一致：%d，实际 %d", len(defaultTypes), len(d.Types))
 	}
 	for _, k := range Kinds {
 		if d.Limits[k] <= 0 {
@@ -39,8 +39,8 @@ func TestDefaultsLenientParse(t *testing.T) {
 	if s.Compress.Format != FormatOriginal {
 		t.Fatalf("非法格式应回落 original，实际 %q", s.Compress.Format)
 	}
-	if len(s.Types) != 19 {
-		t.Fatalf("空后缀表应补默认，实际 %d", len(s.Types))
+	if len(s.Types) != len(defaultTypes) {
+		t.Fatalf("空后缀表应补默认：%d，实际 %d", len(defaultTypes), len(s.Types))
 	}
 	if s.Limits[KindImage] != Defaults().Limits[KindImage] {
 		t.Fatalf("缺类别上限应补默认，实际 %d", s.Limits[KindImage])
@@ -109,9 +109,17 @@ func TestMimeDerivation(t *testing.T) {
 		"mov":  "video/quicktime",
 		"webm": "video/webm",
 		"pdf":  "application/pdf",
+		"doc":  "application/msword",
 		"docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+		"xls":  "application/vnd.ms-excel",
+		"xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+		"ppt":  "application/vnd.ms-powerpoint",
+		"pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+		"odt":  "application/vnd.oasis.opendocument.text",
 		"csv":  "text/csv",
 		"txt":  "text/plain",
+		"md":   "text/markdown",
+		"json": "application/json",
 	}
 	for ext, want := range cases {
 		if got := s.MimeFor(ext); got != want {
@@ -124,10 +132,10 @@ func TestMimeDerivation(t *testing.T) {
 	if got := s.MimeFor("heic"); got != "image/heic" {
 		t.Fatalf("heic 应为 image/heic，实际 %s", got)
 	}
-	// 文本类必须兜底 text/plain，绝不能出现 text/<ext>（可能推导出 text/html）。
-	s.Types["md"] = KindText
-	if got := s.MimeFor("md"); got != "text/plain" {
-		t.Fatalf("md 应兜底 text/plain，实际 %s", got)
+	// 没有显式覆盖的文本类后缀必须兜底 text/plain，绝不能出现 text/<ext>（可能推导出 text/html）。
+	s.Types["tsv"] = KindText
+	if got := s.MimeFor("tsv"); got != "text/plain" {
+		t.Fatalf("tsv 应兜底 text/plain，实际 %s", got)
 	}
 	// 未启用后缀：空串（调用方在此之前就会拒）。
 	if got := s.MimeFor("exe"); got != "" {

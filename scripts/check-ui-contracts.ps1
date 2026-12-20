@@ -290,8 +290,9 @@ $TipBaseline = @{
   # 每一条都是「不解释必误解」，不是文案膨胀：
   #   AppCreateDialog 3：slug 创建后不可改（改了全部接入方失效）、说明不对接入方展示、
   #     关闭自助签发后新用户无法自助建密钥（已签发的仍可用）。
-  #   BrandTab 3：图标存令牌（换存储/域名不影响）、一句话标语会出现在启动页、
-  #     支持链接会渲染成「获取帮助」入口。
+  #   BrandTab 4：图标存令牌（换存储/域名不影响）、一句话标语会出现在启动页、
+  #     支持链接会渲染成「获取帮助」入口、微信二维码仅用于终端「更多」浮层且不进图标库。
+  #   BrandDocEditorDrawer 1：纯文本/轻量格式不解析 HTML，未自定义时使用服务端内置模板。
   #   AppEditDialog 3：标识创建后不可改、说明不对接入方展示、关闭自助签发的影响。
   #     （基本信息编辑从新建弹窗里独立出来，三个字段的坑与 AppCreateDialog 同源。）
   #   NoticeEditorDrawer 5：停用只是不再下发（记录保留）、开始/结束时间留空的含义、
@@ -304,7 +305,8 @@ $TipBaseline = @{
   #     （原登记在 RuntimeTab；2026-11-20「在线」页签并入概览，提示随表单一起搬走，总数不变。）
   'pages/admin/apps/AppCreateDialog.tsx'          = 3
   'pages/admin/apps/AppEditDialog.tsx'            = 3
-  'pages/admin/apps/tabs/BrandTab.tsx'            = 3
+  'pages/admin/apps/tabs/BrandTab.tsx'            = 4
+  'pages/admin/apps/tabs/BrandDocEditorDrawer.tsx' = 1
   'pages/admin/apps/tabs/NoticeEditorDrawer.tsx'  = 5
   'pages/admin/apps/tabs/ReleaseEditorDrawer.tsx' = 3
   'pages/admin/apps/tabs/OverviewTab.tsx'         = 1
@@ -814,7 +816,7 @@ $Barrel = Get-Content -Raw -LiteralPath $BarrelPath -Encoding UTF8
 $ExpectedImports = @(
   'base.css', 'chrome.css', 'cards.css', 'controls.css', 'overlays.css', 'feedback.css',
   'page-head.css', 'media.css', 'portal.css', 'auth.css', 'announcements.css', 'responsive.css',
-  'admin-config.css', 'prototype.css', 'details.css', 'icons.css'
+  'admin-config.css', 'prototype.css', 'details.css', 'icons.css', 'works.css'
 )
 $ActualImports = @([regex]::Matches($Barrel, '@import\s+"\./components/([^"]+\.css)"\s*;') |
   ForEach-Object { $_.Groups[1].Value })

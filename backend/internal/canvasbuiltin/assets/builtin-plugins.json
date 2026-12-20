@@ -1,0 +1,193 @@
+{
+  "schema": 1,
+  "nodes": [
+    {
+      "id": "builtin-text-node",
+      "nodeName": "textNode",
+      "displayName": "文本"
+    },
+    {
+      "id": "builtin-image-node",
+      "nodeName": "imageNode",
+      "displayName": "图片"
+    },
+    {
+      "id": "builtin-video-node",
+      "nodeName": "videoNode",
+      "displayName": "视频"
+    },
+    {
+      "id": "builtin-audio-node",
+      "nodeName": "audioNode",
+      "displayName": "音频"
+    },
+    {
+      "id": "builtin-image-generation-node",
+      "nodeName": "imageGenerationNode",
+      "displayName": "图片生成"
+    },
+    {
+      "id": "builtin-video-generation-node",
+      "nodeName": "videoGenerationNode",
+      "displayName": "视频生成"
+    },
+    {
+      "id": "builtin-audio-generation-node",
+      "nodeName": "audioGenerationNode",
+      "displayName": "音频生成"
+    },
+    {
+      "id": "builtin-frame-analysis-node",
+      "nodeName": "frameAnalysisNode",
+      "displayName": "逐帧拉片"
+    },
+    {
+      "id": "builtin-previz-node",
+      "nodeName": "previzNode",
+      "displayName": "白模预演"
+    },
+    {
+      "id": "builtin-editor-node",
+      "nodeName": "editorNode",
+      "displayName": "剪辑台Pro"
+    }
+  ],
+  "tools": [
+    {
+      "id": "builtin-read",
+      "toolName": "read"
+    },
+    {
+      "id": "builtin-write",
+      "toolName": "write"
+    },
+    {
+      "id": "builtin-edit",
+      "toolName": "edit"
+    },
+    {
+      "id": "builtin-ls",
+      "toolName": "ls"
+    },
+    {
+      "id": "builtin-grep",
+      "toolName": "grep"
+    },
+    {
+      "id": "builtin-find",
+      "toolName": "find"
+    },
+    {
+      "id": "builtin-download-image",
+      "toolName": "downloadImage"
+    },
+    {
+      "id": "builtin-get-canvas",
+      "toolName": "getCanvas"
+    },
+    {
+      "id": "builtin-find-canvas-nodes",
+      "toolName": "findCanvasNodes"
+    },
+    {
+      "id": "builtin-get-canvas-nodes",
+      "toolName": "getCanvasNodes"
+    },
+    {
+      "id": "builtin-get-canvas-edges",
+      "toolName": "getCanvasEdges"
+    },
+    {
+      "id": "builtin-get-node-tools",
+      "toolName": "getNodeTools"
+    },
+    {
+      "id": "builtin-add-canvas",
+      "toolName": "addCanvas"
+    },
+    {
+      "id": "builtin-switch-canvas",
+      "toolName": "switchCanvas"
+    },
+    {
+      "id": "builtin-rename-canvas",
+      "toolName": "renameCanvas"
+    },
+    {
+      "id": "builtin-add-node",
+      "toolName": "addNode"
+    },
+    {
+      "id": "builtin-delete-nodes",
+      "toolName": "deleteNodes"
+    },
+    {
+      "id": "builtin-move-nodes",
+      "toolName": "moveNodes"
+    },
+    {
+      "id": "builtin-rename-nodes",
+      "toolName": "renameNodes"
+    },
+    {
+      "id": "builtin-connect-nodes",
+      "toolName": "connectNodes"
+    },
+    {
+      "id": "builtin-delete-edges",
+      "toolName": "deleteEdges"
+    },
+    {
+      "id": "builtin-select-nodes",
+      "toolName": "selectNodes"
+    },
+    {
+      "id": "builtin-arrange-canvas",
+      "toolName": "arrangeCanvas"
+    },
+    {
+      "id": "builtin-fit-canvas",
+      "toolName": "fitCanvas"
+    },
+    {
+      "id": "builtin-node-tools",
+      "toolName": "nodeTools"
+    },
+    {
+      "id": "builtin-set-project-cover",
+      "toolName": "setProjectCover"
+    },
+    {
+      "id": "builtin-ffprobe",
+      "toolName": "ffprobe"
+    },
+    {
+      "id": "builtin-ffmpeg",
+      "toolName": "ffmpeg"
+    },
+    {
+      "id": "builtin-transcribe-audio",
+      "toolName": "transcribeAudio"
+    },
+    {
+      "id": "builtin-web-fetch",
+      "toolName": "webFetch"
+    },
+    {
+      "id": "builtin-web-search",
+      "toolName": "webSearch"
+    },
+    {
+      "id": "builtin-memory",
+      "toolName": "memory"
+    },
+    {
+      "id": "builtin-skill-operator",
+      "toolName": "skillOperator"
+    },
+    {
+      "id": "builtin-canvas-models",
+      "toolName": "canvasModels"
+    }
+  ]
+}

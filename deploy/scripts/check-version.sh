@@ -26,8 +26,8 @@ if [ -z "$go_directive" ] || [ -z "$builder" ]; then
   fail=1
 else
   # 逐段比大小：1.23 > 1.22
-  IFS=. read -r gmaj gmin <<< "$go_directive"
-  IFS=. read -r bmaj bmin <<< "$builder"
+  IFS=. read -r gmaj gmin _ <<< "$go_directive"
+  IFS=. read -r bmaj bmin _ <<< "$builder"
   if [ "$bmaj" -lt "$gmaj" ] || { [ "$bmaj" -eq "$gmaj" ] && [ "$bmin" -lt "$gmin" ]; }; then
     echo "FAIL 构建镜像 Go $builder < go.mod 要求 $go_directive（会直接编译失败）"
     fail=1

@@ -1191,6 +1191,18 @@
           "order": 20
         },
         {
+          "key": "tags",
+          "label": "风格标签",
+          "control": "text",
+          "type": "string",
+          "target": {
+            "in": "body",
+            "name": "tags"
+          },
+          "default": "",
+          "order": 25
+        },
+        {
           "key": "title",
           "label": "标题",
           "control": "text",

@@ -192,8 +192,8 @@ func ListAdminIcons(c *gin.Context) {
 		response.FailDef(c, errs.Internal)
 		return
 	}
-	// 图库只给本站浏览器渲染：用 BrowserBase 拿同源相对路径，不跟随站点对外域名。
-	base := iconref.BrowserBase
+	// 图库只给管理台同源浏览器渲染：直接用 Path 返回同源相对路径，不跟随站点
+	// 配置的对外 API 域名（配置域名不可达时选择器仍能正常出图）。
 	items := brandicon.List()
 	resp := adminIconListResp{
 		// 两个数组都必须预分配非 nil：nil 会序列化成 null，前端 .length 抛错 → 选择器白屏。
@@ -207,13 +207,13 @@ func ListAdminIcons(c *gin.Context) {
 		}
 		resp.Builtin = append(resp.Builtin, adminIconBuiltin{
 			Key: it.Key, Name: it.Name, Group: string(it.Group), Aliases: aliases,
-			URL: iconref.URL(base, brandicon.BuiltinToken(it.Key)),
+			URL: iconref.Path(brandicon.BuiltinToken(it.Key)),
 		})
 	}
 	for _, r := range rows {
 		token := brandicon.UploadToken(r.ID)
 		resp.Uploaded = append(resp.Uploaded, adminIconUploaded{
-			ID: r.ID, Icon: token, URL: iconref.URL(base, token), Size: r.Size,
+			ID: r.ID, Icon: token, URL: iconref.Path(token), Size: r.Size,
 			CreatedAt: r.CreatedAt.Unix(),
 		})
 	}
@@ -247,7 +247,12 @@ func UploadAdminIcon(c *gin.Context) {
 	}
 	defer f.Close()
 
-	rec, err := iconsvc.Save(c.Request.Context(), f, fh.Size, uid)
+	purpose, ok := iconsvc.NormalizePurpose(c.PostForm("purpose"))
+	if !ok {
+		response.FailDef(c, errs.InvalidParam.WithMessage("图片用途不合法"))
+		return
+	}
+	rec, err := iconsvc.SaveWithPurpose(c.Request.Context(), f, fh.Size, uid, purpose)
 	if err != nil {
 		response.FailDef(c, iconFailDefOf(err))
 		return
@@ -256,10 +261,10 @@ func UploadAdminIcon(c *gin.Context) {
 		gin.H{"mime": rec.MIME, "size": rec.Size})
 	token := brandicon.UploadToken(rec.ID)
 	response.OK(c, gin.H{
-		"id": rec.ID, "icon": token,
+		"id": rec.ID, "icon": token, "purpose": rec.Purpose,
 		// url 与 icon 成对返回：表单里"刚上传完还没保存"这一帧要立刻显示预览，
 		// 而该 token 还没经过任何实体的读投影。前端拿它填预览，不自己拼路径。
-		"url":  iconref.URL(iconref.BrowserBase, token),
+		"url":  iconref.Path(token),
 		"mime": rec.MIME, "size": rec.Size,
 		// created_at 是给前端「前插进已上传分组」用的：图库接口有 200 条上限，
 		// 只 invalidate 再重拉的话，新图可能排在 200 名之外 —— 用户会以为上传失败。

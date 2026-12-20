@@ -1,12 +1,15 @@
 package middleware
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"testing"
 
 	"github.com/gin-gonic/gin"
 
+	"lingdong-api/internal/conf"
 	"lingdong-api/internal/service/session"
 )
 
@@ -248,5 +251,100 @@ func TestCSRFTrustsSecFetchSite(t *testing.T) {
 		"Origin":         "https://evil.app.example",
 	}); code != http.StatusForbidden {
 		t.Errorf("same-site + 跨子域 Origin 必须拒绝，实际 %d", code)
+	}
+}
+
+// TestCSRFAllowsExplicitCrossSiteOrigin 跨站独立部署：只有 Origin 精确命中
+// LD_ALLOWED_ORIGINS 才放行，且不能凭 Sec-Fetch-Site: cross-site 直接拒绝或直接放行。
+func TestCSRFAllowsExplicitCrossSiteOrigin(t *testing.T) {
+	oldApp, hadApp := os.LookupEnv("APP_ENV")
+	oldOrigins, hadOrigins := os.LookupEnv("LD_ALLOWED_ORIGINS")
+	_ = os.Setenv("APP_ENV", "prod")
+	_ = os.Setenv("LD_ALLOWED_ORIGINS", "https://app.example.com")
+	conf.Load()
+	t.Cleanup(func() {
+		if hadApp {
+			_ = os.Setenv("APP_ENV", oldApp)
+		} else {
+			_ = os.Unsetenv("APP_ENV")
+		}
+		if hadOrigins {
+			_ = os.Setenv("LD_ALLOWED_ORIGINS", oldOrigins)
+		} else {
+			_ = os.Unsetenv("LD_ALLOWED_ORIGINS")
+		}
+		conf.Load()
+	})
+
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.Use(CSRFPublic())
+	r.POST("/api/portal/auth/login", func(c *gin.Context) { c.Status(http.StatusOK) })
+
+	post := func(origin string) int {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "https://api.example.com/api/portal/auth/login", nil)
+		req.Host = "api.example.com"
+		req.Header.Set("Sec-Fetch-Site", "cross-site")
+		req.Header.Set("Origin", origin)
+		r.ServeHTTP(w, req)
+		return w.Code
+	}
+	if code := post("https://app.example.com"); code != http.StatusOK {
+		t.Errorf("白名单 cross-site Origin 应放行，实际 %d", code)
+	}
+	if code := post("https://evil.example.com"); code != http.StatusForbidden {
+		t.Errorf("未登记 cross-site Origin 必须拒绝，实际 %d", code)
+	}
+}
+
+// TestCSRFAllowsSiteURLWithoutEnvOrigins 守住“标准宝塔部署不改服务端 .env”：
+// 只填管理台站点地址（site_url）时，跨站 Web 来源也应通过来源校验。
+func TestCSRFAllowsSiteURLWithoutEnvOrigins(t *testing.T) {
+	oldApp, hadApp := os.LookupEnv("APP_ENV")
+	oldOrigins, hadOrigins := os.LookupEnv("LD_ALLOWED_ORIGINS")
+	prev := conf.System().All()
+	_ = os.Setenv("APP_ENV", "prod")
+	_ = os.Unsetenv("LD_ALLOWED_ORIGINS")
+	conf.Load()
+	t.Cleanup(func() {
+		conf.System().Reload(prev)
+		if hadApp {
+			_ = os.Setenv("APP_ENV", oldApp)
+		} else {
+			_ = os.Unsetenv("APP_ENV")
+		}
+		if hadOrigins {
+			_ = os.Setenv("LD_ALLOWED_ORIGINS", oldOrigins)
+		} else {
+			_ = os.Unsetenv("LD_ALLOWED_ORIGINS")
+		}
+		conf.Load()
+	})
+	raw, err := json.Marshal(map[string]any{"site_url": "https://app.example.com"})
+	if err != nil {
+		t.Fatalf("构造 site 配置失败：%v", err)
+	}
+	conf.System().Reload(map[string]json.RawMessage{"site": raw})
+
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.Use(CSRFPublic())
+	r.POST("/api/portal/auth/login", func(c *gin.Context) { c.Status(http.StatusOK) })
+
+	post := func(origin string) int {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "https://api.example.com/api/portal/auth/login", nil)
+		req.Host = "api.example.com"
+		req.Header.Set("Sec-Fetch-Site", "cross-site")
+		req.Header.Set("Origin", origin)
+		r.ServeHTTP(w, req)
+		return w.Code
+	}
+	if code := post("https://app.example.com"); code != http.StatusOK {
+		t.Errorf("site_url 对应的 Web 来源应放行，实际 %d", code)
+	}
+	if code := post("https://evil.example.com"); code != http.StatusForbidden {
+		t.Errorf("未登记来源必须拒绝，实际 %d", code)
 	}
 }

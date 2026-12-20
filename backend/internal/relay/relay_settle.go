@@ -63,6 +63,10 @@ func settleSession(c *gin.Context, sess *billing.Session, cand Candidate, usage 
 		rec.respSize = cm.respSize
 		rec.success(cm.respBody, cm.respCType)
 	}
+	// 统一任务内核已预扣与结算：无网关会话时只保留渠道健康与调用证据。
+	if sess == nil {
+		return
+	}
 	in := billing.SettleInput{
 		StatusCode: status, ChannelID: cand.Channel.ID, AdapterID: cand.AdapterID,
 		ChannelKeyID:      cm.keyID,
@@ -169,6 +173,10 @@ func releaseSession(c *gin.Context, sess *billing.Session, status int, cand Cand
 	// 上游错误原文进 call_io：列表里的 error_msg 只有 500 字符，排障时经常不够。
 	if rec := recorderOf(c); rec != nil && len(cm.respErr) > 0 {
 		rec.failure(cm.respErr)
+	}
+	// 统一任务内核已预扣：无网关会话时不触碰网关账本，释放由任务内核负责。
+	if sess == nil {
+		return
 	}
 	// 统一走 ReleaseByUsageID：冻结额以账本（freeze 流水）为准，不依赖手里这个
 	// Session 是否还新鲜。调用方 27 处签名不变，差异只在实现。

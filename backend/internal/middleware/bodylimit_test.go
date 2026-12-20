@@ -12,8 +12,10 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"lingdong-api/internal/collab/blobs"
 	"lingdong-api/internal/conf"
 	"lingdong-api/internal/pkg/uploadcfg"
+	"lingdong-api/internal/pkg/workslimits"
 )
 
 // 本文件守住 P0-2：`/v1/*` 的请求体门必须由**上传配置**推导。
@@ -80,6 +82,33 @@ func TestBodyLimitRelayGateAdmitsMultipartRange(t *testing.T) {
 	}
 }
 
+// TestBodyLimitWorksAssetsUseSharedCaps 守住作品分享上传：
+// 这三条原始流 PUT 曾被默认 1 MiB 门截断（压缩包一上传就 500）。
+// 上限必须与 works 业务常量同源，且按资产种类区分。
+func TestBodyLimitWorksAssetsUseSharedCaps(t *testing.T) {
+	// 50 MiB 项目包：旧实现被 1 MiB 门截断。
+	project := make([]byte, (50<<20)+1)
+	n, err := readThroughBodyLimit(
+		t, "/api/apps/default/works/01ABC/assets/project", "application/zip", project,
+	)
+	if err != nil {
+		t.Fatalf("50 MiB 项目包应通过请求体门：%v", err)
+	}
+	if n != int64(len(project)) {
+		t.Fatalf("body 应完整：读 %d / 发 %d", n, len(project))
+	}
+
+	// 封面：超过共享上限必须被门截断（业务允许 5MB，6MB 应在更早的门口就失败）。
+	cover := make([]byte, workslimits.CoverBytes+1)
+	_, err = readThroughBodyLimit(
+		t, "/api/apps/default/works/01ABC/assets/cover", "image/png", cover,
+	)
+	var mbe *http.MaxBytesError
+	if !errors.As(err, &mbe) {
+		t.Fatalf("超限封面应被门拦下（MaxBytesError），实际 err=%v", err)
+	}
+}
+
 // TestBodyLimitFollowsUploadsConfig 是本次整改的核心断言：
 // 门跟着配置走 —— 把视频类调到 3MB，5MB 的请求必须被拦、2MB 必须放过。
 func TestBodyLimitFollowsUploadsConfig(t *testing.T) {
@@ -143,11 +172,92 @@ func TestBodyLimitPathTiers(t *testing.T) {
 		"/api/portal/files",
 		"/api/portal/me/avatar",
 		"/api/admin/icons",
-		"/api/admin/apps/1/site/assets",
+		"/api/admin/apps/1/content-assets",
+		"/api/admin/apps/1/local-models/demucs/upload",
 	} {
 		small := make([]byte, 2<<20)
 		if _, err := readThroughBodyLimit(t, path, "multipart/form-data", small); err != nil {
 			t.Fatalf("%s 的 2 MiB 上传应放行：%v", path, err)
+		}
+	}
+
+	// 3) 权重管理面的其余端点（列表 / 启停 / 安装 / 卸载）仍是 1 MiB：
+	//    只放开上传这一条路径形状，不能把整组管理面端点一起放宽。
+	for _, path := range []string{
+		"/api/admin/apps/1/local-models",
+		"/api/admin/apps/1/local-models/demucs",
+		"/api/admin/apps/1/local-models/demucs/install",
+	} {
+		body := make([]byte, 2<<20)
+		if _, err := readThroughBodyLimit(t, path, "application/json", body); err == nil {
+			t.Fatalf("%s 不应放宽到上传档：只有 upload 入口登记过", path)
+		}
+	}
+}
+
+// TestBodyLimitCanvasTiers 守住画布与执行节点通道的档位登记：
+// 生成类 JSON（白模预演 / 助手）与上传、内部通道必须放开，
+// 画布其余 JSON 端点仍是 1 MiB（不能整组放宽）。
+func TestBodyLimitCanvasTiers(t *testing.T) {
+	withUploadsConfig(t, map[string]int64{
+		uploadcfg.KindImage: 2, uploadcfg.KindAudio: 2, uploadcfg.KindVideo: 3,
+		uploadcfg.KindDocument: 2, uploadcfg.KindText: 1,
+	})
+
+	// 1) 生成类 JSON：4 MiB 必须放行（引用化后仍可能带场景文档与工具结果）。
+	for _, path := range []string{
+		"/api/canvas/projects/p1/previz/run",
+		"/api/canvas/projects/p1/previz/tool-result",
+		"/api/canvas/projects/p1/previz/answer",
+		"/api/canvas-desktop/projects/p1/previz/run",
+		"/api/canvas/projects/p1/agent/run",
+		"/api/canvas/projects/p1/agent/canvas-result",
+	} {
+		body := make([]byte, 4<<20)
+		if _, err := readThroughBodyLimit(t, path, "application/json", body); err != nil {
+			t.Fatalf("%s 的 4 MiB JSON 应放行：%v", path, err)
+		}
+	}
+
+	// 2) 上传与内部通道：走上传总上限（此配置下 = 3MB + 1MB 开销）。
+	for _, path := range []string{
+		"/api/canvas/projects/p1/storage/files",
+		"/api/canvas/media-library",
+		"/internal/canvas/worker/projects/p1/files",
+		"/internal/canvas/worker/projects/p1/artifacts",
+	} {
+		small := make([]byte, 2<<20)
+		if _, err := readThroughBodyLimit(t, path, "multipart/form-data", small); err != nil {
+			t.Fatalf("%s 的 2 MiB 应放行：%v", path, err)
+		}
+	}
+
+	// 2.1) 项目不可变 blob 原始流上传：档位与 handler 同源（blobs.MaxBlobBytes），
+	// 不能落回默认 1 MiB，否则 >1 MiB 的聊天附件/工作区文件会在业务校验前被截断。
+	for _, path := range []string{
+		"/api/canvas/projects/p1/blobs",
+		"/api/canvas-desktop/projects/p1/blobs",
+	} {
+		body := make([]byte, 2<<20)
+		if _, err := readThroughBodyLimit(t, path, "application/octet-stream", body); err != nil {
+			t.Fatalf("%s 的 2 MiB 原始流应放行：%v", path, err)
+		}
+		if got := bodyLimitFor(path); got != blobs.MaxBlobBytes {
+			t.Fatalf("%s 的请求体上限应为 blobs.MaxBlobBytes=%d，实际 %d", path, blobs.MaxBlobBytes, got)
+		}
+	}
+
+	// 3) 画布其余 JSON 端点仍是 1 MiB：2 MiB 必须被拦。
+	for _, path := range []string{
+		"/api/canvas/projects/p1/workspace/text",
+		"/api/canvas/projects/p1/previz/host-context",
+		"/api/canvas/projects",
+	} {
+		body := make([]byte, 2<<20)
+		_, err := readThroughBodyLimit(t, path, "application/json", body)
+		var mbe *http.MaxBytesError
+		if !errors.As(err, &mbe) {
+			t.Fatalf("%s 的 2 MiB JSON 应被 1 MiB 门拦下，实际 err=%v", path, err)
 		}
 	}
 }

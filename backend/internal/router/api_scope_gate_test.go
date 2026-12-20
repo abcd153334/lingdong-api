@@ -122,20 +122,24 @@ func TestContractMatchesUserAPIRoutes(t *testing.T) {
 // +apps.runtime（open）= 9/15/4/21（49）→ 应用级后台 = 10/15/4/21（50）。
 // 公开面三分：-apps.runtime，+apps.profile/+apps.notices/+apps.release = 12/15/4/21（52）。
 // 统一头像：+account.avatar_upload/+account.avatar_delete（均 session）= 13/15/4/23（55）。
-// 应用包官网：+apps.site/+apps.asset（均 open）= 14/15/4/23（56）；
+// 应用包插件：+apps.plugin_catalog/+apps.asset（均 open）= 14/15/4/23（56）；
 // 插件公开数据面已随声明式插件系统下线。
 // 应用运营本地模型策略：+apps.local_models（reader）= 14/16/4/23（57）；
 // 本地模型实时推送：+apps.local_models_stream（reader）= 14/17/4/23（58）。
 // 长期存储：+storage.upload/delete（writer）、+storage.list/get/usage（reader）
 // = 14/20/6/23（63）。
 // 分组成长：+account.group_progress（reader）= 14/21/6/23（64）。
+// 作品分享：+apps.works_*（6 条 open）、+works.mine（reader）、
+// +works.create/asset_cover/asset_video/asset_project/submit/delete（6 条 session）
+// = 20/22/6/29（77）。
+// 应用品牌文档：+apps.docs（open）= 21/22/6/29（78）。
 func TestDeclaredLevelDistribution(t *testing.T) {
 	got := apicontract.CountByAuth()
 	want := map[apicontract.Auth]int{
-		apicontract.AuthOpen:    14,
-		apicontract.AuthReader:  21,
+		apicontract.AuthOpen:    21,
+		apicontract.AuthReader:  22,
 		apicontract.AuthWriter:  6,
-		apicontract.AuthSession: 23,
+		apicontract.AuthSession: 29,
 	}
 	for level, n := range want {
 		if got[level] != n {
@@ -152,7 +156,7 @@ func TestDeclaredLevelDistribution(t *testing.T) {
 //
 // 刻意重复一次而不是导出：两个包的期望值同时被改，才说明是真的有意变更；
 // 只改一处会红，这正是我们想要的摩擦。
-const expectedRuleCountForRouter = 64
+const expectedRuleCountForRouter = 78
 
 // TestAnonymousRejectedOnCredentialRequiredRoutes 无凭证访问 reader / session 端点必须 401。
 //

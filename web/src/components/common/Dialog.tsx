@@ -2,6 +2,7 @@ import { useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { cn } from "@/lib/utils";
 import { Icon } from "./Icon";
+import type { IconName } from "./Icon";
 import { OverlayOpenContext } from "./overlayContext";
 import { btnClass, type BtnVariant } from "./PageHead";
 import { useOverlayBehavior } from "./useOverlayBehavior";
@@ -12,6 +13,8 @@ export interface DialogAction {
   variant?: BtnVariant;
   onClick?: () => void;
   disabled?: boolean;
+  /** 动作图标：只在文案前补图标，不传时按钮与旧行为完全一致 */
+  icon?: IconName;
 }
 
 export interface DialogProps {
@@ -107,6 +110,7 @@ export function Dialog({
           disabled={a.disabled}
           onClick={a.onClick}
         >
+          {a.icon ? <Icon name={a.icon} size={15} /> : null}
           {a.label}
         </button>
       ))}

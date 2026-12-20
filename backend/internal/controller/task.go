@@ -15,6 +15,7 @@ import (
 	"lingdong-api/internal/pkg/errs"
 	"lingdong-api/internal/pkg/mediaurl"
 	"lingdong-api/internal/pkg/response"
+	"lingdong-api/internal/pkg/safecontent"
 	"lingdong-api/internal/pkg/siteurl"
 	"lingdong-api/internal/pkg/taskstate"
 	"lingdong-api/internal/relay"
@@ -373,7 +374,7 @@ func headFailDefOf(err error) errs.Def { return artifactFailDefOf(err) }
 // Content-Type 走与 GET 完全相同的白名单归一：HEAD 与 GET 给出不同的
 // Content-Type 时，抓图器会认为「这个地址不是图片」，直接放弃下载。
 func writeArtifactMeta(c *gin.Context, size int64, contentType string) {
-	safeType, inline := safeArtifactContentType(contentType)
+	safeType, inline := safecontent.ContentType(contentType)
 	c.Header("X-Content-Type-Options", "nosniff")
 	c.Header("Cache-Control", "private, max-age=300")
 	if inline {
@@ -395,7 +396,7 @@ func writeArtifactMeta(c *gin.Context, size int64, contentType string) {
 // 不在白名单内的统一降级为 application/octet-stream + attachment，
 // 并始终带 nosniff —— 否则 `text/html` 产物会在同源下执行脚本（存储型 XSS）。
 func writeArtifact(c *gin.Context, body io.Reader, size int64, contentType string, start, total int64, ranged bool) {
-	safeType, inline := safeArtifactContentType(contentType)
+	safeType, inline := safecontent.ContentType(contentType)
 	c.Header("X-Content-Type-Options", "nosniff")
 	c.Header("Cache-Control", "private, max-age=300")
 	if inline {
@@ -419,27 +420,6 @@ func writeArtifact(c *gin.Context, body io.Reader, size int64, contentType strin
 		size = -1
 	}
 	c.DataFromReader(http.StatusOK, size, safeType, body, nil)
-}
-
-// safeArtifactContentType 归一产物 Content-Type，返回「可安全内联的类型」与是否内联。
-//
-// image/svg+xml 刻意**不**内联：SVG 可内嵌 <script>，内联渲染等于把产物变成可执行页面。
-func safeArtifactContentType(ct string) (string, bool) {
-	base := strings.ToLower(strings.TrimSpace(ct))
-	if i := strings.IndexByte(base, ';'); i >= 0 {
-		base = strings.TrimSpace(base[:i])
-	}
-	switch {
-	case base == "image/svg+xml":
-		return "application/octet-stream", false
-	case strings.HasPrefix(base, "image/"), strings.HasPrefix(base, "video/"), strings.HasPrefix(base, "audio/"):
-		return base, true
-	case base == "text/plain":
-		return "text/plain; charset=utf-8", true
-	default:
-		// application/octet-stream、未知类型、以及 html/js/pdf 等一律按附件下载。
-		return "application/octet-stream", false
-	}
 }
 
 // parseRangeHeader 解析单段 Range：`bytes=start-end`、`bytes=start-`。

@@ -12,6 +12,7 @@
 package relay
 
 import (
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -31,15 +32,16 @@ import (
 // 不存在"再乘一次刻度"的换算，所以只需要币种符号，不需要任何基准列。
 // 缺了 currency 的话历史行会按当前币种符号展示 —— 用户会认为系统在改数。
 //
-// **刻意不取** error_msg / upstream_request_id / cap_reason / usage_source：
+// **刻意不取** error_msg / upstream_request_id / cap_reason：
 // 它们不参与用户端任何展示（错误只给分类文案），取了就是「先拿到敏感数据再指望别泄漏」。
+// usage_source 只用于派生 `billing_source`（cloud/byok），原始值不下发。
 const usageListColumns = `id, key_id, created_at, model, modality, status, http_status,
 	prompt_tokens, completion_tokens, cache_tokens, image_tokens,
 	audio_input_tokens, audio_output_tokens, charge, latency_ms,
 	upstream_ms, first_token_ms, attempts, started_at, finished_at,
 	is_stream, request_id, call_kind, task_id,
 	video_resolution, video_seconds, tier_price, charge_before_cap,
-	anomaly, currency`
+	anomaly, currency, usage_source`
 
 // usageRow 是列表的数据库投影。
 type usageRow struct {
@@ -73,6 +75,7 @@ type usageRow struct {
 	ChargeBeforeCap   int64
 	Anomaly           string
 	Currency          string
+	UsageSource       string
 }
 
 // toView 转成用户端视图。
@@ -194,8 +197,15 @@ func usagePage(c *gin.Context, q *gorm.DB, order sorting.Order, p pagination.Par
 	logs.FillTaskPublicIDs(c.Request.Context(), raw)
 	items := make([]logs.PortalItem, 0, len(raw))
 	for i := range rows {
-		items = append(items, logs.PortalItemOf(raw[i],
-			rows[i].VideoResolution, rows[i].VideoSeconds, rows[i].TierPrice, rows[i].ChargeBeforeCap))
+		item := logs.PortalItemOf(raw[i],
+			rows[i].VideoResolution, rows[i].VideoSeconds, rows[i].TierPrice, rows[i].ChargeBeforeCap)
+		// 只下发派生来源：BYOK 行标 byok，其余一律 cloud；不暴露原始 usage_source。
+		if strings.EqualFold(strings.TrimSpace(rows[i].UsageSource), "byok") {
+			item.BillingSource = "byok"
+		} else {
+			item.BillingSource = "cloud"
+		}
+		items = append(items, item)
 	}
 	return items, total, page, size, nil
 }

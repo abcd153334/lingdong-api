@@ -26,8 +26,7 @@ func TestFailUpstreamCallerMapping(t *testing.T) {
 		{http.StatusBadRequest, true, 400, "invalid_param"},
 		{http.StatusNotFound, true, 404, "not_found"},
 		{http.StatusUnprocessableEntity, true, 400, "invalid_param"},
-		// 413 映射到已登记的 invalid_param，但状态码降为 400、文案里保留真实上游码：
-		// errs 词表没有 413 的定义，新建裸码会绕开码表（文档与预检都挂登记的码）。
+		// 413 映射到已登记的 invalid_param，状态码降为 400，对外只给 L1 文案。
 		{http.StatusRequestEntityTooLarge, true, 400, "invalid_param"},
 		// 以下不属于调用方问题，必须交回原有 503 分支。
 		{http.StatusUnauthorized, false, 0, ""},
@@ -68,13 +67,17 @@ func TestFailUpstreamCallerMapping(t *testing.T) {
 		if body.Error.Code != tc.wantCode {
 			t.Fatalf("upstream=%d code=%q，期望 %q", tc.upstream, body.Error.Code, tc.wantCode)
 		}
-		// 文案必须带上真实上游码：413 被折成 400 后，这是调用方唯一的定位线索。
-		if !strings.Contains(body.Error.Message, "HTTP ") {
-			t.Fatalf("upstream=%d 文案未带上游码: %q", tc.upstream, body.Error.Message)
+		// 对外文案必须是用户安全 L1：不暴露上游、渠道、HTTP 状态码。
+		if body.Error.Message == "" {
+			t.Fatalf("upstream=%d 文案为空", tc.upstream)
 		}
-		if tc.upstream == http.StatusRequestEntityTooLarge &&
-			!strings.Contains(body.Error.Message, "413") {
-			t.Fatalf("413 的文案必须保留真实上游码: %q", body.Error.Message)
+		for _, forbidden := range []string{"上游", "渠道", "HTTP ", "413"} {
+			if strings.Contains(body.Error.Message, forbidden) {
+				t.Fatalf("upstream=%d 文案泄漏 %q: %q", tc.upstream, forbidden, body.Error.Message)
+			}
+		}
+		if tc.upstream == http.StatusRequestEntityTooLarge && !strings.Contains(body.Error.Message, "过大") {
+			t.Fatalf("413 文案应说明请求过大: %q", body.Error.Message)
 		}
 	}
 }

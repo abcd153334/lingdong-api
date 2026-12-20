@@ -28,6 +28,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"lingdong-api/internal/conf"
+	"lingdong-api/internal/pkg/originallow"
 	"lingdong-api/internal/pkg/sitecfg"
 )
 
@@ -131,9 +133,62 @@ func DisplayBases(c *gin.Context) ([]string, string) {
 	return []string{}, SourceRequest
 }
 
+// BrowserBase 返回浏览器面资源（图标/封面/作品等）应使用的基址。
+//
+// 配置了 api_base_urls 时返回本次入口命中的 API origin（与 Base 同口径）；
+// 未配置时返回空串，保持同源相对路径（开发/旧内嵌部署）。
+// 浏览器面 URL 不能使用未校验的请求 Host，否则会被 XFH 投毒；这里复用 Base 的匹配逻辑。
+func BrowserBase(c *gin.Context) string {
+	if sitecfg.Load().PrimaryBase() == "" {
+		return ""
+	}
+	return Base(c)
+}
+
+// ConfiguredBrowserBase 是无请求上下文场景（如契约快照缓存）的浏览器基址。
+//
+// 只取配置的 API origin，不跟随请求 Host，避免把首个请求的域名烤进全局缓存。
+func ConfiguredBrowserBase() string {
+	return sitecfg.Load().PrimaryBase()
+}
+
 // ConfiguredHosts 返回「被认可的本站域名」集合（全部 API 地址 ∪ 站点地址）。
 func ConfiguredHosts() []string {
 	return sitecfg.Load().Hosts()
+}
+
+// BrowserOriginAllowed 判断浏览器 Origin 是否被允许（CORS / CSRF / WebSocket 的唯一判定入口）。
+//
+// 允许集合 = LD_ALLOWED_ORIGINS（可选多 Web 域名）∪ 管理台站点设置里的 site_url。
+// 标准宝塔独立部署只需在管理台把站点地址填为 Web 域名（如 https://app.example.com），
+// 无需再改服务端 .env；site_url 必须是纯 http(s) origin（无路径/查询/锚点/账号），
+// 脏值不参与匹配。
+func BrowserOriginAllowed(origin string) bool {
+	if originallow.Allowed(conf.EnvConfig().AllowedOrigins, origin) {
+		return true
+	}
+	want, ok := originallow.Normalize(origin)
+	if !ok {
+		return false
+	}
+	site, ok := originallow.Normalize(sitecfg.Load().SiteURL)
+	if !ok {
+		return false
+	}
+	// 生产环境只信任 HTTPS 站点地址，避免 http 来源被当作可信跨域来源。
+	if !strings.HasPrefix(site, "https://") && !isDevEnv(conf.EnvConfig().AppEnv) {
+		return false
+	}
+	return site == want
+}
+
+// isDevEnv 与 conf 的环境判定一致（空值/dev/test 视为开发态）。
+func isDevEnv(raw string) bool {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "dev", "test":
+		return true
+	}
+	return false
 }
 
 // forwardedHost 取反代写进来的原始域名（`X-Forwarded-Host`）。

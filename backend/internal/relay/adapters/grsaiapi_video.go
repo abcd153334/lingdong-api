@@ -133,7 +133,7 @@ func grsaiClassifyRefs(items []grsaiRefItem) (*grsaiRefs, error) {
 			out.videos = append(out.videos, link)
 		}
 	}
-	// 上限取九个模型里最宽的那个（wan 的 10 图 / 5 音）：比它更多必然被上游拒绝，
+	// 上限取所有模型里最宽的那个（happywan 50 图 / 10 音 / 10 视频）：比它更多必然被上游拒绝，
 	// 本地拦住省一次出站与一条渠道健康样本。
 	if len(out.images) > grsaiMaxRefImages {
 		return nil, &relay.CallerParamError{Msg: fmt.Sprintf(
@@ -142,6 +142,10 @@ func grsaiClassifyRefs(items []grsaiRefItem) (*grsaiRefs, error) {
 	if len(out.audios) > grsaiMaxRefAudios {
 		return nil, &relay.CallerParamError{Msg: fmt.Sprintf(
 			"参考音频最多 %d 段（当前 %d 段）", grsaiMaxRefAudios, len(out.audios))}
+	}
+	if len(out.videos) > grsaiMaxRefVideos {
+		return nil, &relay.CallerParamError{Msg: fmt.Sprintf(
+			"参考视频最多 %d 段（当前 %d 段）", grsaiMaxRefVideos, len(out.videos))}
 	}
 	return out, nil
 }
@@ -253,9 +257,10 @@ var grsaiRatioSet = func() map[string]bool {
 
 // grsaiAspectOf 归一 wan / agnes 的画幅。
 //
-// `adaptive` 是**平台概念**（跟随首个素材），上游的枚举里没有它：本地 400 并给出
-// 6 个可用比例，比把 `adaptive` 发给上游换来一句「不支持的枚举」更可执行。
-func grsaiAspectOf(aspect, ratio string) (string, error) {
+// `video.wan` 协议（wan-3.0 / happywan）文档支持 `adaptive`，按协议层放行直传；
+// 具体模型是否支持由模型能力/文档约束，适配器不再按模型名拦截。
+// `video.agnes` 文档未声明 adaptive，仍本地 400 并列出 6 个可用比例。
+func grsaiAspectOf(proto, aspect, ratio string) (string, error) {
 	v := strings.TrimSpace(aspect)
 	if v == "" {
 		v = strings.TrimSpace(ratio)
@@ -268,11 +273,18 @@ func grsaiAspectOf(aspect, ratio string) (string, error) {
 		return v, nil
 	}
 	if strings.EqualFold(v, "adaptive") {
+		if proto == grsaiProtoVideoWan {
+			return "adaptive", nil
+		}
 		return "", &relay.CallerParamError{Msg: "该模型的画幅不支持 adaptive：请写具体比例（" +
 			strings.Join(grsaiRatios, " / ") + "）"}
 	}
+	avail := grsaiRatios
+	if proto == grsaiProtoVideoWan {
+		avail = append([]string{"adaptive"}, grsaiRatios...)
+	}
 	return "", &relay.CallerParamError{Msg: fmt.Sprintf(
-		"画幅 %q 不支持（可用：%s）", v, strings.Join(grsaiRatios, " / "))}
+		"画幅 %q 不支持（可用：%s）", v, strings.Join(avail, " / "))}
 }
 
 // grsaiOrientationOf 把画幅折成 minimax 唯一认识的朝向词。
@@ -346,7 +358,7 @@ func grsaiVideoSeconds(body *grsaiBody, req *relay.TaskSubmitRequest) (int64, er
 	if req != nil {
 		if req.OmitDuration || req.AutoDuration {
 			return 0, &relay.CallerParamError{Msg: "该模型要求显式时长：请在请求里写 seconds" +
-				"（整数秒，上限随模型：wan-3.0 2–30、agnes-video-2.5 4–12、minimax-h3 1–15）"}
+				"（整数秒，具体范围以模型能力为准）"}
 		}
 		if req.Seconds > 0 {
 			return req.Seconds, nil
@@ -372,6 +384,8 @@ var grsaiVideoLocalOnly = []string{
 	"image", "audio", "video", "first_frame", "last_frame",
 	"images", "audios", "videos",
 	"content", "metadata", "watermark", "callback_url",
+	// generate_audio 是平台规范键，映射为上游 wan 系列的布尔 audio；不能再原样透传。
+	"generate_audio",
 }
 
 // grsaiRequireAudioOf 读取 agnes 的 `requireAudio`（厂商原生键，值是**字符串**）。
@@ -400,6 +414,32 @@ func grsaiRequireAudioOf(raw json.RawMessage) (string, bool, error) {
 		return "false", true, nil
 	}
 	return "", false, &relay.CallerParamError{Msg: `requireAudio 只能是 "true" 或 "false"`}
+}
+
+// grsaiGenerateAudioOf 读取 happywan 的音频开关（平台规范键 generate_audio）。
+//
+// 平台顶层 `audio` 已被定义为“参考音频”并折进 input_reference，不能同时承载布尔开关；
+// 因此这里读 `generate_audio`，出站再翻译成上游的 `audio`。未传 = 沿用上游默认 true。
+func grsaiGenerateAudioOf(raw json.RawMessage) (bool, bool, error) {
+	s := strings.TrimSpace(string(raw))
+	if s == "" || s == "null" {
+		return false, false, nil
+	}
+	var b bool
+	if json.Unmarshal(raw, &b) == nil {
+		return b, true, nil
+	}
+	var str string
+	if json.Unmarshal(raw, &str) == nil {
+		v := strings.ToLower(strings.TrimSpace(str))
+		switch v {
+		case "true":
+			return true, true, nil
+		case "false":
+			return false, true, nil
+		}
+	}
+	return false, false, &relay.CallerParamError{Msg: "generate_audio 只能是布尔值 true / false"}
 }
 
 // grsaiBuildVideoPayload 把平台请求体重建成上游视频报文（白名单 + 原生键透传）。
@@ -469,6 +509,15 @@ func grsaiBuildVideoPayload(body *grsaiBody, opts *grsaiOptions, proto, upstream
 		}
 	}
 
+	generateAudio, hasGenerateAudio, gerr := grsaiGenerateAudioOf(grsaiRawOf(body.raw, "generate_audio"))
+	if gerr != nil {
+		return nil, gerr
+	}
+	if hasGenerateAudio && proto != grsaiProtoVideoWan {
+		return nil, &relay.CallerParamError{Msg: "generate_audio 只对 wan-video 系列有效：" +
+			"当前模型请删掉该字段"}
+	}
+
 	resolution, err := grsaiMapResolution(opts, proto, body.Resolution)
 	if err != nil {
 		return nil, err
@@ -495,11 +544,14 @@ func grsaiBuildVideoPayload(body *grsaiBody, opts *grsaiOptions, proto, upstream
 		}
 		payload["aspectRatio"] = orientation
 	} else {
-		aspect, aerr := grsaiAspectOf(body.AspectRatio, body.Ratio)
+		aspect, aerr := grsaiAspectOf(proto, body.AspectRatio, body.Ratio)
 		if aerr != nil {
 			return nil, aerr
 		}
 		payload["aspectRatio"] = aspect
+	}
+	if hasGenerateAudio {
+		payload["audio"] = generateAudio
 	}
 
 	if len(refs.images) > 0 {

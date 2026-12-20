@@ -229,6 +229,12 @@ var noBodyWriteEndpoints = map[string]bool{
 	// 自举轮换：POST 但没有任何入参 —— 换哪一把钥由鉴权时命中的凭证决定，
 	// 请求体带什么都不会被读取（带了反而会让人以为可以指定目标）。
 	"keys.self_rotate": true,
+	// 作品资产上传/提交：请求体是原始字节流（非 JSON），参数在 header 与路径上；
+	// 这里登记为「确实没有 JSON body」，避免文档给出一个不存在的字段表。
+	"works.asset_cover":   true,
+	"works.asset_video":   true,
+	"works.asset_project": true,
+	"works.submit":        true,
 }
 
 // TestMethodWithBodyHasBodyParam 保证写方法要么声明了 body，要么在白名单里。

@@ -17,6 +17,7 @@ import (
 	"lingdong-api/internal/pkg/netguard"
 	"lingdong-api/internal/pkg/response"
 	"lingdong-api/internal/pkg/siteurl"
+	"lingdong-api/internal/service/contract"
 	"lingdong-api/internal/service/grouptier"
 	"lingdong-api/internal/service/notify"
 	"lingdong-api/internal/service/payment"
@@ -110,6 +111,10 @@ func AdminConfigUpdate(c *gin.Context) {
 	if err := systemconfig.Update(c.Request.Context(), db.DB, c.GetUint64("user_id"), body); err != nil {
 		configFail(c, err)
 		return
+	}
+	if _, ok := body["site"]; ok {
+		// 契约快照缓存了浏览器面图标地址（基于 api_base_urls）；站点地址变更后立即失效重建。
+		contract.Invalidate()
 	}
 	keys := make([]string, 0, len(body))
 	for k := range body {

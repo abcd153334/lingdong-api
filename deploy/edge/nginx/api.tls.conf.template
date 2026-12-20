@@ -8,6 +8,13 @@
 #   - 完整节点（页面 + API 同一个进程）→ http://127.0.0.1:8088
 #   - 只有 API（cluster 的 api profile）→ http://backend:8080（compose 网络内，未发布到宿主）
 
+# 实时协作/任务/聊天/助手事件统一走 WebSocket（/api/canvas/realtime）。
+# snippets/proxy-common.conf 引用该变量：普通请求回空 Connection，升级请求透传 upgrade。
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
 server {
     listen 80;
     server_name __DOMAIN__;
@@ -36,9 +43,14 @@ server {
 
     # HSTS 默认关闭：按 edge/README.md 的上线顺序验证后再开启。
     # add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+    # 应用自带 nosniff 的响应先隐藏上游头再统一补一条，避免重复头合成 `nosniff, nosniff` 失效。
+    proxy_hide_header X-Content-Type-Options;
     add_header X-Content-Type-Options "nosniff" always;
 
     location = / { return 404; }
+
+    # 执行节点内部通道（/internal/canvas/*）仅限容器网络内直连后端，公网入口一律 404。
+    location ^~ /internal/ { return 404; }
 
     location / {
         include /etc/nginx/snippets/proxy-common.conf;

@@ -13,13 +13,18 @@ func mountPortal(api, portal *gin.RouterGroup) {
 	// 门户端点（会话 Cookie + CSRF 双提交）
 	//
 	// **CSRF 必须挂在组上，不能一个个端点补**：凭证改成 Cookie 之后，浏览器
-	// 会自动把会话票带上任何跨站请求；这里下面有 14 个写端点（充值、兑换、
-	// 建 KEY、删 KEY、转移返利…），漏挂一个就是一条可被第三方页面触发
-	// 的资金操作。CSRF() 内部对 GET/HEAD/OPTIONS 直接放行，所以整组挂不影响读端点。
+	// 会自动把会话票带上任何跨站请求。`portal` 组上挂着一整批写端点（充值、
+	// 兑换、建 KEY、删 KEY、转移返利…），其中绝大多数注册在 `mountUserAPI`
+	// 的 portal 段而不是本函数（本函数只有头像与 `/portal/auth/*`）——
+	// 逐个端点补 CSRF 必然漏，漏一个就是一条可被第三方页面触发的资金操作。
+	// CSRF() 内部对 GET/HEAD/OPTIONS 直接放行，所以整组挂不影响读端点。
 	portal.GET("/me", controller.Me)
 	// 累充进度：只有存在参与自动升级的分组时返回有效数据；
 	// 关闭时前端按 /portal/config 的 group_upgrade_enabled 根本不渲染、也不请求。
 	portal.GET("/group-progress", controller.PortalGroupProgress)
+	// 长期存储配额与用量（浏览器面）：与开放面 GET /api/user/storage/usage 同 service，
+	// 只把凭证从 Bearer 换成会话 Cookie。
+	portal.GET("/storage/usage", controller.LongTermFileUsage)
 	// 头像（浏览器面）：不落对象存储，编码成 data URL 直接写 users.avatar。
 	// 实现在 controller.avatarApply/avatarClear —— 与开放面 /api/user/me/avatar
 	// 共用同一份（同一动作的两个凭证面，校验与响应形状必须一致）。
@@ -30,8 +35,12 @@ func mountPortal(api, portal *gin.RouterGroup) {
 	//
 	// 与上面公开的 auth 组同前缀、不同子路径：gin 按具体 (method, path) 存
 	// handler 链，两组互不影响。分开声明是为了让「哪些要登录」一眼可见。
+	// 登出不依赖双提交令牌：ld_csrf 丢失（Cookie 被清/会话过期）时同源请求仍要能退出并清 Cookie；
+	// 跨站请求由 CSRFPublic 的 Origin/Sec-Fetch-Site 校验拒绝。
+	authLogout := api.Group("/portal/auth", middleware.UserAuth(), middleware.CSRFPublic())
+	authLogout.POST("/logout", controller.Logout)
+
 	authSelf := api.Group("/portal/auth", middleware.UserAuth(), middleware.CSRF())
-	authSelf.POST("/logout", controller.Logout)
 	authSelf.GET("/sessions", controller.ListSessions)
 	authSelf.POST("/sessions/revoke-all", controller.RevokeAllSessions)
 	authSelf.POST("/sessions/:id/revoke", controller.RevokeSession)

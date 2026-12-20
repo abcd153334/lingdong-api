@@ -63,6 +63,8 @@ var (
 	gcShapeLongTerm  = regexp.MustCompile(`^longterm/[0-9A-Za-z]{26}/\d+/[0-9A-Za-z]{26}/[A-Za-z0-9._-]{1,80}$`)
 	// 兼容上一版对象 key（无随机 token）：只用于识别并清理旧孤儿，不再写入。
 	gcShapeLongTermLegacy = regexp.MustCompile(`^longterm/\d+/[0-9A-Za-z]{26}/[A-Za-z0-9._-]{1,80}$`)
+	// 分享作品：works/<workULID>/<kind>/<assetULID>.<ext>；kind 固定三段。
+	gcShapeWorks = regexp.MustCompile(`^works/[0-9A-Za-z]{26}/(cover|video|project)/[0-9A-Za-z]{26}\.[a-z0-9]{2,8}$`)
 )
 
 // gcShapeOK 判定 key 是否属于受管形状。
@@ -76,6 +78,8 @@ func gcShapeOK(key string) bool {
 		return gcShapeIcons.MatchString(key)
 	case strings.HasPrefix(key, "longterm/"):
 		return gcShapeLongTerm.MatchString(key) || gcShapeLongTermLegacy.MatchString(key)
+	case strings.HasPrefix(key, "works/"):
+		return gcShapeWorks.MatchString(key)
 	}
 	return false
 }

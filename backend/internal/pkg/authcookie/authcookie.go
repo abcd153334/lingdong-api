@@ -20,19 +20,40 @@ import (
 // path 统一为根路径：门户与管理台共用同一票据，按路径划分会让 /admin 下拿不到会话。
 const path = "/"
 
-// SetSession 写入会话票与 CSRF 令牌。
+// SetSession 写入会话票与 CSRF 令牌，并把 CSRF 令牌同步放进响应头。
 //
-// SameSite=Lax 而不是 Strict：Strict 会让「从搜索引擎/邮件点进来的链接」
-// 一律不带 Cookie，用户看到的是「已登录却提示未登录」。
-// Lax 下跨站的 POST/PUT/DELETE 不带 Cookie，配合 CSRF 双提交已经足够。
+// SameSite 默认 Lax：同站子域（app.example.com ↔ api.example.com）的跨域 fetch
+// 仍会携带 Cookie；Strict 会让从搜索引擎/邮件点进来的链接不带 Cookie。
+// 真正跨站才配置 LD_COOKIE_SAMESITE=none（必须 Secure，且受浏览器第三方 Cookie 限制）。
+//
+// 响应头 X-CSRF-Token 是跨域 Web 获取双提交令牌的唯一可靠途径：API 域名的
+// host-only Cookie 对另一个域名的 document.cookie 不可见。
 func SetSession(c *gin.Context, ticket, csrf string, maxAge int) {
 	secure := secureFor(c)
-	c.SetSameSite(http.SameSiteLaxMode)
+	mode := sameSite()
+	if mode == http.SameSiteNoneMode {
+		secure = true
+	}
+	c.SetSameSite(mode)
 	// 会话票必须 HttpOnly：它是凭证本身，XSS 不该能读走它。
 	c.SetCookie(session.CookieName, ticket, maxAge, path, "", secure, true)
-	// CSRF 令牌**不设** HttpOnly：前端要读出来放进请求头（双提交），
-	// 这正是它的设计——攻击者能发请求但读不到这个值。
+	// CSRF 令牌**不设** HttpOnly：同源场景前端仍可从 Cookie 读取（双提交）。
 	c.SetCookie(session.CSRFCookieName, csrf, maxAge, path, "", secure, false)
+	if csrf != "" {
+		c.Header(session.CSRFHeaderName, csrf)
+	}
+}
+
+// sameSite 读取 LD_COOKIE_SAMESITE（默认 lax）。
+func sameSite() http.SameSite {
+	switch conf.EnvConfig().CookieSameSiteMode {
+	case "none":
+		return http.SameSiteNoneMode
+	case "strict":
+		return http.SameSiteStrictMode
+	default:
+		return http.SameSiteLaxMode
+	}
 }
 
 // Clear 清除会话票与 CSRF 令牌（登出、会话失效、改密后）。
@@ -41,9 +62,14 @@ func SetSession(c *gin.Context, ticket, csrf string, maxAge int) {
 // 前端仍然会把它放进请求头，而服务端已经没有会话可校验。
 func Clear(c *gin.Context) {
 	secure := secureFor(c)
-	c.SetSameSite(http.SameSiteLaxMode)
+	mode := sameSite()
+	if mode == http.SameSiteNoneMode {
+		secure = true
+	}
+	c.SetSameSite(mode)
 	c.SetCookie(session.CookieName, "", -1, path, "", secure, true)
 	c.SetCookie(session.CSRFCookieName, "", -1, path, "", secure, false)
+	c.Writer.Header().Del(session.CSRFHeaderName)
 }
 
 // Ticket 读取会话票据（空串表示未携带）。

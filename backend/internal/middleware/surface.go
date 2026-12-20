@@ -15,7 +15,7 @@ import (
 //   - /v1beta/        Gemini 协议面（google-genai / LangChain-ChatGoogle 直连）
 //   - /dashboard/     OpenAI 老客户端按老习惯直连的 billing 口
 //   - /api/user/      应用自助面（托管密钥、额度查询、应用用户登录），Bearer 鉴权
-//   - /api/apps/      应用的公开面（品牌 / 公告 / 版本三条，各自独立缓存策略）。
+//   - /api/apps/      应用的公开面（品牌 / 公告 / 版本 / 作品 / 插件目录，各自独立缓存策略）。
 //     终端在用户登录之前就要展示品牌与"检查更新"，纯 API 节点也必须提供；
 //     返回体是白名单，不含任何经营数据
 //   - /api/pay/       支付回调（回调固定主站，但渠道重试/DNS 变更可能落到任意节点）

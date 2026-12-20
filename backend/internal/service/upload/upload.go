@@ -51,6 +51,9 @@ var (
 	// 与 ErrStorageUnavailable 分开：那个是「后端抖了」，这个是「写哪都没定」。
 	// **绝不回落本地磁盘** —— 否则文件会写进容器层，重建即消失，而管理台一切正常。
 	ErrStorageNotConfigured = errors.New("平台尚未配置存储位置")
+	// ErrStorageVersioned 表示目标桶开启了版本控制：Delete 只产生删除标记，
+	// 对象永远删不掉、账单照付。写入前就拦住，避免制造一批删不掉的素材。
+	ErrStorageVersioned = errors.New("存储桶开启了版本控制，文件无法被安全删除")
 )
 
 // storageDead 判断错误是否属于「后端没了」（配置问题）。
@@ -199,6 +202,13 @@ func typeGate(s uploadcfg.Settings, ext string, head []byte) bool {
 	}
 	family, danger := sniff(head)
 	return !danger && uploadcfg.FamiliesForKind(kind)[family]
+}
+
+// ValidateType 是 typeGate 的导出封装，供作品分享等域复用同一份「后缀 × 魔数」判据。
+//
+// 只读当前 uploads 配置，不写任何状态；调用方不得在别处再复制一套魔数表。
+func ValidateType(ext string, head []byte) bool {
+	return typeGate(uploadcfg.Current(), uploadcfg.NormalizeExt(ext), head)
 }
 
 // withExt 把文件名换成指定后缀（压缩改变输出格式时用）。

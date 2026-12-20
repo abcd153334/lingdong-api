@@ -158,7 +158,7 @@ async function stub(page: Page, opts?: { detail?: (id: number) => unknown }): Pr
         return route.fulfill({
           json: envelope({
             items: [
-              { id: 5, slug: "web-portal", name: "web-portal", display_name: "官网门户", status: 1 },
+              { id: 5, slug: "web-portal", name: "web-portal", display_name: "示例应用", status: 1 },
             ],
             truncated: false,
           }),
@@ -362,7 +362,7 @@ test.describe("调用日志 · 按应用筛选", () => {
     await expect(page.locator(".tbl thead")).toContainText("应用");
 
     await page.getByRole("combobox", { name: "应用" }).click();
-    await page.getByRole("option", { name: /官网门户/ }).click();
+    await page.getByRole("option", { name: /示例应用/ }).click();
 
     // 列表与 analytics 是**两条**请求：只改 where() 不改 AnalyticsData 时，
     // 图表会停在"全站口径"而列表已经收敛 —— 这个用例就是那条防线的端到端版本。

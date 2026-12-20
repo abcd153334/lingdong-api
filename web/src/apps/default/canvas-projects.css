@@ -1,0 +1,70 @@
+.cp-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.cp-stat {
+  display: flex;
+  gap: 16px;
+  color: var(--t2);
+  font-size: 12px;
+}
+
+.cp-stat b {
+  color: var(--t1);
+  font-variant-numeric: tabular-nums;
+}
+
+.cp-row {
+  display: grid;
+  grid-template-columns: minmax(180px, 2.2fr) 1.1fr 0.8fr 0.9fr 1.1fr 0.7fr;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+}
+
+.cp-row--head {
+  color: var(--t3);
+  font-size: 12px;
+  font-weight: 500;
+  background: var(--bg-2);
+  border-bottom: 1px solid var(--border);
+}
+
+.cp-row__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--t1);
+}
+
+.cp-row__actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+.cp-row__actions button {
+  border: 0;
+  background: transparent;
+  color: var(--t2);
+  cursor: pointer;
+  font-size: 12px;
+  padding: 2px 4px;
+  border-radius: 4px;
+}
+
+.cp-row__actions button:hover {
+  color: var(--t1);
+  background: var(--bg-2);
+}
+
+.cp-row__actions button.danger {
+  color: var(--danger);
+}

@@ -20,6 +20,11 @@ type Module interface {
 	AdminTabs() []AdminTab
 	// RegisterPublic 在 /api/apps 公开组上注册模块自己的公开接口。
 	RegisterPublic(rg *gin.RouterGroup)
+	// RegisterUserRead 在「已鉴权 → ScopeGuard」的 /api/apps 分组上注册用户只读接口。
+	// 调用方必须先挂 UserTokenAuth：ScopeGuard 依赖它写入的 user_id。
+	RegisterUserRead(rg *gin.RouterGroup)
+	// RegisterUserWrite 同上，但分组挂的是 SessionTokenAuth（仅会话票）。
+	RegisterUserWrite(rg *gin.RouterGroup)
 	// RegisterAdmin 在已挂管理员鉴权的 /api/admin 组上注册模块自己的管理接口。
 	RegisterAdmin(rg *gin.RouterGroup)
 }

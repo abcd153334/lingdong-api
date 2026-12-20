@@ -2,10 +2,9 @@ package model
 
 import "time"
 
-// Media 是官网模块上传的图片/视频对象。
+// Media 是应用插件包与图标上传的对象。
 //
-// 与核心 icons 表分开：图标上限 512KB 且只收 png/jpeg/webp；
-// 官网首屏视频/作品要允许 64MB 与 mp4/webm。
+// 与核心 icons 表分开：插件包为 zip、插件图标为图片，按应用维度去重。
 type Media struct {
 	ID    string `gorm:"size:26;primaryKey"`
 	AppID uint64 `gorm:"not null"`
@@ -29,6 +28,6 @@ func (Media) TableName() string { return "app_default_media" }
 
 // 媒资种类。进库也进校验分支，不要随意改名。
 const (
-	MediaKindImage = "image"
-	MediaKindVideo = "video"
+	MediaKindImage   = "image"
+	MediaKindPackage = "package"
 )

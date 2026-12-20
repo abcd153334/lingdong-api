@@ -92,6 +92,31 @@ if [ "$pulled" = "0" ]; then
   TAG="$TAG_ARG" compose build
 fi
 
+# 辅助服务镜像（plugin-runner / canvas-worker）：新版编排新增，缺了它们
+# `compose up` 会临时本地构建（慢、且真实部署目录可能没有完整源码）或直接失败。
+# --pull 路径必须和 backend 一样优先拉发布镜像，拉不到再按服务本地构建。
+ensure_service_image() {
+  local svc="$1" img="$2"
+  if docker image inspect "$img" >/dev/null 2>&1; then
+    return 0
+  fi
+  if [ "$PULL" = "1" ]; then
+    log "拉取发布镜像 $img（服务 $svc）"
+    if TAG="$TAG_ARG" compose pull "$svc" >/dev/null 2>&1 && docker image inspect "$img" >/dev/null 2>&1; then
+      return 0
+    fi
+    warn "拉不到 $img（网络或仓库权限），改用本地构建（服务 $svc）"
+    TAG="$TAG_ARG" compose build "$svc" || die "构建服务 $svc 镜像失败（$img）"
+  fi
+  docker image inspect "$img" >/dev/null 2>&1 || die "构建后找不到镜像 $img（服务 $svc）"
+}
+runner_repo="$(read_env LD_RUNNER_IMAGE '')"
+[ -n "$runner_repo" ] || runner_repo="lingdong-plugin-runner"
+worker_repo="$(read_env LD_CANVAS_WORKER_IMAGE '')"
+[ -n "$worker_repo" ] || worker_repo="lingdong-canvas-worker"
+ensure_service_image plugin-runner "$runner_repo:$TAG_ARG"
+ensure_service_image canvas-worker-agent "$worker_repo:$TAG_ARG"
+
 backend_id="$(docker image inspect -f '{{.Id}}' "$IMG" 2>/dev/null || true)"
 [ -n "$backend_id" ] || die "构建/拉取后找不到镜像 $IMG"
 

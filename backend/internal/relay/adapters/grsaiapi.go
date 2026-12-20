@@ -19,7 +19,7 @@ import (
 // Grsai 适配器：Grsai（grsaiapi.com）聚合上游，一个密钥可调视频与图像多类模型。
 //
 // 设计要点（改动前先读）：
-//  1. **一个提交端点 + 一个查询端点**。九个模型共用 `POST /v1/api/generate`，
+//  1. **一个提交端点 + 一个查询端点**。内置默认档案共用 `POST /v1/api/generate`，
 //     靠 `model` 与字段形状区分图像 / 视频，因此子协议（SubKind）只用于留痕与
 //     日志归因，查询路径恒为 `GET /v1/api/result?id=<task_id>`（id 是**查询参数**，
 //     不是路径段 —— 写成 `/{id}` 不会报错，只会让每次轮询 404、任务跑到超时退费）。
@@ -39,6 +39,9 @@ const (
 	// grsaiProtoImage 是六个 gpt-image 型号共用的一套形状（差别只在价目档位
 	// 与「收不收比例写法」，由同一张像素表覆盖）。
 	grsaiProtoImage = "image"
+	// grsaiProtoImageNano 是 Nano Banana 系列（Gemini 图像）的协议：与 gpt-image 的
+	// 差别是出站字段为 `imageSize` + `aspectRatio`（比例词），不是像素换算。
+	grsaiProtoImageNano = "image.nano-banana"
 	// 视频三协议唯一的差别是 `videos[]` 的元素形状与画幅表达方式：
 	//   wan    元素只有 {url}，画幅是 6 个比例；
 	//   agnes  元素带 startSeconds + requireAudio（字符串），画幅同上；
@@ -50,7 +53,7 @@ const (
 
 // 上游路径。
 const (
-	// grsaiSubmitPath 是九个模型唯一的提交端点。
+	// grsaiSubmitPath 是所有 Grsai 模型唯一的提交端点。
 	grsaiSubmitPath = "/v1/api/generate"
 	// grsaiResultPath 是查询端点；任务号以 `?id=` 传入（不拼路径）。
 	grsaiResultPath = "/v1/api/result"
@@ -62,13 +65,15 @@ const (
 	grsaiMaxPromptRunes  = 20000
 	grsaiMaxTaskIDLen    = 128
 	grsaiMaxPathLen      = 200
-	// grsaiMaxRefImages / grsaiMaxRefAudios 是**平台侧**的素材上限（取九个模型里最宽的那个）。
+	// grsaiMaxRefImages / grsaiMaxRefAudios / grsaiMaxRefVideos 是**平台侧**的素材上限
+	// （取所有模型里最宽的那个：happywan 50 图 / 10 音 / 10 视频）。
 	//
 	// 为什么不做成「按模型判张数」：上游对超量的回答是一句明确的 400，
 	// 而平台替上游判能力会在上游扩容时先把自己的用户挡在门外。
 	// 这里只挡「必然失败且会白占一次渠道健康」的明显超量。
-	grsaiMaxRefImages = 10
-	grsaiMaxRefAudios = 5
+	grsaiMaxRefImages = 50
+	grsaiMaxRefAudios = 10
+	grsaiMaxRefVideos = 10
 )
 
 // grsaiDefaultBase 是渠道默认 Base URL（全球节点；国内节点由运营改 base_url 即可，路径相同）。
@@ -115,7 +120,7 @@ const grsaiAdapterID = "grsai"
 func (Grsai) Caps() []string { return []string{"video", "image", "edit_image"} }
 
 // SupportsDeclarativeConfig 显式声明不支持声明式配置：路径与鉴权由本适配器固定，
-// auth_header 之类的渠道级改写会让九个模型互相污染。
+// auth_header 之类的渠道级改写会让同渠道的模型互相污染。
 func (Grsai) SupportsDeclarativeConfig() bool { return false }
 
 // SupportsEndpoint 声明本适配器承接哪些**同步**端点。
@@ -165,22 +170,26 @@ type grsaiProfile struct {
 	Family string
 }
 
-// grsaiModels 是对外模型 ID → 上游档案（内置九个型号，开箱可用）。
+// grsaiModels 是对外模型 ID → 上游档案（内置默认档案，开箱可用）。
 //
-// 厂商再出 `wan-3.1` / `gpt-image-2.7-sunburst` 时**不需要改这里**：
-// grsaiMatchFamily 按平台模型 ID 的前缀推断协议，上游真名由绑定的 upstream_model 提供。
+// 这张表只是**默认推断**，不是允许列表：厂商再出 `wan-3.1` / `happywan-2` /
+// `nano-banana-4` / `gpt-image-2.7-sunburst` 时不需要改这里（族前缀推断）；
+// 命名无法推断时，在渠道 adapter_options.model_overrides 里为该模型显式指定协议即可。
+// 上游真名由绑定的 upstream_model 提供，这里只作兜底与文档锚点。
 var grsaiModels = map[string]grsaiProfile{
 	// 视频
 	"wan-3.0":         {Protocol: grsaiProtoVideoWan, Upstream: "wan-3.0"},
+	"happywan":        {Protocol: grsaiProtoVideoWan, Upstream: "happywan"},
 	"agnes-video-2.5": {Protocol: grsaiProtoVideoAgnes, Upstream: "agnes-video-2.5"},
 	"minimax-h3":      {Protocol: grsaiProtoVideoMinimax, Upstream: "minimax-h3"},
-	// 图像（同一套形状，差别只在价目档位与上游是否接受比例写法）
+	// 图像（gpt-image：档位+画幅换算像素；nano-banana：imageSize + 比例）
 	"gpt-image-2.5":          {Protocol: grsaiProtoImage, Upstream: "gpt-image-2.5"},
 	"gpt-image-2.5-flare":    {Protocol: grsaiProtoImage, Upstream: "gpt-image-2.5-flare"},
 	"gpt-image-2.5-sunburst": {Protocol: grsaiProtoImage, Upstream: "gpt-image-2.5-sunburst"},
 	"gpt-image-2.6":          {Protocol: grsaiProtoImage, Upstream: "gpt-image-2.6"},
 	"gpt-image-2.6-flare":    {Protocol: grsaiProtoImage, Upstream: "gpt-image-2.6-flare"},
 	"gpt-image-2.6-sunburst": {Protocol: grsaiProtoImage, Upstream: "gpt-image-2.6-sunburst"},
+	"nano-banana-3":          {Protocol: grsaiProtoImageNano, Upstream: "nano-banana-3"},
 }
 
 // grsaiProtocols / grsaiProtocolList 由 options_schema.go 的有序表派生，避免两处各写一份。
@@ -205,6 +214,8 @@ var grsaiFamilyOrder = []struct {
 	Name     string
 }{
 	{Prefix: "gpt-image", Protocol: grsaiProtoImage, Name: "gpt-image"},
+	{Prefix: "nano-banana", Protocol: grsaiProtoImageNano, Name: "nano-banana"},
+	{Prefix: "happywan", Protocol: grsaiProtoVideoWan, Name: "happywan"},
 	{Prefix: "wan", Protocol: grsaiProtoVideoWan, Name: "wan"},
 	{Prefix: "agnes", Protocol: grsaiProtoVideoAgnes, Name: "agnes"},
 	{Prefix: "minimax", Protocol: grsaiProtoVideoMinimax, Name: "minimax"},
@@ -381,7 +392,7 @@ func parseGrsaiOptions(raw []byte) (*grsaiOptions, error) {
 	}
 
 	for proto, m := range doc.ResolutionMap {
-		if !grsaiProtocols[proto] || proto == grsaiProtoImage {
+		if !grsaiVideoProtocolSet[proto] {
 			return nil, grsaiCfgErr("resolution_map."+proto,
 				"只能配置视频子协议（可选："+grsaiVideoProtocolList+"）")
 		}
@@ -494,9 +505,10 @@ func grsaiResolveProfile(opts *grsaiOptions, modelID, bodyModel string) (grsaiPr
 	ov, hasOv := opts.overrides[id]
 	if !hasBase && !hasOv {
 		return grsaiProfile{}, id, grsaiCfgErr("model_overrides", fmt.Sprintf(
-			"模型 %s 不是内置型号，也不属于任何已知协议族（可用：%s）；"+
-				"请为该模型写一条 model_overrides（{\"protocol\": \"…\", \"upstream_model\": \"…\"}）",
-			id, grsaiFamilyList))
+			"模型 %s 无法确定协议（内置默认档案与族前缀均未命中）；"+
+				"请在渠道 adapter_options.model_overrides 中为该模型指定 protocol"+
+				"（内置档案只是默认，不是白名单；可用协议：%s）",
+			id, grsaiProtocolList))
 	}
 	if hasOv {
 		if ov.Protocol != "" {
@@ -577,6 +589,8 @@ func (Grsai) SubmitTask(ctx context.Context, cfg *relay.ChannelConfig, req *rela
 	switch profile.Protocol {
 	case grsaiProtoImage:
 		payload, err = grsaiBuildImagePayload(&body, upstream, grsaiImageSizeOf(&body))
+	case grsaiProtoImageNano:
+		payload, err = grsaiBuildNanoImagePayload(&body, upstream, grsaiImageSizeOf(&body))
 	default:
 		payload, err = grsaiBuildVideoPayload(&body, opts, profile.Protocol, upstream, req)
 	}

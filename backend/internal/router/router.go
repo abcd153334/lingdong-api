@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	"fmt"
 	"net"
+	"net/http"
 	"os"
 	"strings"
 	"time"
@@ -149,6 +150,9 @@ func New() *gin.Engine {
 				controller.FileDirect(c)
 			case strings.HasPrefix(c.Request.URL.Path, "/sf/"):
 				controller.LongTermFileDirect(c)
+			case c.Request.URL.Path == "/canvas" || strings.HasPrefix(c.Request.URL.Path, "/canvas/"):
+				// Web 端已独立部署，服务端不再提供 /canvas/ 静态页。
+				c.Status(http.StatusNotFound)
 			default:
 				// 最后才是前端页面：SPA 的深链（/admin/docs、/portal/keys…）都不在路由表里，
 				// 由内嵌产物兜底。必须放在 /v1、/f 之后 —— 否则 API 拼错路径会被答成 200 + HTML。
@@ -165,7 +169,8 @@ func New() *gin.Engine {
 	mountPublic(r, api)
 	mountPortal(api, portal)
 	mountUserAPI(r, portal)
-	mountAdmin(api)
+	adminGroup := mountAdmin(api)
+	mountCanvas(r, adminGroup)
 	mountGateway(r)
 
 	return r

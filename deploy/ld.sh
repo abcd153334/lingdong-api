@@ -37,6 +37,9 @@ case "${1-}" in
   up)
     shift
     pull=0; args=()
+    # args 常为空：bash < 4.4（CentOS 7 自带 4.2）在 `set -u` 下展开空数组的
+    # `"${args[@]}"` 会直接报 unbound variable，所以下面各展开处统一写成
+    # `"${args[@]+"${args[@]}"}"` —— 空时展开成零个词，非空时逐个保留（含空格）。
     for a in "$@"; do
       case "$a" in
         --pull) pull=1 ;;
@@ -105,15 +108,18 @@ case "${1-}" in
     if [ "$pull" = "1" ]; then
       # --pull 拉预构建镜像（几十秒）。拉不到就**自动退回本地构建**：
       # 国内服务器访问 ghcr.io 时通时不通，在这里硬失败等于把用户堵在门外。
-      if compose pull backend; then
-        compose up -d --remove-orphans "${args[@]}"
+      # 必须把应用服务镜像一起拉齐（runner / canvas-worker），只拉 backend 会让
+      # 新编排里的其余服务在 compose up 时临时构建甚至直接失败。
+      svc_list="$(app_services)"
+      if compose pull $svc_list; then
+        compose up -d --remove-orphans "${args[@]+"${args[@]}"}"
       else
         echo "⚠ 拉取预构建镜像失败（网络或仓库权限），改用本地构建" >&2
-        compose up -d --build --remove-orphans "${args[@]}"
+        compose up -d --build --remove-orphans "${args[@]+"${args[@]}"}"
       fi
     else
       # 默认构建：验的是"这份 checkout 能不能跑"。镜像已存在时 Docker 会复用层缓存。
-      compose up -d --build --remove-orphans "${args[@]}"
+      compose up -d --build --remove-orphans "${args[@]+"${args[@]}"}"
     fi
     bash "$DIR/scripts/healthcheck.sh" --wait 900 --require-db
     # 记账：让 deploy/.release 与"正在跑的版本"一致。
@@ -133,7 +139,7 @@ case "${1-}" in
     # 不加 -t：让 compose 使用各服务的 stop_grace_period（默认 10s 会硬切在途请求）
     compose down "$@"
     ;;
-  restart)     compose restart backend ;;
+  restart)     compose restart $(app_services) ;;
   ps)          compose ps ;;
   logs)
     svc="${2:-backend}"

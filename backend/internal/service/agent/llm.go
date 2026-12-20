@@ -47,8 +47,11 @@ type ToolCall struct {
 	Truncated bool
 }
 
-// chatOutcome 是一轮 LLM 调用的结果。
-type chatOutcome struct {
+// ChatOutcome 是一轮 LLM 调用的结果。
+//
+// 导出是给用户级助手复用：它用用户自己的适配器/密钥跑同一套工具循环，
+// 帧聚合与用量口径必须与平台侧只有一份实现。
+type ChatOutcome struct {
 	Content   string
 	ToolCalls []ToolCall
 	// Reasoning 是推理型模型的思维链（`reasoning_content`）。
@@ -111,7 +114,7 @@ type chatRequest struct {
 // onDelta / onReasoning 返回错误（客户端断开）时立即中止；此时已产生的用量仍会回传，
 // 调用方要按 aborted 记账 —— "断了就当作没发生"会让预算闸永远算不准。
 func StreamChat(ctx context.Context, modelID string, messages []Message, tools []ToolSpec,
-	maxTokens int, onDelta func(string) error, onReasoning func(string) error) (*chatOutcome, error) {
+	maxTokens int, onDelta func(string) error, onReasoning func(string) error) (*ChatOutcome, error) {
 
 	if modelID == "" {
 		return nil, ErrModelUnavailable
@@ -157,64 +160,8 @@ func StreamChat(ctx context.Context, modelID string, messages []Message, tools [
 		}
 		tried++
 		cfg := relay.ChannelConfigFor(cand.Channel, ref.Key)
-		req := &relay.RelayRequest{Model: cand.UpstreamModel, ModelID: modelID, Body: body}
-
-		callCtx, cancel := context.WithTimeout(ctx, llmTimeout)
-		out := &chatOutcome{}
-		emitted := false
-		agg := newToolAggregator()
-		res, cerr := adapter.StreamChat(callCtx, cfg, req, func(f relay.SSEFrame) error {
-			out.Frames++
-			if u := f.Usage; u != nil {
-				out.TokensIn = int(u.PromptTokens)
-				out.TokensOut = int(u.CompletionTokens)
-			}
-			text, reason, err := agg.feed(f.Data)
-			if err != nil {
-				// 非 OpenAI 形状的帧：忽略而不是中断。规格适配器可能透传别的协议，
-				// 直接失败会让"能跑但形状不同"的上游彻底不可用。
-				return nil
-			}
-			if reason != "" {
-				out.Reasoning += reason
-				// 思维链一旦出字同样不能换渠道：换了就是两段不相干的推理拼在一起。
-				emitted = true
-				if onReasoning != nil {
-					if err := onReasoning(reason); err != nil {
-						return err
-					}
-				}
-			}
-			if text == "" {
-				return nil
-			}
-			out.Content += text
-			if !emitted {
-				emitted = true
-			}
-			if onDelta != nil {
-				return onDelta(text)
-			}
-			return nil
-		})
-		cancel()
-
-		if res != nil {
-			out.UpstreamID = res.UpstreamRequestID
-			out.TokensIn = int(res.Usage.PromptTokens)
-			out.TokensOut = int(res.Usage.CompletionTokens)
-			if out.TokensIn == 0 && out.TokensOut == 0 && out.Content != "" {
-				// 上游没给 usage：估算并标记，避免预算闸把免费调用算成 0。
-				out.TokensIn = estimateTokens(messages)
-				out.TokensOut = estimateTokensText(out.Content)
-				out.Estimated = true
-			}
-			if res.ErrorMsg != "" && cerr != nil {
-				out.Content = strings.TrimSpace(out.Content)
-			}
-		}
-		out.ToolCalls = agg.result()
-
+		out, emitted, cerr := streamOnce(ctx, adapter, cfg, cand.UpstreamModel, modelID, body,
+			messages, onDelta, onReasoning)
 		if cerr != nil {
 			// 已吐字：不换渠道（前端会看到两段拼接的内容），把错误如实回传。
 			if emitted {
@@ -233,6 +180,122 @@ func StreamChat(ctx context.Context, modelID string, messages []Message, tools [
 		lastErr = ErrModelUnavailable
 	}
 	return nil, lastErr
+}
+
+// StreamChatWithAdapter 用**显式适配器与渠道**跑一次流式对话（用户 BYOK 模型）。
+//
+// 与 StreamChat 共用帧聚合、工具合并与 token 估算；区别只在“谁提供适配器/密钥”。
+// 不做候选切换：BYOK 只有一条用户配置，换渠道等于换用户的密钥。
+func StreamChatWithAdapter(
+	ctx context.Context, adapter relay.Adapter, cfg *relay.ChannelConfig,
+	modelID, upstreamModel string, messages []Message, tools []ToolSpec, maxTokens int,
+	onDelta func(string) error, onReasoning func(string) error,
+) (*ChatOutcome, error) {
+
+	if adapter == nil || cfg == nil {
+		return nil, ErrModelUnavailable
+	}
+	body, err := json.Marshal(chatRequest{
+		Model: modelID, Messages: messages, Tools: tools, Stream: true, MaxTokens: maxTokens,
+	})
+	if err != nil {
+		return nil, err
+	}
+	out, _, err := streamOnce(ctx, adapter, cfg, upstreamModel, modelID, body, messages, onDelta, onReasoning)
+	if err != nil {
+		return out, err
+	}
+	if out.Frames == 0 && out.Content == "" && len(out.ToolCalls) == 0 && out.Reasoning == "" {
+		return out, ErrUpstreamEmpty
+	}
+	return out, nil
+}
+
+// streamOnce 是单次流式调用的唯一实现（StreamChat / StreamChatWithAdapter 共用）。
+func streamOnce(
+	ctx context.Context, adapter relay.Adapter, cfg *relay.ChannelConfig,
+	upstreamModel, modelID string, body []byte, messages []Message,
+	onDelta func(string) error, onReasoning func(string) error,
+) (*ChatOutcome, bool, error) {
+
+	req := &relay.RelayRequest{Model: upstreamModel, ModelID: modelID, Body: body}
+	callCtx, cancel := context.WithTimeout(ctx, llmTimeout)
+	defer cancel()
+
+	out := &ChatOutcome{}
+	emitted := false
+	agg := newToolAggregator()
+	res, cerr := adapter.StreamChat(callCtx, cfg, req, func(f relay.SSEFrame) error {
+		out.Frames++
+		if u := f.Usage; u != nil {
+			out.TokensIn = int(u.PromptTokens)
+			out.TokensOut = int(u.CompletionTokens)
+		}
+		text, reason, err := agg.feed(f.Data)
+		if err != nil {
+			// 非 OpenAI 形状的帧：忽略而不是中断。规格适配器可能透传别的协议，
+			// 直接失败会让"能跑但形状不同"的上游彻底不可用。
+			return nil
+		}
+		if reason != "" {
+			out.Reasoning += reason
+			// 思维链一旦出字同样不能换渠道：换了就是两段不相干的推理拼在一起。
+			emitted = true
+			if onReasoning != nil {
+				if err := onReasoning(reason); err != nil {
+					return err
+				}
+			}
+		}
+		if text == "" {
+			return nil
+		}
+		out.Content += text
+		if !emitted {
+			emitted = true
+		}
+		if onDelta != nil {
+			return onDelta(text)
+		}
+		return nil
+	})
+
+	if res != nil {
+		out.UpstreamID = res.UpstreamRequestID
+		out.TokensIn = int(res.Usage.PromptTokens)
+		out.TokensOut = int(res.Usage.CompletionTokens)
+		if out.TokensIn == 0 && out.TokensOut == 0 && out.Content != "" {
+			// 上游没给 usage：估算并标记，避免预算闸把免费调用算成 0。
+			out.TokensIn = estimateTokens(messages)
+			out.TokensOut = estimateTokensText(out.Content)
+			out.Estimated = true
+		}
+		if res.ErrorMsg != "" && cerr != nil {
+			out.Content = strings.TrimSpace(out.Content)
+		}
+	}
+	out.ToolCalls = agg.result()
+	return out, emitted, cerr
+}
+
+// AssistantToolMessage 构造一条回显 tool_calls 的 assistant 消息。
+//
+// 给外部工具循环（用户级助手）复用：`wireToolCall` 是包内类型，外部无法拼装，
+// 直接暴露构造函数比导出整套 wire 结构更不容易拼错。
+func AssistantToolMessage(content string, calls []ToolCall) Message {
+	wire := make([]wireToolCall, 0, len(calls))
+	for _, c := range calls {
+		wire = append(wire, wireToolCall{
+			ID: c.ID, Type: "function",
+			Function: wireFunctionCall{Name: c.Name, Arguments: c.Arguments},
+		})
+	}
+	return Message{Role: "assistant", Content: content, ToolCalls: wire}
+}
+
+// ToolResultMessage 构造一条 tool 结果消息。
+func ToolResultMessage(callID, name, content string) Message {
+	return Message{Role: "tool", ToolCallID: callID, Name: name, Content: content}
 }
 
 // toolAggregator 按 index 合并 tool_calls 分片。

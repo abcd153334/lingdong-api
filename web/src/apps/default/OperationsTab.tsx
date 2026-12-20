@@ -95,7 +95,7 @@ function OperationsForm({
   const reset = () => setForm(base);
 
   return (
-    <div className="tab-panel app-ops">
+    <div className="tab-panel">
       <section className="card">
         <h3 className="blk-title">自定义模型</h3>
         <p className="muted">
@@ -148,8 +148,8 @@ function OperationsForm({
           </div>
         ) : null}
 
-        <div className="site-tab-foot">
-          <span className={dirty ? "site-tab-foot__hint is-on" : "site-tab-foot__hint"}>
+        <div className="app-tab-foot">
+          <span className={dirty ? "app-tab-foot__hint is-on" : "app-tab-foot__hint"}>
             {dirty ? "本页有未保存改动" : "本页已保存"}
           </span>
           <button type="button" className="btn btn-ghost btn-sm" onClick={reset} disabled={!dirty || save.isPending}>

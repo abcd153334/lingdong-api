@@ -78,6 +78,7 @@ func mountPublic(r *gin.Engine, api *gin.RouterGroup) {
 		h    gin.HandlerFunc
 	}{
 		{"/:slug/profile", "apps.profile", controller.AppProfilePublic},
+		{"/:slug/docs", "apps.docs", controller.AppDocsPublic},
 		{"/:slug/notices", "apps.notices", controller.AppNoticesPublic},
 		{"/:slug/release", "apps.release", controller.AppReleasePublic},
 	} {
@@ -88,6 +89,26 @@ func mountPublic(r *gin.Engine, api *gin.RouterGroup) {
 	// 放在核心三条公开面之后，静态段优先，不会互相抢占。
 	for _, m := range appregistry.Modules() {
 		m.RegisterPublic(pubApp)
+	}
+
+	// 应用模块的用户面（作品分享等）：必须与公开面分开挂。
+	//
+	// 公开面组上先挂了 ScopeGuard，而 Guard 的判据是「鉴权中间件已经写入 user_id」；
+	// 用户路由若留在公开组，请求会在鉴权之前被 Guard 判 401 ——
+	// 表现就是「明明已登录，点分享却弹登录窗」。这里把鉴权固定放在 Guard 之前。
+	userAppRead := r.Group("/api/apps",
+		middleware.Audit(), middleware.PublicNoStore(),
+		middleware.RateLimitN(120, "user_auth"), middleware.UserTokenOrCookieAuth(),
+		middleware.RateLimitN(120, "works_ro"), middleware.ScopeGuard())
+	userAppWrite := r.Group("/api/apps",
+		middleware.Audit(), middleware.PublicNoStore(),
+		middleware.RateLimitN(120, "user_auth"), middleware.SessionTokenOrCookieAuth(),
+		// Cookie 会话的写请求必须过 CSRF；Bearer 面（桌面/脚本）不受影响。
+		middleware.CSRFForCookie(),
+		middleware.RateLimitN(30, "works_write"), middleware.ScopeGuard())
+	for _, m := range appregistry.Modules() {
+		m.RegisterUserRead(userAppRead)
+		m.RegisterUserWrite(userAppWrite)
 	}
 
 	// Prometheus 指标（B7）：`LD_METRICS_HTTP=1` **且** 配置了 `LD_METRICS_TOKEN` 才挂载。

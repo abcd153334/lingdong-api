@@ -87,4 +87,28 @@ else
   ng "drain.sh 缺少有限宽限：长连接会让升级卡在排空处"
 fi
 
+# 8) 升级必须覆盖全部应用服务（backend + plugin-runner + canvas-worker-*），
+#    只起 backend 会让新增能力在升级后静默缺席。
+if grep -q 'app_services' deploy/scripts/upgrade.sh deploy/scripts/lib/compose.sh \
+   && grep -q 'up -d --no-deps \$APP_SERVICES' deploy/scripts/upgrade.sh; then
+  ok "upgrade --app-only 启动全部应用服务（app_services）"
+else
+  ng "upgrade --app-only 仍只启动 backend：新服务不会随升级拉起"
+fi
+
+# 9) 暂存升级必须把暂存 .env 新增键回写真实 deploy/.env：
+#    promoteDeploy 有意跳过 .env，而新 compose 对新增密钥使用 :? 强校验。
+if grep -q 'sync_staged_env_to_real' deploy/scripts/init-env.sh; then
+  ok "init-env 在暂存路径回写真实 deploy/.env 缺失键"
+else
+  ng "init-env 缺少暂存 .env 缺失键回写：升级后真实 .env 缺新键会让 compose 直接失败"
+fi
+
+# 10) tag-release --pull 必须同时准备辅助服务镜像（runner / canvas-worker）。
+if grep -q 'ensure_service_image' deploy/scripts/tag-release.sh; then
+  ok "tag-release 准备辅助服务镜像（runner / canvas-worker）"
+else
+  ng "tag-release 缺少辅助服务镜像准备：--pull 升级后新服务无镜像"
+fi
+
 exit "$fail"

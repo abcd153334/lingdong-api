@@ -25,7 +25,7 @@ export interface PageTabsProps<K extends string> {
    * 所以不会把五份数据一次全拉下来。
    */
   keepMounted?: boolean;
-  /** 页签条上方的附加内容（如官网配置的状态/保存条）。与页签条一起吸附。 */
+  /** 页签条上方的附加内容（如模块页签的状态/保存条）。与页签条一起吸附。 */
   header?: ReactNode;
   /** render-prop：默认只渲染当前面板（不构造全部），开启 keepMounted 后渲染已访问过的那些 */
   children: (tab: K) => ReactNode;
@@ -101,7 +101,6 @@ export function PageTabPanels<K extends string>({
   idPrefix,
   keepMounted = false,
   keys,
-  panelClassName,
   children,
 }: Omit<PageTabsProps<K>, "tabs" | "onChange" | "label" | "variant" | "markedKeys" | "header"> & {
   /**
@@ -109,12 +108,10 @@ export function PageTabPanels<K extends string>({
    * 需要调用方把自己那份页签集合传进来才能回收已消失的面板；不传 = 不回收（旧行为）。
    */
   keys?: readonly K[];
-  /** 单个面板的附加类名（如官网配置需要取消宿主的默认内边距）。 */
-  panelClassName?: (k: K) => string | undefined;
 }) {
   return (
     <div className="page-tabs">
-      <PanelStack value={value} idPrefix={idPrefix} keepMounted={keepMounted} keys={keys} panelClassName={panelClassName}>
+      <PanelStack value={value} idPrefix={idPrefix} keepMounted={keepMounted} keys={keys}>
         {children}
       </PanelStack>
     </div>
@@ -127,14 +124,12 @@ function PanelStack<K extends string>({
   idPrefix,
   keepMounted,
   keys,
-  panelClassName,
   children,
 }: {
   value: K;
   idPrefix: string;
   keepMounted: boolean;
   keys?: readonly K[];
-  panelClassName?: (k: K) => string | undefined;
   children: (tab: K) => ReactNode;
 }) {
   // 已访问过的页签（保活用）。初值放 value，避免首帧出现"一个面板都没有"的空壳。
@@ -161,7 +156,7 @@ function PanelStack<K extends string>({
         return (
           <div
             key={k}
-            className={`tab-panel${panelClassName?.(k) ? ` ${panelClassName(k)}` : ""}`}
+            className="tab-panel"
             role="tabpanel"
             id={`${idPrefix}-panel-${k}`}
             aria-labelledby={`${idPrefix}-tab-${k}`}

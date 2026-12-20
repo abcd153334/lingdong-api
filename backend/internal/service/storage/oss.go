@@ -160,7 +160,9 @@ func (s *ossStore) Put(ctx context.Context, key string, r io.Reader, size int64,
 	}
 	ctx, cancel := dataContext(ctx)
 	defer cancel()
-	opts := []oss.Option{}
+	// 上传同样要带 context：数据面 30 分钟总上限与取消信号必须对写生效，
+	// 否则客户端断开后请求会继续把整个对象读完。
+	opts := []oss.Option{oss.WithContext(ctx)}
 	if contentType != "" {
 		opts = append(opts, oss.ContentType(contentType))
 	}
@@ -191,7 +193,7 @@ func (s *ossStore) Open(ctx context.Context, key string) (io.ReadCloser, int64, 
 func (s *ossStore) OpenRange(ctx context.Context, key string, offset, length int64) (io.ReadCloser, error) {
 	ctx, cancel := dataContext(ctx)
 	res, err := s.bucket.DoGetObject(&oss.GetObjectRequest{ObjectKey: key},
-		[]oss.Option{oss.NormalizedRange(rangeHeader(offset, length))})
+		[]oss.Option{oss.NormalizedRange(rangeSpec(offset, length))})
 	if err != nil {
 		cancel()
 		return nil, s.mapErr(err)
@@ -258,12 +260,21 @@ func asOSSServiceError(err error) (oss.ServiceError, bool) {
 	return oss.ServiceError{}, false
 }
 
-// rangeHeader 生成 HTTP Range 头；length<=0 表示「从 offset 到末尾」。
-func rangeHeader(offset, length int64) string {
+// rangeSpec 返回**不带** `bytes=` 前缀的区间规格；length<=0 表示「从 offset 到末尾」。
+//
+// OSS SDK 的 oss.NormalizedRange 会自行拼 `bytes=`，这里再带前缀会得到
+// `bytes=bytes=0-1023`：OSS 忽略该头返回整段，而调用方按区间长度截断，
+// 结果是 206 + 0 字节 —— mp4 的 moov 在尾部时，播放器永远取不到元数据。
+func rangeSpec(offset, length int64) string {
 	if length > 0 {
-		return fmt.Sprintf("bytes=%d-%d", offset, offset+length-1)
+		return fmt.Sprintf("%d-%d", offset, offset+length-1)
 	}
-	return fmt.Sprintf("bytes=%d-", offset)
+	return fmt.Sprintf("%d-", offset)
+}
+
+// rangeHeader 生成完整 HTTP Range 头；COS/local 等直接下发头值的后端用它。
+func rangeHeader(offset, length int64) string {
+	return "bytes=" + rangeSpec(offset, length)
 }
 
 // normalizeEndpoint 把运营填的 endpoint 规整成 SDK 接受的形态：

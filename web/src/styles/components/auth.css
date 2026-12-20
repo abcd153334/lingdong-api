@@ -3,18 +3,21 @@
    ============================================================ */
 .aurora {
   min-height: 100vh;
+  min-height: 100dvh;
   display: flex;
+  flex-direction: column;
   align-items: center;
-  justify-content: center;
-  padding: 24px;
+  justify-content: flex-start;
+  padding: 24px 16px;
   position: relative;
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto;
   background: var(--bg);
 }
 .aurora::before,
 .aurora::after {
   content: "";
-  position: absolute;
+  position: fixed;
   border-radius: 50%;
   filter: blur(90px);
   opacity: 0.5;
@@ -40,15 +43,22 @@
 [data-theme="dark"] .aurora::after {
   opacity: 0.18;
 }
+/* 登录 / 注册共用同一张卡片壳；小屏时由 .aurora 纵向滚动，卡片自身不再被裁切。 */
+.auth-shell {
+  width: 100%;
+  display: flex;
+  justify-content: center;
+  margin: auto 0;
+}
 .auth-card {
-  width: 410px;
-  max-width: 94vw;
+  width: min(440px, 100%);
+  max-width: 100%;
   background: var(--glass);
   backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);
   border: 1px solid var(--border);
-  border-radius: 20px;
-  padding: 34px 32px;
+  border-radius: 18px;
+  padding: 28px 28px 24px;
   box-shadow: var(--sh-md);
   position: relative;
   z-index: 1;
@@ -58,7 +68,7 @@
   align-items: center;
   gap: 11px;
   justify-content: center;
-  margin-bottom: 8px;
+  margin-bottom: 6px;
   font-size: 18px;
   font-weight: 700;
 }
@@ -83,25 +93,96 @@
   text-align: center;
   color: var(--t3);
   font-size: 13px;
-  margin-bottom: 26px;
+  margin-bottom: 18px;
+}
+.auth-card .auth-notice {
+  text-align: center;
+  margin: -8px 0 14px;
+}
+.auth-form .form-item {
+  margin-bottom: 12px;
+}
+.auth-form .form-item > label {
+  margin-bottom: 5px;
+}
+.auth-form .form-item .hint {
+  margin-top: 3px;
+}
+.auth-form .err-line {
+  margin: -4px 0 10px;
+}
+.auth-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 12px;
+}
+.auth-form-grid .form-item {
+  min-width: 0;
+}
+.auth-card .link-row {
+  margin-top: 0;
+}
+.auth-form > .link-row {
+  margin: 2px 0 12px;
+  align-items: center;
+}
+.auth-agree {
+  font-size: 13px;
+  color: var(--t2);
+  line-height: 1.5;
 }
 .auth-card .btn-primary {
   width: 100%;
   height: var(--ctl-h);
   font-size: 14.5px;
-  margin-top: 6px;
+  margin-top: 4px;
 }
 .auth-card .alt {
   text-align: center;
   font-size: 13px;
   color: var(--t3);
-  margin-top: 18px;
+  margin-top: 14px;
+  line-height: 1.7;
 }
 .aurora .icon-corner {
   position: absolute;
   top: 16px;
   right: 16px;
   z-index: 2;
+}
+
+@media (max-width: 480px) {
+  .aurora {
+    padding: 16px 12px;
+  }
+  .auth-card {
+    padding: 22px 18px 20px;
+    border-radius: 16px;
+  }
+  .auth-form-grid {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+}
+
+@media (max-height: 720px) {
+  .aurora {
+    padding-top: 14px;
+    padding-bottom: 14px;
+  }
+  .auth-card {
+    padding-top: 20px;
+    padding-bottom: 18px;
+  }
+  .auth-card .sub-title {
+    margin-bottom: 12px;
+  }
+  .auth-form .form-item {
+    margin-bottom: 10px;
+  }
+  .auth-card .alt {
+    margin-top: 10px;
+  }
 }
 /* 输入框 + 右端内嵌段：全站唯一的内嵌机制。
    图形验证码的图、发送验证码按钮、管理台测试发送按钮全部走这一套 ——

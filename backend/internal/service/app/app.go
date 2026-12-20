@@ -31,6 +31,9 @@ var (
 	// 后者是"顺序错了"（先撤回/先改状态），处置动作不同。
 	ErrVersionExists = errors.New("app: 版本号已存在")
 	ErrReleaseState  = errors.New("app: 版本状态不允许该操作")
+	// ErrIconInvalid 表示品牌图标令牌形状合法但对象不存在/已清理。
+	// 对外与形状错误统一为 errs.IconInvalid（用户视角都是"重选一张"）。
+	ErrIconInvalid = errors.New("app: 图标不合法")
 )
 
 // DefOr 把领域哨兵映射成对外错误定义；未知错误交给调用方兜底（通常是 Internal）。
@@ -46,6 +49,12 @@ func DefOr(err error, fallback errs.Def) errs.Def {
 		return errs.AppReleaseVersionExists
 	case errors.Is(err, ErrReleaseState):
 		return errs.AppReleaseStateInvalid
+	case errors.Is(err, ErrIconInvalid):
+		return errs.IconInvalid
+	}
+	var docErr *BrandDocInputError
+	if errors.As(err, &docErr) {
+		return errs.InvalidParam.WithMessage(docErr.Message)
 	}
 	return fallback
 }

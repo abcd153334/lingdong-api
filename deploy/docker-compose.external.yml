@@ -5,7 +5,8 @@
 #   # 只改 deploy/.env 的 DATABASE_URL / REDIS_ADDR / REDIS_PASSWORD
 #   bash deploy/ld.sh up
 #
-# 本文件只启动 backend，不启动 postgres/redis；版本由 TAG 决定。
+# 本文件不启动 postgres/redis（使用外部库）；应用面与内置编排一致：
+# backend + plugin-runner + canvas-worker-*。版本由 TAG 决定。
 # 多机部署请用 deploy/optional/cluster/docker-compose.node.yml。
 name: lingdong-api
 
@@ -35,7 +36,13 @@ services:
       LD_COOKIE_SECURE: "${LD_COOKIE_SECURE:-auto}"
       LD_TRUSTED_PROXIES: "${LD_TRUSTED_PROXIES:-172.29.0.0/24,127.0.0.1/32}"
       STORAGE_DIR: "/app/data"
+      # 工具 runner / 画布执行面（与内置编排一致，缺服务时后端自动降级）。
+      PLUGIN_RUNNER_URL: "${PLUGIN_RUNNER_URL:-http://plugin-runner:8090}"
+      PLUGIN_RUNNER_TOKEN: "${PLUGIN_RUNNER_TOKEN:-}"
+      LD_CANVAS_WORKER_SECRET: "${LD_CANVAS_WORKER_SECRET:-}"
+      LD_CANVAS_AGENT_TOKEN_TTL: "${LD_CANVAS_AGENT_TOKEN_TTL:-6h}"
       LD_BUILTIN_PRESETS: "${LD_BUILTIN_PRESETS:-1}"
+      LD_CANVAS_LOCAL_MODELS_ROOT: "/models"
       # 外部库默认 30/10：很多托管库 max_connections 只有 100，默认 100 会直接占满。
       LD_DB_MAX_OPEN: "${LD_DB_MAX_OPEN:-30}"
       LD_DB_MAX_IDLE: "${LD_DB_MAX_IDLE:-10}"
@@ -43,6 +50,7 @@ services:
       - "127.0.0.1:${APP_PORT:-8088}:8080"
     volumes:
       - storagedata:/app/data
+      - models:/models
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- 'http://127.0.0.1:8080/api/health?deep=1' >/dev/null 2>&1 || exit 1"]
       interval: 10s
@@ -56,9 +64,231 @@ services:
         max-file: "5"
     networks:
       - lingdong
+      - runner-net
+      - models-net
+
+  # 不写 cpus 硬上限：Docker 会拒绝超过宿主核数的 quota（2 核机 cpus:4 直接创建失败），
+  # 并发已由各服务的 LD_CANVAS_*_SLOTS 控制；内存/进程数仍用 mem_limit/pids_limit 约束。
+  plugin-runner:
+    build:
+      context: ..
+      dockerfile: deploy/plugin-runner.Dockerfile
+    image: "${LD_RUNNER_IMAGE:-lingdong-plugin-runner}:${TAG:-latest}"
+    container_name: lingdong-plugin-runner
+    restart: unless-stopped
+    stop_grace_period: 15s
+    environment:
+      PLUGIN_RUNNER_TOKEN: "${PLUGIN_RUNNER_TOKEN:?PLUGIN_RUNNER_TOKEN 必须显式配置，ld.sh init 会自动生成}"
+      PLUGIN_RUNNER_PORT: "8090"
+      PLUGIN_RUNNER_PLUGINS_ROOT: "/plugins/canvas-plugins"
+    volumes:
+      - storagedata:/plugins:ro
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 512m
+    pids_limit: 128
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:8090/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+    networks:
+      - runner-net
+
+  canvas-worker-agent:
+    build:
+      context: ..
+      dockerfile: deploy/canvas-worker.Dockerfile
+    image: "${LD_CANVAS_WORKER_IMAGE:-lingdong-canvas-worker}:${TAG:-latest}"
+    container_name: lingdong-canvas-worker-agent
+    restart: unless-stopped
+    stop_grace_period: 120s
+    environment:
+      LD_CANVAS_WORKER_SECRET: "${LD_CANVAS_WORKER_SECRET:?LD_CANVAS_WORKER_SECRET 必须显式配置}"
+      LD_CANVAS_API_BASE: "http://backend:8080"
+      LD_CANVAS_WORKER_KINDS: "agent_run"
+      LD_CANVAS_WORKER_CAPS: "agent"
+      LD_CANVAS_WORKER_SLOTS: "${LD_CANVAS_AGENT_SLOTS:-2}"
+      LD_CANVAS_WORKER_WORKSPACE: "/work"
+      PLUGIN_RUNNER_URL: "http://plugin-runner:8090"
+      PLUGIN_RUNNER_TOKEN: "${PLUGIN_RUNNER_TOKEN:?PLUGIN_RUNNER_TOKEN 必须显式配置}"
+    volumes:
+      - storagedata:/plugins:ro
+      - canvaswork:/work
+    read_only: true
+    tmpfs:
+      - /tmp:size=128m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 1g
+    pids_limit: 256
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+    networks:
+      - lingdong
+      - runner-net
+
+  canvas-worker-previz:
+    build:
+      context: ..
+      dockerfile: deploy/canvas-worker.Dockerfile
+    image: "${LD_CANVAS_WORKER_IMAGE:-lingdong-canvas-worker}:${TAG:-latest}"
+    container_name: lingdong-canvas-worker-previz
+    restart: unless-stopped
+    stop_grace_period: 180s
+    environment:
+      LD_CANVAS_WORKER_SECRET: "${LD_CANVAS_WORKER_SECRET:?LD_CANVAS_WORKER_SECRET 必须显式配置}"
+      LD_CANVAS_API_BASE: "http://backend:8080"
+      LD_CANVAS_WORKER_KINDS: "previz_run"
+      LD_CANVAS_WORKER_CAPS: "previz"
+      LD_CANVAS_WORKER_SLOTS: "${LD_CANVAS_PREVIZ_SLOTS:-2}"
+      LD_CANVAS_WORKER_WORKSPACE: "/work"
+    volumes:
+      - storagedata:/plugins:ro
+      - canvaswork:/work
+    read_only: true
+    tmpfs:
+      - /tmp:size=256m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 2g
+    pids_limit: 256
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+    networks:
+      - lingdong
+
+  canvas-worker-kiln:
+    build:
+      context: ..
+      dockerfile: deploy/canvas-worker.Dockerfile
+    image: "${LD_CANVAS_WORKER_IMAGE:-lingdong-canvas-worker}:${TAG:-latest}"
+    container_name: lingdong-canvas-worker-kiln
+    restart: unless-stopped
+    stop_grace_period: 120s
+    environment:
+      LD_CANVAS_WORKER_SECRET: "${LD_CANVAS_WORKER_SECRET:?LD_CANVAS_WORKER_SECRET 必须显式配置}"
+      LD_CANVAS_API_BASE: "http://backend:8080"
+      LD_CANVAS_WORKER_KINDS: "kiln"
+      LD_CANVAS_WORKER_CAPS: "kiln"
+      LD_CANVAS_WORKER_SLOTS: "${LD_CANVAS_KILN_SLOTS:-1}"
+      LD_CANVAS_WORKER_KILN_SLOTS: "${LD_CANVAS_KILN_COMPILE_SLOTS:-1}"
+      LD_CANVAS_WORKER_KILN_ROOT: "/app/kiln"
+      LD_CANVAS_WORKER_WORKSPACE: "/work"
+    volumes:
+      - canvaswork:/work
+    read_only: true
+    tmpfs:
+      - /tmp:size=512m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 2g
+    pids_limit: 256
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+    networks:
+      - lingdong
+
+  canvas-worker-ffmpeg:
+    build:
+      context: ..
+      dockerfile: deploy/canvas-worker.Dockerfile
+    image: "${LD_CANVAS_WORKER_IMAGE:-lingdong-canvas-worker}:${TAG:-latest}"
+    container_name: lingdong-canvas-worker-ffmpeg
+    restart: unless-stopped
+    stop_grace_period: 180s
+    environment:
+      LD_CANVAS_WORKER_SECRET: "${LD_CANVAS_WORKER_SECRET:?LD_CANVAS_WORKER_SECRET 必须显式配置}"
+      LD_CANVAS_API_BASE: "http://backend:8080"
+      LD_CANVAS_WORKER_KINDS: "ffmpeg"
+      LD_CANVAS_WORKER_CAPS: "ffmpeg"
+      LD_CANVAS_WORKER_SLOTS: "${LD_CANVAS_FFMPEG_SLOTS:-2}"
+      LD_CANVAS_WORKER_WORKSPACE: "/work"
+    volumes:
+      - canvaswork:/work
+    read_only: true
+    tmpfs:
+      - /tmp:size=128m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 4g
+    pids_limit: 512
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+    networks:
+      - lingdong
+
+  canvas-worker-models:
+    build:
+      context: ..
+      dockerfile: deploy/canvas-worker.Dockerfile
+    image: "${LD_CANVAS_WORKER_IMAGE:-lingdong-canvas-worker}:${TAG:-latest}"
+    container_name: lingdong-canvas-worker-models
+    restart: unless-stopped
+    stop_grace_period: 180s
+    environment:
+      LD_CANVAS_WORKER_SECRET: "${LD_CANVAS_WORKER_SECRET:?LD_CANVAS_WORKER_SECRET 必须显式配置}"
+      LD_CANVAS_API_BASE: "http://backend:8080"
+      LD_CANVAS_WORKER_KINDS: "local_model"
+      LD_CANVAS_WORKER_CAPS: "localModels"
+      LD_CANVAS_WORKER_SLOTS: "${LD_CANVAS_MODELS_SLOTS:-1}"
+      LD_CANVAS_WORKER_WORKSPACE: "/work"
+      LD_CANVAS_WORKER_MODELS_ROOT: "/models"
+    volumes:
+      - canvaswork:/work
+      - models:/models:ro
+    read_only: true
+    tmpfs:
+      - /tmp:size=1g
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 4g
+    pids_limit: 512
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+    networks:
+      - models-net
 
 volumes:
   storagedata:
+  canvaswork:
+  models:
 
 networks:
   lingdong:
@@ -66,3 +296,9 @@ networks:
     ipam:
       config:
         - subnet: "${LD_SUBNET:-172.29.0.0/24}"
+  runner-net:
+    driver: bridge
+    internal: true
+  models-net:
+    driver: bridge
+    internal: true

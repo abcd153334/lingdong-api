@@ -2,9 +2,12 @@ package siteurl
 
 import (
 	"net/http/httptest"
+	"os"
 	"testing"
 
 	"github.com/gin-gonic/gin"
+
+	"lingdong-api/internal/conf"
 )
 
 // 本文件守住「对外地址不能落到内网 Host」这条判据。
@@ -155,5 +158,64 @@ func TestDisplayBasesFallbackChain(t *testing.T) {
 	setSite(t, map[string]any{})
 	if got, src := DisplayBases(c); src != SourceRequest || len(got) != 1 || got[0] != "https://127.0.0.1:6000" {
 		t.Fatalf("都没配时回落请求 origin，实际 %v / %s", got, src)
+	}
+}
+
+// BrowserOriginAllowed 是 CORS/CSRF/WS 的唯一浏览器来源判定：
+// 标准宝塔部署只填管理台站点地址（site_url）即可，无需改服务端 .env；
+// LD_ALLOWED_ORIGINS 仅作为多 Web 域名的可选叠加。
+func TestBrowserOriginAllowedTrustsSiteURL(t *testing.T) {
+	oldOrigins, hadOrigins := os.LookupEnv("LD_ALLOWED_ORIGINS")
+	_ = os.Unsetenv("LD_ALLOWED_ORIGINS")
+	conf.Load()
+	t.Cleanup(func() {
+		if hadOrigins {
+			_ = os.Setenv("LD_ALLOWED_ORIGINS", oldOrigins)
+		} else {
+			_ = os.Unsetenv("LD_ALLOWED_ORIGINS")
+		}
+		conf.Load()
+	})
+
+	setSite(t, map[string]any{"site_url": "https://app.example.com"})
+	if !BrowserOriginAllowed("https://app.example.com") {
+		t.Fatal("site_url 对应的 Web Origin 应允许")
+	}
+	if BrowserOriginAllowed("https://evil.example.com") {
+		t.Fatal("未配置的来源必须拒绝")
+	}
+	if BrowserOriginAllowed("https://app.example.com/path") {
+		t.Fatal("带路径的来源不是合法 Origin，必须拒绝")
+	}
+
+	// site_url 带路径属于脏配置，不参与匹配（fail-closed）。
+	setSite(t, map[string]any{"site_url": "https://app.example.com/portal"})
+	if BrowserOriginAllowed("https://app.example.com") {
+		t.Fatal("site_url 带路径时不应匹配 Origin")
+	}
+
+	// 并集：LD_ALLOWED_ORIGINS 额外登记的来源同样允许。
+	setSite(t, map[string]any{"site_url": "https://app.example.com"})
+	_ = os.Setenv("LD_ALLOWED_ORIGINS", "https://web.example.com")
+	conf.Load()
+	if !BrowserOriginAllowed("https://app.example.com") || !BrowserOriginAllowed("https://web.example.com") {
+		t.Fatal("site_url 与 LD_ALLOWED_ORIGINS 应取并集")
+	}
+
+	// 生产环境只信任 HTTPS 站点地址。
+	setSite(t, map[string]any{"site_url": "http://app.example.com"})
+	oldApp, hadApp := os.LookupEnv("APP_ENV")
+	_ = os.Setenv("APP_ENV", "prod")
+	conf.Load()
+	t.Cleanup(func() {
+		if hadApp {
+			_ = os.Setenv("APP_ENV", oldApp)
+		} else {
+			_ = os.Unsetenv("APP_ENV")
+		}
+		conf.Load()
+	})
+	if BrowserOriginAllowed("http://app.example.com") {
+		t.Fatal("生产环境不应信任 http 站点地址")
 	}
 }

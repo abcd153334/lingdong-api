@@ -2,6 +2,7 @@ package conf
 
 import (
 	"fmt"
+	"lingdong-api/internal/pkg/originallow"
 	"os"
 	"strings"
 )
@@ -109,6 +110,21 @@ func ValidateSecrets(e Env) (warnings []string, err error) {
 	// CORS 白名单含 * 时浏览器会拒绝 credentials，而"回显任意 Origin"等于放弃 CSRF 防护。
 	if !devLike && strings.Contains(e.AllowedOrigins, "*") {
 		return nil, fmt.Errorf("LD_ALLOWED_ORIGINS 不允许包含 *（携带凭证的跨域请求不能使用通配来源）")
+	}
+	if _, err := originallow.ValidateList(e.AllowedOrigins); err != nil {
+		return nil, err
+	}
+	switch e.CookieSameSiteMode {
+	case "", "lax", "strict":
+	case "none":
+		if e.CookieSecureMode == "false" {
+			return nil, fmt.Errorf("LD_COOKIE_SAMESITE=none 必须配合 Secure Cookie（LD_COOKIE_SECURE 不能为 false）")
+		}
+		if !devLike && e.CookieSecureMode == "auto" {
+			warnings = append(warnings, "LD_COOKIE_SAMESITE=none 且 LD_COOKIE_SECURE=auto：请确保入口始终 HTTPS，否则浏览器会丢弃 SameSite=None 的 Cookie")
+		}
+	default:
+		return nil, fmt.Errorf("LD_COOKIE_SAMESITE 只能是 lax / none / strict，当前为 %q", e.CookieSameSiteMode)
 	}
 
 	if devLike {

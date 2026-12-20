@@ -63,6 +63,19 @@ const (
 	// 读任务；空 Scope 已从「不加条件」改成「拒绝」，这条曲线是用来抓漏改的调用点。
 	NameTaskScopeMissing = "task_scope_missing_total"
 	NameChannelFailures  = "channel_failures_total"
+	// NameCanvasSSEDropped 统计画布 SSE 因订阅缓冲已满而丢弃的事件帧数。
+	//
+	// 丢帧此前完全静默：客户端只是「进度条不动 / 助手文本缺一段」，
+	// 运维手上没有任何曲线，只能靠用户反馈。恒为 0 才是健康状态。
+	NameCanvasSSEDropped = "canvas_sse_dropped_frames_total"
+	// 画布执行面：白模预演 / Kiln / 队列等待（标签只用可枚举值，避免基数爆炸）。
+	NameCanvasPrevizRuns     = "canvas_previz_runs_total"
+	NameCanvasPrevizDuration = "canvas_previz_duration_seconds"
+	NameCanvasKilnJobs       = "canvas_kiln_jobs_total"
+	NameCanvasKilnDuration   = "canvas_kiln_duration_seconds"
+	NameCanvasJobQueueWait   = "canvas_job_queue_wait_seconds"
+	// NameCanvasSSESubscribers 是当前画布 SSE 订阅连接数（判断连接泄漏用）。
+	NameCanvasSSESubscribers = "canvas_sse_subscribers"
 	// NameChannelKeyUnusable 统计「渠道里有 key 但一把都用不了」的次数（按 reason 分档：
 	// empty / disabled / broken / mixed）。
 	//
@@ -199,6 +212,13 @@ var defs = map[string]Def{
 	NameTaskSettleFailures:  {TypeCounter, "异步任务结算失败次数（按失败环节）"},
 	NameTaskStatusUnmatched: {TypeCounter, "上游任务状态词未被识别的次数（按适配器）"},
 	NameChannelFailures:     {TypeCounter, "渠道级失败次数（仅计入渠道健康的失败）"},
+	NameCanvasSSEDropped:    {TypeCounter, "画布 SSE 因订阅缓冲已满而丢弃的事件帧数"},
+	NameCanvasSSESubscribers: {TypeGauge, "当前画布 SSE 订阅连接数"},
+	NameCanvasPrevizRuns:     {TypeCounter, "白模预演运行次数（按 status=queued/succeeded/failed/canceled）"},
+	NameCanvasPrevizDuration: {TypeHistogram, "白模预演单轮执行时长分布（秒）"},
+	NameCanvasKilnJobs:       {TypeCounter, "Kiln 作业次数（按 status）"},
+	NameCanvasKilnDuration:   {TypeHistogram, "Kiln 作业执行时长分布（秒）"},
+	NameCanvasJobQueueWait:   {TypeHistogram, "画布作业从入队到被领取的等待时长分布（秒，按 kind）"},
 	NameChannelKeyUnusable: {TypeCounter,
 		"渠道密钥全不可用次数（按 reason=empty/disabled/broken/mixed；配置事故，不熔断）"},
 	NameChannelKeyDecryptFailures: {TypeCounter,
