@@ -109,6 +109,9 @@ func TestGCShapeOK(t *testing.T) {
 		"longterm/01J8ZQ7W6Y5X4V3T2S1R0Q9P8N/7/01J8ZQ7W6Y5X4V3T2S1R0Q9P8M/a.jpg",
 		// 上一版无 token 的 key：仍识别，便于清理旧孤儿；新写入不再产生。
 		"longterm/7/01J8ZQ7W6Y5X4V3T2S1R0Q9P8N/a.jpg",
+		"works/01J8ZQ7W6Y5X4V3T2S1R0Q9P8N/cover/01J8ZQ7W6Y5X4V3T2S1R0Q9P8M.png",
+		"app-default/packages/20261222/01j8zq7w6y5x4v3t2s1r0q9p8n.zip",
+		"app-default/icons/20261222/01j8zq7w6y5x4v3t2s1r0q9p8n.png",
 	}
 	bad := []string{
 		"files/7/short/a.png",                               // id 长度不对
@@ -119,6 +122,9 @@ func TestGCShapeOK(t *testing.T) {
 		"longterm/01J8ZQ7W6Y5X4V3T2S1R0Q9P8N/7/short/a.jpg", // file id 长度不对
 		"other/whatever",
 		"_selftest/x",
+		"app-default/packages/20261222/01J8ZQ7W6Y5X4V3T2S1R0Q9P8N.zip", // ULID 必须小写
+		"app-default/site/20261222/01j8zq7w6y5x4v3t2s1r0q9p8n.png",     // 不允许旧 site 目录
+		"app-default/icons/20261222/short.png",
 	}
 	for _, k := range ok {
 		if !gcShapeOK(k) {

@@ -117,7 +117,8 @@ func blobTestDB(t *testing.T) *gorm.DB {
 	if err != nil {
 		t.Fatalf("打开测试 schema 失败: %v", err)
 	}
-	if err := gdb.AutoMigrate(&model.CanvasProject{}, &model.Blob{}, &model.WorkspacePath{}, &model.ProjectBlob{}, &model.TaskOutbox{}); err != nil {
+	if err := gdb.AutoMigrate(&model.CanvasProject{}, &model.Blob{}, &model.WorkspacePath{},
+		&model.ProjectBlob{}, &model.ProjectOutput{}, &model.ProjectChatMessage{}, &model.TaskOutbox{}); err != nil {
 		t.Fatalf("迁移测试表失败: %v", err)
 	}
 	t.Cleanup(func() {

@@ -1177,6 +1177,9 @@ func metasoHTTPError(status int, buf []byte) error {
 	detail := upstreamDetail(buf, status)
 	switch status {
 	case http.StatusBadRequest, http.StatusUnprocessableEntity:
+		if classified := relay.ClassifyUpstreamRejection(detail); classified != nil {
+			return classified
+		}
 		return &relay.CallerParamError{Msg: "Metaso 拒绝了本次参数（HTTP " + strconv.Itoa(status) + "）：" + detail}
 	case http.StatusUnauthorized, http.StatusForbidden:
 		return &relay.HTTPStatusError{Code: status, Note: "适配器 metaso：鉴权失败（HTTP " + strconv.Itoa(status) + "），请检查渠道密钥：" + detail}
@@ -1185,7 +1188,7 @@ func metasoHTTPError(status int, buf []byte) error {
 		// 包了会让 relay 按 4xx 归因成「调用方问题」，渠道健康完全不受影响 →
 		// 一条欠费渠道会永远留在候选里，每次请求都先撞它一次再 failover。
 		// 保持普通错误（既有语义：无 Class() 一律记上游故障），攒够样本后由熔断自动下线。
-		return fmt.Errorf("适配器 metaso：上游余额不足（HTTP 402），请充值后重试：%s", detail)
+		return &relay.UpstreamQuotaError{Note: fmt.Sprintf("适配器 metaso：上游余额不足（HTTP 402），请充值后重试：%s", detail)}
 	case http.StatusNotFound, http.StatusMethodNotAllowed:
 		return &relay.HTTPStatusError{Code: status, Note: "适配器 metaso：接口路径不存在（HTTP " + strconv.Itoa(status) + "），请检查 Base URL 与 query_path：" + detail}
 	case http.StatusTooManyRequests:

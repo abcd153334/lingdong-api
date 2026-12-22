@@ -59,7 +59,7 @@ AGENTS.md 里固定四节：画风、模型、画幅、生产偏好。
 
 常见形态（出发值，不是规定）：竖屏 9:16、6:7，横屏 16:9，方版 1:1。选哪个由项目偏好定。
 
-**提示词格式跟着所选模型走。** 视频用 Seedance 就读 `skill://prompt-formats/references/workflow/methods/formatRules/seedance.md`，用 MiniMax H3 就读 `skill://prompt-formats/references/workflow/methods/formatRules/minimaxH3.md`；资产图读 `skill://prompt-formats/references/workflow/methods/formatRules/assets.md`。一条片只用一套视频格式，不并排执行两种。换了别的模型、没有对应文件时，参照最接近的一份写，并告诉用户这个模型没有现成的格式规则，生成前先试 1 条。
+**提示词格式跟着所选模型走。** 视频提示词格式映射与选择以 `prompt-formats/SKILL.md` 为准；资产图读 `skill://prompt-formats/references/workflow/methods/formatRules/assets.md`。一条片只用一套视频格式，不并排执行两种。
 
 ## 怎么用
 

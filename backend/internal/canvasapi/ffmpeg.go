@@ -51,11 +51,12 @@ func ffmpegExecute(c *gin.Context) {
 	}
 	p := acc.Project
 	var in struct {
-		Directory string          `json:"directory"`
-		RequestID string          `json:"requestId"`
-		Options   json.RawMessage `json:"options"`
-		Calls     json.RawMessage `json:"calls"`
-		Operation json.RawMessage `json:"operation"`
+		Directory    string          `json:"directory"`
+		RequestID    string          `json:"requestId"`
+		Options      json.RawMessage `json:"options"`
+		Calls        json.RawMessage `json:"calls"`
+		Operation    json.RawMessage `json:"operation"`
+		FilterScript string          `json:"filterScript"`
 	}
 	if !jsonBody(c, &in) {
 		return
@@ -82,14 +83,19 @@ func ffmpegExecute(c *gin.Context) {
 	}
 	_ = json.Unmarshal(in.Operation, &operation)
 	priority := ffmpegPriority(operation.Method)
+	request := gin.H{
+		"directory": in.Directory,
+		"requestId": in.RequestID,
+		"options":   json.RawMessage(in.Options),
+		"calls":     json.RawMessage(in.Calls),
+		"operation": json.RawMessage(in.Operation),
+	}
+	// 受工作区守卫的 filter_complex 脚本路径必须原样转交 worker，否则长滤镜图在云端预览/导出会丢失。
+	if script := strings.TrimSpace(in.FilterScript); script != "" {
+		request["filterScript"] = script
+	}
 	params := map[string]any{
-		"request": gin.H{
-			"directory": in.Directory,
-			"requestId": in.RequestID,
-			"options":   json.RawMessage(in.Options),
-			"calls":     json.RawMessage(in.Calls),
-			"operation": json.RawMessage(in.Operation),
-		},
+		"request":  request,
 		"runId":    in.RequestID,
 		"priority": priority,
 	}

@@ -36,6 +36,13 @@ type workerEvent struct {
 	Data    any    `json:"data"`
 }
 
+// sessionSubtreePath 判断路径是否位于助手会话子树 `.agent/sessions/**`。
+// 只有该子树允许执行节点在任务终态后继续倾泻已产生的会话增量。
+func sessionSubtreePath(rel string) bool {
+	lower := strings.ToLower(strings.TrimSpace(rel))
+	return lower == ".agent/sessions" || strings.HasPrefix(lower, ".agent/sessions/")
+}
+
 // manifestFile 是工作区清单条目（路径索引投影）。
 type manifestFile struct {
 	Path    string `json:"path"`
@@ -52,12 +59,13 @@ func workerTree(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if !workerJobScope(c, p) {
-		return
-	}
 	dir, err := normalizeRel(c.Query("dir"))
 	if err != nil {
 		response.FailDef(c, errs.CanvasPathInvalid)
+		return
+	}
+	// 会话子树是执行节点自有数据：任务取消后仍允许同一节点读取/写回/删除，避免半截会话丢失。
+	if !workerJobScope(c, p, sessionSubtreePath(dir)) {
 		return
 	}
 	prefix := ""
@@ -71,7 +79,10 @@ func workerTree(c *gin.Context) {
 	}
 	files := make([]manifestFile, 0, len(items))
 	for _, item := range items {
-		hash := revisionOf(nil)
+		// hash 是 CAS 令牌，必须与 blobHashOf(WorkspacePath.BlobID) 同源：
+		// BlobID 为空（空文件/尚未落内容）时为空串，不能伪造 sha256(空内容)，
+		// 否则 worker 首次写入携带该串会与空 BlobID 永远冲突。
+		hash := ""
 		if item.BlobID != "" {
 			if len(item.BlobID) >= 32 {
 				hash = item.BlobID[:32]
@@ -92,12 +103,12 @@ func workerReadFile(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if !workerJobScope(c, p) {
-		return
-	}
 	rel, err := normalizeRel(c.Query("path"))
 	if err != nil || rel == "" {
 		response.FailDef(c, errs.CanvasPathInvalid)
+		return
+	}
+	if !workerJobScope(c, p, sessionSubtreePath(rel)) {
 		return
 	}
 	var row model.WorkspacePath
@@ -133,12 +144,12 @@ func workerWriteFile(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if !workerJobScope(c, p) {
-		return
-	}
 	rel, err := normalizeRel(c.Query("path"))
 	if err != nil || rel == "" {
 		response.FailDef(c, errs.CanvasPathInvalid)
+		return
+	}
+	if !workerJobScope(c, p, sessionSubtreePath(rel)) {
 		return
 	}
 	if !blobs.IsWorkerWritablePath(rel) {
@@ -193,12 +204,12 @@ func workerDeleteFile(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if !workerJobScope(c, p) {
+	rel, err := normalizeRel(c.Query("path"))
+	if err != nil || rel == "" || !strings.HasPrefix(strings.ToLower(rel), ".agent/sessions/") {
+		response.FailDef(c, errs.CanvasPathInvalid)
 		return
 	}
-	rel, err := normalizeRel(c.Query("path"))
-	if err != nil || rel == "" || !strings.HasPrefix(rel, ".agent/sessions/") {
-		response.FailDef(c, errs.CanvasPathInvalid)
+	if !workerJobScope(c, p, true) {
 		return
 	}
 	if ifMatch := strings.TrimSpace(c.Query("ifMatch")); ifMatch != "" {
@@ -225,7 +236,7 @@ func workerIngest(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if !workerJobScope(c, p) {
+	if !workerJobScope(c, p, false) {
 		return
 	}
 	rel, err := normalizeRel(c.Query("path"))
@@ -302,7 +313,16 @@ func loadWorkerProject(c *gin.Context) (*model.CanvasProject, bool) {
 //     租约持有（pending + lease_owner 一致 + 租约未过期）、项目/用户一致。
 //
 // 否则任意 worker 都能借自己的密钥读别人的工作区。
-func workerJobScope(c *gin.Context, p *model.CanvasProject) bool {
+func isTerminalTaskStatus(status string) bool {
+	return status == model.CanvasTaskStatusSucceeded || status == model.CanvasTaskStatusFailed || status == model.CanvasTaskStatusCanceled
+}
+
+// workerJobScope 校验执行节点对任务/会话调用的归属。
+//
+// allowTerminalSession 只对 `.agent/sessions/**` 子树开放：任务被取消/已终态后，
+// 执行节点仍需把已产生的会话增量写回，不能因任务状态先落终态而丢失半截对话；
+// 其余文件、产物、事件仍严格要求任务 running，调用通道仍严格要求 pending 租约。
+func workerJobScope(c *gin.Context, p *model.CanvasProject, allowTerminalSession bool) bool {
 	workerID := strings.TrimSpace(c.Query("workerId"))
 	taskID := strings.TrimSpace(c.Query("taskId"))
 	callID := strings.TrimSpace(c.Query("callId"))
@@ -316,11 +336,15 @@ func workerJobScope(c *gin.Context, p *model.CanvasProject) bool {
 			response.FailDef(c, errs.CanvasTaskNotFound)
 			return false
 		}
-		if task.WorkerID != workerID || task.Status != model.CanvasTaskStatusRunning {
+		if task.WorkerID != workerID {
 			response.FailDef(c, errs.Forbidden)
 			return false
 		}
 		if task.ProjectID != p.ID {
+			response.FailDef(c, errs.Forbidden)
+			return false
+		}
+		if task.Status != model.CanvasTaskStatusRunning && !(allowTerminalSession && isTerminalTaskStatus(task.Status)) {
 			response.FailDef(c, errs.Forbidden)
 			return false
 		}

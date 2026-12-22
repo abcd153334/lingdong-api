@@ -238,6 +238,20 @@ func iconMediaOf(ctx context.Context, gdb *gorm.DB, appID uint64, mediaID string
 	return nil
 }
 
+// groupMetaUpdates 生成发布/新建版本时的组级元数据更新：
+// 服务端已配置的展示名优先，发布新版本不覆盖管理台/服务端配置，仅空值时用包内 display_name 兜底。
+func groupMetaUpdates(group *dm.ContentPlugin, detected PackageDetected, now time.Time) map[string]any {
+	updates := map[string]any{
+		"description": sanitizeDesc(detected.Description),
+		"author":      sanitizeAuthor(detected.Author),
+		"updated_at":  now,
+	}
+	if group == nil || strings.TrimSpace(group.DisplayName) == "" {
+		updates["display_name"] = sanitizeName(detected.DisplayName)
+	}
+	return updates
+}
+
 // commitVersion 更新组级元数据并插入一个版本；唯一冲突统一映射为「该版本已存在」。
 func commitVersion(
 	tx *gorm.DB,
@@ -248,12 +262,7 @@ func commitVersion(
 	publish bool,
 	now time.Time,
 ) error {
-	updates := map[string]any{
-		"display_name": sanitizeName(detected.DisplayName),
-		"description":  sanitizeDesc(detected.Description),
-		"author":       sanitizeAuthor(detected.Author),
-		"updated_at":   now,
-	}
+	updates := groupMetaUpdates(group, detected, now)
 	if iconID != "" {
 		updates["icon_media_id"] = iconID
 	}
@@ -302,6 +311,14 @@ func CreateContentPlugin(
 	)
 	if err != nil {
 		return nil, err
+	}
+	if detected.Kind == dm.ContentKindAgent {
+		if verifyErr := validateAgentPackageForPublish(ctx, gdb, appID, finalMedia, detected); verifyErr != nil {
+			if replacedMediaID != "" {
+				cleanupOrphanPackageMedia(ctx, gdb, appID, finalMedia.ID)
+			}
+			return nil, verifyErr
+		}
 	}
 	// 包体被改写成目标版本后，原/新媒资的清理都推迟到事务结果确定之后。
 	committed := false
@@ -388,6 +405,14 @@ func CreateContentPluginVersion(
 			cleanupOrphanPackageMedia(ctx, gdb, appID, finalMedia.ID)
 		}
 		return nil, invalid("asset_id", "包内标识与当前插件不一致")
+	}
+	if detected.Kind == dm.ContentKindAgent {
+		if verifyErr := validateAgentPackageForPublish(ctx, gdb, appID, finalMedia, detected); verifyErr != nil {
+			if replacedMediaID != "" {
+				cleanupOrphanPackageMedia(ctx, gdb, appID, finalMedia.ID)
+			}
+			return nil, verifyErr
+		}
 	}
 	committed := false
 	if replacedMediaID != "" {

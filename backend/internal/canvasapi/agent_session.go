@@ -13,8 +13,7 @@ import (
 	"lingdong-api/internal/collab/acl"
 	"lingdong-api/internal/collab/events"
 	"lingdong-api/internal/db"
-	"lingdong-api/internal/model"
-	"lingdong-api/internal/pkg/errs"
+		"lingdong-api/internal/pkg/errs"
 	"lingdong-api/internal/pkg/logger"
 	"lingdong-api/internal/pkg/response"
 )
@@ -388,13 +387,8 @@ func rejectIfSessionRunning(c *gin.Context, file string) bool {
 	if strings.TrimSpace(file) == "" {
 		return false
 	}
-	var count int64
-	err := db.DB.WithContext(c.Request.Context()).Model(&model.CanvasTask{}).
-		Where("kind = ? AND project_id = ? AND params->>'sessionFile' = ? AND status IN ?",
-			model.CanvasTaskKindAgentRun, c.Param("pid"), strings.TrimSpace(file),
-			[]string{model.CanvasTaskStatusQueued, model.CanvasTaskStatusRunning}).
-		Count(&count).Error
-	if err != nil || count == 0 {
+	active, err := findActiveAgentRun(c.Request.Context(), c.Param("pid"), strings.TrimSpace(file))
+	if err != nil || active == nil {
 		return false
 	}
 	response.FailDefMsg(c, errs.CanvasAgentBusy, "对话正在运行，请先停止或等待完成")

@@ -44,7 +44,7 @@ func (canvasTaskPricingResolver) Resolve(ctx context.Context, in tasks.PriceRequ
 	if uid == 0 {
 		uid = in.OwnerID
 	}
-	resolved, err := resolveCanvasModelCtx(ctx, uid, mi)
+	resolved, err := resolveCanvasModelForProject(ctx, uid, in.ProjectID, mi)
 	if err != nil {
 		return tasks.PricedItem{}, wrapCanvasPricingErr(err)
 	}

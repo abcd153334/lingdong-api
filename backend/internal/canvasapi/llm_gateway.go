@@ -68,6 +68,9 @@ func RegisterLLMGateway(g *gin.RouterGroup) {
 	g.POST("/v1/chat/completions", llmChatCompletions)
 }
 
+// llmGatewayMaxBody 是执行节点对话请求体上限；超限显式返回 413，禁止截断后转发。
+const llmGatewayMaxBody = 64 << 20
+
 // llmChatCompletions 把执行节点的对话请求转发到云端 relay。
 //
 // 请求体是标准 OpenAI chat（`model` 传 entryId）；响应原样流式回传，
@@ -84,9 +87,13 @@ func llmChatCompletions(c *gin.Context) {
 		response.FailDef(c, errs.Unauthorized)
 		return
 	}
-	raw, err := io.ReadAll(io.LimitReader(c.Request.Body, 8<<20))
+	raw, err := io.ReadAll(io.LimitReader(c.Request.Body, llmGatewayMaxBody+1))
 	if err != nil {
 		response.FailDef(c, errs.InvalidParam)
+		return
+	}
+	if len(raw) > llmGatewayMaxBody {
+		response.FailDef(c, errs.RequestTooLarge)
 		return
 	}
 	var probe struct {
@@ -111,6 +118,15 @@ func llmChatCompletions(c *gin.Context) {
 	resolved, err := usermodel.Resolve(c.Request.Context(), actorID, entryID)
 	if err != nil {
 		failChatErr(c, err)
+		return
+	}
+	element := contractModel(resolved.Entry.ModelID)
+	if element == nil {
+		response.FailDefMsg(c, errs.UserAIProviderError, "模型契约不存在，请稍后重试")
+		return
+	}
+	if inputType, unsupported := unsupportedGatewayInput(raw, chatInputCaps(element)); unsupported {
+		response.FailDefMsg(c, errs.InvalidParam, "当前模型配置不支持"+inputType+"输入")
 		return
 	}
 	proxyCloudLLM(c, run.UserID, resolved.Entry.ModelID, raw)
@@ -157,12 +173,53 @@ func proxyCloudLLM(c *gin.Context, userID uint64, upstreamModel string, raw []by
 	relay.ChatCompletions(c)
 }
 
-// rewriteModel 只替换 model 字段，其余原样保留（工具、流式、温度等）。
+// rewriteModel 只替换 model 字段，其余保持原始字节（避免数字精度和结构被 map 重排改变）。
 func rewriteModel(raw []byte, model string) ([]byte, error) {
-	var body map[string]any
+	var body map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &body); err != nil {
 		return nil, err
 	}
-	body["model"] = model
+	modelJSON, err := json.Marshal(model)
+	if err != nil {
+		return nil, err
+	}
+	body["model"] = modelJSON
 	return json.Marshal(body)
+}
+
+// unsupportedGatewayInput 按模型契约检查消息内容块，返回首个不支持的类型名。
+func unsupportedGatewayInput(raw []byte, caps ChatInputCaps) (string, bool) {
+	var body struct {
+		Messages []struct {
+			Content json.RawMessage `json:"content"`
+		} `json:"messages"`
+	}
+	if json.Unmarshal(raw, &body) != nil {
+		return "", false
+	}
+	for _, message := range body.Messages {
+		var parts []struct {
+			Type string `json:"type"`
+		}
+		if len(message.Content) == 0 || json.Unmarshal(message.Content, &parts) != nil {
+			continue
+		}
+		for _, part := range parts {
+			switch part.Type {
+			case "image_url", "image":
+				if !caps.Image {
+					return "图片", true
+				}
+			case "input_audio", "audio":
+				if !caps.Audio {
+					return "音频", true
+				}
+			case "video_url", "video":
+				if !caps.Video {
+					return "视频", true
+				}
+			}
+		}
+	}
+	return "", false
 }

@@ -1,11 +1,9 @@
 package canvasapi
 
 import (
-	"archive/zip"
 	"bytes"
 	"context"
 	"encoding/base64"
-	"encoding/xml"
 	"errors"
 	"fmt"
 	"image"
@@ -21,20 +19,16 @@ import (
 
 	"lingdong-api/internal/canvasmedia"
 	"lingdong-api/internal/db"
+	"lingdong-api/internal/docparse"
 	"lingdong-api/internal/model"
 	"lingdong-api/internal/modelcontract"
+	"lingdong-api/internal/pkg/uploadcfg"
 	"lingdong-api/internal/service/sessionkey"
 )
 
 const (
-	chatMaxAttachments = 4
-	chatMaxTotalBytes  = 12 << 20
-	chatMaxImageBytes  = 20 << 20
-	chatMaxAudioBytes  = 6 << 20
-	chatMaxVideoBytes  = 20 << 20
-	chatMaxFileBytes   = 100_000
-	chatImageMaxEdge   = 2048
-	chatImageTarget    = 1 << 20
+	chatImageMaxEdge = 2048
+	chatImageTarget  = 1 << 20
 )
 
 // ChatInputPart 是「来源中立」的待构体引用：来源解析只负责给字节/文本，
@@ -42,7 +36,9 @@ const (
 type ChatInputPart struct {
 	Kind string // text/image/audio/video/file
 	Text string
-	Read func(context.Context) ([]byte, string, error)
+	// Format 是服务端上传校验后确定的 wire format（wav/mp3/mp4/webm）；空则回退 MIME 推导。
+	Format string
+	Read   func(context.Context) ([]byte, string, error)
 	// URL 仅用于云端视频（已发布公网地址）；为空时按 data URL 处理。
 	URL string
 	// Publish 由来源解析器注入（云端视频）；返回公网 URL。
@@ -68,9 +64,9 @@ func ptrBool(v *bool) bool { return v != nil && *v }
 
 // buildChatContent 是内容块的唯一构建入口。
 func buildChatContent(ctx context.Context, caps ChatInputCaps, parts []ChatInputPart) ([]any, error) {
+	policy := uploadcfg.LLMPolicy()
 	out := make([]any, 0, len(parts)+1)
 	nonText := 0
-	total := 0
 	for _, part := range parts {
 		switch part.Kind {
 		case "text":
@@ -79,6 +75,7 @@ func buildChatContent(ctx context.Context, caps ChatInputCaps, parts []ChatInput
 			}
 			continue
 		case "file":
+			// 契约：来源解析器已把文档转成文本（text/plain）；这里只做空校验与字符上限兜底。
 			data, _, err := readPart(ctx, part)
 			if err != nil {
 				return nil, err
@@ -87,12 +84,15 @@ func buildChatContent(ctx context.Context, caps ChatInputCaps, parts []ChatInput
 			if text == "" {
 				return nil, errors.New("文件引用没有可读文本")
 			}
+			if runes := []rune(text); len(runes) > policy.DocumentMaxChars {
+				text = string(runes[:policy.DocumentMaxChars]) + docparse.TruncatedSuffix
+			}
 			out = append(out, map[string]any{"type": "text", "text": text})
 			continue
 		case "image", "audio", "video":
 			nonText++
-			if nonText > chatMaxAttachments {
-				return nil, fmt.Errorf("一次最多 %d 个非文本引用", chatMaxAttachments)
+			if nonText > policy.MaxAttachments {
+				return nil, fmt.Errorf("一次最多 %d 个非文本附件", policy.MaxAttachments)
 			}
 			if part.Kind == "image" && !caps.Image {
 				return nil, errors.New("该模型不支持图片输入")
@@ -107,15 +107,11 @@ func buildChatContent(ctx context.Context, caps ChatInputCaps, parts []ChatInput
 			if err != nil {
 				return nil, err
 			}
-			total += len(data)
-			if total > chatMaxTotalBytes {
-				return nil, fmt.Errorf("引用合计超过 %dMiB", chatMaxTotalBytes>>20)
+			if limit := policy.LLMMaxBytesOfKind(part.Kind); limit > 0 && int64(len(data)) > limit {
+				return nil, fmt.Errorf("%s不能超过 %dMB", llmKindLabel(part.Kind), limit>>20)
 			}
 			switch part.Kind {
 			case "image":
-				if len(data) > chatMaxImageBytes {
-					return nil, errors.New("图片引用不能超过 20MB")
-				}
 				data, mime = prepareChatImage(data, mime)
 				out = append(out, map[string]any{
 					"type": "image_url",
@@ -124,26 +120,23 @@ func buildChatContent(ctx context.Context, caps ChatInputCaps, parts []ChatInput
 					},
 				})
 			case "audio":
-				if len(data) > chatMaxAudioBytes {
-					return nil, errors.New("音频引用不能超过 6MB")
-				}
-				format := audioFormatOf(mime)
+				format := strings.ToLower(strings.TrimSpace(part.Format))
 				if format == "" {
-					return nil, errors.New("音频引用仅支持 wav / mp3")
+					format = audioFormatOf(mime)
+				}
+				if format != "wav" && format != "mp3" {
+					return nil, errors.New("音频附件仅支持 wav / mp3")
 				}
 				out = append(out, map[string]any{
 					"type":        "input_audio",
 					"input_audio": map[string]any{"data": base64.StdEncoding.EncodeToString(data), "format": format},
 				})
 			case "video":
-				if len(data) > chatMaxVideoBytes {
-					return nil, errors.New("视频引用不能超过 20MB")
-				}
 				url := strings.TrimSpace(part.URL)
 				if url == "" && part.Publish != nil {
 					published, pubErr := part.Publish(ctx, data, mime)
 					if pubErr != nil {
-						return nil, fmt.Errorf("视频引用发布失败：%w", pubErr)
+						return nil, fmt.Errorf("视频附件发布失败：%w", pubErr)
 					}
 					url = published
 				}
@@ -277,20 +270,18 @@ func resolveCanvasRefs(
 	return parts, nil
 }
 
-// readCanvasDocumentText 读取文本类文件；PDF/DOCX 走文本抽取；其他二进制明确报错。
+// readCanvasDocumentText 读取项目工作区文档并统一交由 docparse 转文本。
 func readCanvasDocumentText(pid, rel, mime string) (string, error) {
-	ext := strings.ToLower(path.Ext(rel))
-	if ext == ".pdf" {
-		return "", errors.New("PDF 文档暂不支持，请转换为文本或 DOCX")
+	policy := uploadcfg.LLMPolicy()
+	data, err := readWorkspaceBytesStrict(pid, rel, policy.LLMMaxBytesOfKind("document"))
+	if err != nil {
+		return "", err
 	}
-	if ext == ".docx" {
-		data, err := readWorkspaceBytesStrict(pid, rel, 8<<20)
-		if err != nil {
-			return "", err
-		}
-		return docxText(data)
+	if len(data) == 0 {
+		return "", errors.New("文档内容为空")
 	}
-	return readWorkspaceTextStrict(pid, rel, chatMaxFileBytes)
+	text, _, err := docparse.Extract(path.Base(rel), data, policy.DocumentMaxChars)
+	return text, err
 }
 
 // readWorkspaceBytesStrict 读取路径索引里的文件内容（DOCX 等）。
@@ -327,58 +318,4 @@ func readWorkspaceTextStrict(projectID, rel string, maxBytes int) (string, error
 		return "", errors.New("文件不是可读文本")
 	}
 	return string(raw), nil
-}
-
-// docxText 从 DOCX 的 word/document.xml 抽取 `<w:t>` 文本（无外部依赖）。
-func docxText(data []byte) (string, error) {
-	reader, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
-	if err != nil {
-		return "", err
-	}
-	for _, file := range reader.File {
-		if file.Name != "word/document.xml" {
-			continue
-		}
-		rc, err := file.Open()
-		if err != nil {
-			return "", err
-		}
-		defer rc.Close()
-		raw, err := io.ReadAll(io.LimitReader(rc, 8<<20))
-		if err != nil {
-			return "", err
-		}
-		var sb strings.Builder
-		decoder := xml.NewDecoder(bytes.NewReader(raw))
-		inText := false
-		for {
-			token, err := decoder.Token()
-			if errors.Is(err, io.EOF) {
-				break
-			}
-			if err != nil {
-				return "", err
-			}
-			switch t := token.(type) {
-			case xml.StartElement:
-				if t.Name.Local == "t" {
-					inText = true
-				}
-			case xml.EndElement:
-				if t.Name.Local == "t" {
-					inText = false
-				}
-			case xml.CharData:
-				if inText {
-					sb.Write([]byte(t))
-				}
-			}
-		}
-		text := strings.TrimSpace(sb.String())
-		if text == "" {
-			return "", errors.New("DOCX 没有可读文本")
-		}
-		return text, nil
-	}
-	return "", errors.New("DOCX 结构不完整")
 }

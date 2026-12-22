@@ -2966,6 +2966,7 @@ export interface AdminAppBrand {
   contact_name: string;
   contact_email: string;
   help_url: string;
+  web_url: string;
   wechat_qr_icon: string;
   wechat_qr_url: string;
   qq: string;
@@ -2984,6 +2985,7 @@ export interface AppBrandPayload {
   contact_name: string;
   contact_email: string;
   help_url: string;
+  web_url: string;
   wechat_qr_icon: string;
   qq: string;
   icp_filing: string;

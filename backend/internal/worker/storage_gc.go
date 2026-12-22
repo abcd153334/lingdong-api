@@ -51,7 +51,7 @@ func (j *StorageGCJob) Run(ctx context.Context) error {
 		// 本地后端没有「桶」概念，也没有列举 API 的必要（磁盘水位由容量体检负责）。
 		return nil
 	}
-	prefixes := []string{"files/", "artifacts/", "icons/", "longterm/", "works/"}
+	prefixes := []string{"files/", "artifacts/", "icons/", "longterm/", "works/", "app-default/"}
 	if os.Getenv("LD_STORAGE_GC_SELFTEST") == "1" {
 		prefixes = append(prefixes, "_selftest/")
 	}
@@ -121,6 +121,8 @@ func tableOfKey(key string) string {
 		return "longterm_files"
 	case strings.HasPrefix(key, "works/"):
 		return "app_default_work_assets"
+	case strings.HasPrefix(key, "app-default/"):
+		return "app_default_media"
 	}
 	return ""
 }

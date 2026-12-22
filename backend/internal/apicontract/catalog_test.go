@@ -42,7 +42,9 @@ import (
 //	分组成长 = 66（+account.group_progress：门户进度卡的 Bearer 镜像）
 //	作品分享 = 79（+apps.works_*：6 条公开面；+works.*：1 读 + 6 写，均为会话票）
 //	应用品牌文档 = 80（+apps.docs：协议/关于正文独立公开端点）
-const expectedRuleCount = 80
+//	游客公开内置资源 = 85（+apps.canvas_skills/canvas_skill_files/canvas_skill_file/
+//	canvas_agents/canvas_agent：双端游客只读内置技能与智能体）
+const expectedRuleCount = 85
 
 func TestRuleManifestSize(t *testing.T) {
 	if got := len(apicontract.Rules()); got != expectedRuleCount {
@@ -316,6 +318,12 @@ func TestPublicPolicyIsOnlyOnOpenAppEndpoints(t *testing.T) {
 		"apps.works_asset_cover": false,
 		"apps.works_asset_video": false,
 		"apps.works_download":    false,
+
+		"apps.canvas_skills":      false,
+		"apps.canvas_skill_files": false,
+		"apps.canvas_skill_file":  false,
+		"apps.canvas_agents":      false,
+		"apps.canvas_agent":       false,
 	}
 	for _, e := range apicontract.Rules() {
 		key := e.Key

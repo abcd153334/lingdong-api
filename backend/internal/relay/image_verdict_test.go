@@ -166,7 +166,10 @@ func TestImageFailedVerdictIsNotCharged(t *testing.T) {
 
 // TestIsModerationRejectionSharedByTaskAndImage 守「词表只有一份」。
 func TestIsModerationRejectionSharedByTaskAndImage(t *testing.T) {
-	for _, s := range []string{"内容违规", "Blocked by policy", "NSFW detected", "审核未通过"} {
+	for _, s := range []string{
+		"内容违规", "Blocked by policy", "NSFW detected", "审核未通过",
+		"content risk", "内容安全", "sensitive", "inappropriate content",
+	} {
 		if !IsModerationRejection(s) {
 			t.Fatalf("%q 应判为审核拒绝", s)
 		}

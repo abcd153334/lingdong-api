@@ -1,12 +1,12 @@
 ---
 name: adapter-authoring-legacy
+display_name: 适配器接入（v1）
 description: 第三方 AI 服务 → .mjs 适配器插件（video/image/music/text）的作者知识包。当需要接入新的第三方服务时使用。
+version: 1.0.0
 metadata:
   category: 接入
-  displayName: 适配器接入（v1）
   agents: [adapter-authoring]
   kind: capability
-  version: 1.0.0
   protocol: agent-actions-v1
   schema: profile-v1
   deprecated: true

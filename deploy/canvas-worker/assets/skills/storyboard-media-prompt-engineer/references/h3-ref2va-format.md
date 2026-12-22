@@ -13,7 +13,7 @@
 ## 一、什么时候用它
 
 系统注入了【视频提示词格式（本镜必须遵守）】块，且块内 `格式族：h3_ref2va` 时用它。
-（= 目标模型为 MiniMax H3，且本镜管线为宫格或库多参考，或单图管线带参考音色。）
+（= 目标模型为 MiniMax H3，且本镜管线为宫格或库多参考，或单图管线带参考音色；AutoDL / Grsai 通道的单图管线无参考音色也走本族，因为请求按参考图语义提交。）
 
 没有该块 → 按 `video-template.md` 写中文三段（参考 → 叙事 → 约束）。
 
@@ -71,7 +71,7 @@
 
 - summary 只写成片目标：类型、核心事件、时长意向、成片要达成的效果。**不要复述素材清单**。
 - 任务类型按素材实际角色选：`[reference generation]`、`[video editing]`、`[video continuation]`、`[audio reuse]`、
-  `[audio reference]`（多个用 `" + "` 连接）。不要因为附了音频就改成 audio reuse；
+  `[audio reference]`、`[keyframe completion]`（多个用 `" + "` 连接）。`[keyframe completion]` 仅在本产品参考图作帧锚点/分镜规划时使用；不要因为附了音频就改成 audio reuse；
   仅当明确要求剪辑、转场、特效、画中画、变速、混音、配乐替换时才用 video editing / audio reuse。
 - 禁止 `[text to video]`，禁止自造 first-frame-to-video 之类的前缀。
 - 只使用已在第 1 段定义过的编号；**不得引入新的参考标签**。
@@ -142,7 +142,7 @@ A red neon sign reading "营业中" glows above the doorway.
 
 ### 台词
 
-- 台词**只能**取自系统注入的【台词事实】表；表里每一句都必须**逐字**写进 `detailed_description`，写成 `<d>[Chinese] 台词原文</d>`（每句恰一次）。
+- 台词**只能**取自系统注入的【台词事实】表；表里每一句都必须**逐字**写进 `detailed_description`，写成 `<d>[Chinese] 台词原文</d>`（每句恰一次）。每镜尽量一句；台词事实给同一镜多句时合并进同一 `<d>`，不得删句或改写。
 - **不得新增、删减、改写、翻译或自创台词**；【台词事实】标为「本镜无台词」时不得出现任何 `<d>` 台词。
 - 每句台词必须**落在其对应动作发生的 `[Shot N] At MM:SS.mmm` 时间点内**，禁止在 `detailed_description` 末尾集中堆砌。
 - 保留原文语言与原文用词；标点按官方规范化到 `, . ? !`，句末用 `.`/`?`/`!`；去掉重复波浪号、表情、装饰符号（只规范标点，不改词；见 `rules-core.md` §一点五）。

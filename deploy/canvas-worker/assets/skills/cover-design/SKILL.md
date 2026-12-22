@@ -1,11 +1,11 @@
 ---
 name: cover-design
+display_name: 项目封面设计
 description: "当用户要做/换/设为项目封面、封面图、海报或主视觉时使用；快速盘点画布素材并出图，画幅固定 3:4，主标题用画布项目名称。"
+version: 1.1.0
 metadata:
-  displayName: 项目封面设计
   agents: [canvas]
   kind: capability
-  version: 1.1.0
 ---
 
 # 项目封面设计

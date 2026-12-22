@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -178,9 +179,47 @@ func materializeBytesAt(
 	rel := ArtifactPath(outputDir, taskID, index, mime)
 	blob, err := blobs.NewService(db).Put(ctx, userID, bytes.NewReader(data), int64(len(data)), mime, "canvas-task")
 	if err != nil {
-		return Result{}, err
+		return Result{}, &artifactStoreError{err: err}
 	}
 	return Result{Path: rel, MimeType: mime, MediaType: MediaTypeOf(mime), BlobID: blob.Sha256}, nil
+}
+
+// artifactHTTPError 是产物下载的非 2xx 响应，携带状态码供重试分类。
+type artifactHTTPError struct {
+	status int
+	msg    string
+}
+
+func (e *artifactHTTPError) Error() string { return e.msg }
+
+// artifactStoreError 是产物写入存储的失败（可能是瞬时抖动），与确定性参数错误区分。
+type artifactStoreError struct{ err error }
+
+func (e *artifactStoreError) Error() string { return "写入产物失败: " + e.err.Error() }
+func (e *artifactStoreError) Unwrap() error { return e.err }
+
+// IsTransientArtifactError 判断产物入库错误是否值得短重试：网络抖动、上游 5xx/限流、存储瞬时失败。
+// 安全策略拒绝、长度未知、超上限、项目已删除等确定性错误不重试。
+func IsTransientArtifactError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, errProjectGone) || errors.Is(err, ErrTooLarge) {
+		return false
+	}
+	var httpErr *artifactHTTPError
+	if errors.As(err, &httpErr) {
+		return httpErr.status >= 500 || httpErr.status == http.StatusRequestTimeout || httpErr.status == http.StatusTooManyRequests
+	}
+	var storeErr *artifactStoreError
+	if errors.As(err, &storeErr) {
+		return true
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) {
+		return true
+	}
+	return errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF)
 }
 
 // StoreAt 把一个字节流写到**指定相对路径**（执行节点产出：ffmpeg 导出等）。
@@ -304,7 +343,7 @@ func materializeURLAt(
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
-		return Result{}, fmt.Errorf("下载产物失败：HTTP %d", resp.StatusCode)
+		return Result{}, &artifactHTTPError{status: resp.StatusCode, msg: fmt.Sprintf("下载产物失败：HTTP %d", resp.StatusCode)}
 	}
 	if resp.ContentLength <= 0 {
 		return Result{}, errors.New("产物长度未知，无法入库")
@@ -317,7 +356,7 @@ func materializeURLAt(
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, MaxArtifactBytes))
 	if err != nil {
-		return Result{}, err
+		return Result{}, fmt.Errorf("读取产物失败: %w", err)
 	}
 	return materializeBytesAt(ctx, db, userID, projectID, taskID, outputDir, index, mime, raw)
 }

@@ -96,6 +96,7 @@ function BrandForm({
           contact_name: form.contactName.trim(),
           contact_email: form.contactEmail.trim(),
           help_url: form.helpURL.trim(),
+          web_url: form.webURL.trim(),
           wechat_qr_icon: form.wechatQrIcon.trim(),
           qq: form.qq.trim(),
           icp_filing: form.icpFiling.trim(),
@@ -134,7 +135,8 @@ function BrandForm({
     <div className="tab-panel">
       <div className="alert-banner info">
         <span>
-          以下信息会通过公开接口下发给终端应用（品牌名、图标、简介、客服信息、协议/关于正文、帮助文档与备案信息），不包含任何经营数据。
+          以下信息会通过公开接口下发给终端应用（品牌名、图标、简介、客服信息、协议/关于正文、帮助文档、网页端链接与备案信息），不包含任何经营数据。
+          展示名称与图标用于桌面窗口标题/托盘、登录与关于页、Web 标签页等运行时展示，客户端聚焦或重启后生效；安装包、exe 与快捷方式名称不随云端改名。
         </span>
       </div>
 
@@ -161,7 +163,6 @@ function BrandForm({
           labelExtra={<span className="small muted">{runeLen(form.tagline)}/120</span>}
           hint={errors.tagline}
           hintWarn={!!errors.tagline}
-          tip="一句话说明这个应用做什么，终端可能展示在启动页"
         >
           <Input
             id="brand-tagline"
@@ -180,7 +181,7 @@ function BrandForm({
           span
           hint={errors.logoIcon}
           hintWarn={!!errors.logoIcon}
-          tip="可选内置图标或上传图片（PNG / JPG / WebP，≤512KB）；存的是图标令牌，换存储或域名不影响"
+          tip="可选内置图标或上传图片（PNG / JPG / WebP，≤512KB，边长 ≤1024px）；推荐 1:1 方形透明 PNG 且不小于 512px，客户端会自动归一化为桌面窗口/托盘与网页图标"
         >
           <IconPicker
             value={form.logoIcon}
@@ -224,6 +225,21 @@ function BrandForm({
             value={form.helpURL}
             onChange={(e) => set("helpURL", e.target.value)}
             placeholder="https://example.com/help"
+          />
+        </Field>
+
+        <Field
+          label="网页端链接"
+          htmlFor="brand-web-url"
+          hint={errors.webURL}
+          hintWarn={!!errors.webURL}
+          tip="桌面端左栏底部会显示「网页端」入口并在浏览器中打开；留空则不显示。填写用户访问 Web 端的地址（Web 域名），不要填 API 网关地址；仅支持 http(s)"
+        >
+          <Input
+            id="brand-web-url"
+            value={form.webURL}
+            onChange={(e) => set("webURL", e.target.value)}
+            placeholder="https://app.example.com"
           />
         </Field>
 

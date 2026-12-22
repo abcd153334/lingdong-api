@@ -550,6 +550,32 @@ func TestMetasoPoll(t *testing.T) {
 	}
 }
 
+// TestMetasoPollOfFoldsDocumentedResult 是线上事故回归：
+// Metaso 查询成功响应只带 task.content.url，适配器按契约写入兼容字段 ResultURL；
+// PollTaskOf 必须把它折进 ResultURLs，否则画布统一任务执行器只读 ResultURLs，
+// 会把上游已成功生成的任务判成「生成任务未返回结果，请重新生成」。
+func TestMetasoPollOfFoldsDocumentedResult(t *testing.T) {
+	body := `{"task":{"id":"424010985738629","model":"MiniMax-H3","status":"succeeded",` +
+		`"content":{"url":"https://cdn/h3-output.mp4"},"resolution":"2K","duration":5,` +
+		`"usage":{"total_seconds":5,"input_seconds":0,"output_seconds":5,"input_image_count":1},` +
+		`"ratio":"16:9","task_type":"generation","modality":"video"}}`
+	srv, _, _ := startMetaso(t, func(w http.ResponseWriter, _ *http.Request) {
+		metasoJSON(w, 200, body)
+	})
+	st, err := relay.PollTaskOf(context.Background(), Metaso{}, metasoCfg(srv.URL, nil), &relay.TaskPollRequest{
+		UpstreamTaskID: "424010985738629",
+	})
+	if err != nil {
+		t.Fatalf("轮询失败：%v", err)
+	}
+	if st.Status != "succeeded" {
+		t.Fatalf("状态应为 succeeded，实际 %q", st.Status)
+	}
+	if len(st.ResultURLs) != 1 || st.ResultURLs[0] != "https://cdn/h3-output.mp4" {
+		t.Fatalf("成功产物必须折进 ResultURLs，实际 %v（ResultURL=%q）", st.ResultURLs, st.ResultURL)
+	}
+}
+
 // TestMetasoPollCustomQueryPath：query_path 是运行时可调项（再生成路径不确定时的逃生门）。
 func TestMetasoPollCustomQueryPath(t *testing.T) {
 	srv, rec, _ := startMetaso(t, func(w http.ResponseWriter, _ *http.Request) {

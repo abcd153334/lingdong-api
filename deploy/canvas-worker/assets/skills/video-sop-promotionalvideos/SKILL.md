@@ -1,12 +1,12 @@
 ---
 name: video-sop-promotionalvideos
+display_name: 宣传片 SOP
 description: 产品宣传、企业宣传、政府宣传、城市文旅、公益宣传、招聘宣传。当用户要做宣传片类视频时使用。
+version: 1.0.0
 metadata:
   category: 场景
-  displayName: 宣传片 SOP
   agents: [canvas]
   kind: scenario
-  version: 1.0.0
 ---
 
 # 宣传片 SOP

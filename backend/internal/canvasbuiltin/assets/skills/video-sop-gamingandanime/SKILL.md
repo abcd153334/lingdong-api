@@ -1,12 +1,12 @@
 ---
 name: video-sop-gamingandanime
+display_name: 游戏与动漫 SOP
 description: 游戏宣传、实况剪辑、角色短片、粉丝二创。当用户要做游戏或动漫类视频时使用。
+version: 1.0.0
 metadata:
   category: 场景
-  displayName: 游戏与动漫 SOP
   agents: [canvas]
   kind: scenario
-  version: 1.0.0
 ---
 
 # 游戏与动漫 SOP

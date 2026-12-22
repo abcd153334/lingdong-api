@@ -33,6 +33,13 @@ func Compile(m model.Model, rules modelcap.Rules, extraRaw []byte, facts []Bindi
 	params := rulesParams(capability, rules, template, m)
 	params = append(params, extraParams(extraRaw)...)
 	params = append(params, specParams(capability, facts, params)...)
+	// 能力与参数一致：声明了原生音画同步却没有任何可下发开关（generate_audio），
+	// 说明配置/能力失配；宁可把能力降为不可控，也不对提示词与用户谎称支持。
+	if capability == modelcontract.ModelCapabilityVideo && caps.Video != nil && caps.Video.Audio &&
+		findParam(params, "generate_audio") < 0 {
+		caps.Video.Audio = false
+		caps.Features = dropFeature(caps.Features, modelcontract.VideoAudio)
+	}
 	limits := rulesLimits(m, rules)
 
 	return contract.Payload{
@@ -170,11 +177,11 @@ func contractCapabilities(capability modelcontract.ModelCapability, rules modelc
 	}
 	if rules.ReferenceAudios != nil {
 		v := rules.ReferenceAudios.Max
-		caps.ReferenceAudios = &modelcontract.ReferenceAudios{Max: &v}
+		caps.ReferenceAudios = &modelcontract.CapabilitiesReferenceAudios{Max: &v}
 	}
 	if rules.ReferenceVideos != nil {
 		v := rules.ReferenceVideos.Max
-		caps.ReferenceVideos = &modelcontract.ReferenceAudios{Max: &v}
+		caps.ReferenceVideos = &modelcontract.CapabilitiesReferenceAudios{Max: &v}
 	}
 	switch capability {
 	case modelcontract.ModelCapabilityImage:
@@ -196,18 +203,19 @@ func contractCapabilities(capability modelcontract.ModelCapability, rules modelc
 			for _, group := range rules.Video.DurationGroups {
 				groups = append(groups, modelcontract.DurationGroupElement{
 					Durations:   append([]int64(nil), group.Durations...),
-					Resolutions: append([]string(nil), group.Resolutions...),
+					Resolutions: lowerStrings(group.Resolutions),
 					Modes:       append([]string(nil), group.Modes...),
 					Aspects:     append([]string(nil), group.Aspects...),
 				})
 			}
 			firstLast := rules.Video.FirstLastFrame
 			caps.Video = &modelcontract.CapabilitiesVideo{
-				Aspects:        optionsOf(rules.Video.Aspects),
-				Resolutions:    optionsOf(rules.Video.Resolutions),
-				DurationGroups: groups,
-				Audio:          rules.Video.Audio,
-				FirstLastFrame: &firstLast,
+				Aspects:         optionsOf(rules.Video.Aspects),
+				Resolutions:     lowerOptionsOf(rules.Video.Resolutions),
+				DurationGroups:  groups,
+				Audio:           rules.Video.Audio,
+				FirstLastFrame:  &firstLast,
+				ReferencePolicy: referencePolicyOf(rules.Video.ReferencePolicy),
 			}
 		}
 	case modelcontract.ModelCapabilityLlm:
@@ -271,6 +279,79 @@ func optionsOf(options []modelcap.Option) []modelcontract.AspectElement {
 			item.Label = &label
 		}
 		out = append(out, item)
+	}
+	return out
+}
+
+// lowerOptionsOf 输出小写归一后的选项（分辨率档位统一写法，避免 480P/480p 混用）。
+func lowerOptionsOf(options []modelcap.Option) []modelcontract.AspectElement {
+	out := make([]modelcontract.AspectElement, 0, len(options))
+	for _, option := range options {
+		if !option.On() || option.Value == "" {
+			continue
+		}
+		value := strings.ToLower(strings.TrimSpace(option.Value))
+		item := modelcontract.AspectElement{Value: value}
+		if option.Label != "" {
+			label := option.Label
+			item.Label = &label
+		}
+		out = append(out, item)
+	}
+	return out
+}
+
+func lowerStrings(values []string) []string {
+	if len(values) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(values))
+	for _, v := range values {
+		if trimmed := strings.ToLower(strings.TrimSpace(v)); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
+}
+
+func referencePolicyOf(p *modelcap.VideoReferencePolicy) *modelcontract.ReferencePolicy {
+	if p == nil {
+		return nil
+	}
+	out := &modelcontract.ReferencePolicy{}
+	if p.FirstLastFrame != nil {
+		out.FirstLastFrame = &modelcontract.FirstLastFrame{
+			ExcludesReferenceImages: optBool(p.FirstLastFrame.ExcludesReferenceImages),
+			ExcludesReferenceAudios: optBool(p.FirstLastFrame.ExcludesReferenceAudios),
+			ExcludesReferenceVideos: optBool(p.FirstLastFrame.ExcludesReferenceVideos),
+		}
+	}
+	if p.ReferenceAudios != nil {
+		out.ReferenceAudios = &modelcontract.ReferencePolicyReferenceAudios{
+			RequiresImages: optBool(p.ReferenceAudios.RequiresImages),
+		}
+	}
+	if p.ReferenceVideos != nil {
+		out.ReferenceVideos = &modelcontract.ReferencePolicyReferenceAudios{
+			RequiresImages: optBool(p.ReferenceVideos.RequiresImages),
+		}
+	}
+	return out
+}
+
+func optBool(v bool) *bool {
+	if !v {
+		return nil
+	}
+	return &v
+}
+
+func dropFeature(features []modelcontract.Feature, target modelcontract.Feature) []modelcontract.Feature {
+	out := features[:0]
+	for _, f := range features {
+		if f != target {
+			out = append(out, f)
+		}
 	}
 	return out
 }
@@ -350,7 +431,7 @@ func videoParams(params []modelcontract.ParamElement, rules modelcap.Rules) []mo
 	}
 	sort.Slice(durations, func(i, j int) bool { return durations[i] < durations[j] })
 	params = setOptions(params, "seconds", intOptions(durations))
-	params = setOptions(params, "resolution", optionElements(rules.Video.Resolutions))
+	params = setOptions(params, "resolution", optionElementsLower(rules.Video.Resolutions))
 	params = setOptions(params, "aspect_ratio", optionElements(rules.Video.Aspects))
 	params = dropParamsUnless(params, "first_frame", refMax(rules.ReferenceImages) > 0 || rules.Video.FirstLastFrame)
 	params = dropParamsUnless(params, "last_frame", rules.Video.FirstLastFrame)
@@ -521,14 +602,14 @@ func validateRules(capability modelcontract.ModelCapability, rules modelcap.Rule
 		}
 		declared := map[string]bool{}
 		for _, option := range modelcap.Values(rules.Video.Resolutions) {
-			declared[option] = true
+			declared[strings.ToLower(strings.TrimSpace(option))] = true
 		}
 		for i, group := range rules.Video.DurationGroups {
 			if len(group.Durations) == 0 {
 				add(fmt.Sprintf("rules.video.durationGroups[%d].durations", i), "required", "每组至少一个时长")
 			}
 			for _, resolution := range group.Resolutions {
-				if !declared[resolution] {
+				if !declared[strings.ToLower(strings.TrimSpace(resolution))] {
 					add(fmt.Sprintf("rules.video.durationGroups[%d].resolutions", i), "unknown", "组里引用了未声明的分辨率 "+resolution)
 				}
 			}
@@ -635,6 +716,23 @@ func optionElements(options []modelcap.Option) []modelcontract.OptionElement {
 			continue
 		}
 		v := option.Value
+		item := modelcontract.OptionElement{Value: &modelcontract.Value{String: &v}}
+		if option.Label != "" {
+			label := option.Label
+			item.Label = &label
+		}
+		out = append(out, item)
+	}
+	return out
+}
+
+func optionElementsLower(options []modelcap.Option) []modelcontract.OptionElement {
+	out := make([]modelcontract.OptionElement, 0, len(options))
+	for _, option := range options {
+		if !option.On() || option.Value == "" {
+			continue
+		}
+		v := strings.ToLower(strings.TrimSpace(option.Value))
 		item := modelcontract.OptionElement{Value: &modelcontract.Value{String: &v}}
 		if option.Label != "" {
 			label := option.Label

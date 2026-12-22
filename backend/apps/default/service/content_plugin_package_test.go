@@ -131,15 +131,15 @@ func TestRewriteAgentVersionSupportsFlowAndAnyIndent(t *testing.T) {
 		if err != nil {
 			t.Fatalf("case %d 写入版本失败：%v", index, err)
 		}
-		meta, body, err := parseAgentMarkdown(out)
+		doc, err := parseAgentPackage(out)
 		if err != nil {
 			t.Fatalf("case %d 解析失败：%v", index, err)
 		}
-		if strings.TrimSpace(meta.Metadata.Version) != "2.0.0" {
-			t.Fatalf("case %d 版本未写回：%q", index, meta.Metadata.Version)
+		if strings.TrimSpace(doc.Metadata.Version) != "2.0.0" {
+			t.Fatalf("case %d 版本未写回：%q", index, doc.Metadata.Version)
 		}
-		if !strings.Contains(body, "# 职责") {
-			t.Fatalf("case %d 正文被改动：%q", index, body)
+		if !strings.Contains(doc.Instructions, "# 职责") {
+			t.Fatalf("case %d 正文被改动：%q", index, doc.Instructions)
 		}
 	}
 }
@@ -165,5 +165,51 @@ func TestMaterializePackageVersionNoopAndInvalid(t *testing.T) {
 	})
 	if _, err := materializePackageVersion(noVersion, "1.0.2", detected); err == nil {
 		t.Fatalf("缺少 version 应返回错误")
+	}
+}
+
+func TestRewriteSkillVersionMetadataBlock(t *testing.T) {
+	source := []byte("---\nname: demo\ndescription: 说明\nmetadata:\n  displayName: 演示\n  version: 1.0.0\n---\n\n# 正文\n")
+	out, err := rewriteSkillVersion(source, "2.1.0")
+	if err != nil {
+		t.Fatalf("metadata.version 改写失败：%v", err)
+	}
+	text := string(out)
+	if !strings.Contains(text, `  version: "2.1.0"`) || strings.Count(text, "version:") != 1 {
+		t.Fatalf("改写结果异常：%s", text)
+	}
+	if !strings.Contains(text, "# 正文") {
+		t.Fatalf("正文被改动：%s", text)
+	}
+	detected, err := DetectPackage(zipPackage(t, map[string]string{"SKILL.md": text}))
+	if err != nil || detected.Version != "2.1.0" {
+		t.Fatalf("改写后版本不一致：%+v err=%v", detected, err)
+	}
+}
+
+func TestRewriteSkillVersionTopLevelWins(t *testing.T) {
+	source := []byte("---\nname: demo\ndisplay_name: 演示\ndescription: 说明\nversion: 1.0.0\nmetadata:\n  version: 0.1.0\n---\n\n# 正文\n")
+	out, err := rewriteSkillVersion(source, "2.1.0")
+	if err != nil {
+		t.Fatalf("顶层 version 改写失败：%v", err)
+	}
+	detected, err := DetectPackage(zipPackage(t, map[string]string{"SKILL.md": string(out)}))
+	if err != nil || detected.Version != "2.1.0" {
+		t.Fatalf("顶层 version 应优先并改写为 2.1.0：%+v err=%v", detected, err)
+	}
+	if !strings.Contains(string(out), `version: "2.1.0"`) {
+		t.Fatalf("顶层 version 未写回：%s", out)
+	}
+}
+
+func TestRewriteSkillVersionFlowMetadata(t *testing.T) {
+	source := []byte("---\nname: demo\ndescription: 说明\nmetadata: { displayName: 演示, version: 1.0.0 }\n---\n")
+	out, err := rewriteSkillVersion(source, "3.0.0")
+	if err != nil {
+		t.Fatalf("flow metadata 改写失败：%v", err)
+	}
+	detected, err := DetectPackage(zipPackage(t, map[string]string{"SKILL.md": string(out)}))
+	if err != nil || detected.Version != "3.0.0" {
+		t.Fatalf("flow metadata 改写后版本不一致：%+v err=%v", detected, err)
 	}
 }

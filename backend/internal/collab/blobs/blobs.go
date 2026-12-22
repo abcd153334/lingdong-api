@@ -39,12 +39,14 @@ type Service struct {
 
 func NewService(gdb *gorm.DB) *Service { return &Service{DB: gdb} }
 
-// LinkProjectBlob 登记项目对 blob 的归属（幂等，只追加）。
+// LinkProjectBlob 登记项目对 blob 的归属（幂等）；项目必须存在且 blob 不处于回墓碑。
 func (s *Service) LinkProjectBlob(ctx context.Context, projectID, blobID string) error {
 	if strings.TrimSpace(projectID) == "" || len(blobID) != 64 {
 		return nil
 	}
-	return linkProjectBlobTx(s.DB.WithContext(ctx), projectID, blobID)
+	return s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		return s.linkProjectBlobCheckedTx(tx, projectID, blobID)
+	})
 }
 
 // ProjectHasBlob 判断 blob 是否归属该项目；项目读取权限的唯一裁决口径。
@@ -61,6 +63,7 @@ func (s *Service) ProjectHasBlob(ctx context.Context, projectID, blobID string) 
 }
 
 // linkProjectBlobTx 在事务内登记项目-blob 归属（ON CONFLICT DO NOTHING）。
+// 调用方必须已确认项目与 blob 的存在性锁（linkProjectBlobCheckedTx 或 putPath/UpsertOutput）。
 func linkProjectBlobTx(tx *gorm.DB, projectID, blobID string) error {
 	if blobID == "" {
 		return nil
@@ -69,7 +72,54 @@ func linkProjectBlobTx(tx *gorm.DB, projectID, blobID string) error {
 	return tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&row).Error
 }
 
-// Put 流式计算 sha256 并写入不可变 blob；同 hash 已存在直接返回（幂等）。
+// lockProjectForRefTx 锁定项目行（FOR KEY SHARE）并确认存在。
+//
+// 与项目删除事务的 FOR UPDATE 互斥：删除提交后新引用不可能再长出来。
+func lockProjectForRefTx(tx *gorm.DB, projectID string) error {
+	var ids []string
+	if err := tx.Raw(`SELECT id FROM canvas_projects WHERE id = ? FOR KEY SHARE`, projectID).
+		Scan(&ids).Error; err != nil {
+		return err
+	}
+	if len(ids) == 0 {
+		return errs.NotFound.WithMessage("项目不存在")
+	}
+	return nil
+}
+
+// lockBlobForRefTx 锁定活跃 blob 行（FOR SHARE）且拒绝墓碑。
+//
+// 空 blobID（目录路径）跳过；不存在或处于回收墓碑都视为无效引用。
+func lockBlobForRefTx(tx *gorm.DB, blobID string) error {
+	if blobID == "" {
+		return nil
+	}
+	var ids []string
+	if err := tx.Raw(`SELECT sha256 FROM blobs WHERE sha256 = ? AND deleting_at IS NULL FOR SHARE`, blobID).
+		Scan(&ids).Error; err != nil {
+		return err
+	}
+	if len(ids) == 0 {
+		return errs.InvalidParam.WithMessage("引用的 blob 不存在")
+	}
+	return nil
+}
+
+// linkProjectBlobCheckedTx 按统一锁序（项目行 → blob 行）校验并登记归属。
+func (s *Service) linkProjectBlobCheckedTx(tx *gorm.DB, projectID, blobID string) error {
+	if err := lockProjectForRefTx(tx, projectID); err != nil {
+		return err
+	}
+	if err := lockBlobForRefTx(tx, blobID); err != nil {
+		return err
+	}
+	return linkProjectBlobTx(tx, projectID, blobID)
+}
+
+// Put 流式计算 sha256 并写入不可变 blob；同 hash 已在存且活跃时刷新 last_used_at 并返回（幂等）。
+//
+// 对象先于 DB 行写入；DB 写入失败不直接同步删对象（并发同 sha 写入可能被误删），
+// 由 Blob GC 的桶扫描在安全宽限期后回收无主对象。
 func (s *Service) Put(ctx context.Context, ownerID uint64, r io.Reader, size int64, mime, source string) (*model.Blob, error) {
 	if size <= 0 {
 		return nil, errs.InvalidParam.WithMessage("文件内容为空")
@@ -98,36 +148,89 @@ func (s *Service) Put(ctx context.Context, ownerID uint64, r io.Reader, size int
 		return nil, errs.InvalidParam.WithMessage("文件长度与声明不一致")
 	}
 	sum := hex.EncodeToString(hasher.Sum(nil))
-	var existing model.Blob
-	if err := s.DB.WithContext(ctx).Where("sha256 = ?", sum).First(&existing).Error; err == nil {
-		return &existing, nil
-	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, err
-	}
-	if _, err := tmp.Seek(0, io.SeekStart); err != nil {
-		return nil, errs.Internal
-	}
 	key := "blobs/" + sum
-	ref, err := storage.PutActive(ctx, key, tmp, size, mime)
-	if err != nil {
-		return nil, err
+	for attempt := 0; attempt < 2; attempt++ {
+		// 已存在行：活跃则刷新最近使用时间；墓碑则等待清理完成后重新上传。
+		existing, retry, err := s.touchExistingBlob(ctx, sum)
+		if err != nil {
+			return nil, err
+		}
+		if existing != nil {
+			return existing, nil
+		}
+		if retry {
+			return nil, errs.StorageUnavailable.WithMessage("文件正在清理，请稍后重试")
+		}
+		if _, err := tmp.Seek(0, io.SeekStart); err != nil {
+			return nil, errs.Internal
+		}
+		ref, err := storage.PutActive(ctx, key, tmp, size, mime)
+		if err != nil {
+			return nil, err
+		}
+		blobMime := mime
+		if blobMime == "" {
+			blobMime = "application/octet-stream"
+		}
+		now := time.Now()
+		blob := model.Blob{
+			Sha256: sum, Size: size, Mime: blobMime,
+			Backend: ref.Backend, Bucket: ref.Bucket, StorageKey: ref.Key,
+			OwnerID: ownerID, Source: source, CreatedAt: now, LastUsedAt: now,
+		}
+		if err := s.DB.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&blob).Error; err != nil {
+			return nil, err
+		}
+		// 并发写入同 hash：回读唯一记录；若写入期间被桶扫描占墓碑并清理，再重试一次上传。
+		existing, retry, err = s.touchExistingBlob(ctx, sum)
+		if err != nil {
+			return nil, err
+		}
+		if existing != nil {
+			return existing, nil
+		}
+		if retry {
+			return nil, errs.StorageUnavailable.WithMessage("文件正在清理，请稍后重试")
+		}
 	}
-	if mime == "" {
-		mime = "application/octet-stream"
+	return nil, errs.StorageUnavailable.WithMessage("文件正在写入，请稍后重试")
+}
+
+// touchExistingBlob 查询并刷新活跃 blob 的 last_used_at。
+// 返回 (active, deletingRetry, err)：行不存在返回 nil,false,nil；处于墓碑等待有界时间后返回 nil,true,nil。
+func (s *Service) touchExistingBlob(ctx context.Context, sha string) (*model.Blob, bool, error) {
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		var existing model.Blob
+		err := s.DB.WithContext(ctx).Where("sha256 = ?", sha).First(&existing).Error
+		if err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil, false, nil
+			}
+			return nil, false, err
+		}
+		if existing.DeletingAt == nil {
+			now := time.Now()
+			res := s.DB.WithContext(ctx).Model(&model.Blob{}).
+				Where("sha256 = ? AND deleting_at IS NULL", sha).
+				Update("last_used_at", now)
+			if res.Error != nil {
+				return nil, false, res.Error
+			}
+			if res.RowsAffected > 0 {
+				existing.LastUsedAt = now
+				return &existing, false, nil
+			}
+		}
+		if time.Now().After(deadline) {
+			return nil, true, nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil, false, ctx.Err()
+		case <-time.After(50 * time.Millisecond):
+		}
 	}
-	blob := model.Blob{
-		Sha256: sum, Size: size, Mime: mime,
-		Backend: ref.Backend, Bucket: ref.Bucket, StorageKey: ref.Key,
-		OwnerID: ownerID, Source: source, CreatedAt: time.Now(),
-	}
-	if err := s.DB.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&blob).Error; err != nil {
-		return nil, err
-	}
-	// 并发写入同 hash：回读已存在行保证返回唯一记录。
-	if err := s.DB.WithContext(ctx).Where("sha256 = ?", sum).First(&blob).Error; err != nil {
-		return nil, err
-	}
-	return &blob, nil
 }
 
 // Open 打开 blob 内容流。
@@ -137,7 +240,7 @@ func (s *Service) Open(ctx context.Context, sha string) (*model.Blob, io.ReadClo
 		return nil, nil, 0, errs.InvalidParam.WithMessage("blob 引用不合法")
 	}
 	var blob model.Blob
-	if err := s.DB.WithContext(ctx).Where("sha256 = ?", sha).First(&blob).Error; err != nil {
+	if err := s.DB.WithContext(ctx).Where("sha256 = ? AND deleting_at IS NULL", sha).First(&blob).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, nil, 0, errs.NotFound
 		}
@@ -160,7 +263,7 @@ func (s *Service) OpenRange(ctx context.Context, sha string, offset, length int6
 		return nil, nil, errs.InvalidParam.WithMessage("blob 引用不合法")
 	}
 	var blob model.Blob
-	if err := s.DB.WithContext(ctx).Where("sha256 = ?", sha).First(&blob).Error; err != nil {
+	if err := s.DB.WithContext(ctx).Where("sha256 = ? AND deleting_at IS NULL", sha).First(&blob).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, nil, errs.NotFound
 		}
@@ -332,14 +435,8 @@ func (s *Service) putPath(ctx context.Context, projectID, rawPath, kind, blobID 
 	if kind == "" {
 		kind = "file"
 	}
-	if blobID != "" {
-		var count int64
-		if err := s.DB.WithContext(ctx).Table("blobs").Where("sha256 = ?", blobID).Count(&count).Error; err != nil {
-			return nil, err
-		}
-		if count == 0 {
-			return nil, errs.InvalidParam.WithMessage("引用的 blob 不存在")
-		}
+	if blobID != "" && (len(blobID) != 64 || !isHex(blobID)) {
+		return nil, errs.InvalidParam.WithMessage("引用的 blob 不合法")
 	}
 	now := time.Now()
 	row := model.WorkspacePath{
@@ -348,8 +445,8 @@ func (s *Service) putPath(ctx context.Context, projectID, rawPath, kind, blobID 
 	}
 	internal := IsInternalPath(p)
 	err = s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		// 路径写入/无变化短路都先补项目-blob 归属，兼容旧数据。
-		if err := linkProjectBlobTx(tx, projectID, blobID); err != nil {
+		// 统一锁序：项目行（FOR KEY SHARE）→ blob 行（FOR SHARE，拒绝墓碑）。
+		if err := s.linkProjectBlobCheckedTx(tx, projectID, blobID); err != nil {
 			return err
 		}
 		var existing model.WorkspacePath
@@ -412,7 +509,8 @@ func (s *Service) putPath(ctx context.Context, projectID, rawPath, kind, blobID 
 		return nil, err
 	}
 	var blob model.Blob
-	if blobID != "" && s.DB.WithContext(ctx).Select("size", "mime").Where("sha256 = ?", blobID).First(&blob).Error == nil {
+	if blobID != "" && s.DB.WithContext(ctx).Select("size", "mime").
+		Where("sha256 = ? AND deleting_at IS NULL", blobID).First(&blob).Error == nil {
 		// 仅用于返回视图。
 	}
 	return &PathView{
@@ -510,7 +608,8 @@ func (s *Service) ListPaths(ctx context.Context, projectID, prefix string, limit
 		}
 		if r.BlobID != "" {
 			var b model.Blob
-			if err := s.DB.WithContext(ctx).Select("size", "mime").Where("sha256 = ?", r.BlobID).First(&b).Error; err == nil {
+			if err := s.DB.WithContext(ctx).Select("size", "mime").
+				Where("sha256 = ? AND deleting_at IS NULL", r.BlobID).First(&b).Error; err == nil {
 				v.Mime, v.Size = b.Mime, b.Size
 			}
 		}
@@ -534,13 +633,13 @@ type OutputView struct {
 
 // UpsertOutput 由服务端投影器写入节点输出（客户端只读）。
 func (s *Service) UpsertOutput(ctx context.Context, projectID, nodeID, port, path, blobID, mime, sourceTaskID string) (*OutputView, error) {
-	if strings.TrimSpace(nodeID) == "" || strings.TrimSpace(port) == "" || len(blobID) != 64 {
+	if strings.TrimSpace(nodeID) == "" || strings.TrimSpace(port) == "" || len(blobID) != 64 || !isHex(blobID) {
 		return nil, errs.InvalidParam.WithMessage("输出投影参数不合法")
 	}
 	now := time.Now()
 	var version int64 = 1
 	err := s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := linkProjectBlobTx(tx, projectID, blobID); err != nil {
+		if err := s.linkProjectBlobCheckedTx(tx, projectID, blobID); err != nil {
 			return err
 		}
 		var existing model.ProjectOutput

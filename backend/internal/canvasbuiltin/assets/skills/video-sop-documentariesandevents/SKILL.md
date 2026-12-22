@@ -1,12 +1,12 @@
 ---
 name: video-sop-documentariesandevents
+display_name: 纪录片与活动 SOP
 description: 个人/流程/旅行/婚礼纪录片、年度活动回顾、活动开场。当用户要做纪录片或活动类视频时使用。
+version: 1.0.0
 metadata:
   category: 场景
-  displayName: 纪录片与活动 SOP
   agents: [canvas]
   kind: scenario
-  version: 1.0.0
 ---
 
 # 纪录片与活动 SOP

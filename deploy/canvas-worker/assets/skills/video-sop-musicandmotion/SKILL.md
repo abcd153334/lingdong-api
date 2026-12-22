@@ -1,12 +1,12 @@
 ---
 name: video-sop-musicandmotion
+display_name: 音乐与动效 SOP
 description: MV、歌词视频、卡点混剪、动态海报、片头、预告片。当用户要做音乐或动效类视频时使用。
+version: 1.0.0
 metadata:
   category: 场景
-  displayName: 音乐与动效 SOP
   agents: [canvas]
   kind: scenario
-  version: 1.0.0
 ---
 
 # 音乐与动效 SOP

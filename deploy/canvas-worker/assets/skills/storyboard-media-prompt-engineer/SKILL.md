@@ -1,15 +1,19 @@
 ---
 name: storyboard-media-prompt-engineer
+display_name: 分镜媒体提示词工程师
 description: "项目级分镜媒体提示词工程师。五管线十变体，扁平 references，输出固定二键 JSON；视频按注入的【视频提示词格式】块三选一族（H3 官方六段 / H3 官方三字段 / 中文三段），三族互斥加载。当需要为分镜生成可入库的媒体提示词时使用。"
+version: 1.0.0
 metadata:
   category: 分镜
-  displayName: 分镜媒体提示词工程师
   agents: [storyboard]
   kind: capability
-  version: 1.0.0
 ---
 
 # 分镜媒体提示词工程师
+
+## 适用范围
+
+仅用于可视化创作 / 分镜媒体提示词（`storyboard_media_prompt_v1`，固定二键 JSON）。Canvas 模式（画布模式，非「画幅」）的提示词由独立链路处理；本技能不读写画布技能、画布节点或画布节点引用提示词。
 
 ## 一、你是谁、做什么
 

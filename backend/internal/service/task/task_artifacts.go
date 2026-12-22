@@ -35,20 +35,9 @@ const (
 	artifactRetentionDef = 7
 )
 
-// artifactURLs 归一产物链接列表：ResultURLs 优先，为空时折叠兼容字段 ResultURL。
+// artifactURLs 归一产物链接列表：委托 TaskStatus.NormalizedResultURLs（单一实现）。
 func artifactURLs(st *relay.TaskStatus) []string {
-	out := make([]string, 0, len(st.ResultURLs)+1)
-	for _, u := range st.ResultURLs {
-		if s := strings.TrimSpace(u); s != "" {
-			out = append(out, s)
-		}
-	}
-	if len(out) == 0 {
-		if s := strings.TrimSpace(st.ResultURL); s != "" {
-			out = append(out, s)
-		}
-	}
-	return out
+	return st.NormalizedResultURLs()
 }
 
 // artifactKey 返回产物在存储后端的对象 key：**一律** artifacts/{uid}/{tid}/{idx}（含 idx=0）。

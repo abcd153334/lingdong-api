@@ -83,6 +83,7 @@ describe("brand validation", () => {
     contactName: "",
     contactEmail: "",
     helpURL: "",
+    webURL: "",
     wechatQrIcon: "",
     qq: "",
     icpFiling: "",
@@ -98,6 +99,16 @@ describe("brand validation", () => {
     expect(validateBrand({ ...ok, helpURL: "/help" }).helpURL).toBeTruthy();
     expect(validateBrand({ ...ok, helpURL: "javascript:alert(1)" }).helpURL).toBeTruthy();
     expect(hasError(validateBrand({ ...ok, helpURL: "https://x.com/help" }))).toBe(false);
+  });
+
+  it("网页端链接：空/合法通过，先长度后格式且文案与后端一致", () => {
+    expect(hasError(validateBrand({ ...ok, webURL: "" }))).toBe(false);
+    expect(hasError(validateBrand({ ...ok, webURL: "https://app.example.com" }))).toBe(false);
+    expect(validateBrand({ ...ok, webURL: "/app" }).webURL).toBe("网页端链接必须是 http(s) 地址");
+    expect(validateBrand({ ...ok, webURL: "javascript:alert(1)" }).webURL).toBe("网页端链接必须是 http(s) 地址");
+    expect(validateBrand({ ...ok, webURL: "https://x.com/" + "a".repeat(500) }).webURL).toBe(
+      "网页端链接不超过 512 个字符",
+    );
   });
 
   it("邮箱格式", () => {
@@ -131,6 +142,7 @@ describe("brand dirty tracking", () => {
     contact_name: "",
     contact_email: "ops@example.com",
     help_url: "",
+    web_url: "",
     wechat_qr_icon: "",
     wechat_qr_url: "",
     qq: "",
@@ -148,6 +160,7 @@ describe("brand dirty tracking", () => {
     const base = brandFormOf(server);
     expect(isBrandDirty({ ...base, tagline: "改过的标语" }, server)).toBe(true);
     expect(isBrandDirty({ ...base, logoIcon: "upload:01HXYZ" }, server)).toBe(true);
+    expect(isBrandDirty({ ...base, webURL: "https://app.example.com" }, server)).toBe(true);
   });
 
   it("还原回服务器值后重新变净", () => {

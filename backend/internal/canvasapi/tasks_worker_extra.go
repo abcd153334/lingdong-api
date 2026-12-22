@@ -2,6 +2,8 @@ package canvasapi
 
 import (
 	"encoding/json"
+	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -180,15 +182,91 @@ func workerTaskEvents(c *gin.Context) {
 		response.FailDef(c, errs.RequestTooLarge)
 		return
 	}
-	for _, item := range in.Events {
+	// 第一遍：全部校验通过才发布，避免旧实现「边发边校验」导致半批已广播。
+	lastSeq := float64(0)
+	for index, item := range in.Events {
 		channel := strings.TrimSpace(item.Channel)
 		if _, allowed := canvasEventChannels[channel]; !allowed {
 			response.FailDefMsg(c, errs.InvalidParam, "不支持的事件频道："+channel)
 			return
 		}
-		publishCanvasEvent(task.CreatedBy, task.ProjectID, channel, item.Data)
+		if channel != EventAgent {
+			continue
+		}
+		seq, hasSeq, err := validateAgentWorkerEvent(task, item.Data)
+		if err != nil {
+			response.FailDefMsg(c, errs.InvalidParam, fmt.Sprintf("第 %d 条助手事件非法：%v", index+1, err))
+			return
+		}
+		if hasSeq {
+			if lastSeq > 0 && seq <= lastSeq {
+				response.FailDefMsg(c, errs.InvalidParam, "助手事件 seq 必须随批次严格递增")
+				return
+			}
+			lastSeq = seq
+		}
+	}
+	// 第二遍：校验全部通过后统一发布。
+	for _, item := range in.Events {
+		publishCanvasEvent(task.CreatedBy, task.ProjectID, strings.TrimSpace(item.Channel), item.Data)
 	}
 	response.OK(c, gin.H{"accepted": len(in.Events)})
+}
+
+// validateAgentWorkerEvent 校验 agent 信封归属与 seq；不修改/不理解事件业务语义。
+func validateAgentWorkerEvent(task *model.CanvasTask, data any) (seq float64, hasSeq bool, err error) {
+	envelope, ok := data.(map[string]any)
+	if !ok {
+		return 0, false, fmt.Errorf("信封不是对象")
+	}
+	runID, _ := envelope["runId"].(string)
+	sessionFile, _ := envelope["sessionFile"].(string)
+	if strings.TrimSpace(runID) == "" || strings.TrimSpace(sessionFile) == "" {
+		return 0, false, fmt.Errorf("缺少 runId/sessionFile")
+	}
+	if runID != taskRunID(task) {
+		return 0, false, fmt.Errorf("runId 与任务不一致")
+	}
+	if sessionFile != taskSessionFile(task) {
+		return 0, false, fmt.Errorf("sessionFile 与任务不一致")
+	}
+	event, ok := envelope["event"].(map[string]any)
+	if !ok {
+		return 0, false, fmt.Errorf("event 不是对象")
+	}
+	if eventType, _ := event["type"].(string); strings.TrimSpace(eventType) == "" {
+		return 0, false, fmt.Errorf("event.type 为空")
+	}
+	rawSeq, present := envelope["seq"]
+	if !present || rawSeq == nil {
+		// 旧 worker 无 seq：legacy 受理。
+		return 0, false, nil
+	}
+	value, ok := rawSeq.(float64)
+	if !ok || value <= 0 || math.Trunc(value) != value || value > 9007199254740991 {
+		return 0, false, fmt.Errorf("seq 必须为正整数")
+	}
+	return value, true, nil
+}
+
+// taskSessionFile 从任务参数读取会话文件名（落库在顶层 sessionFile）。
+func taskSessionFile(task *model.CanvasTask) string {
+	if task == nil || len(task.Params) == 0 {
+		return ""
+	}
+	var params map[string]any
+	if json.Unmarshal(task.Params, &params) != nil {
+		return ""
+	}
+	if v, ok := params["sessionFile"].(string); ok && strings.TrimSpace(v) != "" {
+		return strings.TrimSpace(v)
+	}
+	if input, ok := params["input"].(map[string]any); ok {
+		if v, ok := input["sessionFile"].(string); ok {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
 }
 
 // taskRunID 从任务参数读取客户端运行标识（runId / requestId）。

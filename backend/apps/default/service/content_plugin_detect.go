@@ -12,7 +12,7 @@ import (
 	"regexp"
 	"strings"
 
-	"gopkg.in/yaml.v3"
+	"lingdong-api/internal/canvasbuiltin"
 )
 
 // ErrPackageUnsupported 表示包内根清单缺失或非法（上传拒绝）。
@@ -32,12 +32,13 @@ var (
 
 // PackageDetected 是从 zip 根清单派生的身份与组级元数据。
 type PackageDetected struct {
-	Kind        string
-	Slug        string
-	Version     string
-	DisplayName string
-	Description string
-	Author      string
+	Kind         string
+	Slug         string
+	Version      string
+	DisplayName  string
+	Description  string
+	Author       string
+	Dependencies []CanvasPluginDependency
 }
 
 func unsupported(format string, args ...any) error {
@@ -86,7 +87,7 @@ func DetectPackage(body []byte) (PackageDetected, error) {
 		return detectSkillMarkdown(file)
 	}
 	if file := entries[root+"AGENT.md"]; file != nil {
-		return detectAgentMD(file)
+		return detectAgentMD(file, entries, root)
 	}
 	if entries[root+"team.json"] != nil {
 		return PackageDetected{}, unsupported("不再支持 team.json 团队包，请改用 AGENT.md 智能体包")
@@ -227,30 +228,15 @@ func detectSkillMarkdown(file *zip.File) (PackageDetected, error) {
 	if err != nil {
 		return PackageDetected{}, err
 	}
-	source := string(body)
-	if !strings.HasPrefix(source, "---") {
-		return PackageDetected{}, unsupported("SKILL.md 缺少 YAML frontmatter")
+	doc, err := ParseSkillDoc(body)
+	if err != nil {
+		return PackageDetected{}, unsupported("SKILL.md %s", err.Error())
 	}
-	rest := strings.TrimPrefix(source, "---")
-	end := strings.Index(rest, "\n---")
-	if end < 0 {
-		return PackageDetected{}, unsupported("SKILL.md frontmatter 未闭合")
-	}
-	var meta struct {
-		Name        string `yaml:"name"`
-		Version     string `yaml:"version"`
-		Description string `yaml:"description"`
-		DisplayName string `yaml:"display_name"`
-		Author      string `yaml:"author"`
-	}
-	if err := yaml.Unmarshal([]byte(rest[:end]), &meta); err != nil {
-		return PackageDetected{}, unsupported("SKILL.md frontmatter 不是有效 YAML")
-	}
-	name := strings.TrimSpace(meta.Name)
+	name := strings.TrimSpace(doc.Name)
 	if name == "" {
 		return PackageDetected{}, unsupported("SKILL.md 缺少 name")
 	}
-	version := strings.TrimSpace(meta.Version)
+	version := strings.TrimSpace(doc.Version)
 	if version == "" {
 		return PackageDetected{}, unsupported("SKILL.md 缺少 version")
 	}
@@ -261,83 +247,155 @@ func detectSkillMarkdown(file *zip.File) (PackageDetected, error) {
 	if !validSlug(slug) {
 		return PackageDetected{}, unsupported("SKILL.md name 无法归一化为合法标识")
 	}
-	displayName := strings.TrimSpace(meta.DisplayName)
+	displayName := strings.TrimSpace(doc.DisplayName)
 	if displayName == "" {
 		displayName = name
 	}
 	return PackageDetected{
 		Kind: "skill", Slug: slug, Version: version,
-		DisplayName: displayName, Description: strings.TrimSpace(meta.Description),
-		Author: strings.TrimSpace(meta.Author),
+		DisplayName: displayName, Description: strings.TrimSpace(doc.Description),
+		Author: strings.TrimSpace(doc.Author),
 	}, nil
 }
 
-func detectAgentMD(file *zip.File) (PackageDetected, error) {
+func detectAgentMD(file *zip.File, entries map[string]*zip.File, root string) (PackageDetected, error) {
 	body, err := readManifest(file)
 	if err != nil {
 		return PackageDetected{}, err
 	}
-	meta, _, err := parseAgentMarkdown(body)
+	doc, err := parseAgentPackage(body)
 	if err != nil {
 		return PackageDetected{}, unsupported("AGENT.md %s", err.Error())
 	}
-	name := strings.TrimSpace(meta.Name)
+	name := strings.TrimSpace(doc.Name)
 	if !validSlug(name) {
 		return PackageDetected{}, unsupported("AGENT.md name 不合法")
 	}
-	description := strings.TrimSpace(meta.Description)
+	description := strings.TrimSpace(doc.Description)
 	if description == "" {
 		return PackageDetected{}, unsupported("AGENT.md 缺少 description")
 	}
-	version := strings.TrimSpace(meta.Metadata.Version)
+	version := strings.TrimSpace(doc.Metadata.Version)
 	if version == "" {
 		return PackageDetected{}, unsupported("AGENT.md 缺少 metadata.version")
 	}
 	if err := validVersion(version); err != nil {
 		return PackageDetected{}, err
 	}
-	displayName := strings.TrimSpace(meta.Metadata.DisplayName)
+	bundles, err := scanZipBundledSkills(entries, root, doc.Skills)
+	if err != nil {
+		return PackageDetected{}, err
+	}
+	dependencies, err := agentDependenciesFromDoc(doc, bundles)
+	if err != nil {
+		return PackageDetected{}, err
+	}
+	displayName := strings.TrimSpace(doc.Metadata.DisplayName)
 	if displayName == "" {
 		displayName = name
 	}
 	return PackageDetected{
 		Kind: "agent", Slug: name, Version: version,
 		DisplayName: displayName, Description: description,
+		Dependencies: dependencies,
 	}, nil
 }
 
+// scanZipBundledSkills 扫描并与 AGENT.md#skills 对齐包内 skills/<slug>/SKILL.md。
+func scanZipBundledSkills(entries map[string]*zip.File, root string, declared []string) (map[string]bool, error) {
+	prefix := root + "skills/"
+	dirs := map[string]bool{}
+	for name := range entries {
+		if !strings.HasPrefix(name, prefix) {
+			continue
+		}
+		rest := strings.TrimPrefix(name, prefix)
+		if rest == "" {
+			continue
+		}
+		segment := rest
+		if index := strings.IndexByte(rest, '/'); index >= 0 {
+			segment = rest[:index]
+		}
+		if segment != "" {
+			dirs[segment] = true
+		}
+	}
+	declaredSet := map[string]bool{}
+	for _, item := range declared {
+		if slug := strings.TrimSpace(item); slug != "" {
+			declaredSet[slug] = true
+		}
+	}
+	for slug := range dirs {
+		if !declaredSet[slug] {
+			return nil, unsupported("智能体包包含未声明的技能：skills/%s", slug)
+		}
+		skillFile := entries[prefix+slug+"/SKILL.md"]
+		if skillFile == nil {
+			return nil, unsupported("智能体包技能缺少 SKILL.md：skills/%s", slug)
+		}
+		raw, readErr := readManifest(skillFile)
+		if readErr != nil {
+			return nil, readErr
+		}
+		doc, parseErr := ParseSkillDoc(raw)
+		if parseErr != nil {
+			return nil, unsupported("智能体包技能无效（%s）：%s", slug, parseErr.Error())
+		}
+		if strings.TrimSpace(doc.Name) == "" {
+			return nil, unsupported("智能体包技能缺少 name：skills/%s", slug)
+		}
+		if normalizeSkillSlug(doc.Name) != slug {
+			return nil, unsupported("技能目录名与 SKILL.md name 不一致：skills/%s", slug)
+		}
+		if strings.TrimSpace(doc.Version) == "" {
+			return nil, unsupported("智能体包技能缺少 version：skills/%s", slug)
+		}
+		if versionErr := validVersion(strings.TrimSpace(doc.Version)); versionErr != nil {
+			return nil, unsupported("智能体包技能 %s：%s", slug, versionErr.Error())
+		}
+		if _, builtin := canvasbuiltin.Skill(slug); builtin {
+			return nil, unsupported("内置技能不能随包携带：%s", slug)
+		}
+		if strings.EqualFold(strings.TrimSpace(doc.Kind), "framework") {
+			return nil, unsupported("框架技能不能随包携带：%s", slug)
+		}
+	}
+	return dirs, nil
+}
+
+// agentDependenciesFromDoc 产出依赖列表（builtin / bundled / user），按声明顺序去重。
+func agentDependenciesFromDoc(doc AgentPackageDoc, bundles map[string]bool) ([]CanvasPluginDependency, error) {
+	seen := map[string]struct{}{}
+	out := make([]CanvasPluginDependency, 0, len(doc.Skills))
+	for _, item := range doc.Skills {
+		slug := strings.TrimSpace(item)
+		if slug == "" {
+			continue
+		}
+		if !validSlug(slug) {
+			return nil, unsupported("智能体技能标识不合法：%s", slug)
+		}
+		if _, dup := seen[slug]; dup {
+			continue
+		}
+		seen[slug] = struct{}{}
+		kind := "user"
+		if _, builtin := canvasbuiltin.Skill(slug); builtin {
+			kind = "builtin"
+		} else if bundles[slug] {
+			kind = "bundled"
+		}
+		out = append(out, CanvasPluginDependency{Slug: slug, Kind: kind})
+	}
+	if len(out) > 20 {
+		return nil, unsupported("智能体依赖技能数量超过 20")
+	}
+	return out, nil
+}
+
 var skillSlugBadRE = regexp.MustCompile(`[^a-z0-9-]+`)
-
-// agentMarkdownMeta 是 AGENT.md frontmatter 的受控字段。
-type agentMarkdownMeta struct {
-	Name        string   `yaml:"name"`
-	Description string   `yaml:"description"`
-	Metadata    struct {
-		DisplayName string `yaml:"displayName"`
-		Version     string `yaml:"version"`
-	} `yaml:"metadata"`
-	Skills    []string `yaml:"skills"`
-	Delegates []string `yaml:"delegates"`
-}
-
-// parseAgentMarkdown 拆分 AGENT.md 的 frontmatter 与职责正文。
-func parseAgentMarkdown(body []byte) (agentMarkdownMeta, string, error) {
-	var meta agentMarkdownMeta
-	source := strings.TrimPrefix(string(body), "\ufeff")
-	if !strings.HasPrefix(source, "---") {
-		return meta, "", errors.New("缺少 YAML frontmatter")
-	}
-	rest := strings.TrimPrefix(source, "---")
-	end := strings.Index(rest, "\n---")
-	if end < 0 {
-		return meta, "", errors.New("frontmatter 未闭合")
-	}
-	if err := yaml.Unmarshal([]byte(rest[:end]), &meta); err != nil {
-		return meta, "", errors.New("frontmatter 不是有效 YAML")
-	}
-	bodyText := strings.TrimSpace(rest[end+len("\n---"):])
-	return meta, bodyText, nil
-}
 
 // normalizeSkillSlug 与桌面 slugOf 完全等价：
 // 小写、非 [a-z0-9-] 的连续片段替换为单个 '-'、去首尾 '-'（保留原有连续 '-'）。

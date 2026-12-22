@@ -1,7 +1,6 @@
 package canvasapi
 
 import (
-	"encoding/json"
 	"errors"
 	"os"
 	"path"
@@ -13,6 +12,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 
+	"lingdong-api/apps/default/service"
 	"lingdong-api/internal/canvasbuiltin"
 	"lingdong-api/internal/db"
 	"lingdong-api/internal/pkg/errs"
@@ -37,6 +37,24 @@ type installedSkillRow struct {
 	Version     string    `gorm:"column:version"`
 }
 
+// builtinSkillItems 把内置技能元数据投影成列表响应项。
+func builtinSkillItems() ([]gin.H, error) {
+	builtin, err := canvasbuiltin.Skills()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]gin.H, 0, len(builtin))
+	for _, item := range builtin {
+		out = append(out, gin.H{
+			"slug": item.Slug, "displayName": item.DisplayName, "description": item.Description,
+			"version": item.Version, "source": "builtin", "agents": item.Agents,
+			"category": item.Category, "tags": item.Tags,
+			"installedAt": "", "sha256": "",
+		})
+	}
+	return out, nil
+}
+
 // listSkills GET /api/canvas/skills —— 内置技能 + 当前用户市场安装的技能。
 //
 // 服务端内置资源由 `internal/canvasbuiltin` 提供（与桌面同一份生成物）；
@@ -44,16 +62,8 @@ type installedSkillRow struct {
 func listSkills(c *gin.Context) {
 	userID := c.GetUint64("user_id")
 	out := make([]gin.H, 0, 8)
-	builtin, builtinErr := canvasbuiltin.Skills()
-	if builtinErr == nil {
-		for _, item := range builtin {
-			out = append(out, gin.H{
-				"slug": item.Slug, "displayName": item.DisplayName, "description": item.Description,
-				"version": item.Version, "source": "builtin", "agents": item.Agents,
-				"category": item.Category, "tags": item.Tags,
-				"installedAt": "", "sha256": "",
-			})
-		}
+	if builtinOut, builtinErr := builtinSkillItems(); builtinErr == nil {
+		out = append(out, builtinOut...)
 	}
 	rows, err := loadInstalledSkills(db.DB, userID)
 	if err != nil {
@@ -62,8 +72,15 @@ func listSkills(c *gin.Context) {
 	}
 	for _, row := range rows {
 		slug := strings.TrimPrefix(row.PluginKey, "skill:")
+		displayName := strings.TrimSpace(row.DisplayName)
+		if displayName == "" {
+			displayName = strings.TrimSpace(readInstalledSkillMeta(row).DisplayName)
+		}
+		if displayName == "" {
+			displayName = slug
+		}
 		out = append(out, gin.H{
-			"slug": slug, "displayName": row.DisplayName, "description": row.Description,
+			"slug": slug, "displayName": displayName, "description": row.Description,
 			"author": row.Author, "version": row.Version, "sha256": row.Sha256,
 			"source": "market", "installedAt": row.CreatedAt.UTC().Format(time.RFC3339),
 		})
@@ -71,15 +88,24 @@ func listSkills(c *gin.Context) {
 	response.OK(c, out)
 }
 
+// builtinSkillFiles 返回内置技能包文件树响应项；不存在（或内置资源不可用）返回 false。
+func builtinSkillFiles(slug string) ([]gin.H, bool) {
+	files, ok := canvasbuiltin.ListSkillFiles(slug)
+	if !ok {
+		return nil, false
+	}
+	out := make([]gin.H, 0, len(files))
+	for _, file := range files {
+		out = append(out, gin.H{"path": file.Path, "size": file.Size, "kind": file.Kind})
+	}
+	return out, true
+}
+
 // listSkillFiles GET /api/canvas/skills/:slug/files —— 技能包文件树。
 func listSkillFiles(c *gin.Context) {
 	userID := c.GetUint64("user_id")
 	slug := strings.TrimSpace(c.Param("slug"))
-	if files, ok := canvasbuiltin.ListSkillFiles(slug); ok {
-		out := make([]gin.H, 0, len(files))
-		for _, file := range files {
-			out = append(out, gin.H{"path": file.Path, "size": file.Size, "kind": file.Kind})
-		}
+	if out, ok := builtinSkillFiles(slug); ok {
 		response.OK(c, out)
 		return
 	}
@@ -154,15 +180,26 @@ var (
 	errSkillPathInvalid = errors.New("canvas: skill path invalid")
 )
 
+// readBuiltinSkillText 只读取内置技能包文本（不查用户安装目录）。
+//
+// ok=true 表示 slug 命中内置技能：此时 err 为 nil 或 errSkillTooLarge。
+func readBuiltinSkillText(slug, clean string) (text string, ok bool, err error) {
+	body, found := canvasbuiltin.ReadSkillFile(slug, clean)
+	if !found {
+		return "", false, nil
+	}
+	if len(body) > skillFileMaxBytes {
+		return "", true, errSkillTooLarge
+	}
+	return string(body), true, nil
+}
+
 // readSkillText 读取技能包内的文本文件（内置优先，其次市场安装）。
 //
 // 画布技能端点与白模预演端点共用这一份：路径校验、大小上限与回退顺序只有一处真相。
 func readSkillText(userID uint64, slug, clean string) (string, error) {
-	if body, ok := canvasbuiltin.ReadSkillFile(slug, clean); ok {
-		if len(body) > skillFileMaxBytes {
-			return "", errSkillTooLarge
-		}
-		return string(body), nil
+	if text, ok, err := readBuiltinSkillText(slug, clean); ok {
+		return text, err
 	}
 	root, ok := installedSkillRoot(userID, slug)
 	if !ok {
@@ -189,10 +226,11 @@ func readSkillText(userID uint64, slug, clean string) (string, error) {
 
 // installedSkillMeta 是市场技能 SKILL.md frontmatter 中与作用域/检索相关的字段。
 type installedSkillMeta struct {
-	Agents   []string
-	Kind     string
-	Category string
-	Tags     []string
+	DisplayName string
+	Agents      []string
+	Kind        string
+	Category    string
+	Tags        []string
 }
 
 // readInstalledSkillMeta 读取市场安装包 SKILL.md 的真实 frontmatter；读不到返回空（按缺省全可见）。
@@ -213,214 +251,27 @@ func readInstalledSkillMeta(row installedSkillRow) installedSkillMeta {
 }
 
 func parseSkillFrontmatter(text string) installedSkillMeta {
-	var meta installedSkillMeta
-	normalized := strings.ReplaceAll(text, "\r\n", "\n")
-	if !strings.HasPrefix(normalized, "---\n") {
-		return meta
+	doc, err := service.ParseSkillDoc([]byte(text))
+	if err != nil {
+		return installedSkillMeta{}
 	}
-	rest := normalized[len("---\n"):]
-	end := strings.Index(rest, "\n---")
-	if end < 0 {
-		return meta
+	return installedSkillMeta{
+		DisplayName: doc.DisplayName,
+		Agents:      doc.Agents,
+		Kind:        doc.Kind,
+		Category:    doc.Category,
+		Tags:        doc.Tags,
 	}
-	top := map[string]any{}
-	nested := map[string]any{}
-	section := ""
-	for _, line := range strings.Split(rest[:end], "\n") {
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
-			continue
-		}
-		indented := line[0] == ' ' || line[0] == '\t'
-		if !indented {
-			section = ""
-			key, value, ok := splitYAMLKey(trimmed)
-			if !ok {
-				continue
-			}
-			if key == "metadata" {
-				if value != "" {
-					parseFlowMap(value, nested)
-				} else {
-					section = "metadata"
-				}
-				continue
-			}
-			if value == "" {
-				if key == "tags" || key == "agents" {
-					top[key] = []any{}
-					section = "list:" + key
-				}
-				continue
-			}
-			top[key] = parseYAMLValue(value)
-			continue
-		}
-		if strings.HasPrefix(trimmed, "- ") {
-			item := strings.Trim(strings.TrimSpace(strings.TrimPrefix(trimmed, "- ")), `"'`)
-			if strings.HasPrefix(section, "list:") {
-				key := strings.TrimPrefix(section, "list:")
-				list, _ := top[key].([]any)
-				top[key] = append(list, item)
-			} else if strings.HasPrefix(section, "mdlist:") {
-				key := strings.TrimPrefix(section, "mdlist:")
-				list, _ := nested[key].([]any)
-				nested[key] = append(list, item)
-			}
-			continue
-		}
-		if section == "metadata" || strings.HasPrefix(section, "mdlist:") {
-			key, value, ok := splitYAMLKey(trimmed)
-			if !ok {
-				continue
-			}
-			if value == "" {
-				if key == "tags" || key == "agents" {
-					nested[key] = []any{}
-					section = "mdlist:" + key
-				}
-				continue
-			}
-			nested[key] = parseYAMLValue(value)
-			section = "metadata"
-		}
-	}
-	meta.Agents = firstStringList(nested["agents"], top["agents"])
-	meta.Kind = firstStringValue(nested["kind"], top["kind"])
-	meta.Category = firstStringValue(nested["category"], top["category"])
-	meta.Tags = firstStringList(nested["tags"], top["tags"])
-	return meta
-}
-
-func splitYAMLKey(line string) (string, string, bool) {
-	index := strings.Index(line, ":")
-	if index <= 0 {
-		return "", "", false
-	}
-	return strings.TrimSpace(line[:index]), strings.TrimSpace(line[index+1:]), true
-}
-
-func parseYAMLValue(value string) any {
-	text := strings.TrimSpace(value)
-	if strings.HasPrefix(text, "{") && strings.HasSuffix(text, "}") {
-		return text
-	}
-	if strings.HasPrefix(text, "[") && strings.HasSuffix(text, "]") {
-		inner := strings.TrimSpace(text[1 : len(text)-1])
-		if inner == "" {
-			return []any{}
-		}
-		parts := splitFlowItems(inner)
-		out := make([]any, 0, len(parts))
-		for _, part := range parts {
-			out = append(out, unquoteYAML(part))
-		}
-		return out
-	}
-	return unquoteYAML(text)
-}
-
-func parseFlowMap(value string, dst map[string]any) {
-	text := strings.TrimSpace(value)
-	if !strings.HasPrefix(text, "{") || !strings.HasSuffix(text, "}") {
-		return
-	}
-	for _, part := range splitFlowItems(text[1 : len(text)-1]) {
-		key, val, ok := splitYAMLKey(part)
-		if !ok || key == "" {
-			continue
-		}
-		dst[key] = parseYAMLValue(val)
-	}
-}
-
-func splitFlowItems(inner string) []string {
-	out := []string{}
-	var builder strings.Builder
-	quote := byte(0)
-	for index := 0; index < len(inner); index++ {
-		ch := inner[index]
-		if quote != 0 {
-			builder.WriteByte(ch)
-			if ch == '\\' && quote == '"' && index+1 < len(inner) {
-				index++
-				builder.WriteByte(inner[index])
-				continue
-			}
-			if ch == quote {
-				quote = 0
-			}
-			continue
-		}
-		if ch == '"' || ch == '\'' {
-			quote = ch
-			builder.WriteByte(ch)
-			continue
-		}
-		if ch == ',' {
-			out = append(out, builder.String())
-			builder.Reset()
-			continue
-		}
-		builder.WriteByte(ch)
-	}
-	if strings.TrimSpace(builder.String()) != "" {
-		out = append(out, builder.String())
-	}
-	return out
-}
-
-func unquoteYAML(text string) string {
-	trimmed := strings.TrimSpace(text)
-	if len(trimmed) >= 2 && trimmed[0] == '"' && trimmed[len(trimmed)-1] == '"' {
-		var decoded string
-		if json.Unmarshal([]byte(trimmed), &decoded) == nil {
-			return decoded
-		}
-		return trimmed[1 : len(trimmed)-1]
-	}
-	if len(trimmed) >= 2 && trimmed[0] == '\'' && trimmed[len(trimmed)-1] == '\'' {
-		return strings.ReplaceAll(trimmed[1:len(trimmed)-1], "''", "'")
-	}
-	return trimmed
-}
-
-func firstStringValue(values ...any) string {
-	for _, value := range values {
-		if text, ok := value.(string); ok && strings.TrimSpace(text) != "" {
-			return strings.TrimSpace(text)
-		}
-	}
-	return ""
-}
-
-func firstStringList(values ...any) []string {
-	for _, value := range values {
-		list, ok := value.([]any)
-		if !ok || len(list) == 0 {
-			continue
-		}
-		out := make([]string, 0, len(list))
-		for _, item := range list {
-			if text, ok := item.(string); ok && strings.TrimSpace(text) != "" {
-				out = append(out, strings.TrimSpace(text))
-			}
-		}
-		if len(out) > 0 {
-			return out
-		}
-	}
-	return nil
 }
 
 func loadInstalledSkills(gdb *gorm.DB, userID uint64) ([]installedSkillRow, error) {
 	var rows []installedSkillRow
 	err := gdb.Table("canvas_plugin_installs AS i").
 		Select(`i.plugin_key, i.sha256, i.entry_rel, i.created_at,
-			COALESCE(i.display_name, p.display_name) AS display_name,
-			COALESCE(i.description, p.description) AS description,
-			COALESCE(i.author, p.author) AS author,
-			COALESCE(i.version, v.version) AS version`).
+			COALESCE(NULLIF(i.display_name, ''), NULLIF(p.display_name, ''), '') AS display_name,
+			COALESCE(NULLIF(i.description, ''), NULLIF(p.description, ''), '') AS description,
+			COALESCE(NULLIF(i.author, ''), NULLIF(p.author, ''), '') AS author,
+			COALESCE(NULLIF(i.version, ''), NULLIF(v.version, ''), '') AS version`).
 		Joins(`LEFT JOIN app_default_content_plugins AS p
 			ON p.app_id = (SELECT id FROM apps WHERE slug = 'default' LIMIT 1)
 			AND p.kind = 'skill'

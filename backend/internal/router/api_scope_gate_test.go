@@ -133,10 +133,12 @@ func TestContractMatchesUserAPIRoutes(t *testing.T) {
 // +works.create/asset_cover/asset_video/asset_project/submit/delete（6 条 session）
 // = 20/22/6/29（77）。
 // 应用品牌文档：+apps.docs（open）= 21/22/6/29（78）。
+// 游客公开内置资源：+apps.canvas_skills/canvas_skill_files/canvas_skill_file/
+// canvas_agents/canvas_agent（均 open）= 26/22/6/29（83）。
 func TestDeclaredLevelDistribution(t *testing.T) {
 	got := apicontract.CountByAuth()
 	want := map[apicontract.Auth]int{
-		apicontract.AuthOpen:    21,
+		apicontract.AuthOpen:    26,
 		apicontract.AuthReader:  22,
 		apicontract.AuthWriter:  6,
 		apicontract.AuthSession: 29,
@@ -156,7 +158,7 @@ func TestDeclaredLevelDistribution(t *testing.T) {
 //
 // 刻意重复一次而不是导出：两个包的期望值同时被改，才说明是真的有意变更；
 // 只改一处会红，这正是我们想要的摩擦。
-const expectedRuleCountForRouter = 78
+const expectedRuleCountForRouter = 83
 
 // TestAnonymousRejectedOnCredentialRequiredRoutes 无凭证访问 reader / session 端点必须 401。
 //

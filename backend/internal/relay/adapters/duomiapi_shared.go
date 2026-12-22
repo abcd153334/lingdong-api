@@ -381,12 +381,15 @@ func duomiBusinessError(code int, msg string) error {
 		return &relay.HTTPStatusError{Code: code,
 			Note: fmt.Sprintf("适配器 duomiapi：鉴权失败（业务码 %d），请检查渠道密钥：%s", code, msg)}
 	case http.StatusPaymentRequired:
-		return fmt.Errorf("适配器 duomiapi：上游余额不足（业务码 %d），请充值后重试：%s", code, msg)
+		return &relay.UpstreamQuotaError{Note: fmt.Sprintf("适配器 duomiapi：上游余额不足（业务码 %d），请充值后重试：%s", code, msg)}
 	case http.StatusTooManyRequests:
 		return &relay.HTTPStatusError{Code: http.StatusTooManyRequests,
 			Note: fmt.Sprintf("适配器 duomiapi：上游限流（业务码 %d）：%s", code, msg)}
 	case 0:
 		return &relay.CallerParamError{Msg: "多米API 拒绝了本次参数：" + msg}
+	}
+	if classified := relay.ClassifyUpstreamRejection(msg); classified != nil {
+		return classified
 	}
 	return &relay.CallerParamError{Msg: fmt.Sprintf("多米API 拒绝了本次参数（业务码 %d）：%s", code, msg)}
 }
@@ -397,13 +400,16 @@ func duomiHTTPError(status int, buf []byte) error {
 	detail := upstreamDetail(buf, status)
 	switch status {
 	case http.StatusBadRequest, http.StatusUnprocessableEntity:
+		if classified := relay.ClassifyUpstreamRejection(detail); classified != nil {
+			return classified
+		}
 		return &relay.CallerParamError{Msg: "多米API 拒绝了本次参数（HTTP " + strconv.Itoa(status) + "）：" + detail}
 	case http.StatusUnauthorized, http.StatusForbidden:
 		return &relay.HTTPStatusError{Code: status, Note: "适配器 duomiapi：鉴权失败（HTTP " + strconv.Itoa(status) + "），请检查渠道密钥与 auth_prefix：" + detail}
 	case http.StatusPaymentRequired:
 		// 与 metaso 同口径：402 保持普通错误 → 记为上游故障，欠费渠道会被熔断下线，
 		// 而不是永远留在候选里让每个请求都白撞一次。
-		return fmt.Errorf("适配器 duomiapi：上游余额不足（HTTP 402），请充值后重试：%s", detail)
+		return &relay.UpstreamQuotaError{Note: fmt.Sprintf("适配器 duomiapi：上游余额不足（HTTP 402），请充值后重试：%s", detail)}
 	case http.StatusNotFound, http.StatusMethodNotAllowed:
 		return &relay.HTTPStatusError{Code: status, Note: "适配器 duomiapi：接口路径不存在（HTTP " + strconv.Itoa(status) + "），请检查 Base URL 与渠道 paths 配置：" + detail}
 	case http.StatusTooManyRequests:

@@ -1027,6 +1027,9 @@ func autodlHTTPError(status int, buf []byte) error {
 	detail := upstreamDetail(buf, status)
 	switch status {
 	case http.StatusBadRequest, http.StatusUnprocessableEntity:
+		if classified := relay.ClassifyUpstreamRejection(detail); classified != nil {
+			return classified
+		}
 		return &relay.CallerParamError{Msg: "AutoDL 拒绝了本次参数（HTTP " + strconv.Itoa(status) + "）：" + detail}
 	case http.StatusUnauthorized, http.StatusForbidden:
 		return &relay.HTTPStatusError{Code: status, Note: "适配器 autodl：鉴权失败（HTTP " + strconv.Itoa(status) + "），请检查渠道密钥：" + detail}

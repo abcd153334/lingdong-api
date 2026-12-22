@@ -14,6 +14,7 @@ const brand: AdminAppBrand = {
   contact_name: "",
   contact_email: "",
   help_url: "",
+  web_url: "",
   wechat_qr_icon: "",
   wechat_qr_url: "",
   qq: "",
@@ -88,6 +89,7 @@ describe("BrandTab 协议与关于", () => {
     expect(screen.getByRole("button", { name: /隐私政策/ }).textContent).toContain("已自定义");
     expect(screen.queryByLabelText("隐私政策")).toBeNull();
     expect(screen.queryByLabelText("服务条款")).toBeNull();
+    expect((screen.getByLabelText(/网页端链接/) as HTMLInputElement).value).toBe("");
 
     await userEvent.click(screen.getByRole("button", { name: /用户协议/ }));
     expect(await screen.findByRole("dialog", { name: "编辑用户协议" })).toBeTruthy();

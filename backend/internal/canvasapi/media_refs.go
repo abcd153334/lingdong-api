@@ -72,6 +72,7 @@ func validateCanvasRefs(element *modelcontract.ModelElement, in canvasMediaInput
 
 func validateCanvasVideoMode(element *modelcontract.ModelElement, in canvasMediaInput, draft canvasmedia.Draft) error {
 	caps := element.Capabilities
+	policy := videoReferencePolicyOf(element)
 	switch draft.VideoMode {
 	case "first_last_frame":
 		if len(draft.RawRefs) == 0 || draft.LastFrameRawRef == nil || strings.TrimSpace(*draft.LastFrameRawRef) == "" {
@@ -79,6 +80,18 @@ func validateCanvasVideoMode(element *modelcontract.ModelElement, in canvasMedia
 		}
 		if len(in.Videos) > 0 || len(in.Audios) > 0 {
 			return fmt.Errorf("首尾帧模式只能提交首帧与尾帧，不能附带其他参考素材")
+		}
+		if policy != nil && policy.FirstLastFrame != nil {
+			ex := policy.FirstLastFrame
+			if ex.ExcludesReferenceImages != nil && *ex.ExcludesReferenceImages && len(in.Images) > 0 {
+				return fmt.Errorf("首尾帧模式不能附带参考图")
+			}
+			if ex.ExcludesReferenceAudios != nil && *ex.ExcludesReferenceAudios && len(in.Audios) > 0 {
+				return fmt.Errorf("首尾帧模式不能附带参考音频")
+			}
+			if ex.ExcludesReferenceVideos != nil && *ex.ExcludesReferenceVideos && len(in.Videos) > 0 {
+				return fmt.Errorf("首尾帧模式不能附带参考视频")
+			}
 		}
 		if !hasContractParam(element, "first_frame") || !hasContractParam(element, "last_frame") {
 			return fmt.Errorf("当前模型契约未声明首尾帧字段，无法提交首尾帧")
@@ -96,7 +109,20 @@ func validateCanvasVideoMode(element *modelcontract.ModelElement, in canvasMedia
 		if err := checkCount("参考视频", len(in.Videos), refVideoMax(caps)); err != nil {
 			return err
 		}
-		return checkCount("参考音频", len(in.Audios), refAudioMax(caps))
+		if err := checkCount("参考音频", len(in.Audios), refAudioMax(caps)); err != nil {
+			return err
+		}
+		if policy != nil && len(draft.RawRefs) == 0 {
+			if policy.ReferenceAudios != nil && policy.ReferenceAudios.RequiresImages != nil &&
+				*policy.ReferenceAudios.RequiresImages && len(in.Audios) > 0 {
+				return fmt.Errorf("使用参考音频时至少需要 1 张参考图")
+			}
+			if policy.ReferenceVideos != nil && policy.ReferenceVideos.RequiresImages != nil &&
+				*policy.ReferenceVideos.RequiresImages && len(in.Videos) > 0 {
+				return fmt.Errorf("使用参考视频时至少需要 1 张参考图")
+			}
+		}
+		return nil
 	case "text_only":
 		if len(draft.RawRefs) > 0 || len(in.Videos) > 0 || len(in.Audios) > 0 {
 			return fmt.Errorf("文生视频不接受参考素材")
@@ -106,6 +132,13 @@ func validateCanvasVideoMode(element *modelcontract.ModelElement, in canvasMedia
 		/* 未声明模式：交给上游裁决。 */
 		return nil
 	}
+}
+
+func videoReferencePolicyOf(element *modelcontract.ModelElement) *modelcontract.ReferencePolicy {
+	if element == nil || element.Capabilities.Video == nil {
+		return nil
+	}
+	return element.Capabilities.Video.ReferencePolicy
 }
 
 func refImageMax(caps modelcontract.Capabilities) int64 {

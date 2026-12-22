@@ -16,7 +16,7 @@ import (
 )
 
 // 封面路径单一真相：工作区路径索引里的 `thumbs/project-cover.<ext>`。
-// `canvas_projects.cover_blob_id` 记录同一 blob，列表页直接按 blob 取图。
+// `canvas_projects.cover_blob_id` 为兼容保留字段（只写不读），不参与 blob 存活判断；封面展示按路径索引取图。
 const coverPathPrefix = "thumbs/project-cover"
 
 const maxCoverSourceBytes = 50 * 1024 * 1024

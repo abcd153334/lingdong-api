@@ -1,12 +1,12 @@
 ---
 name: video-sop-sportsandevents
+display_name: 体育与赛事 SOP
 description: 赛事集锦、赛事预告、应援视频、体育教学。当用户要做体育或赛事类视频时使用。
+version: 1.0.0
 metadata:
   category: 场景
-  displayName: 体育与赛事 SOP
   agents: [canvas]
   kind: scenario
-  version: 1.0.0
 ---
 
 # 体育与赛事 SOP

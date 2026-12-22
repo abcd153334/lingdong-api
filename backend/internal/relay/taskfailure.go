@@ -8,12 +8,13 @@ import (
 // 内容审核相关的关键词表：异步任务失败后，上游只会给一句自然语言原因，
 // 平台必须自己判断"这是调用方的问题（违规 prompt/文案）还是上游的问题"。
 //
-// 单份实现的原因：同步桥接（规格 bridge）与内置同步适配器（duomi）原本各有一份，
-// 词表一旦只更新一处，同一条违规文案在两条链路上会被分成 400 和 502 ——
-// 前者不记渠道健康度、后者会把一条健康渠道连续打熔断。
+// 唯一实现：任务失败、同步图片 verdict（image_verdict.go）与上游 400/422 拒绝细分
+// （upstream_error_class.go）共用这一份。分成多份的后果是同一条违规文案在不同链路上
+// 被分成 400 和 502 —— 前者不记渠道健康度、后者会把一条健康渠道连续打熔断。
 var moderationKeywords = []string{
 	"审核", "违规", "敏感", "涉黄", "涉政",
 	"policy", "violat", "moderation", "nsfw", "blocked",
+	"content risk", "content_risk", "sensitive", "inappropriate content", "内容安全",
 }
 
 // IsModerationRejection 判断一段上游文案是否属于「内容审核/违规拒绝」。

@@ -130,6 +130,14 @@ func publicAppOf(c *gin.Context) (*model.App, bool) {
 //
 // 为什么弱 ETag：响应会经过全局 gzip（带 Vary: Accept-Encoding），同一 ETag
 // 对应两种传输表示，强验证器不成立。理由见 writeETag 的注释。
+// EnsurePublicApp 供同一公开应用面的其他只读路由复用 slug 校验与查表语义。
+//
+// 错误响应由 publicAppOf 直接写出并返回 false；调用方据此立即 return，避免复制解析逻辑。
+func EnsurePublicApp(c *gin.Context) bool {
+	_, ok := publicAppOf(c)
+	return ok
+}
+
 func respondCached(c *gin.Context, payload any, maxAge int) {
 	raw, err := response.Encode(payload)
 	if err != nil {
@@ -140,4 +148,9 @@ func respondCached(c *gin.Context, payload any, maxAge int) {
 		return
 	}
 	c.Data(http.StatusOK, "application/json; charset=utf-8", raw)
+}
+
+// RespondCachedJSON 供公开应用面的其他只读路由复用统一编码、弱 ETag、304 出口。
+func RespondCachedJSON(c *gin.Context, payload any, maxAge int) {
+	respondCached(c, payload, maxAge)
 }

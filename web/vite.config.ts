@@ -46,6 +46,10 @@ export default defineConfig({
     include: ["src/**/*.{test,spec}.{ts,tsx}"],
     environment: "jsdom",
     setupFiles: ["./src/test/setup.ts"],
+    // 93 个 jsdom 文件并行时，懒加载路由偶发超过默认 1s 异步等待/5s 用例超时；
+    // 限制 4 个 worker 并放宽单测超时，不改任何断言。
+    maxWorkers: 4,
+    testTimeout: 15000,
   },
   server: {
     // 固定 127.0.0.1:5178：避开 ::1 上他项目 dev server 与 Docker 端口转发对 5173 的占用；

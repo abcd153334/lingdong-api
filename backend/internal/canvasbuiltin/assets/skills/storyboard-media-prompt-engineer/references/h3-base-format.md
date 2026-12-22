@@ -14,13 +14,13 @@
 ## 一、什么时候用它
 
 系统注入了【视频提示词格式（本镜必须遵守）】块，且块内 `格式族：h3_base` 时用它。
-（= 目标模型为 MiniMax H3，且本镜是**文生视频**或**首尾帧**，或**单图但无参考音色**；
-不同接入通道的判族细节差异见 `rules-core.md` §六通道差异声明，判族唯一依据是注入块标记行。）
+（= 目标模型为 MiniMax H3，且本镜是**文生视频**、**首尾帧**，或走 ComfyUI 首帧工作流的**单图无参考音色**；
+AutoDL / Grsai 通道的单图无参考音色也走 Ref2VA，不在此列。不同接入通道的判族细节见 `rules-core.md` §六通道差异声明，判族唯一依据是注入块标记行。）
 
 | 子模式 | 中文 | 本产品何时出现 |
 |--------|------|----------------|
 | `T2VA` | 文生视频 | 「文生视频」任务 |
-| `I2VA` | 图生视频（首帧） | 「单图 · 仅视频 / 图+视频」且**没有**参考音色 |
+| `I2VA` | 图生视频（首帧） | ComfyUI 首帧工作流的「单图 · 仅视频 / 图+视频」且**没有**参考音色 |
 | `FL2VA` | 首尾帧 | 「首尾帧」任务 |
 | `L2VA` | 尾帧结尾 | 本产品无对应管线（只定义、不产出） |
 
@@ -65,16 +65,16 @@ integrated_multimodal_description: [Shot 1] Live-action, cinematic, a medium-wid
 For the target video, at 0.00 seconds into the target video, <Picture 1> (from [Shot 1]) is fully referenced.
 ```
 
-**FL2VA**（`{S.SS}` = 本镜成片时长，保留两位小数；本子模式专用）：
+**FL2VA**（`{S.SS}` = 本镜成片时长，保留两位小数；`N` = 实际末镜号；本子模式专用）：
 
 ```text
-How the reference pictures align with the target video — Picture 1 (from Shot 1) aligns with the 0.00-second mark of the target video; Picture 2 (from Shot 1) aligns with the {S.SS}-second mark of the target video.
+How the reference pictures align with the target video — Picture 1 (from Shot 1) aligns with the 0.00-second mark of the target video; Picture 2 (from Shot N) aligns with the {S.SS}-second mark of the target video.
 ```
 
-**L2VA**（本产品不产出，仅备查；`{S.SS}` = 成片时长）：
+**L2VA**（本产品不产出，仅备查；`{S.SS}` = 成片时长；`N` = 实际末镜号）：
 
 ```text
-How the reference pictures align with the target video — <Picture 1> (from [Shot 1]) aligns with the {S.SS}-second mark of the target video.
+How the reference pictures align with the target video — <Picture 1> (from [Shot N]) aligns with the {S.SS}-second mark of the target video.
 ```
 
 - `<Picture 1>` / `Picture 1` 恒指首帧参考图，`Picture 2` 恒指尾帧参考图。
@@ -158,7 +158,7 @@ The two children (S1,S2) shout together, <d>[English] Wait for us!</d>
 
 - Language 用**英文语言全称**（Chinese / English / Korean / Japanese），禁止 `zh`、`en`、`ja`、`ko`、`zh-CN`。
 - delivery（语气、音量、情绪）写在 `<d>` 外、发声动词后：`says in a low whisper` / `says, raising her voice` / `says with a trembling tone`；事实明示「喊 / 吼」可用 `shouts`。
-- 台词必须**逐字保留原词**，不翻译、不改写；标点按官方规范化到 `, . ? !`、句末用 `.`/`?`/`!`，去掉重复波浪号、表情、装饰符号（只规范标点，不改词；见 `rules-core.md` §一点五）。每句台词**恰好一次**，且**必须落在其对应动作发生的 `[Shot N] At MM:SS.mmm` 时间点内**，禁止在正文末尾集中堆砌。本产品成片台词只能取自【台词事实】表，表里标「本镜无台词」时不得出现任何 `<d>` 台词。
+- 台词必须**逐字保留原词**，不翻译、不改写；标点按官方规范化到 `, . ? !`、句末用 `.`/`?`/`!`，去掉重复波浪号、表情、装饰符号（只规范标点，不改词；见 `rules-core.md` §一点五）。每句台词**恰好一次**，且**必须落在其对应动作发生的 `[Shot N] At MM:SS.mmm` 时间点内**，禁止在正文末尾集中堆砌。本产品成片台词只能取自【台词事实】表，表里标「本镜无台词」时不得出现任何 `<d>` 台词。每镜尽量一句；台词事实给同一镜多句时合并进同一 `<d>`，不得删句或改写。
 - **画外音与开口判定**按 `audio-system.md` §九判定表执行（唯一权威）：注入事实未明示时一律默认开口 `says`，禁止把普通对白写成画外音或加闭嘴描述。只有事实明示旁白/解说/内心独白，或说话人确定不在画面内时，才按 §九对应行写：
 
 ```text

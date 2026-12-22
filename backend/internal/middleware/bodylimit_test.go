@@ -170,6 +170,7 @@ func TestBodyLimitPathTiers(t *testing.T) {
 		"/v1beta/models/gemini-2.0:generateContent",
 		"/suno/submit/music",
 		"/api/portal/files",
+		"/api/chat/attachments",
 		"/api/portal/me/avatar",
 		"/api/admin/icons",
 		"/api/admin/apps/1/content-assets",

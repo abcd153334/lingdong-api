@@ -247,10 +247,11 @@ type TaskOutbox struct {
 
 func (TaskOutbox) TableName() string { return "task_outbox" }
 
-// ProjectBlob 是项目与不可变 blob 的归属关联（只追加）。
+// ProjectBlob 是项目与不可变 blob 的归属与权限关联。
 //
 // blobs 以 sha256 全局去重，同一内容可被多个项目引用；项目可见性/读取权限
-// 由本表裁决，避免仅凭 sha 跨项目读取。
+// 由本表裁决，避免仅凭 sha 跨项目读取。归属不等于引用：对象是否存活由
+// workspace_paths / project_outputs / 活跃聊天附件的 live ref 决定，回收时清理。
 type ProjectBlob struct {
 	ProjectID string    `gorm:"size:26;primaryKey"`
 	BlobID    string    `gorm:"size:64;primaryKey"`
@@ -271,6 +272,10 @@ type Blob struct {
 	OwnerID    uint64    `gorm:"not null;default:0"`
 	Source     string    `gorm:"size:32;not null;default:''"`
 	CreatedAt  time.Time `gorm:"type:timestamptz;not null"`
+	// LastUsedAt 是最近一次被 Put 复用或创建的时间；旧对象在宽限期后才允许回收。
+	LastUsedAt time.Time `gorm:"type:timestamptz;not null;default:now()"`
+	// DeletingAt 非空表示已进入两阶段回收墓碑：对读写/引用入口不可见，待对象确认删除后删行。
+	DeletingAt *time.Time `gorm:"type:timestamptz"`
 }
 
 func (Blob) TableName() string { return "blobs" }

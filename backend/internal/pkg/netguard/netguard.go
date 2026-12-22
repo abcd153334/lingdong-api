@@ -157,7 +157,30 @@ func DialContext(timeout time.Duration, p Policy) func(ctx context.Context, netw
 		KeepAlive: 30 * time.Second,
 		Control:   controlFor(p),
 	}
-	return d.DialContext
+	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		// 双栈主机优先走 IPv4：部分 CDN（如可灵产物域名）IPv6 路径 TCP 可建连但
+		// TLS/HTTP 阶段被对端重置，而 Go 的拨号器只要 IPv6 建连成功就不会再试 IPv4。
+		// 仅当目标存在 A 记录时优先 tcp4；无 A 记录或 IPv4 全部失败仍回落默认拨号（含 IPv6）。
+		if network == "tcp" {
+			if host, _, err := net.SplitHostPort(addr); err == nil && net.ParseIP(host) == nil {
+				if addrs, lerr := net.DefaultResolver.LookupIPAddr(ctx, host); lerr == nil {
+					hasV4 := false
+					for _, item := range addrs {
+						if item.IP.To4() != nil {
+							hasV4 = true
+							break
+						}
+					}
+					if hasV4 {
+						if conn, derr := d.DialContext(ctx, "tcp4", addr); derr == nil {
+							return conn, nil
+						}
+					}
+				}
+			}
+		}
+		return d.DialContext(ctx, network, addr)
+	}
 }
 
 var transports sync.Map // map[transportKey]*http.Transport

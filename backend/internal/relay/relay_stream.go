@@ -154,7 +154,7 @@ func streamDispatch(c *gin.Context, ctx context.Context, sess *billing.Session, 
 			return false
 		}
 		releaseSession(c, sess, res.StatusCode, cand, "", start, cm.errMsg, cm)
-		if !failUpstreamCaller(c, res.StatusCode) {
+		if !failUpstreamCallerWithDetail(c, res.StatusCode, CallerMessage(res.ErrorMsg, cand.Channel, ref.Key)) {
 			gateway.FailDef(c, errs.ServiceUnavailable)
 		}
 		return true
@@ -180,6 +180,11 @@ func streamDispatch(c *gin.Context, ctx context.Context, sess *billing.Session, 
 			return true
 		}
 		releaseSession(c, sess, http.StatusOK, cand, res.UpstreamRequestID, start, cm.errMsg, cm)
+		if !started {
+			// OpenAI 线格式（codec == nil）此前没有任何写出；释放会话后补一份安全错误体，
+			// 避免调用方把空响应误判为「模型未返回内容」。codec 非空时 enc.Fail 已写 SSE error。
+			gateway.FailDef(c, errs.ServiceUnavailable.WithMessage(callerTextStreamInterrupted))
+		}
 		return true
 	}
 	// P1-31：上游 200 却一帧数据都没给（空 SSE / 只回 [DONE] / 写完响应头就断开）。
@@ -404,7 +409,7 @@ func streamForwardDispatch(c *gin.Context, ctx context.Context, sess *billing.Se
 			return false
 		}
 		releaseSession(c, sess, res.StatusCode, cand, "", start, cm.errMsg, cm)
-		if !failUpstreamCaller(c, res.StatusCode) {
+		if !failUpstreamCallerWithDetail(c, res.StatusCode, CallerMessage(res.ErrorMsg, cand.Channel, ref.Key)) {
 			gateway.FailDef(c, errs.ServiceUnavailable)
 		}
 		return true

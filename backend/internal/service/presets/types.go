@@ -158,6 +158,24 @@ type presetCapability struct {
 	Durations []int64 `json:"durations,omitempty"`
 	// DurationGroups 是按分辨率拆分的时长组（如 2K 只允许 4–15 秒）。
 	DurationGroups []presetDurationGroup `json:"duration_groups,omitempty"`
+	// ReferencePolicy 是参考素材依赖/互斥约束（首尾帧互斥、音频需配图等）。
+	ReferencePolicy *presetReferencePolicy `json:"reference_policy,omitempty"`
+}
+
+type presetRefExclusion struct {
+	ExcludesReferenceImages bool `json:"excludes_reference_images,omitempty"`
+	ExcludesReferenceAudios bool `json:"excludes_reference_audios,omitempty"`
+	ExcludesReferenceVideos bool `json:"excludes_reference_videos,omitempty"`
+}
+
+type presetRefRequirement struct {
+	RequiresImages bool `json:"requires_images,omitempty"`
+}
+
+type presetReferencePolicy struct {
+	FirstLastFrame  *presetRefExclusion   `json:"first_last_frame,omitempty"`
+	ReferenceAudios *presetRefRequirement `json:"reference_audios,omitempty"`
+	ReferenceVideos *presetRefRequirement `json:"reference_videos,omitempty"`
 }
 
 // presetDurationGroup 是一个「分辨率 + 可选时长」组。

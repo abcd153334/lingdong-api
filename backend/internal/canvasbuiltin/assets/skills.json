@@ -43,8 +43,8 @@
     {
       "slug": "prompt-formats",
       "displayName": "提示词结构规则",
-      "description": "写生成提示词前必读：Seedance、MiniMax H3、资产图、剧本的结构规则与交稿自查清单。当要写生成提示词或交稿核对时使用。",
-      "version": "1.0.0",
+      "description": "画布生成提示词前必读：按模型选择 Seedance、MiniMax H3、通用视频、资产图与剧本的结构规则与交稿自查。当要写生成提示词或核对格式时使用。",
+      "version": "1.1.0",
       "agents": [
         "canvas"
       ],
@@ -237,9 +237,9 @@
     },
     {
       "slug": "video-editing",
-      "displayName": "剪辑台操作",
-      "description": "用于剪辑台 Pro 节点的多轨剪辑、特效滤镜转场、字幕、关键帧与成片导出；当用户要剪辑画布上的视频或操作剪辑台节点时使用。",
-      "version": "1.0.0",
+      "displayName": "剪辑工作台2.0 操作",
+      "description": "用于剪辑工作台2.0节点的多轨剪辑、特效调色转场、字幕、关键帧与成片导出；当用户要剪辑画布上的视频或操作剪辑工作台节点时使用。",
+      "version": "1.1.0",
       "agents": [
         "canvas"
       ],

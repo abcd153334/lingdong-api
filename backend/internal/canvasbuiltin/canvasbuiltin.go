@@ -1,8 +1,9 @@
 // Package canvasbuiltin 是服务端内置画布资源（技能/智能体/内置节点与工具清单）。
 //
-// 内容由仓库根脚本 `scripts/sync-canvas-builtin.mjs` 从 `skills/`、
-// `apps/desktop/resources/agents/` 与共享内置清单生成并提交；这里只读不写，
-// 保证 Web 与桌面看到同一份内置资源，不在 Go 侧维护第二份清单。
+// 内容由桌面主仓库的同步脚本从 `skills/`、`apps/desktop/resources/agents/` 与共享内置清单
+// 生成并提交到本仓库；这里只读不写，保证 Web 与桌面看到同一份内置资源。
+// 其中 assets/skills 与 deploy/canvas-worker/assets/skills 必须保持一致，
+// 由 scripts/check-canvas-assets.mjs 门禁校验。
 package canvasbuiltin
 
 import (

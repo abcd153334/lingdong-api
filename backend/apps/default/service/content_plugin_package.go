@@ -198,38 +198,95 @@ func rewriteJSONVersion(source []byte, version string) ([]byte, error) {
 	return json.MarshalIndent(doc, "", "  ")
 }
 
-// rewriteSkillVersion 只改 frontmatter 顶层 version 行，避免 YAML 重排导致正文/注释漂移。
+// rewriteSkillVersion 改写 SKILL.md 的版本：优先顶层 version（标准），兼容旧 metadata.version。
+// 块级写法保持原排版逐行替换；内联 flow metadata 回退到 YAML 节点改写。
 func rewriteSkillVersion(source []byte, version string) ([]byte, error) {
-	text := string(source)
+	text := strings.TrimPrefix(string(source), "\ufeff")
+	text = strings.ReplaceAll(text, "\r\n", "\n")
 	if !strings.HasPrefix(text, "---") {
 		return nil, unsupported("SKILL.md 缺少 YAML frontmatter")
 	}
 	rest := strings.TrimPrefix(text, "---")
+	rest = strings.TrimPrefix(rest, "\n")
 	end := strings.Index(rest, "\n---")
 	if end < 0 {
 		return nil, unsupported("SKILL.md frontmatter 未闭合")
 	}
 	lines := strings.Split(rest[:end], "\n")
 	replaced := false
+	inMetadata := false
+	metadataIndent := 0
 	for index, line := range lines {
-		if strings.HasPrefix(line, " ") || strings.HasPrefix(line, "\t") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
 			continue
 		}
-		if !strings.HasPrefix(strings.TrimSuffix(line, "\r"), "version:") {
+		indentLen := len(line) - len(strings.TrimLeft(line, " \t"))
+		if inMetadata && indentLen <= metadataIndent {
+			inMetadata = false
+		}
+		if indentLen == 0 && strings.HasPrefix(trimmed, "metadata:") {
+			after := strings.TrimSpace(strings.TrimPrefix(trimmed, "metadata:"))
+			inMetadata = after == ""
+			metadataIndent = indentLen
 			continue
 		}
-		suffix := ""
-		if strings.HasSuffix(line, "\r") {
-			suffix = "\r"
+		if inMetadata && indentLen > metadataIndent && strings.HasPrefix(trimmed, "version:") {
+			lines[index] = line[:indentLen] + fmt.Sprintf("version: %q", version)
+			replaced = true
+			continue
 		}
-		lines[index] = fmt.Sprintf("version: %q%s", version, suffix)
-		replaced = true
-		break
+		if indentLen == 0 && strings.HasPrefix(trimmed, "version:") {
+			lines[index] = fmt.Sprintf("version: %q", version)
+			replaced = true
+		}
 	}
 	if !replaced {
+		return rewriteSkillVersionNode(source, version)
+	}
+	return []byte("---" + strings.Join(lines, "\n") + "\n---" + rest[end+len("\n---"):]), nil
+}
+
+// rewriteSkillVersionNode 处理内联 flow metadata / 顶层 version 的节点级改写。
+func rewriteSkillVersionNode(source []byte, version string) ([]byte, error) {
+	text := strings.TrimPrefix(string(source), "\ufeff")
+	text = strings.ReplaceAll(text, "\r\n", "\n")
+	if !strings.HasPrefix(text, "---") {
+		return nil, unsupported("SKILL.md 缺少 YAML frontmatter")
+	}
+	rest := strings.TrimPrefix(text, "---")
+	rest = strings.TrimPrefix(rest, "\n")
+	end := strings.Index(rest, "\n---")
+	if end < 0 {
+		return nil, unsupported("SKILL.md frontmatter 未闭合")
+	}
+	var document yaml.Node
+	if err := yaml.Unmarshal([]byte(rest[:end]), &document); err != nil {
+		return nil, unsupported("SKILL.md frontmatter 不是有效 YAML")
+	}
+	if len(document.Content) == 0 || document.Content[0].Kind != yaml.MappingNode {
 		return nil, unsupported("SKILL.md 缺少 version")
 	}
-	return []byte("---" + strings.Join(lines, "\n") + rest[end:]), nil
+	root := document.Content[0]
+	var target *yaml.Node
+	target = yamlMappingValue(root, "version")
+	if target == nil {
+		if metadata := yamlMappingValue(root, "metadata"); metadata != nil && metadata.Kind == yaml.MappingNode {
+			target = yamlMappingValue(metadata, "version")
+		}
+	}
+	if target == nil {
+		return nil, unsupported("SKILL.md 缺少 version")
+	}
+	target.Kind = yaml.ScalarNode
+	target.Tag = "!!str"
+	target.Value = version
+	target.Style = 0
+	encoded, err := yaml.Marshal(&document)
+	if err != nil {
+		return nil, unsupported("SKILL.md frontmatter 写回失败")
+	}
+	return []byte("---\n" + strings.TrimRight(string(encoded), "\r\n") + "\n---" + rest[end+len("\n---"):]), nil
 }
 
 // rewriteAgentVersion 解析 AGENT.md frontmatter（支持任意缩进与流式 metadata），

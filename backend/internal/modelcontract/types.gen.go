@@ -105,16 +105,16 @@ type BillingVideo struct {
 
 type Capabilities struct {
 	// 仅图片有意义：是否允许同一 shape 用 async:true 转任务。
-	Async           *bool              `json:"async,omitempty"`
-	Features        []Feature          `json:"features"`
-	Image           *CapabilitiesImage `json:"image,omitempty"`
-	Llm             *CapabilitiesLlm   `json:"llm,omitempty"`
-	Music           *CapabilitiesMusic `json:"music,omitempty"`
-	ReferenceAudios *ReferenceAudios   `json:"referenceAudios,omitempty"`
-	ReferenceImages *ReferenceImages   `json:"referenceImages,omitempty"`
-	ReferenceVideos *ReferenceAudios   `json:"referenceVideos,omitempty"`
-	TTS             *TTS               `json:"tts,omitempty"`
-	Video           *CapabilitiesVideo `json:"video,omitempty"`
+	Async           *bool                        `json:"async,omitempty"`
+	Features        []Feature                    `json:"features"`
+	Image           *CapabilitiesImage           `json:"image,omitempty"`
+	Llm             *CapabilitiesLlm             `json:"llm,omitempty"`
+	Music           *CapabilitiesMusic           `json:"music,omitempty"`
+	ReferenceAudios *CapabilitiesReferenceAudios `json:"referenceAudios,omitempty"`
+	ReferenceImages *ReferenceImages             `json:"referenceImages,omitempty"`
+	ReferenceVideos *CapabilitiesReferenceAudios `json:"referenceVideos,omitempty"`
+	TTS             *TTS                         `json:"tts,omitempty"`
+	Video           *CapabilitiesVideo           `json:"video,omitempty"`
 }
 
 type CapabilitiesImage struct {
@@ -157,7 +157,7 @@ type CapabilitiesMusic struct {
 	Lyrics       *bool `json:"lyrics,omitempty"`
 }
 
-type ReferenceAudios struct {
+type CapabilitiesReferenceAudios struct {
 	Max *int64 `json:"max,omitempty"`
 }
 
@@ -180,11 +180,12 @@ type SpeedRange struct {
 }
 
 type CapabilitiesVideo struct {
-	Aspects        []AspectElement        `json:"aspects"`
-	Audio          bool                   `json:"audio"`
-	DurationGroups []DurationGroupElement `json:"durationGroups"`
-	FirstLastFrame *bool                  `json:"firstLastFrame,omitempty"`
-	Resolutions    []AspectElement        `json:"resolutions"`
+	Aspects         []AspectElement        `json:"aspects"`
+	Audio           bool                   `json:"audio"`
+	DurationGroups  []DurationGroupElement `json:"durationGroups"`
+	FirstLastFrame  *bool                  `json:"firstLastFrame,omitempty"`
+	ReferencePolicy *ReferencePolicy       `json:"referencePolicy,omitempty"`
+	Resolutions     []AspectElement        `json:"resolutions"`
 }
 
 type DurationGroupElement struct {
@@ -192,6 +193,23 @@ type DurationGroupElement struct {
 	Durations   []int64  `json:"durations"`
 	Modes       []string `json:"modes,omitempty"`
 	Resolutions []string `json:"resolutions"`
+}
+
+// 参考素材之间的依赖/互斥约束；缺省表示不约束。
+type ReferencePolicy struct {
+	FirstLastFrame  *FirstLastFrame                 `json:"firstLastFrame,omitempty"`
+	ReferenceAudios *ReferencePolicyReferenceAudios `json:"referenceAudios,omitempty"`
+	ReferenceVideos *ReferencePolicyReferenceAudios `json:"referenceVideos,omitempty"`
+}
+
+type FirstLastFrame struct {
+	ExcludesReferenceAudios *bool `json:"excludesReferenceAudios,omitempty"`
+	ExcludesReferenceImages *bool `json:"excludesReferenceImages,omitempty"`
+	ExcludesReferenceVideos *bool `json:"excludesReferenceVideos,omitempty"`
+}
+
+type ReferencePolicyReferenceAudios struct {
+	RequiresImages *bool `json:"requiresImages,omitempty"`
 }
 
 type Display struct {

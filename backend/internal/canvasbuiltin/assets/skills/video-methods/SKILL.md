@@ -1,12 +1,12 @@
 ---
 name: video-methods
+display_name: 创作方法论
 description: 写故事、分镜、资产、提示词写法、脚本旁白、分段拼接、生成修订、画布交付、光影、表演、声音时读。当处于对应创作阶段需要方法时使用。
+version: 1.0.0
 metadata:
   category: 方法
-  displayName: 创作方法论
   agents: [canvas]
   kind: capability
-  version: 1.0.0
 ---
 
 # 创作方法论

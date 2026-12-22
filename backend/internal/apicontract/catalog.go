@@ -470,6 +470,45 @@ var catalog = []Endpoint{
 			"响应头由 handler 覆盖为 `no-store`，文件名按 RFC 5987 编码。",
 	},
 	{
+		Key: "apps.canvas_skills", Group: GroupApp, Title: "查询内置技能目录",
+		Method: "GET", Path: "/api/apps/:slug/canvas/skills", Auth: AuthOpen,
+		Media:  MediaJSON,
+		Public: &PublicPolicy{RouteLimit: 300, MaxAge: 30},
+		Notes: "**不需要凭证**，且不读取任何 Cookie/会话/API KEY。只返回随服务端发布的内置技能目录，" +
+			"不包含用户市场安装项；携带凭证的请求与匿名请求结果一致。",
+	},
+	{
+		Key: "apps.canvas_skill_files", Group: GroupApp, Title: "查询内置技能文件树",
+		Method: "GET", Path: "/api/apps/:slug/canvas/skills/:skill/files", Auth: AuthOpen,
+		Media:  MediaJSON,
+		Public: &PublicPolicy{RouteLimit: 300, MaxAge: 30},
+		Notes: "**不需要凭证**。仅接受内置技能标识；未命中内置目录统一返回 `canvas_plugin_not_found`，" +
+			"不回退用户市场安装目录。",
+	},
+	{
+		Key: "apps.canvas_skill_file", Group: GroupApp, Title: "读取内置技能文本文件",
+		Method: "GET", Path: "/api/apps/:slug/canvas/skills/:skill/file", Auth: AuthOpen,
+		Media:  MediaJSON,
+		Public: &PublicPolicy{RouteLimit: 300, MaxAge: 60},
+		Notes: "**不需要凭证**。仅读取内置技能包内文本文件（≤256KB），query 参数 `path` 为相对路径；" +
+			"非内置技能统一 404，不回退用户市场安装目录。",
+	},
+	{
+		Key: "apps.canvas_agents", Group: GroupApp, Title: "查询内置智能体目录",
+		Method: "GET", Path: "/api/apps/:slug/canvas/agents", Auth: AuthOpen,
+		Media:  MediaJSON,
+		Public: &PublicPolicy{RouteLimit: 300, MaxAge: 30},
+		Notes: "**不需要凭证**。只返回内置智能体清单，不读取用户覆盖或自建智能体；" +
+			"携带凭证的请求与匿名请求结果一致。",
+	},
+	{
+		Key: "apps.canvas_agent", Group: GroupApp, Title: "查询内置智能体详情",
+		Method: "GET", Path: "/api/apps/:slug/canvas/agents/:id", Auth: AuthOpen,
+		Media:  MediaJSON,
+		Public: &PublicPolicy{RouteLimit: 300, MaxAge: 30},
+		Notes: "**不需要凭证**。仅返回内置智能体原始清单；不读取用户覆盖，也不暴露任意用户自建智能体。",
+	},
+	{
 		Key: "works.mine", Group: GroupApp, Title: "查询我的分享",
 		Method: "GET", Path: "/api/apps/:slug/works/mine", Auth: AuthReader,
 		Media: MediaJSON,

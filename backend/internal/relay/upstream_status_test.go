@@ -99,3 +99,18 @@ func TestFailUpstreamCallerNoUpstreamText(t *testing.T) {
 		t.Fatalf("响应里出现了上游标识: %s", w.Body.String())
 	}
 }
+
+func TestFailUpstreamCallerWithDetail(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+
+	detail := "messages[1].image[0]: You have uploaded an unsupported image"
+	if !failUpstreamCallerWithDetail(c, http.StatusBadRequest, detail) {
+		t.Fatal("400 应被接管")
+	}
+	if !strings.Contains(w.Body.String(), detail) || !strings.Contains(w.Body.String(), "模型拒绝请求") {
+		t.Fatalf("400 应透出脱敏后的真实原因: %s", w.Body.String())
+	}
+}

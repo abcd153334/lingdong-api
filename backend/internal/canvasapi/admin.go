@@ -179,7 +179,7 @@ func adminSetProjectStatus(c *gin.Context) {
 
 // adminDeleteProject DELETE /api/admin/apps/:id/projects/:pid
 //
-// 与用户端共用 removeProjectCascade：硬删除工作区 + 长期文件 + 映射 + 执行面行 + DB 行，并写审计。
+// 与用户端共用 removeProjectCascade：硬删除协作域数据与项目行，并登记无引用 blob 回收，同时写审计。
 func adminDeleteProject(c *gin.Context) {
 	appID, ok := parseUint(c.Param("id"))
 	if !ok {

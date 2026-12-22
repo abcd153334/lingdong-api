@@ -89,8 +89,10 @@ func (a *Adapter) bridge(ctx context.Context, cfg *relay.ChannelConfig, ep Endpo
 		return nil, err
 	}
 
-	// 产物链接：poll 端点的 extract 已经把它们归一进 ResultURLs（含单产物 result）。
-	if len(status.ResultURLs) == 0 {
+	// 产物链接：统一经 NormalizedResultURLs 归一（poll 的 extract 已写入 ResultURLs，
+	// 兼容只填 ResultURL 的规格；与任务结算/画布执行器同一份规则）。
+	urls := status.NormalizedResultURLs()
+	if len(urls) == 0 {
 		return nil, &relay.ConfigError{
 			Scope: "渠道规格配置错误", Field: "endpoints." + ep.Async.Poll + ".extract",
 			Msg: "上游任务已完成但没有返回任何产物链接，无法生成同步响应",
@@ -103,11 +105,11 @@ func (a *Adapter) bridge(ctx context.Context, cfg *relay.ChannelConfig, ep Endpo
 		return &relay.RawResponse{
 			StatusCode:   http.StatusOK,
 			ContentType:  "application/json",
-			Body:         imageJSON(status.ResultURLs),
+			Body:         imageJSON(urls),
 			DurationSecs: dur,
 		}, nil
 	}
-	artifact, ctype, err := a.fetchArtifact(ctx, cfg, status.ResultURLs[0], ep.ResponseType)
+	artifact, ctype, err := a.fetchArtifact(ctx, cfg, urls[0], ep.ResponseType)
 	if err != nil {
 		return nil, err
 	}

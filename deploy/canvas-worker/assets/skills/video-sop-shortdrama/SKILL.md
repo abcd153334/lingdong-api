@@ -1,12 +1,12 @@
 ---
 name: video-sop-shortdrama
+display_name: 短剧 SOP
 description: 竖屏短剧、横屏短剧、AI 漫剧、动态漫、互动剧、情景喜剧：当用户要做短剧/漫剧/连续剧时使用。
+version: 1.0.0
 metadata:
   category: 场景
-  displayName: 短剧 SOP
   agents: [canvas]
   kind: scenario
-  version: 1.0.0
 ---
 
 # 短剧 SOP

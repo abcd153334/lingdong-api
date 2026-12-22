@@ -82,6 +82,17 @@ type AdapterConfig struct {
 	PathOverrides map[string]string          `json:"path_overrides,omitempty"`
 	RequestPatch  map[string]json.RawMessage `json:"request_patch,omitempty"`
 	ResponsePath  *ResponsePath              `json:"response_path,omitempty"`
+	// MediaInput 声明渠道的音频输入方言；缺省保持 OpenAI 标准（audio=base64）。
+	MediaInput *MediaInputConfig `json:"media_input,omitempty"`
+}
+
+// MediaInputConfig 是渠道级音频 wire 方言，只由 relay 出站编译读取。
+type MediaInputConfig struct {
+	Audio string `json:"audio,omitempty"` // base64 | data_url
+}
+
+func (m MediaInputConfig) IsZero() bool {
+	return m.Audio == ""
 }
 
 // ResponsePath 描述「从非标准响应里取字段」的映射（只作用于非流式 chat）。
@@ -94,7 +105,7 @@ type ResponsePath struct {
 // IsZero 判断配置是否为空（空 = 行为与改造前完全一致）。
 func (c AdapterConfig) IsZero() bool {
 	return c.AuthHeader == "" && c.AuthPrefix == "" && len(c.PathOverrides) == 0 &&
-		len(c.RequestPatch) == 0 && c.ResponsePath == nil
+		len(c.RequestPatch) == 0 && c.ResponsePath == nil && (c.MediaInput == nil || c.MediaInput.IsZero())
 }
 
 // ConfigError 是「配置本身有问题」的错误。
@@ -200,6 +211,9 @@ func ValidateAdapterConfig(c AdapterConfig) error {
 	if err := validateResponsePath(c.ResponsePath); err != nil {
 		return err
 	}
+	if err := validateMediaInput(c.MediaInput); err != nil {
+		return err
+	}
 	enc, err := json.Marshal(c)
 	if err != nil {
 		return &ConfigError{Field: "adapter_config", Msg: "无法序列化：" + err.Error()}
@@ -229,6 +243,18 @@ func validateAuth(header, prefix string) error {
 	}
 	if strings.ContainsAny(prefix, "\r\n\x00") {
 		return &ConfigError{Field: "auth_prefix", Msg: "前缀不能包含换行或空字符（会造成头注入）"}
+	}
+	return nil
+}
+
+func validateMediaInput(m *MediaInputConfig) error {
+	if m == nil {
+		return nil
+	}
+	switch m.Audio {
+	case "", "base64", "data_url":
+	default:
+		return &ConfigError{Field: "media_input.audio", Msg: "只能是 base64 或 data_url"}
 	}
 	return nil
 }

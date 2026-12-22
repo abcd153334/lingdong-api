@@ -26,10 +26,18 @@ func WebInstallKinds() []string {
 	if err := json.Unmarshal(raw, &kinds); err != nil {
 		return append([]string{}, db.DefaultPluginWebInstallKinds...)
 	}
+	return normalizeWebInstallKinds(kinds)
+}
+
+// normalizeWebInstallKinds 归一化存量/新配置：旧版本把智能体类型记为 team，读取时映射为 agent。
+func normalizeWebInstallKinds(kinds []string) []string {
 	out := make([]string, 0, len(kinds))
 	seen := make(map[string]struct{}, len(kinds))
 	for _, kind := range kinds {
 		kind = strings.TrimSpace(kind)
+		if kind == "team" {
+			kind = "agent"
+		}
 		if _, ok := installableKinds[kind]; !ok {
 			continue
 		}

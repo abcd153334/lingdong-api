@@ -22,6 +22,7 @@ func Register(g *gin.RouterGroup) {
 	g.GET("/projects", listProjects)
 	g.POST("/projects", createProject)
 	g.GET("/projects/:pid", getProject)
+	g.GET("/projects/:pid/model-policy", projectModelPolicy)
 	g.PATCH("/projects/:pid", patchProject)
 	g.DELETE("/projects/:pid", deleteProject)
 	g.POST("/projects/:pid/cover", setProjectCover)
@@ -118,6 +119,7 @@ func Register(g *gin.RouterGroup) {
 	agent.POST("/conversations", agentConversationCreate)
 	agent.GET("/conversations", agentConversationList)
 	agent.GET("/conversations/:file", agentConversationGet)
+	agent.GET("/conversations/:file/state", agentConversationState)
 	agent.PATCH("/conversations/:file", agentConversationRename)
 	agent.DELETE("/conversations/:file", agentConversationRemove)
 	agent.POST("/run", agentRun)
@@ -158,7 +160,7 @@ func Register(g *gin.RouterGroup) {
 	g.GET("/skills/:slug/file", readSkillFile)
 
 	// ---- 从工作区发布作品（服务端打包；封面/视频仍由客户端上传）----
-	// 独立小桶：打包会读整个工作区并写临时 zip，不能吃画布组的 600rpm。
+	// 独立小桶：打包会读整个工作区并写临时 zip，不能吃画布组的 3000 次/分钟。
 	g.POST("/projects/:pid/works/package", middleware.RateLimitN(10, "works_package"), packageWorkFromWorkspace)
 }
 

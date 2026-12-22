@@ -856,6 +856,10 @@ func grsaiHTTPError(status int, buf []byte) error {
 	detail := upstreamDetail(buf, status)
 	switch status {
 	case http.StatusBadRequest, http.StatusUnprocessableEntity:
+		// 业务拒绝细分：Grsai 在余额不足时也回 400，不能一律归为参数错。
+		if classified := relay.ClassifyUpstreamRejection(detail); classified != nil {
+			return classified
+		}
 		return &relay.CallerParamError{Msg: "Grsai 拒绝了本次参数（HTTP " + strconv.Itoa(status) + "）：" + detail}
 	case http.StatusUnauthorized, http.StatusForbidden:
 		return &relay.HTTPStatusError{Code: status,
@@ -863,7 +867,7 @@ func grsaiHTTPError(status int, buf []byte) error {
 	case http.StatusPaymentRequired:
 		// 402 保持普通错误 → 记为上游故障，欠费渠道会被熔断下线，
 		// 而不是永远留在候选里让每个请求都白撞一次。
-		return fmt.Errorf("适配器 grsai：上游余额不足（HTTP 402），请充值后重试：%s", detail)
+		return &relay.UpstreamQuotaError{Note: fmt.Sprintf("适配器 grsai：上游余额不足（HTTP 402），请充值后重试：%s", detail)}
 	case http.StatusNotFound, http.StatusMethodNotAllowed:
 		return &relay.HTTPStatusError{Code: status,
 			Note: "适配器 grsai：接口路径不存在（HTTP " + strconv.Itoa(status) + "），请检查 Base URL 与渠道 paths 配置：" + detail}

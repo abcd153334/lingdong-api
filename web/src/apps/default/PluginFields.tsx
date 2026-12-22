@@ -166,6 +166,30 @@ export function PluginDetectedSummary({ asset }: { asset: ContentPackageAsset })
       <Field label="描述" span>
         <Textarea rows={3} value={asset.detected.description || "—"} disabled />
       </Field>
+      {asset.detected.kind === "agent" ? (
+        <Field label="依赖技能" span>
+          <Textarea
+            rows={Math.min(6, 1 + (asset.detected.dependencies?.length ?? 0))}
+            value={
+              asset.detected.dependencies?.length
+                ? asset.detected.dependencies
+                    .map(
+                      (dep) =>
+                        `${dep.slug} · ${
+                          dep.kind === "builtin"
+                            ? "内置引用"
+                            : dep.kind === "bundled"
+                              ? "随包携带"
+                              : "外部（需已发布或目标端已装）"
+                        }`,
+                    )
+                    .join("\n")
+                : "无依赖技能"
+            }
+            disabled
+          />
+        </Field>
+      ) : null}
     </>
   );
 }

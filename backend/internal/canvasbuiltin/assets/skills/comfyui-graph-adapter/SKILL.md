@@ -1,12 +1,12 @@
 ---
 name: comfyui-graph-adapter
+display_name: ComfyUI 图适配
 description: 把用户自己的 ComfyUI API 格式图（graph.json）适配成本产品的标准接口描述（profile v1）。当用户导入自己的工作流需要适配时使用。
+version: 1.3.5
 metadata:
   category: 适配
-  displayName: ComfyUI 图适配
   agents: [comfyui]
   kind: capability
-  version: 1.3.5
   protocol: agent-actions-v1
   schema: profile-v1
 ---

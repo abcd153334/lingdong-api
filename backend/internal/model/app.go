@@ -59,6 +59,9 @@ type App struct {
 	ContactName  string `gorm:"size:64;not null;default:''"`
 	ContactEmail string `gorm:"size:128;not null;default:''"`
 	HelpURL      string `gorm:"column:help_url;size:512;not null;default:''"`
+	// WebURL 是桌面端左栏「网页端」入口打开的 Web 工作台地址（http(s)，空串 = 不显示入口）。
+	// 与 HelpURL 分开：帮助文档与工作台入口语义不同，各自独立配置。
+	WebURL string `gorm:"column:web_url;size:512;not null;default:''"`
 	// 微信二维码（upload:<ulid> 令牌）、QQ 号与三项备案信息。
 	// 旧 privacy_url / terms_url 列已停止读写（保留列用于回滚兼容，后续版本再清理）。
 	WechatQRIcon  string `gorm:"column:wechat_qr_icon;size:64;not null;default:''"`

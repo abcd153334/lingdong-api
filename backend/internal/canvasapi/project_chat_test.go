@@ -81,12 +81,18 @@ func TestValidateChatAttachmentsRequiresProjectOwnership(t *testing.T) {
 			_ = sqlDB.Close()
 		}
 	})
-	if err := gdb.AutoMigrate(&model.Blob{}, &model.ProjectBlob{}); err != nil {
+	if err := gdb.AutoMigrate(&model.CanvasProject{}, &model.Blob{}, &model.ProjectBlob{}); err != nil {
 		t.Fatalf("迁移测试表失败: %v", err)
 	}
 	sha := strings.Repeat("a", 64)
 	now := time.Now()
-	if err := gdb.Create(&model.Blob{Sha256: sha, Size: 10, Mime: "image/png", CreatedAt: now}).Error; err != nil {
+	if err := gdb.Create(&model.CanvasProject{
+		ID: "p1", Name: "chat-test", Status: model.CanvasProjectStatusEnabled,
+		Revision: 1, CreatedAt: now, UpdatedAt: now,
+	}).Error; err != nil {
+		t.Fatalf("建项目失败: %v", err)
+	}
+	if err := gdb.Create(&model.Blob{Sha256: sha, Size: 10, Mime: "image/png", CreatedAt: now, LastUsedAt: now}).Error; err != nil {
 		t.Fatalf("建 blob 失败: %v", err)
 	}
 	if err := gdb.Create(&model.ProjectBlob{ProjectID: "p1", BlobID: sha, CreatedAt: now}).Error; err != nil {

@@ -259,7 +259,7 @@ func previzRun(c *gin.Context) {
 		return
 	}
 
-	entry, entryErr := resolveAgentEntry(c.Request.Context(), uid, in.EntryID, in.ProviderID, in.ModelID, len(in.Images) > 0)
+	entry, entryErr := resolveAgentEntry(c.Request.Context(), uid, p.ID, in.EntryID, in.ProviderID, in.ModelID, len(in.Images) > 0)
 	if entryErr != nil {
 		failAgentEntry(c, entryErr)
 		return

@@ -103,6 +103,9 @@ run bash deploy/scripts/check-version.sh
 step "应用模块生成物"
 run node scripts/app-modules.mjs verify
 
+step "画布内置技能资产一致性"
+run node scripts/check-canvas-assets.mjs
+
 step "支付包依赖（禁止 core/downloader）"
 run_ps scripts/check-payment-downloader.ps1
 

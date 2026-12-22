@@ -13,6 +13,7 @@ import (
 
 	"lingdong-api/internal/canvasbuiltin"
 	"lingdong-api/internal/db"
+	"lingdong-api/internal/pkg/agentgraph"
 	"lingdong-api/internal/pkg/canvasstore"
 	"lingdong-api/internal/pkg/errs"
 	"lingdong-api/internal/pkg/response"
@@ -186,15 +187,23 @@ func trimStringItems(items []string) []string {
 	return out
 }
 
+// builtinAgentRawList 读取全部内置智能体原始 JSON；内置资源不可用时返回错误。
+func builtinAgentRawList() ([][]byte, error) {
+	agents, err := canvasbuiltin.Agents()
+	if err != nil {
+		return nil, err
+	}
+	out := make([][]byte, 0, len(agents))
+	for _, raw := range agents {
+		out = append(out, []byte(raw))
+	}
+	return out, nil
+}
+
 // listAgents GET /api/canvas/agent —— 内置智能体 + 用户/市场智能体（用户覆盖优先）。
 func listAgents(c *gin.Context) {
 	uid := c.GetUint64("user_id")
-	builtinRaw := make([][]byte, 0, 8)
-	if agents, err := canvasbuiltin.Agents(); err == nil {
-		for _, raw := range agents {
-			builtinRaw = append(builtinRaw, []byte(raw))
-		}
-	}
+	builtinRaw, _ := builtinAgentRawList()
 	rows, err := canvasstore.ListAgents(uid)
 	if err != nil {
 		response.FailDef(c, errs.Internal)
@@ -467,53 +476,11 @@ func allAgentManifests(userID uint64) map[string]agentManifestWire {
 }
 
 func findDelegateCycle(agents map[string]agentManifestWire) string {
-	const (
-		white = 0
-		gray  = 1
-		black = 2
-	)
-	state := map[string]int{}
-	var stack []string
-	var visit func(id string) string
-	visit = func(id string) string {
-		state[id] = gray
-		stack = append(stack, id)
-		for _, target := range agents[id].Delegates {
-			target = strings.TrimSpace(target)
-			if target == "" {
-				continue
-			}
-			if state[target] == gray {
-				start := 0
-				for index, item := range stack {
-					if item == target {
-						start = index
-						break
-					}
-				}
-				return strings.Join(append(append([]string{}, stack[start:]...), target), " → ")
-			}
-			if state[target] == white {
-				if _, exists := agents[target]; !exists {
-					continue
-				}
-				if cycle := visit(target); cycle != "" {
-					return cycle
-				}
-			}
-		}
-		stack = stack[:len(stack)-1]
-		state[id] = black
-		return ""
+	graph := make(map[string][]string, len(agents))
+	for id, agent := range agents {
+		graph[id] = agent.Delegates
 	}
-	for id := range agents {
-		if state[id] == white {
-			if cycle := visit(id); cycle != "" {
-				return cycle
-			}
-		}
-	}
-	return ""
+	return agentgraph.FindCycle(graph)
 }
 
 // agentForID 读取单个智能体定义（用户覆盖优先，其次内置）。

@@ -33,13 +33,15 @@ var chatRequestIDRE = regexp.MustCompile(`^[A-Za-z0-9._-]{1,56}$`)
 //
 // EntryID 可选：桌面/Web 都只保证 providerId+modelId，契约明确「entryId 存在时优先」。
 type canvasChatInput struct {
-	RequestID    string                `json:"requestId"`
-	EntryID      string                `json:"entryId"`
-	ProviderID   string                `json:"providerId"`
-	ModelID      string                `json:"modelId"`
-	Prompt       string                `json:"prompt"`
-	SystemPrompt string                `json:"systemPrompt"`
-	References   []canvasChatReference `json:"references"`
+	RequestID     string                `json:"requestId"`
+	Slot          string                `json:"slot"`
+	RequireVision bool                  `json:"requireVision"`
+	EntryID       string                `json:"entryId"`
+	ProviderID    string                `json:"providerId"`
+	ModelID       string                `json:"modelId"`
+	Prompt        string                `json:"prompt"`
+	SystemPrompt  string                `json:"systemPrompt"`
+	References    []canvasChatReference `json:"references"`
 }
 
 // canvasChatReference 是渲染层 `NodeAiReference` 的服务端投影。
@@ -129,7 +131,7 @@ func chat(c *gin.Context) {
 	if !checkGenerationQuota(c, acc, decision, 1, 0) {
 		return
 	}
-	resolved, err := resolveChatEntry(c.Request.Context(), actorID, input)
+	resolved, err := resolveChatEntry(c.Request.Context(), actorID, projectID, input)
 	if err != nil {
 		failChatErr(c, err)
 		return
@@ -220,33 +222,71 @@ func chatOperationActive(ctx context.Context, projectID string, actorID uint64, 
 	return n > 0, nil
 }
 
-// resolveChatEntry 按 entryId 优先、否则 providerId+modelId 反查。
+// resolveChatEntry 显式 entryId 优先、其次旧协议 providerId+modelId，缺省按 assistant 槽走统一默认解析
+// （项目默认 → 用户路由 → 服务端默认 → 自动首个可用），与助手/媒体同一顺序与可用性判据。
 //
 // 自定义模型（BYOK）已整体清退：只接受平台云端模型。非云端条目直接拒绝，
 // 而不是静默改走云端 —— 同一 modelId 往往同时存在于云端契约与自有渠道，
 // 静默切换会换模型、换计费方，用户看到的参数与结果完全对不上。
-func resolveChatEntry(ctx context.Context, userID uint64, input canvasChatInput) (*usermodel.Resolved, error) {
-	var (
-		resolved *usermodel.Resolved
-		err      error
-	)
+func resolveChatEntry(ctx context.Context, userID uint64, projectID string, input canvasChatInput) (*usermodel.Resolved, error) {
 	entryID := strings.TrimSpace(input.EntryID)
-	if entryID != "" {
-		resolved, err = usermodel.Resolve(ctx, userID, entryID)
-	} else {
-		resolved, err = usermodel.ResolveByProviderModel(ctx, userID, input.ProviderID, input.ModelID)
-	}
-	if err != nil {
-		// 选中的是已清退的自定义模型：与「模型未找到」分开，回同一个错误码（前端同名）。
-		if usermodel.IsRetiredEntry(ctx, userID, entryID) {
-			return nil, errs.CustomModelRetired
+	requireVision := input.RequireVision
+	accept := func(entry usermodel.ModelEntry) bool { return agentEntryUsable(entry, requireVision) }
+	rejectUnusable := func(resolved *usermodel.Resolved, err error) error {
+		if resolved != nil && !agentEntryUsable(resolved.Entry, requireVision) {
+			if requireVision && agentEntryUsable(resolved.Entry, false) {
+				return errAgentEntryNoVision
+			}
+			return errAgentEntryUnusable
 		}
+		if err != nil {
+			if usermodel.IsRetiredEntry(ctx, userID, entryID) {
+				return errs.CustomModelRetired
+			}
+			return err
+		}
+		if resolved == nil || !resolved.IsCloud {
+			return errs.CustomModelRetired
+		}
+		return nil
+	}
+	if entryID != "" {
+		resolved, err := usermodel.Resolve(ctx, userID, entryID)
+		if cause := rejectUnusable(resolved, err); cause != nil {
+			return nil, cause
+		}
+		return resolved, nil
+	}
+	providerID := strings.TrimSpace(input.ProviderID)
+	modelID := strings.TrimSpace(input.ModelID)
+	if modelID != "" {
+		resolved, err := usermodel.ResolveByProviderModel(ctx, userID, providerID, modelID)
+		if cause := rejectUnusable(resolved, err); cause != nil {
+			return nil, cause
+		}
+		return resolved, nil
+	}
+	snap, err := usermodel.Load(ctx, userID)
+	if err != nil {
 		return nil, err
 	}
-	if resolved == nil || !resolved.IsCloud {
-		return nil, errs.CustomModelRetired
+	if resolved, ok := selectModelFallback(
+		projectCanvasDefault(ctx, userID, projectID, "assistant"),
+		snap.Routing["llm"],
+		pricingDefaultForSlot("assistant"),
+		func(id string) (*usermodel.Resolved, bool) { return resolveCloudEntryID(ctx, userID, id) },
+		accept,
+		func() []usermodel.ModelEntry {
+			all, err := usermodel.CloudModels()
+			if err != nil {
+				return nil
+			}
+			return all
+		},
+	); ok {
+		return resolved, nil
 	}
-	return resolved, nil
+	return nil, errs.CanvasAgentModelMissing
 }
 
 // cancelChat POST /api/canvas/projects/:pid/chat/:requestId/cancel
@@ -301,6 +341,14 @@ func upstreamModelOf(entry usermodel.ModelEntry) string {
 
 /* ------------------------------------------------------------ 流式收集 */
 
+// chatFailure 记录本轮平台侧可安全透出的失败原因（不含上游原文）。
+type chatFailure struct {
+	code    string
+	message string
+	status  int
+	stage   string
+}
+
 // chatStream 聚合流式结果并下发 SSE 增量。
 type chatStream struct {
 	requestID string
@@ -317,8 +365,30 @@ type chatStream struct {
 	cancelled bool
 	// idemReplay 表示 relay 因 Idempotency-Key 重复返回 409，本次未调用上游。
 	idemReplay bool
+	failure    *chatFailure
 	// onDelta 是顶部对话的 SSE 出口；画布对话为 nil（走 publishCanvasEvent）。
 	onDelta func(kind, delta string)
+}
+
+func (s *chatStream) fail(code, message, stage string, status int) {
+	if strings.TrimSpace(message) == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.failure == nil {
+		s.failure = &chatFailure{code: code, message: message, stage: stage, status: status}
+	}
+}
+
+func (s *chatStream) failureSnapshot() *chatFailure {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.failure == nil {
+		return nil
+	}
+	copied := *s.failure
+	return &copied
 }
 
 // consume 解析一个上游数据帧（OpenAI chunk），同时累积与下发。
@@ -330,8 +400,19 @@ func (s *chatStream) consume(data []byte) {
 				Reasoning string `json:"reasoning_content"`
 			} `json:"delta"`
 		} `json:"choices"`
+		Error json.RawMessage `json:"error"`
 	}
-	if json.Unmarshal(data, &chunk) != nil || len(chunk.Choices) == 0 {
+	if json.Unmarshal(data, &chunk) != nil {
+		return
+	}
+	if len(chunk.Error) > 0 && string(chunk.Error) != "null" {
+		code, message := parseErrorField(chunk.Error)
+		if message != "" {
+			s.fail(code, message, "stream", 0)
+		}
+		return
+	}
+	if len(chunk.Choices) == 0 {
 		return
 	}
 	d := chunk.Choices[0].Delta
@@ -395,14 +476,23 @@ func (s *chatStream) snapshot() (text, reasoning string, frames int, done bool, 
 // finishChat 把终局正文写回 HTTP（partial 表示上游中断但已收 ≥1 帧）。
 func finishChat(c *gin.Context, s *chatStream) {
 	text, reasoning, frames, done, cancelled := s.snapshot()
+	failure := s.failureSnapshot()
 	if frames == 0 {
-		// 零帧：没有可交付内容，按失败处理（与 relay 的 empty_response 全额释放一致）。
 		if cancelled {
 			s.markCancelled()
 			response.FailDefMsg(c, errs.UserAIProviderError, "已取消")
 			return
 		}
-		response.FailDefMsg(c, errs.UserAIProviderError, "模型未返回内容")
+		if s.idemReplay {
+			response.FailDef(c, errs.IdempotentReplay)
+			return
+		}
+		if failure != nil && failure.message != "" {
+			response.FailDefMsg(c, chatFailureDef(failure), failure.message)
+			return
+		}
+		// 真正没有任何产出且没有平台错误：空响应，而不是把上游失败吞成这句话。
+		response.FailDefMsg(c, errs.EmptyResponse, "模型未返回内容")
 		return
 	}
 	out := gin.H{"text": text}
@@ -425,10 +515,12 @@ func finishChat(c *gin.Context, s *chatStream) {
 func runCloudChatStream(ctx context.Context, c *gin.Context, payerID, actorID uint64, operationID, requestID string, body []byte, stream *chatStream) {
 	key, err := sessionkey.Ensure(ctx, payerID)
 	if err != nil {
+		stream.fail("service_unavailable", "会话密钥暂不可用，请稍后重试", "sessionkey", http.StatusServiceUnavailable)
 		return
 	}
 	var user model.User
 	if err := db.DB.WithContext(ctx).First(&user, payerID).Error; err != nil {
+		stream.fail("service_unavailable", "账号信息读取失败，请稍后重试", "user", http.StatusServiceUnavailable)
 		return
 	}
 
@@ -465,7 +557,7 @@ func runCloudChatStream(ctx context.Context, c *gin.Context, payerID, actorID ui
 		stream.markCancelled()
 	}
 	// 非流式兜底：上游忽略 stream 直接回 JSON。
-	if !stream.hasFrames() {
+	if !stream.hasFrames() && stream.failureSnapshot() == nil {
 		if text, reasoning, ok := parseChatJSON(capture.body()); ok {
 			stream.mu.Lock()
 			stream.text.WriteString(text)
@@ -473,17 +565,24 @@ func runCloudChatStream(ctx context.Context, c *gin.Context, payerID, actorID ui
 			stream.frames++
 			stream.done = true
 			stream.mu.Unlock()
+		} else if capture.status >= 400 || capture.status == 0 || looksLikeErrorJSON(capture.body()) {
+			if code, message := parseFailureBody(capture.body()); message != "" {
+				stream.fail(code, message, "relay", capture.status)
+			} else if capture.status >= 400 {
+				stream.fail("upstream_error", friendlyChatStatusMessage(capture.status), "relay", capture.status)
+			}
 		}
 	}
 }
 
 // sseCapture 是只写内存的 http.ResponseWriter，按 SSE 帧解析增量。
 type sseCapture struct {
-	stream  *chatStream
-	header  http.Header
-	status  int
-	raw     bytes.Buffer
-	pending []byte
+	stream      *chatStream
+	header      http.Header
+	status      int
+	contentType string
+	raw         bytes.Buffer
+	pending     []byte
 }
 
 func (w *sseCapture) Header() http.Header {
@@ -493,7 +592,12 @@ func (w *sseCapture) Header() http.Header {
 	return w.header
 }
 
-func (w *sseCapture) WriteHeader(status int) { w.status = status }
+func (w *sseCapture) WriteHeader(status int) {
+	w.status = status
+	if w.header != nil {
+		w.contentType = w.header.Get("Content-Type")
+	}
+}
 
 func (w *sseCapture) Write(p []byte) (int, error) {
 	w.raw.Write(p)
@@ -513,6 +617,13 @@ func (w *sseCapture) Write(p []byte) (int, error) {
 func (w *sseCapture) Flush() {}
 
 func (w *sseCapture) handleFrame(frame []byte) {
+	eventName := ""
+	for _, line := range bytes.Split(frame, []byte("\n")) {
+		line = bytes.TrimSpace(line)
+		if bytes.HasPrefix(line, []byte("event:")) {
+			eventName = strings.TrimSpace(string(bytes.TrimPrefix(line, []byte("event:"))))
+		}
+	}
 	for _, line := range bytes.Split(frame, []byte("\n")) {
 		line = bytes.TrimSpace(line)
 		if !bytes.HasPrefix(line, []byte("data:")) {
@@ -525,6 +636,12 @@ func (w *sseCapture) handleFrame(frame []byte) {
 		if bytes.Equal(data, []byte("[DONE]")) {
 			w.stream.markDone()
 			continue
+		}
+		if eventName == "error" || bytes.Contains(data, []byte(`"error"`)) {
+			if code, message := parseFailureBody(data); message != "" {
+				w.stream.fail(code, message, "stream", w.status)
+				continue
+			}
 		}
 		w.stream.consume(data)
 	}
@@ -548,6 +665,112 @@ func parseChatJSON(raw []byte) (text, reasoning string, ok bool) {
 	return parsed.Choices[0].Message.Content, parsed.Choices[0].Message.Reasoning, true
 }
 
+func chatFailureDef(f *chatFailure) errs.Def {
+	switch {
+	case f.code == errs.CodeIdempotentReplay:
+		return errs.IdempotentReplay
+	case f.code == errs.CodeEmptyResponse:
+		return errs.EmptyResponse
+	case f.status == http.StatusBadRequest:
+		return errs.InvalidParam
+	case f.status == http.StatusServiceUnavailable || f.code == errs.CodeServiceUnavailable:
+		return errs.ServiceUnavailable
+	default:
+		return errs.UserAIProviderError
+	}
+}
+
+func friendlyChatStatusMessage(status int) string {
+	switch status {
+	case http.StatusBadRequest:
+		return "请求参数无效，请检查后重试"
+	case http.StatusUnauthorized:
+		return "登录凭证已失效，请重新登录"
+	case http.StatusForbidden:
+		return "当前账号无权使用该模型或渠道"
+	case http.StatusTooManyRequests:
+		return "请求过于频繁，请稍后重试"
+	default:
+		return "模型服务暂时无法处理，请稍后重试"
+	}
+}
+
+// parseErrorField 解析 OpenAI/Gateway 错误对象：支持 {code,message} 与字符串。
+func parseErrorField(raw json.RawMessage) (code, message string) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return "", ""
+	}
+	if trimmed[0] == '"' {
+		var s string
+		if json.Unmarshal(trimmed, &s) == nil {
+			return "", strings.TrimSpace(s)
+		}
+		return "", ""
+	}
+	var obj struct {
+		Code    any    `json:"code"`
+		Message string `json:"message"`
+		Type    string `json:"type"`
+	}
+	if json.Unmarshal(trimmed, &obj) != nil {
+		return "", ""
+	}
+	msg := strings.TrimSpace(obj.Message)
+	if msg == "" {
+		msg = strings.TrimSpace(obj.Type)
+	}
+	switch v := obj.Code.(type) {
+	case string:
+		code = v
+	case float64:
+		code = fmt.Sprintf("%.0f", v)
+	}
+	return code, msg
+}
+
+// parseFailureBody 解析 gateway（{error:{...}}）与 response（{code,message}）两种安全错误体。
+func parseFailureBody(raw []byte) (code, message string) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return "", ""
+	}
+	var body struct {
+		Code    any             `json:"code"`
+		Message string          `json:"message"`
+		Error   json.RawMessage `json:"error"`
+	}
+	if json.Unmarshal(trimmed, &body) != nil {
+		return "", ""
+	}
+	if len(body.Error) > 0 && string(body.Error) != "null" {
+		ec, em := parseErrorField(body.Error)
+		if em != "" {
+			if em == "模型未返回内容" || em == "已取消" {
+				// 内层 relay/上游占位错误不作为平台失败分类，外层继续兜底。
+				return "", ""
+			}
+			return ec, em
+		}
+	}
+	if strings.TrimSpace(body.Message) != "" {
+		code = ""
+		switch v := body.Code.(type) {
+		case string:
+			code = v
+		case float64:
+			code = fmt.Sprintf("%.0f", v)
+		}
+		return code, strings.TrimSpace(body.Message)
+	}
+	return "", ""
+}
+
+func looksLikeErrorJSON(raw []byte) bool {
+	trimmed := bytes.TrimSpace(raw)
+	return len(trimmed) > 0 && trimmed[0] == '{' && bytes.Contains(trimmed, []byte(`"error"`)) && !bytes.Contains(trimmed, []byte(`"choices"`))
+}
+
 /* --------------------------------------------------------------- 日志与错误映射 */
 
 // chatLogModelOf 取调用日志里展示的模型名（产品型号优先，空则退回条目 id）。
@@ -567,6 +790,8 @@ func failChatErr(c *gin.Context, err error) {
 		response.FailDef(c, errs.CustomModelRetired)
 	case errors.Is(err, usermodel.ErrModelNotFound), errors.Is(err, usermodel.ErrVendorNotFound):
 		response.FailDef(c, errs.NotFound)
+	case errors.Is(err, errAgentEntryUnusable), errors.Is(err, errAgentEntryNoVision):
+		response.FailDefMsg(c, errs.CanvasAgentModelMissing, err.Error())
 	case errors.Is(err, context.Canceled):
 		response.FailDef(c, errs.InvalidParam)
 	default:

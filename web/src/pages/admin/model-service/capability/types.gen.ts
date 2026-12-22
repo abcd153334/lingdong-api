@@ -96,9 +96,9 @@ export interface Capabilities {
     image?:           CapabilitiesImage;
     llm?:             CapabilitiesLlm;
     music?:           CapabilitiesMusic;
-    referenceAudios?: ReferenceAudios;
+    referenceAudios?: CapabilitiesReferenceAudios;
     referenceImages?: ReferenceImages;
-    referenceVideos?: ReferenceAudios;
+    referenceVideos?: CapabilitiesReferenceAudios;
     tts?:             TTS;
     video?:           CapabilitiesVideo;
 }
@@ -147,7 +147,7 @@ export interface CapabilitiesMusic {
     lyrics?:       boolean;
 }
 
-export interface ReferenceAudios {
+export interface CapabilitiesReferenceAudios {
     max?: number;
 }
 
@@ -170,11 +170,12 @@ export interface SpeedRange {
 }
 
 export interface CapabilitiesVideo {
-    aspects:         AspectElement[];
-    audio:           boolean;
-    durationGroups:  DurationGroupElement[];
-    firstLastFrame?: boolean;
-    resolutions:     AspectElement[];
+    aspects:          AspectElement[];
+    audio:            boolean;
+    durationGroups:   DurationGroupElement[];
+    firstLastFrame?:  boolean;
+    referencePolicy?: ReferencePolicy;
+    resolutions:      AspectElement[];
 }
 
 export interface DurationGroupElement {
@@ -182,6 +183,25 @@ export interface DurationGroupElement {
     durations:   number[];
     modes?:      string[];
     resolutions: string[];
+}
+
+/**
+ * 参考素材之间的依赖/互斥约束；缺省表示不约束。
+ */
+export interface ReferencePolicy {
+    firstLastFrame?:  FirstLastFrame;
+    referenceAudios?: ReferencePolicyReferenceAudios;
+    referenceVideos?: ReferencePolicyReferenceAudios;
+}
+
+export interface FirstLastFrame {
+    excludesReferenceAudios?: boolean;
+    excludesReferenceImages?: boolean;
+    excludesReferenceVideos?: boolean;
+}
+
+export interface ReferencePolicyReferenceAudios {
+    requiresImages?: boolean;
 }
 
 export type ModelCapability = "llm" | "image" | "video" | "tts" | "music";

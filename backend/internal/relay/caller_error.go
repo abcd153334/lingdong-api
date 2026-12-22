@@ -2,6 +2,9 @@ package relay
 
 import (
 	"errors"
+	"regexp"
+	"strings"
+	"unicode/utf8"
 
 	"lingdong-api/internal/model"
 )
@@ -56,6 +59,46 @@ func CallerMessageOf(err error, ch *model.Channel, key string) string {
 		msg = err.Error()
 	}
 	return CallerMessage(msg, ch, key)
+}
+
+// 渲染层 L1 安全文案的敏感特征（与 apps/desktop/src/lib/error-normalize.ts
+// isUserSafeText 保持同一口径；此处只做保守过滤，宁可回退通用中文短句）。
+var (
+	userSafeForbidden = regexp.MustCompile(`(?i)Error invoking|ENOENT|EEXIST|EACCES|EPERM|EISDIR|ENOTDIR|ENOTEMPTY|ENOSPC|https?://|\bHTTP\s*\d|[A-Za-z]:[\\/]|^[A-Za-z_]*Error\b|上游|管理员|执行节点|canvas-worker|服务端|部署|LD_CANVAS`)
+	userSafeChinese   = regexp.MustCompile(`[\p{Han}]`)
+)
+
+// IsUserSafeMessage 判断一段服务端文案能否直接作为任务 errorMessage 透传到渲染层。
+func IsUserSafeMessage(text string) bool {
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" || utf8.RuneCountInString(trimmed) > 200 {
+		return false
+	}
+	if !userSafeChinese.MatchString(trimmed) {
+		return false
+	}
+	return !userSafeForbidden.MatchString(trimmed)
+}
+
+// TaskUserMessage 把任务执行期错误收敛成面向用户的 L1 中文短句（内部细节只写日志）。
+func TaskUserMessage(err error) string {
+	if err == nil {
+		return ""
+	}
+	if IsQuotaError(err) {
+		return "模型服务额度暂时不足，请稍后重试"
+	}
+	if IsContentError(err) {
+		return "生成内容未被模型服务接受，请调整提示词或素材后重试"
+	}
+	var ce *CallerParamError
+	if errors.As(err, &ce) && ce != nil && IsUserSafeMessage(ce.Msg) {
+		return strings.TrimSpace(ce.Msg)
+	}
+	if errors.Is(err, ErrCallerParam) {
+		return "请求参数未被模型服务接受，请检查参考素材与生成设置后重试"
+	}
+	return ""
 }
 
 // AmbiguousSubmitError 表示「提交阶段失败，但上游可能已经受理」。

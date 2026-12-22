@@ -1,12 +1,12 @@
 ---
 name: video-sop-foodandlifestyle
+display_name: 美食与生活 SOP
 description: 美食视频、生活 Vlog、产品开箱、探店。当用户要做美食或生活类视频时使用。
+version: 1.0.0
 metadata:
   category: 场景
-  displayName: 美食与生活 SOP
   agents: [canvas]
   kind: scenario
-  version: 1.0.0
 ---
 
 # 美食与生活 SOP

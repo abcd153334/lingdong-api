@@ -33,6 +33,7 @@ export interface BrandForm {
   contactName: string;
   contactEmail: string;
   helpURL: string;
+  webURL: string;
   wechatQrIcon: string;
   qq: string;
   icpFiling: string;
@@ -135,6 +136,9 @@ export function validateBrand(v: BrandForm): FormErrors {
   // 长度是后端硬限（链接 512、图标令牌 64、QQ 32、备案各 128）：先判长度，再判格式，
   // 与后端 NormalizeBrand 的顺序一致，避免"格式对了但被截断"的二次往返。
   if (!e.helpURL && runeLen(v.helpURL.trim()) > 512) e.helpURL = "链接不超过 512 个字符";
+  // 网页端链接与后端 NormalizeBrand 同口径：空串通过；先长度（512）后格式，文案带字段名。
+  if (runeLen(v.webURL.trim()) > 512) e.webURL = "网页端链接不超过 512 个字符";
+  else if (!isHTTPUrl(v.webURL.trim())) e.webURL = "网页端链接必须是 http(s) 地址";
   if (runeLen(v.logoIcon.trim()) > 64) e.logoIcon = "图标标识不合法";
   if (runeLen(v.wechatQrIcon.trim()) > 64) e.wechatQrIcon = "微信二维码标识不合法";
   if (runeLen(v.qq.trim()) > 32) e.qq = "QQ 号不超过 32 个字符";
@@ -210,6 +214,7 @@ export function brandFormOf(b: AdminAppBrand): BrandForm {
     contactName: b.contact_name,
     contactEmail: b.contact_email,
     helpURL: b.help_url,
+    webURL: b.web_url ?? "",
     wechatQrIcon: b.wechat_qr_icon ?? "",
     qq: b.qq ?? "",
     icpFiling: b.icp_filing ?? "",

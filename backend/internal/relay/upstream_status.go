@@ -39,10 +39,19 @@ func upstreamCallerDef(status int) (errs.Def, bool) {
 // 返回 false 时调用方必须继续走原有的 503 分支 —— 401/403 不能透传
 // （那是在告诉全网"我们渠道的 key 坏了"），5xx 也不属于调用方问题。
 func failUpstreamCaller(c *gin.Context, status int) bool {
+	return failUpstreamCallerWithDetail(c, status, "")
+}
+
+// failUpstreamCallerWithDetail 在调用方错误时透出已脱敏的上游原因；detail 为空仍回落通用文案。
+func failUpstreamCallerWithDetail(c *gin.Context, status int, detail string) bool {
 	def, ok := upstreamCallerDef(status)
 	if !ok {
 		return false
 	}
-	gateway.FailDef(c, def.WithMessage(friendlyCallerMessage(status)))
+	msg := friendlyCallerMessage(status)
+	if detail != "" && (status == http.StatusBadRequest || status == http.StatusUnprocessableEntity) {
+		msg = "模型拒绝请求：" + detail
+	}
+	gateway.FailDef(c, def.WithMessage(msg))
 	return true
 }

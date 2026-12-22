@@ -28,6 +28,7 @@ type BrandInput struct {
 	ContactName   string
 	ContactEmail  string
 	HelpURL       string
+	WebURL        string
 	WechatQRIcon  string
 	QQ            string
 	ICPFiling     string
@@ -47,6 +48,7 @@ func NormalizeBrand(in BrandInput) (BrandInput, string) {
 	in.ContactName = strings.TrimSpace(in.ContactName)
 	in.ContactEmail = strings.TrimSpace(in.ContactEmail)
 	in.HelpURL = strings.TrimSpace(in.HelpURL)
+	in.WebURL = strings.TrimSpace(in.WebURL)
 	in.WechatQRIcon = strings.TrimSpace(in.WechatQRIcon)
 	in.QQ = strings.TrimSpace(in.QQ)
 	in.ICPFiling = strings.TrimSpace(in.ICPFiling)
@@ -72,6 +74,10 @@ func NormalizeBrand(in BrandInput) (BrandInput, string) {
 		return in, "链接长度不超过 512 个字符"
 	case !validHTTPURL(in.HelpURL):
 		return in, "帮助文档链接必须是 http(s) 地址"
+	case !maxRunes(in.WebURL, 512):
+		return in, "网页端链接不超过 512 个字符"
+	case !validHTTPURL(in.WebURL):
+		return in, "网页端链接必须是 http(s) 地址"
 	case !maxRunes(in.LogoIcon, 64):
 		return in, "图标标识不合法"
 	case in.LogoIcon != "" && iconref.Path(in.LogoIcon) == "":
@@ -100,7 +106,7 @@ func NormalizeBrand(in BrandInput) (BrandInput, string) {
 // SaveBrand 全量写品牌列。
 //
 // 用 map 而不是 Save：Save 会把结构体零值写回（例如 Status/AllowSelfIssue），
-// 而本方法只应触碰品牌那 9 列 —— 与 PUT /admin/apps/{id}（身份字段）互不干扰。
+// 而本方法只应触碰品牌列 —— 与 PUT /admin/apps/{id}（身份字段）互不干扰。
 func SaveBrand(ctx context.Context, gdb *gorm.DB, id uint64, in BrandInput) error {
 	// 形状校验在 NormalizeBrand 已完成；这里再确认 upload:<ulid> 指向的图标对象
 	// 仍在库里（与模型/渠道/供应商共用 icon.Validate 唯一入口），避免「保存成功、
@@ -131,6 +137,7 @@ func SaveBrand(ctx context.Context, gdb *gorm.DB, id uint64, in BrandInput) erro
 		"contact_name":   in.ContactName,
 		"contact_email":  in.ContactEmail,
 		"help_url":       in.HelpURL,
+		"web_url":        in.WebURL,
 		"wechat_qr_icon": in.WechatQRIcon,
 		"qq":             in.QQ,
 		"icp_filing":     in.ICPFiling,
@@ -165,6 +172,7 @@ type BrandView struct {
 	ContactName   string `json:"contact_name"`
 	ContactEmail  string `json:"contact_email"`
 	HelpURL       string `json:"help_url"`
+	WebURL        string `json:"web_url"`
 	WechatQRURL   string `json:"wechat_qr_url"`
 	QQ            string `json:"qq"`
 	ICPFiling     string `json:"icp_filing"`
@@ -205,6 +213,7 @@ func BrandOf(a *model.App, logoURL, wechatQRURL string) BrandView {
 		ContactName:   a.ContactName,
 		ContactEmail:  a.ContactEmail,
 		HelpURL:       a.HelpURL,
+		WebURL:        a.WebURL,
 		WechatQRURL:   wechatQRURL,
 		QQ:            a.QQ,
 		ICPFiling:     a.ICPFiling,

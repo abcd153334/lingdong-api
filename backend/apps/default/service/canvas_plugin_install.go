@@ -21,7 +21,6 @@ import (
 	"strings"
 	"time"
 
-	"gopkg.in/yaml.v3"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
@@ -287,6 +286,9 @@ func ResolveCanvasPluginUpload(
 	}
 	detected, err := DetectPackage(body)
 	if err != nil {
+		if errors.Is(err, ErrPackageUnsupported) {
+			return out, errs.CanvasPluginPackageInvalid.WithMessage(err.Error())
+		}
 		return out, errs.CanvasPluginPackageInvalid
 	}
 	if !pluginpolicy.AllowKind(detected.Kind) {
@@ -469,9 +471,15 @@ func CommitCanvasPlugin(
 	// 智能体包在写安装记录前先物化为 AgentManifest（依赖缺失/与内置或本地智能体冲突即拒绝）。
 	var agentID string
 	var agentBody []byte
+	var bundledSkillKeys []string
 	if meta.Kind == dm.ContentKindAgent {
+		bundledSkillKeys, err = materializeBundledSkills(gdb.WithContext(ctx), userID, meta, objectDir)
+		if err != nil {
+			return "", false, err
+		}
 		agentID, agentBody, err = buildInstalledAgent(gdb.WithContext(ctx), userID, meta, objectDir, force)
 		if err != nil {
+			rollbackBundledSkillRows(gdb.WithContext(ctx), userID, bundledSkillKeys)
 			return "", false, err
 		}
 	}
@@ -501,14 +509,16 @@ func CommitCanvasPlugin(
 		Columns:   []clause.Column{{Name: "user_id"}, {Name: "app_id"}, {Name: "plugin_key"}},
 		DoUpdates: clause.AssignmentColumns(updateColumns),
 	}).Create(&row).Error; err != nil {
+		rollbackBundledSkillRows(gdb.WithContext(ctx), userID, bundledSkillKeys)
 		return "", false, err
 	}
 	if agentBody != nil {
 		if err := canvasstore.WriteAgent(userID, agentID, agentBody); err != nil {
-			// 智能体投影写失败时回滚安装记录，避免“装了但智能体页看不到”。
+			// 智能体投影写失败时回滚安装记录与本次物化的技能行，避免“装了但智能体页看不到”。
 			_ = gdb.WithContext(ctx).
 				Where("user_id = ? AND app_id = 0 AND plugin_key = ?", userID, key).
 				Delete(&model.CanvasPluginInstall{}).Error
+			rollbackBundledSkillRows(gdb.WithContext(ctx), userID, bundledSkillKeys)
 			return "", false, err
 		}
 	}
@@ -667,35 +677,7 @@ type installedAgentManifest struct {
 	Source       string   `json:"source"`
 }
 
-type agentFrontmatterDoc struct {
-	Name        string `yaml:"name"`
-	Description string `yaml:"description"`
-	Metadata    struct {
-		DisplayName string `yaml:"displayName"`
-		Version     string `yaml:"version"`
-	} `yaml:"metadata"`
-	Skills    []string `yaml:"skills"`
-	Delegates []string `yaml:"delegates"`
-}
-
-func parseAgentPackageFile(raw []byte) (agentFrontmatterDoc, string, error) {
-	var meta agentFrontmatterDoc
-	text := strings.TrimPrefix(string(raw), "\ufeff")
-	if !strings.HasPrefix(text, "---") {
-		return meta, "", errors.New("AGENT.md 缺少 YAML frontmatter")
-	}
-	rest := strings.TrimPrefix(text, "---")
-	end := strings.Index(rest, "\n---")
-	if end < 0 {
-		return meta, "", errors.New("AGENT.md frontmatter 未闭合")
-	}
-	if err := yaml.Unmarshal([]byte(rest[:end]), &meta); err != nil {
-		return meta, "", errors.New("AGENT.md frontmatter 不是有效 YAML")
-	}
-	return meta, strings.TrimSpace(rest[end+len("\n---"):]), nil
-}
-
-// buildInstalledAgent 把 AGENT.md 包物化为用户智能体：skills 校验并保持 slug，instructions 内联。
+// buildInstalledAgent 把 AGENT.md 包物化为用户智能体：技能/委派/环校验复用于 validateAgentDefinition。
 func buildInstalledAgent(
 	gdb *gorm.DB,
 	userID uint64,
@@ -707,17 +689,18 @@ func buildInstalledAgent(
 	if err != nil {
 		return "", nil, errs.CanvasPluginPackageInvalid
 	}
-	front, instructions, err := parseAgentPackageFile(raw)
+	doc, err := parseAgentPackage(raw)
 	if err != nil {
 		return "", nil, errs.CanvasPluginPackageInvalid
 	}
-	id := strings.TrimSpace(front.Name)
+	id := strings.TrimSpace(doc.Name)
 	if id == "" {
 		id = strings.TrimSpace(meta.Slug)
 	}
-	if _, err := canvasstore.AgentPath(userID, id); err != nil {
+	if !canvasstore.ValidAgentID(id) {
 		return "", nil, errs.CanvasPluginPackageInvalid
 	}
+	doc.Name = id
 	// 内置智能体 ID 属于出厂模板：只能由用户手动覆盖/恢复，不接受包安装占用。
 	if canvasbuiltin.IsBuiltinAgentID(id) {
 		return "", nil, errs.CanvasPluginConflict.WithMessage("智能体 ID 与内置智能体冲突")
@@ -731,54 +714,13 @@ func buildInstalledAgent(
 			return "", nil, errs.CanvasPluginConflict
 		}
 	}
-
+	if strings.TrimSpace(doc.Metadata.Version) == "" {
+		doc.Metadata.Version = strings.TrimSpace(meta.Version)
+	}
 	installed, installErr := installedSkillScopes(gdb, userID)
 	if installErr != nil {
 		return "", nil, installErr
 	}
-	if len(front.Skills) > 64 {
-		return "", nil, errs.CanvasPluginPackageInvalid.WithMessage("智能体技能数量超过 64")
-	}
-	skills := make([]string, 0, len(front.Skills))
-	seenSkill := map[string]struct{}{}
-	missing := map[string]struct{}{}
-	for _, item := range front.Skills {
-		slug := strings.TrimSpace(item)
-		if slug == "" || !validSlug(slug) {
-			return "", nil, errs.CanvasPluginPackageInvalid.WithMessage("智能体技能标识不合法：" + slug)
-		}
-		if _, dup := seenSkill[slug]; dup {
-			return "", nil, errs.CanvasPluginPackageInvalid.WithMessage("智能体技能引用不能重复：" + slug)
-		}
-		seenSkill[slug] = struct{}{}
-		if meta, ok := canvasbuiltin.Skill(slug); ok {
-			if strings.TrimSpace(meta.Kind) == "framework" {
-				return "", nil, errs.CanvasPluginPackageInvalid.WithMessage("框架技能不能绑定：" + slug)
-			}
-			if !pluginSkillVisibleForCanvas(true, meta.Kind, meta.Agents) {
-				return "", nil, errs.CanvasPluginPackageInvalid.WithMessage("技能当前不可用（未作用于画布）：" + slug)
-			}
-			skills = append(skills, slug)
-			continue
-		}
-		if scope, ok := installed[slug]; ok {
-			if !pluginSkillVisibleForCanvas(scope.enabled, scope.kind, scope.agents) {
-				return "", nil, errs.CanvasPluginPackageInvalid.WithMessage("技能当前不可用（已停用或未作用于画布）：" + slug)
-			}
-			skills = append(skills, slug)
-			continue
-		}
-		missing[slug] = struct{}{}
-	}
-	if len(missing) > 0 {
-		names := make([]string, 0, len(missing))
-		for slug := range missing {
-			names = append(names, slug)
-		}
-		sort.Strings(names)
-		return "", nil, errs.CanvasPluginDependencyMissing.WithMessage("智能体依赖技能未安装：" + strings.Join(names, "、"))
-	}
-
 	knownAgents := map[string]struct{}{}
 	if builtin, err := canvasbuiltin.Agents(); err == nil {
 		for _, item := range builtin {
@@ -790,78 +732,29 @@ func buildInstalledAgent(
 			}
 		}
 	}
-	if rows, err := canvasstore.ListAgents(userID); err == nil {
+	existingDelegates := map[string][]string{}
+	if rows, listErr := canvasstore.ListAgents(userID); listErr == nil {
 		for _, item := range rows {
-			var probe struct {
-				ID string `json:"id"`
-			}
+			var probe installedAgentManifest
 			if json.Unmarshal(item, &probe) == nil && strings.TrimSpace(probe.ID) != "" {
 				knownAgents[strings.TrimSpace(probe.ID)] = struct{}{}
+				existingDelegates[strings.TrimSpace(probe.ID)] = probe.Delegates
 			}
 		}
 	}
-	delegates := make([]string, 0, len(front.Delegates))
-	seenDelegate := map[string]struct{}{}
-	for _, item := range front.Delegates {
-		target := strings.TrimSpace(item)
-		if target == "" {
-			continue
-		}
-		if len(delegates) >= 32 {
-			return "", nil, errs.CanvasPluginPackageInvalid.WithMessage("智能体可委派数量超过 32")
-		}
-		if target == id {
-			return "", nil, errs.CanvasPluginPackageInvalid.WithMessage("智能体不能委派给自己")
-		}
-		if _, dup := seenDelegate[target]; dup {
-			return "", nil, errs.CanvasPluginPackageInvalid.WithMessage("可委派智能体不能重复：" + target)
-		}
-		if _, exists := knownAgents[target]; !exists {
-			return "", nil, errs.CanvasPluginPackageInvalid.WithMessage("可委派智能体不存在：" + target)
-		}
-		seenDelegate[target] = struct{}{}
-		delegates = append(delegates, target)
-	}
-
-	displayName := strings.TrimSpace(front.Metadata.DisplayName)
-	if displayName == "" {
-		displayName = id
-	}
-	if len([]rune(displayName)) > 80 {
-		return "", nil, errs.CanvasPluginPackageInvalid.WithMessage("智能体名称超过 80 字")
-	}
-	description := strings.TrimSpace(front.Description)
-	if description == "" {
-		return "", nil, errs.CanvasPluginPackageInvalid.WithMessage("智能体描述不能为空")
-	}
-	if len([]rune(description)) > 500 {
-		return "", nil, errs.CanvasPluginPackageInvalid.WithMessage("智能体描述超过 500 字")
-	}
-	if instructions == "" {
-		return "", nil, errs.CanvasPluginPackageInvalid.WithMessage("智能体职责指令不能为空")
-	}
-	if len([]rune(instructions)) > 40000 {
-		return "", nil, errs.CanvasPluginPackageInvalid.WithMessage("智能体职责指令超过 40000 字")
-	}
-	version := strings.TrimSpace(front.Metadata.Version)
-	if version == "" {
-		version = strings.TrimSpace(meta.Version)
-	}
-	if version == "" {
-		return "", nil, errs.CanvasPluginPackageInvalid.WithMessage("智能体缺少 metadata.version")
-	}
-	if len([]rune(version)) > 32 {
-		return "", nil, errs.CanvasPluginPackageInvalid.WithMessage("智能体版本超过 32 字")
-	}
-	manifest := installedAgentManifest{
-		ID: id, DisplayName: displayName, Description: description, Version: version,
-		Skills: skills, Delegates: delegates, Instructions: instructions, Source: "server",
+	manifest, err := validateAgentDefinition(doc, agentDefinitionDeps{
+		skillScopes:       installed,
+		knownAgents:       knownAgents,
+		existingDelegates: existingDelegates,
+	})
+	if err != nil {
+		return "", nil, err
 	}
 	body, err := json.MarshalIndent(manifest, "", "  ")
 	if err != nil {
 		return "", nil, err
 	}
-	return id, body, nil
+	return manifest.ID, body, nil
 }
 
 type installedSkillScope struct {
@@ -919,30 +812,12 @@ func installedSkillScopes(gdb *gorm.DB, userID uint64) (map[string]installedSkil
 			out[slug] = installedSkillScope{enabled: enabled}
 			continue
 		}
-		var meta struct {
-			Metadata struct {
-				Agents []string `yaml:"agents"`
-				Kind   string   `yaml:"kind"`
-			} `yaml:"metadata"`
-			Agents []string `yaml:"agents"`
-			Kind   string   `yaml:"kind"`
+		doc, parseErr := ParseSkillDoc(raw)
+		if parseErr != nil {
+			out[slug] = installedSkillScope{enabled: enabled}
+			continue
 		}
-		text := strings.TrimPrefix(string(raw), "\ufeff")
-		if strings.HasPrefix(text, "---") {
-			rest := strings.TrimPrefix(text, "---")
-			if end := strings.Index(rest, "\n---"); end >= 0 {
-				_ = yaml.Unmarshal([]byte(rest[:end]), &meta)
-			}
-		}
-		agents := meta.Metadata.Agents
-		if len(agents) == 0 {
-			agents = meta.Agents
-		}
-		kind := strings.TrimSpace(meta.Metadata.Kind)
-		if kind == "" {
-			kind = strings.TrimSpace(meta.Kind)
-		}
-		out[slug] = installedSkillScope{enabled: enabled, kind: kind, agents: agents}
+		out[slug] = installedSkillScope{enabled: enabled, kind: strings.TrimSpace(doc.Kind), agents: doc.Agents}
 	}
 	return out, nil
 }
@@ -1203,21 +1078,12 @@ func inspectCanvasPluginEntry(body []byte, detected PackageDetected) (canvasPlug
 		return out, nil
 	}
 	if detected.Kind == dm.ContentKindAgent {
-		file := entries[root+"AGENT.md"]
-		if file == nil {
+		if entries[root+"AGENT.md"] == nil {
 			return out, errors.New("AGENT.md missing")
 		}
 		out.EntryRel = root + "AGENT.md"
 		out.Name = detected.DisplayName
-		raw, readErr := readManifest(file)
-		if readErr != nil {
-			return out, readErr
-		}
-		deps, depErr := agentPackageDependencies(raw)
-		if depErr != nil {
-			return out, depErr
-		}
-		out.Dependencies = deps
+		out.Dependencies = append([]CanvasPluginDependency(nil), detected.Dependencies...)
 		return out, nil
 	}
 	manifestFile := entries[root+"plugin.json"]
@@ -1291,39 +1157,6 @@ func inspectCanvasPluginEntry(body []byte, detected PackageDetected) (canvasPlug
 		}
 	}
 	out.EntryRel = root + entry
-	return out, nil
-}
-
-// agentPackageDependencies 解析 AGENT.md 声明的技能依赖（去重，上限 20）。
-func agentPackageDependencies(raw []byte) ([]CanvasPluginDependency, error) {
-	front, _, err := parseAgentPackageFile(raw)
-	if err != nil {
-		return nil, err
-	}
-	seen := map[string]struct{}{}
-	out := make([]CanvasPluginDependency, 0, len(front.Skills))
-	for _, item := range front.Skills {
-		slug := strings.TrimSpace(item)
-		if slug == "" {
-			continue
-		}
-		if !validSlug(slug) {
-			return nil, errors.New("agent skill slug invalid")
-		}
-		kind := "user"
-		if _, ok := canvasbuiltin.Skill(slug); ok {
-			kind = "builtin"
-		}
-		key := kind + ":" + slug
-		if _, dup := seen[key]; dup {
-			continue
-		}
-		seen[key] = struct{}{}
-		out = append(out, CanvasPluginDependency{Slug: slug, Kind: kind})
-	}
-	if len(out) > 20 {
-		return nil, errors.New("agent dependencies exceed 20")
-	}
 	return out, nil
 }
 
@@ -1462,6 +1295,10 @@ func validateCanvasPluginConflicts(
 		}
 		if len(toolNames) == 0 {
 			return errs.CanvasPluginPackageInvalid.WithMessage("工具清单缺少 contributes.tool.names")
+		}
+	case dm.ContentKindAgent:
+		if canvasbuiltin.IsBuiltinAgentID(slug) {
+			return errs.CanvasPluginConflict.WithMessage("智能体 ID 与内置智能体冲突：" + slug)
 		}
 	}
 	var rows []struct {

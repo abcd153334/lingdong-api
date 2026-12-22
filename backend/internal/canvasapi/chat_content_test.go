@@ -5,6 +5,8 @@ import (
 	"encoding/base64"
 	"strings"
 	"testing"
+
+	"lingdong-api/internal/pkg/uploadcfg"
 )
 
 func fixedReader(data []byte, mime string) func(context.Context) ([]byte, string, error) {
@@ -82,12 +84,13 @@ func TestBuildChatContentCapabilityGate(t *testing.T) {
 }
 
 func TestBuildChatContentLimits(t *testing.T) {
-	parts := make([]ChatInputPart, 0, 5)
-	for i := 0; i < 5; i++ {
+	limit := uploadcfg.LLMPolicy().MaxAttachments
+	parts := make([]ChatInputPart, 0, limit+1)
+	for i := 0; i < limit+1; i++ {
 		parts = append(parts, ChatInputPart{Kind: "image", Read: fixedReader([]byte("x"), "image/png")})
 	}
 	if _, err := buildChatContent(context.Background(), ChatInputCaps{Image: true}, parts); err == nil {
-		t.Fatal("超过 4 个非文本引用应报错")
+		t.Fatalf("超过 %d 个非文本引用应报错", limit)
 	}
 }
 

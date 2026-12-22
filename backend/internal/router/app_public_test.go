@@ -42,7 +42,7 @@ func TestAppPublicProfile(t *testing.T) {
 	appsvc.ResetMaintenanceForTest()
 
 	if err := db.DB.Model(&model.App{}).Where("id = ?", app.ID).
-		Updates(map[string]any{"display_name": "灵动画影", "tagline": "一句话", "help_url": "https://example.com/help"}).Error; err != nil {
+		Updates(map[string]any{"display_name": "灵动画影", "tagline": "一句话", "help_url": "https://example.com/help", "web_url": "https://app.example.com"}).Error; err != nil {
 		t.Fatalf("写品牌失败: %v", err)
 	}
 
@@ -63,7 +63,7 @@ func TestAppPublicProfile(t *testing.T) {
 		t.Fatalf("slug = %v，期望 %q", d["slug"], app.Slug)
 	}
 	brand, _ := d["brand"].(map[string]any)
-	if brand["display_name"] != "灵动画影" || brand["tagline"] != "一句话" || brand["help_url"] != "https://example.com/help" {
+	if brand["display_name"] != "灵动画影" || brand["tagline"] != "一句话" || brand["help_url"] != "https://example.com/help" || brand["web_url"] != "https://app.example.com" {
 		t.Fatalf("品牌字段不对: %v", brand)
 	}
 	if _, ok := brand["support_url"]; ok {
@@ -75,7 +75,7 @@ func TestAppPublicProfile(t *testing.T) {
 	if _, ok := brand["terms_url"]; ok {
 		t.Fatal("旧字段 terms_url 已迁移为品牌文档配置，不得继续下发")
 	}
-	for _, key := range []string{"wechat_qr_url", "qq", "icp_filing", "wangxin_filing", "model_filing"} {
+	for _, key := range []string{"web_url", "wechat_qr_url", "qq", "icp_filing", "wangxin_filing", "model_filing"} {
 		if _, ok := brand[key]; !ok {
 			t.Fatalf("公开品牌缺少新字段 %s: %v", key, brand)
 		}
@@ -313,6 +313,16 @@ func TestAppPublicRoutes(t *testing.T) {
 		"GET /api/apps/:slug/notices",
 		"GET /api/apps/:slug/release",
 		"GET /api/apps/:slug/plugin-catalog",
+		"GET /api/apps/:slug/canvas/skills",
+		"HEAD /api/apps/:slug/canvas/skills",
+		"GET /api/apps/:slug/canvas/skills/:skill/files",
+		"HEAD /api/apps/:slug/canvas/skills/:skill/files",
+		"GET /api/apps/:slug/canvas/skills/:skill/file",
+		"HEAD /api/apps/:slug/canvas/skills/:skill/file",
+		"GET /api/apps/:slug/canvas/agents",
+		"HEAD /api/apps/:slug/canvas/agents",
+		"GET /api/apps/:slug/canvas/agents/:id",
+		"HEAD /api/apps/:slug/canvas/agents/:id",
 	} {
 		if !live[want] {
 			t.Fatalf("缺少路由 %s", want)

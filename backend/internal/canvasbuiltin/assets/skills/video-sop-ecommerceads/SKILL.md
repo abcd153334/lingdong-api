@@ -1,12 +1,12 @@
 ---
 name: video-sop-ecommerceads
+display_name: 电商广告 SOP
 description: 品牌广告、信息流广告、直播切片、产品推荐、产品视频、销售口播。当用户要做电商广告类视频时使用。
+version: 1.0.0
 metadata:
   category: 场景
-  displayName: 电商广告 SOP
   agents: [canvas]
   kind: scenario
-  version: 1.0.0
 ---
 
 # 电商广告 SOP

@@ -71,14 +71,13 @@ var docsVideosMiniMax = []FamilyEndpoint{
 			},
 			Example2: Obj{
 				{K: "model", V: "minimax-h3"},
-				{K: "prompt", V: "画面从静态照片开始，人物沿着山路走向远处的灯塔，背景音乐随之渐强"},
+				{K: "prompt", V: "画面从静态照片开始，人物沿着山路走向远处的灯塔"},
 				{K: "seconds", V: 8},
 				{K: "resolution", V: "720p"},
 				{K: "first_frame", V: "https://cdn.example.com/harbor-start.png"},
 				{K: "last_frame", V: "https://cdn.example.com/harbor-end.png"},
-				{K: "audio", V: []any{"https://cdn.example.com/harbor-theme.mp3"}},
 			},
-			ExampleTitle2: "首尾帧 + 参考音频",
+			ExampleTitle2: "首尾帧（首尾帧与参考图/参考音频互斥）",
 			Notes: []string{
 				// 这一句是本页最该被读到的东西：读者不需要声明"我要做哪种视频"。
 				"**生成方式由素材自动决定，不需要额外字段**：只给 `prompt` 是文生视频；" +

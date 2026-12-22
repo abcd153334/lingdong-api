@@ -123,7 +123,7 @@
 - 本段不得引入新的参考标签。
 - 全参考模式必定带有 `<Picture N>` / `<Video N>` / `<Audio N>` / `<Subject N>` 参考标签，
   任务类型只能是 `[reference generation]`、`[video editing]`、`[video continuation]`、`[audio reuse]`、
-  `[audio reference]`（按素材实际角色，多个用 `" + "` 连接）。禁止 `[text to video]`，
+  `[audio reference]`、`[keyframe completion]`（按素材实际角色，多个用 `" + "` 连接）。禁止 `[text to video]`，
   不要自造 first-frame-to-video 这类前缀。
 
 ## 八、retention_analysis 规则

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"go.uber.org/zap"
 
 	"lingdong-api/internal/canvasbuiltin"
 	"lingdong-api/internal/canvasjob"
@@ -19,8 +20,10 @@ import (
 	"lingdong-api/internal/modelcontract"
 	"lingdong-api/internal/pkg/canvasstore"
 	"lingdong-api/internal/pkg/errs"
+	"lingdong-api/internal/pkg/logger"
 	"lingdong-api/internal/pkg/response"
 	"lingdong-api/internal/pluginrunner"
+	appsvc "lingdong-api/internal/service/app"
 	"lingdong-api/internal/usermodel"
 )
 
@@ -51,7 +54,7 @@ func writeAgentContext(c *gin.Context, job *workerContextJob, taskID string) {
 	if actorID == 0 {
 		actorID = job.UserID
 	}
-	entry, err := resolveAgentEntry(c.Request.Context(), actorID, payload.Input.EntryID, payload.Input.ProviderID, payload.Input.ModelID, false)
+	entry, err := resolveAgentEntry(c.Request.Context(), actorID, job.ProjectID, payload.Input.EntryID, payload.Input.ProviderID, payload.Input.ModelID, false)
 	if err != nil {
 		failAgentEntry(c, err)
 		return
@@ -109,6 +112,7 @@ func writeAgentContext(c *gin.Context, job *workerContextJob, taskID string) {
 		"toolPlugins":      toolPlugins,
 		"toolPluginIssues": toolPluginIssues,
 		"disabledTools":    disabledTools,
+		"brand_name":       projectBrandName(c.Request.Context(), job.ProjectID),
 		"limits":           gin.H{"maxRunMs": int64(agentTokenTTL() / time.Millisecond), "maxEventBytes": previzLimits.EventMaxBytes},
 	}
 	body, marshalErr := json.Marshal(out)
@@ -127,6 +131,27 @@ func writeAgentContext(c *gin.Context, job *workerContextJob, taskID string) {
 		return
 	}
 	c.Data(200, "application/json", encoded)
+}
+
+// projectBrandName 按项目所属应用解析运行时展示名；查不到时返回空串，由客户端回落“本应用”，不阻断任务。
+func projectBrandName(ctx context.Context, projectID string) string {
+	if db.DB == nil || strings.TrimSpace(projectID) == "" {
+		return ""
+	}
+	var project model.CanvasProject
+	if err := db.DB.WithContext(ctx).Select("app_id").Where("id = ?", projectID).Take(&project).Error; err != nil {
+		logger.L().Warn("助手上下文：读取项目应用归属失败", zap.String("project_id", projectID), zap.Error(err))
+		return ""
+	}
+	if project.AppID == 0 {
+		return ""
+	}
+	app, err := appsvc.Get(ctx, db.DB, project.AppID)
+	if err != nil {
+		logger.L().Warn("助手上下文：读取应用品牌失败", zap.String("project_id", projectID), zap.Uint64("app_id", project.AppID), zap.Error(err))
+		return ""
+	}
+	return strings.TrimSpace(appsvc.DisplayNameOf(app))
 }
 
 // agentTokenTTL 读取 `LD_CANVAS_AGENT_TOKEN_TTL`（Go duration），缺省 6h。
@@ -272,10 +297,8 @@ func buildAgentDefinitions(userID uint64) ([]json.RawMessage, error) {
 	return mergeAgentManifests(builtinRaw, rows), nil
 }
 
-// buildAgentSettings 投影安全设置：只取 `settings.canvas` 行。
-//
-// 自定义模型（BYOK）已整体清退：不再下发 `aiVendors`/`aiModels`/`modelRouting`，
-// 执行节点只使用云端契约与主条目 `model.entry`。
+// buildAgentSettings 投影安全设置：取 `settings.canvas` 行，并下发云端用户 `modelRouting` 供
+// worker 提示/模型目录与主条目同口径解析；自定义模型（BYOK）已清退，不下发 `aiVendors`/`aiModels`/密钥。
 func buildAgentSettings(ctx context.Context, userID uint64) (map[string]any, []string, error) {
 	var rows []model.UserData
 	if err := db.DB.WithContext(ctx).
@@ -294,6 +317,18 @@ func buildAgentSettings(ctx context.Context, userID uint64) (map[string]any, []s
 	settings := map[string]any{}
 	if canvasRow := byNamespace["settings.canvas"]; len(canvasRow) > 0 {
 		settings["canvas"] = canvasRow
+	}
+	// 云端用户全局默认路由：供 worker 提示/canvasModels 与主条目同口径解析，不再让 worker 另算一套。
+	if snap, err := usermodel.Load(ctx, userID); err == nil && snap != nil {
+		routing := map[string][]string{}
+		for _, cap := range []string{"llm", "image", "video", "tts", "music"} {
+			chain := snap.Routing[cap]
+			if chain == nil {
+				chain = []string{}
+			}
+			routing[cap] = chain
+		}
+		settings["modelRouting"] = routing
 	}
 	return settings, disabledToolNames(loadPluginStates(ctx, userID)), nil
 }

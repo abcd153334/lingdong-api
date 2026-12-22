@@ -11,7 +11,6 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5/pgconn"
 	"go.uber.org/zap"
-	"gorm.io/gorm"
 
 	"lingdong-api/internal/collab/acl"
 	"lingdong-api/internal/collab/tasks"
@@ -40,6 +39,7 @@ type agentRunInput struct {
 	RunID             string          `json:"runId"`
 	ExpectedRunID     string          `json:"expectedRunId"`
 	EntryID           string          `json:"entryId"`
+	EntryExplicit     bool            `json:"entryExplicit,omitempty"`
 	ProviderID        string          `json:"providerId"`
 	ModelID           string          `json:"modelId"`
 	ThinkingLevel     string          `json:"thinkingLevel"`
@@ -54,7 +54,8 @@ func (in agentRunInput) toMap(runID, sessionFile string) gin.H {
 		"prompt": in.Prompt, "sessionFile": sessionFile, "canvasId": in.CanvasID,
 		"agentId": in.AgentID, "skillId": in.SkillID, "runId": runID,
 		"expectedRunId": in.ExpectedRunID, "entryId": in.EntryID,
-		"providerId": in.ProviderID, "modelId": in.ModelID,
+		"entryExplicit": in.EntryExplicit,
+		"providerId":    in.ProviderID, "modelId": in.ModelID,
 		"thinkingLevel": in.ThinkingLevel, "attachments": rawOrNull(in.Attachments),
 		"mentions": rawOrNull(in.Mentions), "streamingBehavior": in.StreamingBehavior,
 		"goalStart": rawOrNull(in.GoalStart),
@@ -139,26 +140,23 @@ func agentRun(c *gin.Context) {
 		return
 	}
 
-	entry, entryErr := resolveAgentEntry(c.Request.Context(), uid, in.EntryID, in.ProviderID, in.ModelID, false)
+	explicitModel := strings.TrimSpace(in.EntryID) != ""
+	entry, entryErr := resolveAgentEntry(c.Request.Context(), uid, p.ID, in.EntryID, in.ProviderID, in.ModelID, false)
 	if entryErr != nil {
 		failAgentEntry(c, entryErr)
 		return
 	}
 	in.EntryID = entry.ID
+	in.EntryExplicit = explicitModel
 	in.ProviderID = entry.VendorID
 	in.ModelID = entry.ModelID
 
-	activeStatus := []string{model.CanvasTaskStatusQueued, model.CanvasTaskStatusRunning}
-	var active model.CanvasTask
-	activeErr := db.DB.WithContext(c.Request.Context()).
-		Where("kind = ? AND project_id = ? AND params->>'sessionFile' = ? AND status IN ?",
-			model.CanvasTaskKindAgentRun, p.ID, sessionFile, activeStatus).
-		Order("created_at DESC, id DESC").First(&active).Error
-	hasActive := activeErr == nil
-	if activeErr != nil && activeErr != gorm.ErrRecordNotFound {
+	active, activeErr := findActiveAgentRun(c.Request.Context(), p.ID, sessionFile)
+	if activeErr != nil {
 		failAgentInternal(c, "active_query", runID, sessionFile, activeErr)
 		return
 	}
+	hasActive := active != nil
 
 	streaming := strings.TrimSpace(in.StreamingBehavior)
 	if streaming != "" {
@@ -166,7 +164,7 @@ func agentRun(c *gin.Context) {
 			response.FailDefMsg(c, errs.CanvasAgentBusy, "当前回复已结束，请重新发送消息")
 			return
 		}
-		activeRunID := taskRunID(&active)
+		activeRunID := taskRunID(active)
 		if expected := strings.TrimSpace(in.ExpectedRunID); expected != "" && expected != activeRunID {
 			response.FailDefMsg(c, errs.CanvasAgentBusy, "当前任务已变化或正在停止，请刷新对话后重试")
 			return
@@ -190,17 +188,13 @@ func agentRun(c *gin.Context) {
 	}
 
 	// 同项目内 runId 必须唯一：邮箱/事件都按 runId 路由，重号会把两轮响应混在一起。
-	var duplicate model.CanvasTask
-	dupErr := db.DB.WithContext(c.Request.Context()).
-		Where("kind = ? AND project_id = ? AND params->>'runId' = ? AND status IN ?",
-			model.CanvasTaskKindAgentRun, p.ID, runID, activeStatus).
-		First(&duplicate).Error
-	if dupErr == nil {
-		response.FailDef(c, errs.CanvasAgentBusy)
+	duplicate, dupErr := findActiveAgentRunByRunID(c.Request.Context(), p.ID, runID)
+	if dupErr != nil {
+		failAgentInternal(c, "duplicate_query", runID, sessionFile, dupErr)
 		return
 	}
-	if dupErr != gorm.ErrRecordNotFound {
-		failAgentInternal(c, "duplicate_query", runID, sessionFile, dupErr)
+	if duplicate != nil {
+		response.FailDef(c, errs.CanvasAgentBusy)
 		return
 	}
 
@@ -210,6 +204,12 @@ func agentRun(c *gin.Context) {
 	if _, _, err := taskService().CreateTask(c.Request.Context(), uid, p, acc.Role, tasks.CreateTaskInput{
 		Kind: model.CanvasTaskKindAgentRun, Params: params,
 	}); err != nil {
+		// 并发下先查后建仍可能竞争，正确性由两条部分唯一索引兜底；
+		// 仅在本创建路径按 SQLSTATE 23505 + 约束名映射为 busy，不改通用 CreateTask 语义。
+		if isAgentActiveConflict(err) {
+			response.FailDef(c, errs.CanvasAgentBusy)
+			return
+		}
 		failErr(c, err)
 		return
 	}
@@ -228,7 +228,7 @@ func agentRun(c *gin.Context) {
 func resolveAgentEntry(
 	ctx context.Context,
 	uid uint64,
-	entryID, providerID, modelID string,
+	projectID, entryID, providerID, modelID string,
 	requireVision bool,
 ) (usermodel.ModelEntry, error) {
 	entryID = strings.TrimSpace(entryID)
@@ -256,32 +256,27 @@ func resolveAgentEntry(
 			return resolved.Entry, nil
 		}
 	}
+	// 项目默认 → 用户路由 → 服务端默认 → 自动首个可用，与媒体共用同一回退顺序；
+	// 助手路径保留 Load 失败直接返回错误的既有语义。
 	snap, err := usermodel.Load(ctx, uid)
 	if err != nil {
 		return usermodel.ModelEntry{}, err
 	}
-	/*
-	 * 历史 `settings.ai` 里可能残留非云端条目：路由链逐个走 `usermodel.Resolve`
-	 * （只认云端条目，非云端一律 ErrModelNotFound），不再遍历 `snap.Models`
-	 * —— 选到非云端条目会换计费方，且执行期根本没有它的适配器/密钥。
-	 */
-	for _, id := range snap.Routing["llm"] {
-		resolved, resolveErr := usermodel.Resolve(ctx, uid, id)
-		if resolveErr != nil || resolved == nil || !resolved.IsCloud {
-			continue
-		}
-		if agentEntryUsable(resolved.Entry, requireVision) {
-			return resolved.Entry, nil
-		}
-	}
-	// 云端条目不落用户配置：纯云端账号（routing 为空）时按契约补一次兜底，
-	// 与桌面的「首个可用模型」语义一致。
-	if cloud, cloudErr := usermodel.CloudLLMModels(); cloudErr == nil {
-		for _, entry := range cloud {
-			if agentEntryUsable(entry, requireVision) {
-				return entry, nil
+	if resolved, ok := selectModelFallback(
+		projectCanvasDefault(ctx, uid, projectID, "assistant"),
+		snap.Routing["llm"],
+		pricingDefaultForSlot("assistant"),
+		func(id string) (*usermodel.Resolved, bool) { return resolveCloudEntryID(ctx, uid, id) },
+		func(entry usermodel.ModelEntry) bool { return agentEntryUsable(entry, requireVision) },
+		func() []usermodel.ModelEntry {
+			all, err := usermodel.CloudModels()
+			if err != nil {
+				return nil
 			}
-		}
+			return all
+		},
+	); ok {
+		return resolved.Entry, nil
 	}
 	return usermodel.ModelEntry{}, errs.CanvasAgentModelMissing
 }
@@ -336,6 +331,16 @@ func agentEntryVisionCapable(entry usermodel.ModelEntry) bool {
 func isUniqueViolation(err error) bool {
 	var pgErr *pgconn.PgError
 	return errors.As(err, &pgErr) && pgErr.Code == "23505"
+}
+
+// isAgentActiveConflict 仅识别两条活跃助手部分唯一索引冲突。
+func isAgentActiveConflict(err error) bool {
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != "23505" {
+		return false
+	}
+	return pgErr.ConstraintName == "uq_canvas_tasks_agent_session_active" ||
+		pgErr.ConstraintName == "uq_canvas_tasks_agent_run_active"
 }
 
 // agentStop POST /projects/:pid/agent/stop

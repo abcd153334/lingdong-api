@@ -1,7 +1,6 @@
 package canvasapi
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,18 +11,20 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
+	"go.uber.org/zap"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
-	"lingdong-api/internal/canvasmedia"
 	"lingdong-api/internal/db"
 	"lingdong-api/internal/model"
 	"lingdong-api/internal/pkg/errs"
+	"lingdong-api/internal/pkg/logger"
 	"lingdong-api/internal/pkg/response"
 	"lingdong-api/internal/pkg/ulid"
-	"lingdong-api/internal/service/sessionkey"
+	"lingdong-api/internal/pkg/uploadcfg"
 	"lingdong-api/internal/service/upload"
 	"lingdong-api/internal/usermodel"
 )
@@ -38,6 +39,7 @@ type userChatAttachmentMeta struct {
 	Name       string `json:"name"`
 	Kind       string `json:"kind"`
 	Mime       string `json:"mime"`
+	Format     string `json:"format,omitempty"`
 	Size       int64  `json:"size"`
 	StorageKey string `json:"storageKey"`
 	URL        string `json:"url,omitempty"`
@@ -68,8 +70,9 @@ var (
 )
 
 const (
-	userChatContextLimit = 20
-	userChatStoreLimit   = 500
+	userChatContextLimit  = 20
+	userChatStoreLimit    = 500
+	userChatMaxInputChars = 100_000
 )
 
 func newUserChatSession() userChatSession {
@@ -199,18 +202,82 @@ func userChatReset(c *gin.Context) {
 		fail(c, err)
 		return
 	}
+	cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	releaseUserChatAttachments(cleanupCtx, uid, userChatAttachmentIDs(old.Messages))
+	cancel()
 	response.OK(c, session)
+}
+
+func userChatAttachmentIDs(messages []userChatMessage) []string {
+	seen := map[string]struct{}{}
+	out := make([]string, 0)
+	for _, msg := range messages {
+		for _, a := range msg.Attachments {
+			if strings.TrimSpace(a.ID) == "" {
+				continue
+			}
+			if _, ok := seen[a.ID]; ok {
+				continue
+			}
+			seen[a.ID] = struct{}{}
+			out = append(out, a.ID)
+		}
+	}
+	return out
+}
+
+// releaseUserChatAttachments 释放不再被会话引用的附件：先真删长期文件，成功后再删附件行。
+// 删除失败的保留行，到期后由长期清理与附件元数据清理兜底。
+func releaseUserChatAttachments(ctx context.Context, uid uint64, ids []string) {
+	if len(ids) == 0 {
+		return
+	}
+	var rows []model.LlmChatAttachment
+	if err := db.DB.WithContext(ctx).Where("user_id = ? AND id IN ?", uid, ids).Find(&rows).Error; err != nil {
+		logger.L().Warn("释放聊天附件：查询附件行失败", zap.Uint64("user_id", uid), zap.Error(err))
+		return
+	}
+	for _, att := range rows {
+		if err := upload.DeleteLongTermForce(ctx, att.LongtermFileID, upload.Scope{UserID: uid}); err != nil && !errors.Is(err, upload.ErrNotFound) {
+			logger.L().Warn("释放在线聊天附件：删除长期文件失败，保留待到期清理",
+				zap.String("attachment_id", att.ID), zap.String("longterm_file_id", att.LongtermFileID), zap.Error(err))
+			continue
+		}
+		if err := db.DB.WithContext(ctx).Where("id = ? AND user_id = ?", att.ID, uid).
+			Delete(&model.LlmChatAttachment{}).Error; err != nil {
+			logger.L().Warn("释放聊天附件：删除附件行失败", zap.String("attachment_id", att.ID), zap.Error(err))
+		}
+	}
 }
 
 func userChatAttachmentUpload(c *gin.Context) {
 	uid := c.GetUint64("user_id")
+	policy := uploadcfg.LLMPolicy()
+	if !policy.Enabled {
+		response.FailDefMsg(c, errs.InvalidParam, "上传功能已关闭")
+		return
+	}
 	file, err := c.FormFile("file")
 	if err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			response.FailDef(c, errs.FileTooLarge)
+			return
+		}
 		response.FailDefMsg(c, errs.InvalidParam, "缺少附件")
 		return
 	}
-	if file.Size <= 0 || file.Size > 20<<20 {
-		response.FailDefMsg(c, errs.InvalidParam, "附件过大")
+	if file.Size <= 0 {
+		response.FailDefMsg(c, errs.InvalidParam, "附件为空")
+		return
+	}
+	kind, mime, format, ok := policy.LLMKindOfFile(file.Filename)
+	if !ok {
+		response.FailDefMsg(c, errs.InvalidParam, "不支持的附件类型或以附件上传配置禁用了该后缀")
+		return
+	}
+	if limit := policy.LLMMaxBytesOfKind(kind); limit > 0 && file.Size > limit {
+		response.FailDefMsg(c, errs.FileTooLarge, fmt.Sprintf("%s附件不能超过 %dMB", llmKindLabel(kind), limit>>20))
 		return
 	}
 	handle, err := file.Open()
@@ -219,71 +286,73 @@ func userChatAttachmentUpload(c *gin.Context) {
 		return
 	}
 	defer handle.Close()
-	data, err := io.ReadAll(io.LimitReader(handle, 20<<20))
-	if err != nil {
+	// 魔数校验复用上传域唯一实现，不在聊天附件里再写一张表。
+	head := make([]byte, 512)
+	n, readErr := io.ReadFull(handle, head)
+	if readErr != nil && !errors.Is(readErr, io.EOF) && !errors.Is(readErr, io.ErrUnexpectedEOF) {
 		response.FailDefMsg(c, errs.InvalidParam, "附件读取失败")
 		return
 	}
-	kind, mime, err := chatAttachmentKindOf(file.Filename)
-	if err != nil {
-		response.FailDefMsg(c, errs.InvalidParam, err.Error())
+	if !upload.ValidateType(path.Ext(file.Filename), head[:n]) {
+		response.FailDefMsg(c, errs.InvalidParam, "附件内容与文件类型不匹配")
 		return
 	}
-	if limit := chatAttachmentLimit(kind); int64(len(data)) > limit {
-		response.FailDefMsg(c, errs.InvalidParam, "附件超过该类型上限")
+	if _, err := handle.Seek(0, io.SeekStart); err != nil {
+		response.FailDefMsg(c, errs.InvalidParam, "附件读取失败")
 		return
 	}
 	rec, err := upload.CreateLongTerm(c.Request.Context(), upload.CreateInput{
-		UserID: uid, Filename: file.Filename, Size: int64(len(data)), Reader: bytes.NewReader(data),
+		UserID: uid, Filename: file.Filename, Size: file.Size, Reader: handle,
 	})
 	if err != nil {
 		fail(c, err)
 		return
 	}
+	name := rec.Filename
+	if name == "" {
+		name = file.Filename
+	}
+	actualMime := rec.ContentType
+	if actualMime == "" {
+		actualMime = mime
+	}
+	if _, _, f, ok := policy.LLMKindOfFile(name); ok && f != "" {
+		format = f
+	}
 	row := model.LlmChatAttachment{
 		ID: "lca_" + strings.ToLower(ulid.New()), UserID: uid,
-		Name: file.Filename, Kind: kind, Mime: mime, Size: int64(len(data)),
+		Name: name, Kind: kind, Mime: actualMime, Size: int64(rec.SizeBytes),
 		LongtermFileID: rec.ID, CreatedAt: time.Now(), ExpiresAt: rec.ExpiresAt,
 	}
 	if err := db.DB.WithContext(c.Request.Context()).Create(&row).Error; err != nil {
+		// 行创建失败必须补偿刚写入的长期文件，否则多出一个无人引用的长期对象。
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		if derr := upload.DeleteLongTermForce(cleanupCtx, rec.ID, upload.Scope{UserID: uid}); derr != nil && !errors.Is(derr, upload.ErrNotFound) {
+			logger.L().Warn("聊天附件行创建失败后的补偿删除失败，等待长期清理",
+				zap.String("longterm_file_id", rec.ID), zap.Error(derr))
+		}
+		cancel()
 		fail(c, err)
 		return
 	}
 	response.OK(c, userChatAttachmentMeta{
-		ID: row.ID, Name: row.Name, Kind: row.Kind, Mime: row.Mime, Size: row.Size,
-		StorageKey: row.ID,
+		ID: row.ID, Name: row.Name, Kind: row.Kind, Mime: row.Mime, Format: format,
+		Size: row.Size, StorageKey: row.ID,
 	})
 }
 
-func chatAttachmentKindOf(name string) (string, string, error) {
-	switch strings.ToLower(path.Ext(name)) {
-	case ".png":
-		return "image", "image/png", nil
-	case ".jpg", ".jpeg":
-		return "image", "image/jpeg", nil
-	case ".webp":
-		return "image", "image/webp", nil
-	case ".wav":
-		return "audio", "audio/wav", nil
-	case ".mp3":
-		return "audio", "audio/mpeg", nil
-	case ".mp4":
-		return "video", "video/mp4", nil
-	case ".webm":
-		return "video", "video/webm", nil
-	default:
-		return "", "", errors.New("不支持的附件类型")
-	}
-}
-
-func chatAttachmentLimit(kind string) int64 {
+func llmKindLabel(kind string) string {
 	switch kind {
+	case "image":
+		return "图片"
 	case "audio":
-		return chatMaxAudioBytes
+		return "音频"
 	case "video":
-		return chatMaxVideoBytes
+		return "视频"
+	case "document":
+		return "文档"
 	default:
-		return chatMaxImageBytes
+		return "附件"
 	}
 }
 
@@ -301,6 +370,15 @@ func userChatSend(c *gin.Context) {
 	content := strings.TrimSpace(in.Content)
 	if content == "" && len(in.AttachmentIDs) == 0 {
 		response.FailDefMsg(c, errs.InvalidParam, "消息不能为空")
+		return
+	}
+	if utf8.RuneCountInString(in.Content) > userChatMaxInputChars {
+		response.FailDefMsg(c, errs.InvalidParam, "消息内容过长，请控制在 10 万字符以内")
+		return
+	}
+	maxAttachments := uploadcfg.LLMPolicy().MaxAttachments
+	if len(in.AttachmentIDs) > maxAttachments {
+		response.FailDefMsg(c, errs.InvalidParam, fmt.Sprintf("一次最多添加 %d 个附件", maxAttachments))
 		return
 	}
 
@@ -333,12 +411,13 @@ func userChatSend(c *gin.Context) {
 		response.FailDefMsg(c, errs.InvalidParam, err.Error())
 		return
 	}
-	contentParts, err := buildChatContent(c.Request.Context(), chatInputCaps(element), parts)
+	caps := chatInputCaps(element)
+	contentParts, err := buildChatContent(c.Request.Context(), caps, parts)
 	if err != nil {
 		response.FailDefMsg(c, errs.InvalidParam, err.Error())
 		return
 	}
-	body, err := buildUserChatBody(resolved.Entry, session.Messages, content, contentParts)
+	body, err := buildUserChatBodyWithHistory(c.Request.Context(), uid, siteBaseOf(c), resolved.Entry, caps, session.Messages, content, contentParts)
 	if err != nil {
 		response.FailDefMsg(c, errs.InvalidParam, err.Error())
 		return
@@ -410,9 +489,16 @@ func userChatSend(c *gin.Context) {
 	switch {
 	case cancelled || ctx.Err() != nil:
 		status = "cancelled"
+	case stream.idemReplay:
+		status = "failed"
+		message = errs.IdempotentReplay.Message
 	case frames == 0:
 		status = "failed"
-		message = "模型未返回内容"
+		if failure := stream.failureSnapshot(); failure != nil && failure.message != "" {
+			message = failure.message
+		} else {
+			message = "模型未返回内容"
+		}
 	case !done:
 		// 上游中断：已收内容照常返回，状态仍是 done（与桌面 truncated 同口径）。
 	}
@@ -551,74 +637,4 @@ func buildUserChatBody(
 	}
 	// 自定义模型（BYOK）已清退：云端条目不带用户参数。
 	return json.Marshal(body)
-}
-
-func resolveChatAttachmentParts(
-	ctx context.Context, uid uint64, ids []string, siteBase string,
-) ([]ChatInputPart, error) {
-	if len(ids) == 0 {
-		return nil, nil
-	}
-	var rows []model.LlmChatAttachment
-	if err := db.DB.WithContext(ctx).
-		Where("user_id = ? AND id IN ?", uid, ids).Find(&rows).Error; err != nil {
-		return nil, err
-	}
-	byID := make(map[string]model.LlmChatAttachment, len(rows))
-	for _, row := range rows {
-		byID[row.ID] = row
-	}
-	parts := make([]ChatInputPart, 0, len(ids))
-	for _, id := range ids {
-		row, ok := byID[id]
-		if !ok {
-			return nil, errors.New("附件不存在或已过期")
-		}
-		attachment := row
-		part := ChatInputPart{Kind: attachment.Kind}
-		part.Read = func(ctx context.Context) ([]byte, string, error) {
-			direct, err := upload.OpenLongTermDirect(ctx, attachment.LongtermFileID, 0, 0, false)
-			if err != nil {
-				return nil, "", err
-			}
-			defer direct.Body.Close()
-			data, err := io.ReadAll(io.LimitReader(direct.Body, chatMaxVideoBytes+1))
-			return data, attachment.Mime, err
-		}
-		if attachment.Kind == "video" {
-			part.Publish = func(ctx context.Context, data []byte, mime string) (string, error) {
-				key, err := sessionkey.Ensure(ctx, uid)
-				if err != nil {
-					return "", err
-				}
-				return canvasmedia.PublishRef(ctx, uid, key.ID, siteBase, attachment.Name, data)
-			}
-		}
-		parts = append(parts, part)
-	}
-	return parts, nil
-}
-
-func attachmentMetasOf(ctx context.Context, uid uint64, ids []string) []userChatAttachmentMeta {
-	if len(ids) == 0 {
-		return nil
-	}
-	var rows []model.LlmChatAttachment
-	if err := db.DB.WithContext(ctx).
-		Where("user_id = ? AND id IN ?", uid, ids).Find(&rows).Error; err != nil {
-		return nil
-	}
-	byID := make(map[string]model.LlmChatAttachment, len(rows))
-	for _, row := range rows {
-		byID[row.ID] = row
-	}
-	out := make([]userChatAttachmentMeta, 0, len(ids))
-	for _, id := range ids {
-		if row, ok := byID[id]; ok {
-			out = append(out, userChatAttachmentMeta{
-				ID: row.ID, Name: row.Name, Kind: row.Kind, Mime: row.Mime, Size: row.Size, StorageKey: row.ID,
-			})
-		}
-	}
-	return out
 }

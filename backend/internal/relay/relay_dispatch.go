@@ -192,6 +192,22 @@ func dispatch(c *gin.Context, kind endpointKind, sess *billing.Session, candidat
 		}
 		req := &RelayRequest{Model: cand.UpstreamModel, ModelID: modelID, Body: attemptBody, ContentType: attemptCT,
 			ImageSize: imageSizeFor(imageSize, kind)}
+		// 渠道媒体方言编译：每次候选尝试都从原始规范 body 重新编译，failover 不二次编码。
+		if ukind == kindChat && cfg.DeclErr == nil {
+			compiled, cerr := compileMediaInputBody(req.Body, req.ContentType, cfg.Decl)
+			if cerr != nil {
+				var ce *CallerParamError
+				if errors.As(cerr, &ce) {
+					releaseSession(c, sess, http.StatusBadRequest, Candidate{}, "", time.Now(), ce.Msg, cm)
+					gateway.FailDef(c, errs.InvalidParam.WithMessage(ce.Msg))
+					return
+				}
+				lastErr = cerr.Error()
+				r.Release()
+				continue
+			}
+			req.Body = compiled
+		}
 		// 图片端点的响应形态由平台决定：只有实现 ImageStreamer 的候选才走 SSE 分支
 		// （下方 stream && isImageKind），其余候选必须**不带** stream。
 		//

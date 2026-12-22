@@ -5,6 +5,13 @@ export type ContentPackagePlatform = "all" | "win32" | "darwin" | "linux";
 export type ContentPackageVersionStatus = 1 | 2 | 3;
 export type ContentPackageGroupStatus = "published" | "draft" | "withdrawn";
 
+export type ContentPackageDependencyKind = "builtin" | "user" | "bundled";
+
+export interface ContentPackageDetectedDependency {
+  slug: string;
+  kind: ContentPackageDependencyKind;
+}
+
 /** 上传后由服务端根清单回填的检测结果。 */
 export interface ContentPackageDetected {
   kind: ContentPackageKind;
@@ -13,6 +20,8 @@ export interface ContentPackageDetected {
   display_name: string;
   description: string;
   author: string;
+  /** 智能体包的技能依赖（内置 / 外部 / 随包携带）；其他类型为空。 */
+  dependencies?: ContentPackageDetectedDependency[];
 }
 
 export interface ContentPackageVersion {

@@ -315,12 +315,16 @@ func runCanvasTaskImage(ctx context.Context, v *tasks.TaskView, in canvasMediaIn
 				canvasTaskFail(v, "generation_save_failed", "生成已完成但素材保存失败，请重新生成", false)
 				return
 			}
-			res, mErr = canvasmedia.MaterializeTaskBytes(ctx, db.DB, payerOf(v), v.ProjectID, v.ID, dir, len(results), "image/png", data)
+			res, mErr = retryCanvasMaterialize(ctx, func() (canvasmedia.Result, error) {
+				return canvasmedia.MaterializeTaskBytes(ctx, db.DB, payerOf(v), v.ProjectID, v.ID, dir, len(results), "image/png", data)
+			})
 		} else {
-			res, mErr = canvasmedia.MaterializeTaskURL(ctx, db.DB, payerOf(v), v.ProjectID, v.ID, dir, len(results), "", item.URL)
+			res, mErr = retryCanvasMaterialize(ctx, func() (canvasmedia.Result, error) {
+				return canvasmedia.MaterializeTaskURL(ctx, db.DB, payerOf(v), v.ProjectID, v.ID, dir, len(results), "", item.URL)
+			})
 		}
 		if mErr != nil {
-			canvasTaskFail(v, "generation_save_failed", "生成已完成但素材保存失败，请重新生成", false)
+			canvasTaskFailErr(v, "generation_save_failed", "生成已完成但素材保存失败，请重新生成", false, mErr.Error())
 			return
 		}
 		results = append(results, res)
@@ -351,9 +355,11 @@ func runCanvasTaskTTS(ctx context.Context, v *tasks.TaskView, in canvasMediaInpu
 		canvasTaskFail(v, canvasTaskErrCode(err), canvasTaskErrMessage(err), false)
 		return
 	}
-	result, err := canvasmedia.MaterializeTaskBytes(ctx, db.DB, payerOf(v), v.ProjectID, v.ID, draftOutputDir(in), 0, mime, raw)
+	result, err := retryCanvasMaterialize(ctx, func() (canvasmedia.Result, error) {
+		return canvasmedia.MaterializeTaskBytes(ctx, db.DB, payerOf(v), v.ProjectID, v.ID, draftOutputDir(in), 0, mime, raw)
+	})
 	if err != nil {
-		canvasTaskFail(v, "generation_save_failed", "生成已完成但素材保存失败，请重新生成", false)
+		canvasTaskFailErr(v, "generation_save_failed", "生成已完成但素材保存失败，请重新生成", false, err.Error())
 		return
 	}
 	canvasTaskComplete(v, []canvasmedia.Result{result})
@@ -363,12 +369,12 @@ func runCanvasTaskTTS(ctx context.Context, v *tasks.TaskView, in canvasMediaInpu
 func submitCanvasTaskAsync(ctx context.Context, v *tasks.TaskView, in canvasMediaInput, prep *prepared, state *canvasTaskExec, endpointKey, modality string) {
 	body, err := canvasTaskAsyncBody(prep, in, modality)
 	if err != nil {
-		canvasTaskFailErr(v, "invalid_param", "任务参数不合法", false, err.Error())
+		canvasTaskFailErr(v, "invalid_param", canvasParamMessage(err), false, err.Error())
 		return
 	}
 	raw, err := json.Marshal(body)
 	if err != nil {
-		canvasTaskFail(v, "invalid_param", "任务参数不合法", false)
+		canvasTaskFailErr(v, "invalid_param", "任务参数不合法", false, err.Error())
 		return
 	}
 	var req *tasksvc.SubmitRequest
@@ -378,14 +384,14 @@ func submitCanvasTaskAsync(ctx context.Context, v *tasks.TaskView, in canvasMedi
 		req, err = tasksvc.ParseSubmit(raw)
 	}
 	if err != nil {
-		canvasTaskFailErr(v, "invalid_param", "任务参数不合法", false, err.Error())
+		canvasTaskFailErr(v, "invalid_param", canvasParamMessage(err), false, err.Error())
 		return
 	}
 	quote, err := tasksvc.QuoteAsync(ctx, tasksvc.QuoteInput{
 		Model: req.Model, Body: raw, ExpectModality: modality, EndpointKey: endpointKey, Group: "default",
 	})
 	if err != nil {
-		canvasTaskFailErr(v, "invalid_param", "任务参数不合法", false, err.Error())
+		canvasTaskFailErr(v, "invalid_param", canvasParamMessage(err), false, err.Error())
 		return
 	}
 	allowsAuto := billing.AllowsAutoDuration(quote.Snapshot.SpecPrice)
@@ -403,6 +409,7 @@ func submitCanvasTaskAsync(ctx context.Context, v *tasks.TaskView, in canvasMedi
 		return
 	}
 	var lastErr error
+	var lastCallerErr error
 	for _, cand := range candidates {
 		if cand.Channel == nil || !relay.TaskEndpointSupported(cand.AdapterID, endpointKey) {
 			continue
@@ -426,12 +433,12 @@ func submitCanvasTaskAsync(ctx context.Context, v *tasks.TaskView, in canvasMedi
 			// 必须转发 ParseVideoSubmit/ParseSubmit 归一后的请求体：
 			// 原始 raw 里还是契约别名（如 reference_images），适配器只认折叠后的 input_reference，
 			// 直接传 raw 会让 Muse 等适配器误判「没有参考图」。
-			Body: submitBody,
-			Kind: req.Params.Kind,
-			AutoDuration:  req.Params.SecondsAuto && allowsAuto,
-			OmitDuration:  req.Params.SecondsAuto && !allowsAuto,
-			Seconds:       req.Params.Seconds,
-			EndpointKey:   endpointKey,
+			Body:         submitBody,
+			Kind:         req.Params.Kind,
+			AutoDuration: req.Params.SecondsAuto && allowsAuto,
+			OmitDuration: req.Params.SecondsAuto && !allowsAuto,
+			Seconds:      req.Params.Seconds,
+			EndpointKey:  endpointKey,
 		}
 		cfg := relay.ChannelConfigFor(cand.Channel, ref.Key)
 		upstreamID, subErr := relay.SubmitTaskOf(ctx, cand.AdapterID, ta, cfg, sreq)
@@ -442,10 +449,17 @@ func submitCanvasTaskAsync(ctx context.Context, v *tasks.TaskView, in canvasMedi
 				canvasTaskFail(v, "generation_result_unknown", "提交结果未知，请稍后确认生成结果后再重试", false)
 				return
 			}
-			// 调用方参数错：所有渠道都会拒绝同一份参数，直接失败。
-			if errors.Is(subErr, relay.ErrCallerParam) {
-				canvasTaskFailErr(v, "invalid_param", "任务参数不合法", false, subErr.Error())
+			// 内容审核拒绝：换渠道也不会通过，直接给出可读原因。
+			if relay.IsContentError(subErr) {
+				canvasTaskFailErr(v, "invalid_param", relay.TaskUserMessage(subErr), false, subErr.Error())
 				return
+			}
+			// 调用方参数错：同一模型若还有候选渠道，先尝试其他渠道（不同渠道能力可能更宽），
+			// 全部候选都拒绝后再把具体参数原因返回给用户；单候选保持快速失败。
+			if errors.Is(subErr, relay.ErrCallerParam) {
+				lastCallerErr = subErr
+				lastErr = subErr
+				continue
 			}
 			lastErr = subErr
 			continue
@@ -466,7 +480,14 @@ func submitCanvasTaskAsync(ctx context.Context, v *tasks.TaskView, in canvasMedi
 	if lastErr != nil {
 		logger.L().Warn("画布媒体任务提交失败", zap.String("task_id", v.ID), zap.Error(lastErr))
 	}
-	canvasTaskFail(v, "generation_unavailable", "生成服务暂不可用，请稍后重试", true)
+	switch {
+	case relay.IsQuotaError(lastErr) || relay.IsQuotaError(lastCallerErr):
+		canvasTaskFail(v, "upstream_quota", "模型服务额度暂时不足，请稍后重试", true)
+	case lastCallerErr != nil:
+		canvasTaskFail(v, "invalid_param", relay.TaskUserMessage(lastCallerErr), false)
+	default:
+		canvasTaskFail(v, "generation_unavailable", "生成服务暂不可用，请稍后重试", true)
+	}
 }
 
 // pollCanvasTask 轮询上游异步任务直到终态，成功则物化产物并结算。
@@ -522,24 +543,49 @@ func pollCanvasTask(ctx context.Context, v *tasks.TaskView, in canvasMediaInput,
 	}
 }
 
+// retryCanvasMaterialize 对产物入库做短重试：网络抖动/上游 5xx/存储瞬时失败不应让已付费结果直接丢失。
+func retryCanvasMaterialize(ctx context.Context, run func() (canvasmedia.Result, error)) (canvasmedia.Result, error) {
+	var lastErr error
+	for attempt := 0; attempt < 3; attempt++ {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+				return canvasmedia.Result{}, ctx.Err()
+			case <-time.After(time.Duration(attempt) * time.Second):
+			}
+		}
+		res, err := run()
+		if err == nil {
+			return res, nil
+		}
+		lastErr = err
+		if !canvasmedia.IsTransientArtifactError(err) {
+			return canvasmedia.Result{}, err
+		}
+	}
+	return canvasmedia.Result{}, lastErr
+}
+
 func materializeCanvasTaskResult(ctx context.Context, v *tasks.TaskView, in canvasMediaInput, st *relay.TaskStatus) {
 	dir := draftOutputDir(in)
-	results := make([]canvasmedia.Result, 0, len(st.ResultURLs)+1)
-	for _, link := range st.ResultURLs {
-		if strings.TrimSpace(link) == "" {
-			continue
-		}
-		res, err := canvasmedia.MaterializeTaskURL(ctx, db.DB, payerOf(v), v.ProjectID, v.ID, dir, len(results), "", link)
+	links := st.NormalizedResultURLs()
+	results := make([]canvasmedia.Result, 0, len(links)+1)
+	for _, link := range links {
+		res, err := retryCanvasMaterialize(ctx, func() (canvasmedia.Result, error) {
+			return canvasmedia.MaterializeTaskURL(ctx, db.DB, payerOf(v), v.ProjectID, v.ID, dir, len(results), "", link)
+		})
 		if err != nil {
-			canvasTaskFail(v, "generation_save_failed", "生成已完成但素材保存失败，请重新生成", false)
+			canvasTaskFailErr(v, "generation_save_failed", "生成已完成但素材保存失败，请重新生成", false, err.Error())
 			return
 		}
 		results = append(results, res)
 	}
 	if strings.TrimSpace(st.ResultText) != "" {
-		res, err := canvasmedia.MaterializeTaskBytes(ctx, db.DB, payerOf(v), v.ProjectID, v.ID, dir, len(results), "text/plain", []byte(st.ResultText))
+		res, err := retryCanvasMaterialize(ctx, func() (canvasmedia.Result, error) {
+			return canvasmedia.MaterializeTaskBytes(ctx, db.DB, payerOf(v), v.ProjectID, v.ID, dir, len(results), "text/plain", []byte(st.ResultText))
+		})
 		if err != nil {
-			canvasTaskFail(v, "generation_save_failed", "生成已完成但素材保存失败，请重新生成", false)
+			canvasTaskFailErr(v, "generation_save_failed", "生成已完成但素材保存失败，请重新生成", false, err.Error())
 			return
 		}
 		results = append(results, res)
@@ -695,6 +741,19 @@ func canvasTaskFailErr(v *tasks.TaskView, code, message string, retryable bool, 
 			zap.String("task_id", v.ID), zap.String("error_code", code), zap.String("detail", detail))
 	}
 	canvasTaskFail(v, code, message, retryable)
+}
+
+// canvasParamMessage 把本地参数问题投影成 L1 安全文案：可读短句直接透出，否则回退通用文案。
+func canvasParamMessage(err error) string {
+	if err != nil {
+		if safe := relay.TaskUserMessage(err); safe != "" {
+			return safe
+		}
+		if relay.IsUserSafeMessage(err.Error()) {
+			return strings.TrimSpace(err.Error())
+		}
+	}
+	return "任务参数不合法"
 }
 
 // canvasTaskErrCode/Message 把同步入口的上游错误投影成任务失败信息（对用户只回 L1）。

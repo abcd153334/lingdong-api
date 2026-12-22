@@ -24,6 +24,7 @@ type adminAppBrandReq struct {
 	ContactName   string `json:"contact_name"`
 	ContactEmail  string `json:"contact_email"`
 	HelpURL       string `json:"help_url"`
+	WebURL        string `json:"web_url"`
 	WechatQRIcon  string `json:"wechat_qr_icon"`
 	QQ            string `json:"qq"`
 	ICPFiling     string `json:"icp_filing"`
@@ -57,7 +58,7 @@ func AdminAppBrandUpdate(c *gin.Context) {
 	in, msg := appsvc.NormalizeBrand(appsvc.BrandInput{
 		DisplayName: req.DisplayName, Tagline: req.Tagline, Intro: req.Intro,
 		LogoIcon: req.LogoIcon, ContactName: req.ContactName, ContactEmail: req.ContactEmail,
-		HelpURL: req.HelpURL, WechatQRIcon: req.WechatQRIcon, QQ: req.QQ,
+		HelpURL: req.HelpURL, WebURL: req.WebURL, WechatQRIcon: req.WechatQRIcon, QQ: req.QQ,
 		ICPFiling: req.ICPFiling, WangxinFiling: req.WangxinFiling, ModelFiling: req.ModelFiling,
 	})
 	if msg != "" {
@@ -76,7 +77,7 @@ func AdminAppBrandUpdate(c *gin.Context) {
 	// 回显归一化后的值：前端据此更新预览，也避免"提交了什么、存了什么"两套。
 	a.DisplayName, a.Tagline, a.Intro, a.LogoIcon = in.DisplayName, in.Tagline, in.Intro, in.LogoIcon
 	a.ContactName, a.ContactEmail = in.ContactName, in.ContactEmail
-	a.HelpURL, a.WechatQRIcon, a.QQ = in.HelpURL, in.WechatQRIcon, in.QQ
+	a.HelpURL, a.WebURL, a.WechatQRIcon, a.QQ = in.HelpURL, in.WebURL, in.WechatQRIcon, in.QQ
 	a.ICPFiling, a.WangxinFiling, a.ModelFiling = in.ICPFiling, in.WangxinFiling, in.ModelFiling
 	response.OK(c, appsvc.AdminBrandOf(a, adminIconPath(a.LogoIcon), adminIconPath(a.WechatQRIcon)))
 }

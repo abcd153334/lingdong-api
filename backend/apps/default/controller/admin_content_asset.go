@@ -99,9 +99,14 @@ func AdminContentAssetUpload(c *gin.Context) {
 	if usage == "package" {
 		payload["sha256"] = rec.SHA256
 		payload["file_name"] = rec.OriginalName
+		dependencies := detected.Dependencies
+		if dependencies == nil {
+			dependencies = []service.CanvasPluginDependency{}
+		}
 		payload["detected"] = gin.H{
 			"kind": detected.Kind, "slug": detected.Slug, "version": detected.Version,
 			"display_name": detected.DisplayName, "description": detected.Description, "author": detected.Author,
+			"dependencies": dependencies,
 		}
 	}
 	response.OK(c, payload)

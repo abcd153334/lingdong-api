@@ -59,6 +59,9 @@ func AutoMigrate(gdb *gorm.DB) error {
 	if err := gdb.AutoMigrate(models()...); err != nil {
 		return fmt.Errorf("db: AutoMigrate 失败: %w", err)
 	}
+	if err := MigrateBlobLifecycle(gdb); err != nil {
+		return fmt.Errorf("db: 迁移 blob 生命周期列失败: %w", err)
+	}
 	if !hadProjectBlobs {
 		if err := MigrateProjectBlobLinks(gdb); err != nil {
 			return fmt.Errorf("db: 回填 project_blobs 失败: %w", err)
@@ -158,6 +161,10 @@ func RunMigrations(gdb *gorm.DB) error {
 		return err
 	}
 	LogAdapterAdmin(aarep)
+	// 存量 DashScope 兼容渠道需要 Data URL 音频；仅回填缺失配置，请求期不再按厂商名判断。
+	if _, err := MigrateMediaInputDialects(gdb); err != nil {
+		return err
+	}
 	// M33：删 users.token_version 与两个被取代的认证配置键。
 	authrep, err := MigrateAuth(gdb, false)
 	if err != nil {

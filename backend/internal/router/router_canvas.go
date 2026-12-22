@@ -20,8 +20,8 @@ import (
 // 画布组**挂在 engine 上而不是 `/api` 组**：Gin 的子组会继承父组中间件，
 // 挂在 `api` 下会连 `/api` 组的 60rpm（按 IP + 路由模板）一起继承——
 // 画布一次编辑会产生大量小请求（读画布、读素材、自动保存、事件流），
-// 60rpm 会让正常打开画布就大面积 429。这里给独立桶 600rpm；
-// 生成类端点在 worker 侧另有并发闸。
+// 60rpm 会让正常打开画布就大面积 429。这里给独立桶 3000 次/分钟（按用户计数）；
+// 实时票据单独 300 次/分钟；生成类端点在 worker 侧另有并发闸。
 func mountCanvas(r *gin.Engine, admin *gin.RouterGroup) {
 	// 统一实时 WebSocket（单连接多通道）：鉴权靠一次性 ticket + Origin，不走 Cookie/CSRF。
 	r.GET(protocol.RealtimePath, gin.WrapF(realtime.UpgradeHTTP))

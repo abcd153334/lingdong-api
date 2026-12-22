@@ -1,12 +1,12 @@
 ---
 name: video-sop-educationalvideos
+display_name: 教育科普 SOP
 description: 课程视频、影视解说、访谈播客、讲座切片、科普讲解、技能教程。当用户要做教育科普类视频时使用。
+version: 1.0.0
 metadata:
   category: 场景
-  displayName: 教育科普 SOP
   agents: [canvas]
   kind: scenario
-  version: 1.0.0
 ---
 
 # 教育科普 SOP

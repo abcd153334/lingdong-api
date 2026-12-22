@@ -49,5 +49,9 @@ func Jobs() []Job {
 		NewCanvasMediaPendingDeleteJob(),
 		// 画布项目残留兜底：项目已删除但执行面行/媒体映射/磁盘目录仍在的，按项目收敛清理。
 		NewCanvasProjectOrphanJob(),
+		// 画布 blob 生命周期：无引用 blob 墓碑化、确认删除对象后清行、桶无主对象对账。
+		NewCanvasBlobGCJob(),
+		// 顶部 LLM 对话附件：清理到期/长期文件已不存在的附件元数据行。
+		NewLlmChatAttachmentCleanupJob(),
 	}
 }

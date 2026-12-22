@@ -123,7 +123,7 @@ func validAgentJSON(id, skills, delegates string) string {
 		skills + `],"delegates":[` + delegates + `]}`
 }
 
-// 依赖 sync-canvas-builtin.mjs 生成的 canvasbuiltin 资产（agents.json / skills.json）。
+// 依赖主仓库同步脚本生成的 canvasbuiltin 资产（agents.json / skills.json）。
 func TestValidateAgentManifest(t *testing.T) {
 	if err := validateAgentManifest(0, "agent-ok", []byte(validAgentJSON(
 		"agent-ok", `"video-workflow"`, `"canvas-writer"`,

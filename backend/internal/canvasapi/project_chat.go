@@ -63,6 +63,15 @@ func validateChatAttachments(tx *gorm.DB, projectID string, attachments []protoc
 	if len(attachments) == 0 {
 		return nil
 	}
+	// 与项目删除（FOR UPDATE）互斥；锁序固定为 项目行 → blob 行。
+	var projectIDs []string
+	if err := tx.Raw(`SELECT id FROM canvas_projects WHERE id = ? FOR KEY SHARE`, projectID).
+		Scan(&projectIDs).Error; err != nil {
+		return err
+	}
+	if len(projectIDs) == 0 {
+		return errs.CanvasProjectNotFound
+	}
 	ids := make([]string, 0, len(attachments))
 	seen := map[string]struct{}{}
 	for _, a := range attachments {
@@ -95,7 +104,10 @@ func validateChatAttachments(tx *gorm.DB, projectID string, attachments []protoc
 		Mime   string
 	}
 	var rows []blobMeta
-	if err := tx.Table("blobs").Select("sha256", "size", "mime").Where("sha256 IN ?", ids).Find(&rows).Error; err != nil {
+	if err := tx.Table("blobs").Clauses(clause.Locking{Strength: "SHARE"}).
+		Select("sha256", "size", "mime").
+		Where("sha256 IN ? AND deleting_at IS NULL", ids).
+		Order("sha256 ASC").Find(&rows).Error; err != nil {
 		return err
 	}
 	blobByID := make(map[string]blobMeta, len(rows))

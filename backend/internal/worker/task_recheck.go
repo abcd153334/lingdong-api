@@ -363,21 +363,8 @@ func abandonRecheck(ctx context.Context, taskID uint64, reason string) {
 
 // artifactCountOf 只用于日志里报「上游给了几个产物」，不参与任何判定。
 //
-// 刻意不建切片：判定用的归一化（去空、折叠单链接）在 task.artifactURLs，
-// 这里再造一份「差不多」的实现，两份迟早对不上，而日志里的数字一旦与判定不一致，
-// 排查时会把人带向完全错误的方向。
+// 归一化（去空、折叠单链接）统一委托 TaskStatus.NormalizedResultURLs，
+// 与 task.artifactURLs / 画布执行器同一份规则，避免日志数字与判定口径分叉。
 func artifactCountOf(st *relay.TaskStatus) int {
-	if st == nil {
-		return 0
-	}
-	n := 0
-	for _, u := range st.ResultURLs {
-		if strings.TrimSpace(u) != "" {
-			n++
-		}
-	}
-	if n == 0 && strings.TrimSpace(st.ResultURL) != "" {
-		n = 1
-	}
-	return n
+	return len(st.NormalizedResultURLs())
 }

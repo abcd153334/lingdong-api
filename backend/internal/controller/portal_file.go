@@ -151,6 +151,9 @@ func PortalFileConfig(c *gin.Context) {
 		// 取每个文件的体积上限，不再自己维护映射表（那必然与服务端漂移）。
 		"types":  s.TypeList(),
 		"limits": s.Limits,
+		// llm 是同一份 uploads 配置的 LLM 投影：客户端只用它做选择器与预检，
+		// 上传/发送仍由服务端按 uploadcfg 当前值重新校验（不产生第二套限制）。
+		"llm": uploadcfg.LLMPolicy(),
 		// quota_scope 说明「今日上传次数」是按谁计的。
 		//
 		// 门户没有 KEY，计数主体是账号；而限额数值仍是同一个 daily_limit_per_key。

@@ -663,6 +663,7 @@ func pollClassName(c relay.PollFailureClass) string {
 // hasArtifactOf 判断「上游已成功」的响应里是否真的带来产物。
 //
 // 成功判定必须覆盖三种产物形态：单链接 / 多链接 / 纯文本（歌词）。
+// 链接归一统一走 TaskStatus.NormalizedResultURLs（与任务结算/画布执行器同一份规则）。
 // 只看 ResultURL 会把「多图任务」与「歌词任务」判成失败并全额退款，
 // 而上游其实已经生成好了 —— 钱付了、东西丢了，是用户侧最容易投诉的那种事故。
 //
@@ -671,15 +672,7 @@ func hasArtifactOf(st *relay.TaskStatus) bool {
 	if st == nil {
 		return false
 	}
-	if strings.TrimSpace(st.ResultURL) != "" {
-		return true
-	}
-	for _, u := range st.ResultURLs {
-		if strings.TrimSpace(u) != "" {
-			return true
-		}
-	}
-	return strings.TrimSpace(st.ResultText) != ""
+	return len(st.NormalizedResultURLs()) > 0 || strings.TrimSpace(st.ResultText) != ""
 }
 
 // normalizeUpstreamStatus 归一化上游状态文案（§4.7.1：未知状态一律按 running 处理）。

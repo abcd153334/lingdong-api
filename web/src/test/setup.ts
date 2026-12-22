@@ -1,6 +1,9 @@
 import "@testing-library/jest-dom/vitest";
 import { afterEach } from "vitest";
-import { cleanup } from "@testing-library/react";
+import { cleanup, configure } from "@testing-library/react";
+
+// 页面路由是懒加载的：93 个测试文件并行时默认 1s 等待偶发超时（断言未变，只放宽异步等待）。
+configure({ asyncUtilTimeout: 5000 });
 
 afterEach(() => {
   cleanup();

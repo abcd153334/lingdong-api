@@ -118,7 +118,7 @@ H3 两族的发声完整格式与画外音判定见 §九（唯一权威）。
 
 | 类型 | Ref2VA（六段） | Base（三字段） |
 |------|----------------|----------------|
-| 音色参考 | `subject_definitions` 段：`<Audio N> is the voice-timbre reference for the character「名」— only timbre and delivery are referenced; …`（该行由系统注入，原样保留） | 不适用（base 族不出现参考音色） |
+| 音色参考 | `subject_definitions` 段：`<Audio N> is the voice-timbre reference for the character "名" — only timbre and delivery are referenced; …`（该行由系统注入，原样保留） | 不适用（base 族不出现参考音色） |
 | 音色保留关系 | `retention_analysis` 段：`<Audio N>: reference - …without copying the original signal` | 不适用 |
 | 开口台词 | `detailed_description` 段，写成 `<d>[Chinese] 台词原文</d>`；逐字、每句恰一次，不得新增/删减/改写/翻译；无台词时不得出现 `<d>` | `integrated_multimodal_description` 段，规格同上；说话人用 `(S1)`/`(S2)` 稳定编号 |
 | 环境声 | `overall_soundscape`（英文，1–4 句，一段连续文字） | 同左 |
@@ -132,9 +132,7 @@ H3 两族的发声完整格式与画外音判定见 §九（唯一权威）。
 
 本节是 H3 两族「何时用哪种发声模式、怎么写发声句」的唯一判定权威；两份格式文档引用本节，不各自另立判定表。
 
-**与系统注入块的分工**：注入块中「画外音写 says in an off-screen voiceover，并紧接着说明该角色双唇紧闭」
-规定的是**措辞**（需要写画外音时按该字面写）；**何时**该写画外音，以本节判定表为准——
-默认开口，禁止把所有台词都写成画外音。
+**与系统注入块的分工**：注入块已按本节判定表区分措辞（默认开口 `says`；不在画面内 `says off-screen`；旁白 `narrator` 写 `says in an off-screen voiceover` 且不加双唇紧闭；仅内心独白/闭口配音写 `while their lips remain completely closed`）；**何时**该写画外音，以本节判定表为准——默认开口，禁止把所有台词都写成画外音。
 
 ### 发声完整格式（三要素缺一不可）
 
@@ -160,6 +158,7 @@ H3 两族的发声完整格式与画外音判定见 §九（唯一权威）。
 | 事实明示内心独白 / 思维配音 / 闭口配音 | `<Subject N> (Sx) says in an off-screen voiceover, while their lips remain completely closed, <d>…</d>` |
 
 - 只有上表第三、四行允许 `off-screen voiceover` 措辞；禁止把默认开口对白改写成画外音或加双唇紧闭。
+- 旁白（narrator）不加双唇紧闭；只有内心独白 / 思维配音 / 闭口配音才写 `while their lips remain completely closed`。
 
 ### 多人齐声（复合编号）
 
@@ -170,6 +169,6 @@ H3 两族的发声完整格式与画外音判定见 §九（唯一权威）。
 - 两人**先后**说话仍各自单独写句与 `<d>`。
 - 只有直接复用的 BGM/完整音轨里的唱词才用 `<Audio N>` 当声源，不要另编 `(Sx)`。
 - `subject_definitions` 的音色行由系统机器拼装并整段替换，字面即
-  `<Audio N> is the voice-timbre reference for the character「名」— only timbre and delivery are referenced; the original signal is not copied and its dialogue is not carried over.`（角色名形态，无 `(Sx)`）。
+  `<Audio N> is the voice-timbre reference for the character "名" — only timbre and delivery are referenced; the original signal is not copied and its dialogue is not carried over.`（角色名形态，无 `(Sx)`）。
   **原样保留、不得改写**；不得按官方句式 `<Audio N> is the voice-timbre reference for <Subject M> (Sx).`
   （仅存档于 `h3-official-source.md` §十六）改写机器行。多个音色槽必属不同的人，禁止写成同一种声音。

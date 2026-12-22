@@ -47,6 +47,8 @@ type ModelEntry struct {
 	DisplayName string `json:"displayName"`
 	Capability  string `json:"capability"`
 	Enabled     bool   `json:"enabled"`
+	/** 契约能力投影：仅图片模型有意义（capabilities.image.edit） */
+	ImageEdit bool `json:"-"`
 }
 
 // Routing 是「能力 → 回退链」的投影。
@@ -54,9 +56,10 @@ type Routing map[string][]string
 
 // Snapshot 是一次配置读取的快照。
 type Snapshot struct {
-	Models   []ModelEntry
-	Routing  Routing
-	Revision int64
+	Models         []ModelEntry
+	Routing        Routing
+	ImageEditModel string
+	Revision       int64
 }
 
 // Load 读取用户 AI 配置快照。
@@ -77,8 +80,9 @@ func Load(ctx context.Context, userID uint64) (*Snapshot, error) {
 		return nil, err
 	}
 	var raw struct {
-		Models  []ModelEntry `json:"aiModels"`
-		Routing Routing      `json:"modelRouting"`
+		Models         []ModelEntry `json:"aiModels"`
+		Routing        Routing      `json:"modelRouting"`
+		ImageEditModel string       `json:"imageEditModel"`
 	}
 	if len(row.Value) > 0 {
 		if err := json.Unmarshal(row.Value, &raw); err != nil {
@@ -86,9 +90,10 @@ func Load(ctx context.Context, userID uint64) (*Snapshot, error) {
 		}
 	}
 	return &Snapshot{
-		Models:   raw.Models,
-		Routing:  raw.Routing,
-		Revision: row.Revision,
+		Models:         raw.Models,
+		Routing:        raw.Routing,
+		ImageEditModel: strings.TrimSpace(raw.ImageEditModel),
+		Revision:       row.Revision,
 	}, nil
 }
 

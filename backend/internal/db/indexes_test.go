@@ -96,6 +96,11 @@ func TestEnsureIndexesIdempotent(t *testing.T) {
 		// 探测凭据：判定键 + 过期清理。这两条过去只写在 GORM tag 里，
 		// 缺了/建错都不会有任何报错（tag 建的索引进不了 verifyIndexes）。
 		"idx_agent_dry_runs_lookup", "idx_agent_dry_runs_expires",
+		// 画布 blob 生命周期回收入口。
+		"idx_blobs_live_last_used", "idx_blobs_deleting",
+		"idx_project_blobs_blob", "idx_project_blobs_created",
+		"idx_workspace_paths_blob", "idx_project_outputs_blob",
+		"idx_project_chat_messages_attachments",
 	} {
 		var valid *bool
 		if err := gdb.Raw(`SELECT i.indisvalid FROM pg_index i WHERE i.indexrelid = to_regclass(?)`, name).

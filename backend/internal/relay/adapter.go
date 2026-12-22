@@ -335,7 +335,7 @@ const TaskKindRegeneration = "regeneration"
 type TaskStatus struct {
 	Status    string // queued/running/succeeded/failed/canceled
 	Progress  int    // 上游自报进度（0-100，缺失为 0）
-	ResultURL string // 兼容字段：单产物链接（适配器可不填，Succeed 内统一折进 ResultURLs）
+	ResultURL string // 兼容字段：单产物链接（适配器可只填本字段，由 NormalizedResultURLs / PollTaskOf 统一折进 ResultURLs）
 	Error     string // 失败原因
 	// StatusMatched 表示 Status 是**被识别**出来的，而不是「不认识所以当成 running」。
 	//
@@ -348,6 +348,7 @@ type TaskStatus struct {
 	// ResultURLs 是多产物链接（图像多图 / 音乐多首）。ResultURL 非空且本字段为空时自动折叠为单元素。
 	//
 	// 顺序即产物顺序，平台按此顺序稠密编号 0..n-1；空字符串元素被跳过（不占号）。
+	// 折叠规则只有 NormalizedResultURLs 一份实现，PollTaskOf 在返回前会把它写回本字段。
 	ResultURLs []string
 	// ResultText 是文本产物（歌词）。非空时平台直接落盘为 text/plain 文件，不走链接下载。
 	// 与 ResultURLs 可并存（某些上游既给歌词又给成品）。
@@ -361,6 +362,29 @@ type TaskStatus struct {
 	// 显式秒数时取 max(请求, 上游) 防少收；智能时长时以上游为准，
 	// 因为请求侧的秒数只是冻结预算，不是用户要的时长。
 	Usage TaskUsage
+}
+
+// NormalizedResultURLs 返回归一后的产物链接列表（去空、保序）。
+//
+// 规则：ResultURLs 优先；为空时把兼容字段 ResultURL 折叠成单元素。
+// 这是「适配器可以只填 ResultURL」契约的唯一实现：任务结算、画布媒体执行器、
+// 终态复查与同步桥接统一调用这里，不得各自再写一份折叠逻辑。
+func (s *TaskStatus) NormalizedResultURLs() []string {
+	if s == nil {
+		return nil
+	}
+	var out []string
+	for _, u := range s.ResultURLs {
+		if v := strings.TrimSpace(u); v != "" {
+			out = append(out, v)
+		}
+	}
+	if len(out) == 0 {
+		if u := strings.TrimSpace(s.ResultURL); u != "" {
+			out = append(out, u)
+		}
+	}
+	return out
 }
 
 // TaskUsage 是异步任务的上游自报用量（各适配器按能力填充，未提供的字段留零值）。
@@ -634,10 +658,20 @@ func PollTaskOf(ctx context.Context, ta TaskAdapter, cfg *ChannelConfig, req *Ta
 	if req == nil {
 		req = &TaskPollRequest{}
 	}
+	var st *TaskStatus
+	var err error
 	if p, ok := ta.(DetailedTaskPoller); ok {
-		return p.PollTaskDetailed(ctx, cfg, req)
+		st, err = p.PollTaskDetailed(ctx, cfg, req)
+	} else {
+		st, err = ta.PollTask(ctx, cfg, req.UpstreamTaskID)
 	}
-	return ta.PollTask(ctx, cfg, req.UpstreamTaskID)
+	if err != nil || st == nil {
+		return st, err
+	}
+	// 适配器契约允许只填兼容字段 ResultURL；在唯一分派点统一折进 ResultURLs，
+	// 让所有读取 ResultURLs 的下游（画布媒体执行器等）拿到同一份产物列表。
+	st.ResultURLs = st.NormalizedResultURLs()
+	return st, nil
 }
 
 // UnreplayableSupplier 是**可选**能力接口：适配器声明「哪些子协议的请求体不可重放」。

@@ -22,6 +22,11 @@
       "displayName": "音频"
     },
     {
+      "id": "builtin-document-node",
+      "nodeName": "documentNode",
+      "displayName": "文档"
+    },
+    {
       "id": "builtin-image-generation-node",
       "nodeName": "imageGenerationNode",
       "displayName": "图片生成"
@@ -49,7 +54,7 @@
     {
       "id": "builtin-editor-node",
       "nodeName": "editorNode",
-      "displayName": "剪辑台Pro"
+      "displayName": "剪辑工作台2.0"
     }
   ],
   "tools": [

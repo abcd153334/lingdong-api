@@ -28,6 +28,7 @@ type VideoRequest struct {
 	Resolution      string
 	AspectRatio     string
 	VideoMode       string
+	GenerateAudio   *bool
 	Image           string
 	FirstFrame      string
 	LastFrame       string
@@ -81,8 +82,9 @@ func VideoValues(model modelcontract.ModelElement, req VideoRequest) (map[string
 	}
 	values := map[string]any{
 		"prompt": req.Prompt, "seconds": req.Seconds, "resolution": req.Resolution,
-		"aspect_ratio": req.AspectRatio, "first_frame": wire.FirstFrame,
-		"last_frame": wire.LastFrame, "reference_images": wire.ReferenceImages,
+		"aspect_ratio": req.AspectRatio, "generate_audio": req.GenerateAudio,
+		"first_frame": wire.FirstFrame, "last_frame": wire.LastFrame,
+		"reference_images": wire.ReferenceImages,
 		"reference_audios": req.ReferenceAudios, "reference_videos": req.ReferenceVideos,
 	}
 	if wire.Image != "" {

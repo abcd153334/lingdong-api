@@ -52,6 +52,25 @@ type DurationGroup struct {
 	Aspects     []string `json:"aspects,omitempty"`
 }
 
+// VideoRefExclusion 描述首尾帧模式与参考素材的互斥关系。
+type VideoRefExclusion struct {
+	ExcludesReferenceImages bool `json:"excludesReferenceImages,omitempty"`
+	ExcludesReferenceAudios bool `json:"excludesReferenceAudios,omitempty"`
+	ExcludesReferenceVideos bool `json:"excludesReferenceVideos,omitempty"`
+}
+
+// VideoRefRequirement 描述某类参考素材对其他素材的前置依赖。
+type VideoRefRequirement struct {
+	RequiresImages bool `json:"requiresImages,omitempty"`
+}
+
+// VideoReferencePolicy 是参考素材之间的依赖/互斥约束（可选，缺省不约束）。
+type VideoReferencePolicy struct {
+	FirstLastFrame  *VideoRefExclusion   `json:"firstLastFrame,omitempty"`
+	ReferenceAudios *VideoRefRequirement `json:"referenceAudios,omitempty"`
+	ReferenceVideos *VideoRefRequirement `json:"referenceVideos,omitempty"`
+}
+
 type VideoRules struct {
 	Aspects        []Option        `json:"aspects"`
 	Resolutions    []Option        `json:"resolutions"`
@@ -63,6 +82,8 @@ type VideoRules struct {
 	TextToVideo *bool `json:"textToVideo,omitempty"`
 	// Native 表示接受厂商原生视频报文（content[] / 私有参数）。
 	Native bool `json:"native,omitempty"`
+	// ReferencePolicy 是参考素材的依赖/互斥约束。
+	ReferencePolicy *VideoReferencePolicy `json:"referencePolicy,omitempty"`
 }
 
 type Inputs struct {

@@ -79,7 +79,8 @@ func TestConfigLoad(t *testing.T) {
 		"aiModels": []any{map[string]any{
 			"id": "entry_a", "vendorId": "vendor_a", "adapterId": "openai",
 		}},
-		"modelRouting": map[string]any{"llm": []any{"entry_a"}},
+		"modelRouting":   map[string]any{"llm": []any{"entry_a"}},
+		"imageEditModel": "entry_edit",
 	}
 	insertConfig(t, gdb, userID, cfg)
 
@@ -93,12 +94,21 @@ func TestConfigLoad(t *testing.T) {
 	if entry, ok := snap.FindModel("entry_a"); !ok || entry.VendorID != "vendor_a" {
 		t.Fatalf("FindModel 结果不符: %+v ok=%v", entry, ok)
 	}
+	if snap.ImageEditModel != "entry_edit" {
+		t.Fatalf("ImageEditModel 读取不符: %q", snap.ImageEditModel)
+	}
 }
 
 func TestCloudEntryFromContract(t *testing.T) {
+	editImage := modelcontract.CapabilitiesImage{Edit: true}
 	snap := &contract.Snapshot{Contract: modelcontract.ModelContract{Models: []modelcontract.ModelElement{
 		{Model: "deepseek-flash", Capability: modelcontract.ModelCapabilityLlm},
 		{Model: "gpt-image-2.5-flare", Capability: modelcontract.ModelCapabilityImage},
+		{
+			Model:        "seedream-edit",
+			Capability:   modelcontract.ModelCapabilityImage,
+			Capabilities: modelcontract.Capabilities{Image: &editImage},
+		},
 	}}}
 
 	entry, ok := cloudEntryFrom(snap, "gpt-image-2.5-flare")
@@ -113,6 +123,12 @@ func TestCloudEntryFromContract(t *testing.T) {
 		t.Fatal("合成的条目必须被判为云端模型")
 	}
 
+	if imageEntry, ok := cloudEntryFrom(snap, "seedream-edit"); !ok || !imageEntry.ImageEdit {
+		t.Fatalf("图片编辑能力投影不符: %+v ok=%v", imageEntry, ok)
+	}
+	if plainImage, ok := cloudEntryFrom(snap, "gpt-image-2.5-flare"); !ok || plainImage.ImageEdit {
+		t.Fatalf("未声明 image.edit 的图片模型不应标记可编辑: %+v", plainImage)
+	}
 	if _, ok := cloudEntryFrom(snap, "not-in-contract"); ok {
 		t.Fatal("契约里没有的模型不应合成条目")
 	}

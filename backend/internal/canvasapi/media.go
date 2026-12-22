@@ -29,6 +29,7 @@ import (
 type canvasMediaInput struct {
 	MediaType       string            `json:"mediaType"`
 	TaskID          string            `json:"taskId"`
+	Slot            string            `json:"slot"`
 	EntryID         string            `json:"entryId"`
 	ProviderID      string            `json:"providerId"`
 	ModelID         string            `json:"modelId"`
@@ -81,10 +82,11 @@ func prepareCanvasMedia(c *gin.Context, uid uint64, p *model.CanvasProject, in *
 		return nil, errors.New("Web 端暂不支持本机音色库，请上传参考音频或使用契约音色")
 	}
 
-	resolved, err := resolveCanvasModel(c, uid, *in)
+	resolved, err := resolveCanvasModelForProject(c.Request.Context(), uid, p.ID, *in)
 	if err != nil {
 		return nil, err
 	}
+	in.EntryID = resolved.Entry.ID
 	element := contractModel(resolved.Entry.ModelID)
 	if element == nil {
 		return nil, errors.New("模型契约不存在，请稍后重试")
@@ -170,12 +172,13 @@ func buildCanvasDraft(in canvasMediaInput) (canvasmedia.Draft, error) {
 func videoRequestOf(draft canvasmedia.Draft) canvasmedia.VideoRequest {
 	refs := draft.RawRefs
 	req := canvasmedia.VideoRequest{
-		Prompt:      draft.Prompt,
-		Seconds:     draft.DurationSec,
-		Resolution:  draft.VideoResolution,
-		AspectRatio: draft.AspectRatio,
-		VideoMode:   draft.VideoMode,
-		Params:      draft.ParamOverrides,
+		Prompt:        draft.Prompt,
+		Seconds:       draft.DurationSec,
+		Resolution:    draft.VideoResolution,
+		AspectRatio:   draft.AspectRatio,
+		VideoMode:     draft.VideoMode,
+		GenerateAudio: draft.GenerateAudioOverride,
+		Params:        draft.ParamOverrides,
 	}
 	if len(refs) > 0 {
 		req.Image = refs[0]
@@ -408,7 +411,7 @@ func siteBaseOf(c *gin.Context) string {
 //  3. 只按 `modelId` 找云端条目 —— 画布下发的 `providerId` 是契约厂商标识
 //     （如 `kling`），不是 `cloud`，第 2 步对云端模型必然落空。
 func resolveCanvasModel(c *gin.Context, uid uint64, in canvasMediaInput) (*usermodel.Resolved, error) {
-	return resolveCanvasModelCtx(c.Request.Context(), uid, in)
+	return resolveCanvasModelForProject(c.Request.Context(), uid, "", in)
 }
 
 // resolveCanvasModelCtx 是执行器（无 gin 上下文）使用的同一条解析链。
@@ -417,15 +420,7 @@ func resolveCanvasModel(c *gin.Context, uid uint64, in canvasMediaInput) (*userm
 // `entryId` / `providerId` 仍可能指向已下线的自有渠道模型，忽略它们 —
 // 否则会把旧客户端传来的 entryId 解析成 BYOK，再进入已下线的执行路径。
 func resolveCanvasModelCtx(ctx context.Context, uid uint64, in canvasMediaInput) (*usermodel.Resolved, error) {
-	if entryID := strings.TrimSpace(in.EntryID); entryID != "" {
-		if resolved, err := usermodel.Resolve(ctx, uid, entryID); err == nil && resolved != nil && resolved.IsCloud {
-			return resolved, nil
-		}
-	}
-	if resolved, err := usermodel.ResolveCloudByModel(ctx, uid, in.ModelID); err == nil && resolved != nil {
-		return resolved, nil
-	}
-	return nil, errors.New("所选模型不可用，请重新选择")
+	return resolveCanvasModelForProject(ctx, uid, "", in)
 }
 
 // checkMediaCapability 校验「节点类型 ↔ 模型能力」。

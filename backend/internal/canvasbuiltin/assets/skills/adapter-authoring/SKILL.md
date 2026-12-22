@@ -1,12 +1,12 @@
 ---
 name: adapter-authoring
+display_name: 适配器接入
 description: 把用户给的 API 文档写成可运行的适配器插件（单文件 .mjs），或修好现有插件。当需要接入第三方 AI 服务时使用。
+version: 2.0.0
 metadata:
   category: 接入
-  displayName: 适配器接入
   agents: [adapter-authoring]
   kind: capability
-  version: 2.0.0
   protocol: agent-actions-v1
   schema: profile-v1
 ---

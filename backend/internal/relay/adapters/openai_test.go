@@ -181,3 +181,28 @@ func TestCaps(t *testing.T) {
 		t.Fatal("能力矩阵不应为空")
 	}
 }
+
+// TestOpenAIPollOfFoldsCompatResultURL 覆盖与 Metaso 同类的模型：
+// OpenAI 兼容视频轮询只写兼容字段 ResultURL，经 PollTaskOf 后必须折进 ResultURLs。
+func TestOpenAIPollOfFoldsCompatResultURL(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/video/generations/up-1" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_, _ = w.Write([]byte(`{"status":"succeeded","video":{"url":"https://cdn/openai-video.mp4"}}`))
+	}))
+	defer srv.Close()
+
+	st, err := relay.PollTaskOf(context.Background(), OpenAI{}, &relay.ChannelConfig{BaseURL: srv.URL, APIKey: "sk-1"},
+		&relay.TaskPollRequest{UpstreamTaskID: "up-1"})
+	if err != nil {
+		t.Fatalf("轮询失败：%v", err)
+	}
+	if st.Status != "succeeded" {
+		t.Fatalf("状态应为 succeeded，实际 %q", st.Status)
+	}
+	if len(st.ResultURLs) != 1 || st.ResultURLs[0] != "https://cdn/openai-video.mp4" {
+		t.Fatalf("成功产物必须折进 ResultURLs，实际 %v（ResultURL=%q）", st.ResultURLs, st.ResultURL)
+	}
+}

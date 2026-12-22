@@ -147,7 +147,7 @@ func workerPrevizContext(c *gin.Context, job *workerContextJob, taskID string) {
 	if actorID == 0 {
 		actorID = job.UserID
 	}
-	entry, err := resolveAgentEntry(c.Request.Context(), actorID, payload.Input.EntryID, payload.Input.ProviderID, payload.Input.ModelID, len(payload.Input.Images) > 0)
+	entry, err := resolveAgentEntry(c.Request.Context(), actorID, job.ProjectID, payload.Input.EntryID, payload.Input.ProviderID, payload.Input.ModelID, len(payload.Input.Images) > 0)
 	if err != nil {
 		failAgentEntry(c, err)
 		return
@@ -190,10 +190,12 @@ func workerPrevizContext(c *gin.Context, job *workerContextJob, taskID string) {
 			"entry":         entry,
 			"contractModel": agentContractModel(entry),
 		},
-		"settings":      settings,
+		"projectSettings": agentProjectSettings(c.Request.Context(), actorID, job.ProjectID),
+		"settings":        settings,
 		"skills":        skills,
 		"skillRoots":    gin.H{"builtin": "/app/assets/skills", "plugins": "/plugins"},
 		"disabledTools": disabledTools,
+		"brand_name":    projectBrandName(c.Request.Context(), job.ProjectID),
 		// 不下发 maxRunMs：白模预演作业的看门狗用自己的超时口径，从不读这个字段
 		// （只有助手作业读），下发一个没人读的数只会让两端看起来像同源。
 		"limits": gin.H{"maxEventBytes": previzLimits.EventMaxBytes},

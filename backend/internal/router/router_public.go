@@ -5,6 +5,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"lingdong-api/internal/appregistry"
+	"lingdong-api/internal/canvasapi"
 	"lingdong-api/internal/conf"
 	"lingdong-api/internal/controller"
 	"lingdong-api/internal/middleware"
@@ -90,6 +91,8 @@ func mountPublic(r *gin.Engine, api *gin.RouterGroup) {
 	for _, m := range appregistry.Modules() {
 		m.RegisterPublic(pubApp)
 	}
+	// 内置技能/智能体的公开只读投影（不含用户安装/覆盖/自建数据）。
+	canvasapi.RegisterPublic(pubApp)
 
 	// 应用模块的用户面（作品分享等）：必须与公开面分开挂。
 	//

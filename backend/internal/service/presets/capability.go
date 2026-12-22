@@ -76,6 +76,9 @@ func applyPresetCapability(rules *modelcap.Rules, cap *presetCapability) {
 				Resolutions: modelcap.Values(rules.Video.Resolutions),
 			}}
 		}
+		if cap.ReferencePolicy != nil {
+			rules.Video.ReferencePolicy = referencePolicyOf(cap.ReferencePolicy)
+		}
 	}
 }
 
@@ -160,7 +163,31 @@ func mergePresetCapability(rules *modelcap.Rules, cap *presetCapability) {
 				Resolutions: modelcap.Values(rules.Video.Resolutions),
 			}}
 		}
+		if cap.ReferencePolicy != nil && rules.Video.ReferencePolicy == nil {
+			rules.Video.ReferencePolicy = referencePolicyOf(cap.ReferencePolicy)
+		}
 	}
+}
+
+func referencePolicyOf(p *presetReferencePolicy) *modelcap.VideoReferencePolicy {
+	if p == nil {
+		return nil
+	}
+	out := &modelcap.VideoReferencePolicy{}
+	if p.FirstLastFrame != nil {
+		out.FirstLastFrame = &modelcap.VideoRefExclusion{
+			ExcludesReferenceImages: p.FirstLastFrame.ExcludesReferenceImages,
+			ExcludesReferenceAudios: p.FirstLastFrame.ExcludesReferenceAudios,
+			ExcludesReferenceVideos: p.FirstLastFrame.ExcludesReferenceVideos,
+		}
+	}
+	if p.ReferenceAudios != nil {
+		out.ReferenceAudios = &modelcap.VideoRefRequirement{RequiresImages: p.ReferenceAudios.RequiresImages}
+	}
+	if p.ReferenceVideos != nil {
+		out.ReferenceVideos = &modelcap.VideoRefRequirement{RequiresImages: p.ReferenceVideos.RequiresImages}
+	}
+	return out
 }
 
 // ensurePixelMatrix 保证画幅与像素矩阵一致：上游声明了新的比例，但像素表只有旧比例时，

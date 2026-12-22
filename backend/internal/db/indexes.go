@@ -832,6 +832,19 @@ var indexes = []struct {
 		      ON canvas_tasks (created_by, project_id, idempotency_key) WHERE idempotency_key <> ''`,
 	},
 	{
+		// 同一会话只允许一个活跃助手运行；runId/sessionFile 在 params jsonb 中，无 deleted_at 列。
+		name:     "uq_canvas_tasks_agent_session_active",
+		required: true,
+		sql: `CREATE UNIQUE INDEX IF NOT EXISTS uq_canvas_tasks_agent_session_active
+		      ON canvas_tasks (project_id, (params->>'sessionFile')) WHERE kind = 'agent_run' AND status IN ('queued','running')`,
+	},
+	{
+		name:     "uq_canvas_tasks_agent_run_active",
+		required: true,
+		sql: `CREATE UNIQUE INDEX IF NOT EXISTS uq_canvas_tasks_agent_run_active
+		      ON canvas_tasks (project_id, (params->>'runId')) WHERE kind = 'agent_run' AND status IN ('queued','running')`,
+	},
+	{
 		name:     "uq_canvas_task_batches_idem",
 		required: true,
 		sql: `CREATE UNIQUE INDEX IF NOT EXISTS uq_canvas_task_batches_idem
@@ -856,6 +869,42 @@ var indexes = []struct {
 	{
 		name: "idx_doc_snapshots_project_version",
 		sql:  `CREATE INDEX IF NOT EXISTS idx_doc_snapshots_project_version ON doc_snapshots (project_id, version DESC)`,
+	},
+	// ---- 画布 blob 生命周期回收 ----
+	{
+		// 普通回收候选：只扫活跃 blob，按最近使用时间推进。
+		name: "idx_blobs_live_last_used",
+		sql:  `CREATE INDEX IF NOT EXISTS idx_blobs_live_last_used ON blobs (last_used_at) WHERE deleting_at IS NULL`,
+	},
+	{
+		// 墓碑清理队列：WHERE deleting_at IS NOT NULL ORDER BY deleting_at。
+		name: "idx_blobs_deleting",
+		sql:  `CREATE INDEX IF NOT EXISTS idx_blobs_deleting ON blobs (deleting_at) WHERE deleting_at IS NOT NULL`,
+	},
+	{
+		// 按 blob 反查所有 stale 归属，回收 claim 时一次清理。
+		name: "idx_project_blobs_blob",
+		sql:  `CREATE INDEX IF NOT EXISTS idx_project_blobs_blob ON project_blobs (blob_id)`,
+	},
+	{
+		// 上传 → 路径/消息落盘之间按最近归属时间作为保护租约。
+		name: "idx_project_blobs_created",
+		sql:  `CREATE INDEX IF NOT EXISTS idx_project_blobs_created ON project_blobs (created_at)`,
+	},
+	{
+		// live ref：workspace_paths.blob_id（空 blob 不参与）。
+		name: "idx_workspace_paths_blob",
+		sql:  `CREATE INDEX IF NOT EXISTS idx_workspace_paths_blob ON workspace_paths (blob_id) WHERE blob_id <> ''`,
+	},
+	{
+		// live ref：project_outputs.blob_id（含 ArchivedAt，不误删历史可读输出）。
+		name: "idx_project_outputs_blob",
+		sql:  `CREATE INDEX IF NOT EXISTS idx_project_outputs_blob ON project_outputs (blob_id)`,
+	},
+	{
+		// live ref：活跃聊天消息 attachments[].blobId 的 JSONB 包含查询。
+		name: "idx_project_chat_messages_attachments",
+		sql:  `CREATE INDEX IF NOT EXISTS idx_project_chat_messages_attachments ON project_chat_messages USING gin (attachments jsonb_path_ops)`,
 	},
 }
 

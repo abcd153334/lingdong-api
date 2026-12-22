@@ -1,6 +1,7 @@
 package canvasapi
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -61,6 +62,20 @@ func workerScopeDB(t *testing.T) *gorm.DB {
 
 func callWorkerTree(gdb *gorm.DB, uid, pid, workerID, taskID string) *httptest.ResponseRecorder {
 	return callWorkerTreeWithOwner(uid, pid, workerID, taskID, "")
+}
+
+func callWorkerTreeDir(uid, pid, workerID, taskID, dir string) *httptest.ResponseRecorder {
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.GET("/internal/canvas/worker/projects/:pid/tree", workerTree)
+	q := "uid=" + uid + "&workerId=" + workerID + "&taskId=" + taskID
+	if dir != "" {
+		q += "&dir=" + dir
+	}
+	req := httptest.NewRequest(http.MethodGet, "/internal/canvas/worker/projects/"+pid+"/tree?"+q, nil)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	return w
 }
 
 func callWorkerTreeWithOwner(uid, pid, workerID, taskID, callID string) *httptest.ResponseRecorder {
@@ -146,6 +161,124 @@ func TestWorkerJobScopeRequiresTaskOwnership(t *testing.T) {
 		if w.Code != tc.want {
 			t.Fatalf("%s: status=%d want=%d body=%s", tc.name, w.Code, tc.want, w.Body.String())
 		}
+	}
+}
+
+// TestWorkerTerminalSessionScopeOnlySessionSubtree 守「任务终态后仅允许同一 worker 收尾会话子树」：
+// stop 取消会先把任务置 canceled，执行节点仍需把已产生的 `.agent/sessions/**` 增量落盘；
+// 但同一终态任务读写其它路径仍必须 403，避免终态任务长期持有项目写权限。
+func TestWorkerTerminalSessionScopeOnlySessionSubtree(t *testing.T) {
+	gdb := workerScopeDB(t)
+	now := time.Now()
+	const pid = "PWSC0PE5"
+	const otherPid = "PWSC0PE6"
+	for _, id := range []string{pid, otherPid} {
+		if err := gdb.Create(&model.CanvasProject{
+			ID: id, Name: id, Status: model.CanvasProjectStatusEnabled, CreatedAt: now, UpdatedAt: now,
+		}).Error; err != nil {
+			t.Fatalf("建项目失败: %v", err)
+		}
+		if err := gdb.Create(&model.ProjectMember{
+			ProjectID: id, UserID: 1, Role: model.ProjectRoleOwner, JoinedAt: now, UpdatedAt: now,
+		}).Error; err != nil {
+			t.Fatalf("建成员失败: %v", err)
+		}
+	}
+	canceled := model.CanvasTask{
+		ID: "TASK-CANCELED", ProjectID: pid, Kind: model.CanvasTaskKindAgentRun,
+		WorkerID: "worker-1", Status: model.CanvasTaskStatusCanceled,
+		CreatedBy: 1, PayerUserID: 1, CreatedAt: now,
+	}
+	queued := model.CanvasTask{
+		ID: "TASK-QUEUED2", ProjectID: pid, Kind: model.CanvasTaskKindAgentRun,
+		WorkerID: "worker-1", Status: model.CanvasTaskStatusQueued,
+		CreatedBy: 1, PayerUserID: 1, CreatedAt: now,
+	}
+	otherProject := model.CanvasTask{
+		ID: "TASK-OTHER2", ProjectID: otherPid, Kind: model.CanvasTaskKindAgentRun,
+		WorkerID: "worker-1", Status: model.CanvasTaskStatusCanceled,
+		CreatedBy: 1, PayerUserID: 1, CreatedAt: now,
+	}
+	for _, task := range []*model.CanvasTask{&canceled, &queued, &otherProject} {
+		if err := gdb.Create(task).Error; err != nil {
+			t.Fatalf("建任务失败: %v", err)
+		}
+	}
+
+	cases := []struct {
+		name     string
+		pid      string
+		workerID string
+		taskID   string
+		dir      string
+		want     int
+	}{
+		{"取消任务允许读取会话子树根", pid, "worker-1", "TASK-CANCELED", ".agent/sessions", http.StatusOK},
+		{"取消任务允许读取会话子目录", pid, "worker-1", "TASK-CANCELED", ".agent/sessions/sub", http.StatusOK},
+		{"取消任务读取会话外目录拒绝", pid, "worker-1", "TASK-CANCELED", ".agent", http.StatusForbidden},
+		{"取消任务读取工作区根拒绝", pid, "worker-1", "TASK-CANCELED", "", http.StatusForbidden},
+		{"排队任务不允许会话子树", pid, "worker-1", "TASK-QUEUED2", ".agent/sessions", http.StatusForbidden},
+		{"跨项目终态任务不允许会话子树", pid, "worker-1", "TASK-OTHER2", ".agent/sessions", http.StatusForbidden},
+		{"非任务持有者不允许会话子树", pid, "worker-2", "TASK-CANCELED", ".agent/sessions", http.StatusForbidden},
+	}
+	for _, tc := range cases {
+		w := callWorkerTreeDir("1", tc.pid, tc.workerID, tc.taskID, tc.dir)
+		if w.Code != tc.want {
+			t.Fatalf("%s: status=%d want=%d body=%s", tc.name, w.Code, tc.want, w.Body.String())
+		}
+	}
+}
+
+// TestWorkerTreeEmptyBlobHashIsEmpty 守空会话文件首次同步协议：路径索引存在但 BlobID 为空时，
+// tree 必须返回空 hash（省略），与 blobHashOf 的 CAS 令牌同源；伪造 sha256(空) 会令首次 ifMatch 恒冲突。
+func TestWorkerTreeEmptyBlobHashIsEmpty(t *testing.T) {
+	gdb := workerScopeDB(t)
+	now := time.Now()
+	const pid = "PWSC0PE7"
+	if err := gdb.Create(&model.CanvasProject{
+		ID: pid, Name: pid, Status: model.CanvasProjectStatusEnabled, CreatedAt: now, UpdatedAt: now,
+	}).Error; err != nil {
+		t.Fatalf("建项目失败: %v", err)
+	}
+	if err := gdb.Create(&model.ProjectMember{
+		ProjectID: pid, UserID: 1, Role: model.ProjectRoleOwner, JoinedAt: now, UpdatedAt: now,
+	}).Error; err != nil {
+		t.Fatalf("建成员失败: %v", err)
+	}
+	task := model.CanvasTask{
+		ID: "TASK-TREE2", ProjectID: pid, Kind: model.CanvasTaskKindAgentRun,
+		WorkerID: "worker-1", Status: model.CanvasTaskStatusRunning,
+		CreatedBy: 1, PayerUserID: 1, CreatedAt: now,
+	}
+	if err := gdb.Create(&task).Error; err != nil {
+		t.Fatalf("建任务失败: %v", err)
+	}
+	if err := gdb.Create(&model.WorkspacePath{
+		ProjectID: pid, Path: ".agent/sessions/empty.jsonl", Kind: "file", BlobID: "",
+		Version: 1, UpdatedAt: now,
+	}).Error; err != nil {
+		t.Fatalf("建空路径失败: %v", err)
+	}
+	w := callWorkerTreeDir("1", pid, "worker-1", task.ID, ".agent/sessions")
+	if w.Code != http.StatusOK {
+		t.Fatalf("tree status=%d body=%s", w.Code, w.Body.String())
+	}
+	var payload struct {
+		Data struct {
+			Files []struct {
+				Path string `json:"path"`
+				Hash string `json:"hash"`
+			} `json:"files"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("解析 tree 响应失败: %v body=%s", err, w.Body.String())
+	}
+	if len(payload.Data.Files) != 1 || payload.Data.Files[0].Path != ".agent/sessions/empty.jsonl" {
+		t.Fatalf("tree files=%+v want 空会话文件", payload.Data.Files)
+	}
+	if payload.Data.Files[0].Hash != "" {
+		t.Fatalf("空 BlobID 的 tree hash 必须为空，实际=%q", payload.Data.Files[0].Hash)
 	}
 }
 

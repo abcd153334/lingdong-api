@@ -1,7 +1,7 @@
 [
   {
     "marker_key": "builtin_presets.duomiapi",
-    "version": 5,
+    "version": 6,
     "vendor": {
       "id": "duomi",
       "name": "多米API",
@@ -184,6 +184,11 @@
           "first_last_frame": true,
           "audio": true,
           "native": true,
+          "reference_policy": {
+            "first_last_frame": {
+              "excludes_reference_audios": true
+            }
+          },
           "video_aspects": [
             "16:9",
             "9:16",
@@ -211,7 +216,23 @@
               ]
             }
           ]
-        }
+        },
+        "extra_params": [
+          {
+            "key": "generate_audio",
+            "label": "生成有声视频",
+            "type": "boolean",
+            "control": "switch",
+            "default": true,
+            "target": {
+              "in": "body",
+              "name": "generate_audio"
+            },
+            "appliesTo": [
+              "video.submit"
+            ]
+          }
+        ]
       },
       {
         "id": "doubao-seedance-2-0-fast-260128",
@@ -253,6 +274,11 @@
           "first_last_frame": true,
           "audio": true,
           "native": true,
+          "reference_policy": {
+            "first_last_frame": {
+              "excludes_reference_audios": true
+            }
+          },
           "video_aspects": [
             "16:9",
             "9:16",
@@ -280,7 +306,23 @@
               ]
             }
           ]
-        }
+        },
+        "extra_params": [
+          {
+            "key": "generate_audio",
+            "label": "生成有声视频",
+            "type": "boolean",
+            "control": "switch",
+            "default": true,
+            "target": {
+              "in": "body",
+              "name": "generate_audio"
+            },
+            "appliesTo": [
+              "video.submit"
+            ]
+          }
+        ]
       },
       {
         "id": "gemini-3.1-flash-image-preview",
@@ -1072,7 +1114,7 @@
   },
   {
     "marker_key": "builtin_presets.autodl",
-    "version": 4,
+    "version": 5,
     "vendor": {
       "id": "minimax",
       "name": "MiniMax",
@@ -1139,6 +1181,16 @@
           "ref_images_max": 9,
           "ref_audios_max": 3,
           "first_last_frame": true,
+          "reference_policy": {
+            "first_last_frame": {
+              "excludes_reference_images": true,
+              "excludes_reference_audios": true,
+              "excludes_reference_videos": true
+            },
+            "reference_audios": {
+              "requires_images": true
+            }
+          },
           "video_aspects": [
             "16:9",
             "9:16",
@@ -1249,7 +1301,7 @@
   },
   {
     "marker_key": "builtin_presets.grsai",
-    "version": 5,
+    "version": 6,
     "vendor": {
       "id": "grsai",
       "name": "Grsai",
@@ -1449,6 +1501,12 @@
           "ref_videos_max": 10,
           "first_last_frame": true,
           "audio": true,
+          "reference_policy": {
+            "first_last_frame": {
+              "excludes_reference_images": true,
+              "excludes_reference_audios": true
+            }
+          },
           "video_aspects": [
             "adaptive",
             "16:9",
@@ -1573,6 +1631,12 @@
           "ref_audios_max": 3,
           "ref_videos_max": 5,
           "first_last_frame": true,
+          "reference_policy": {
+            "first_last_frame": {
+              "excludes_reference_images": true,
+              "excludes_reference_audios": true
+            }
+          },
           "video_aspects": [
             "16:9",
             "9:16",
@@ -1633,6 +1697,13 @@
           "ref_images_max": 9,
           "ref_audios_max": 3,
           "first_last_frame": true,
+          "reference_policy": {
+            "first_last_frame": {
+              "excludes_reference_images": true,
+              "excludes_reference_audios": true,
+              "excludes_reference_videos": true
+            }
+          },
           "video_aspects": [
             "16:9",
             "9:16"

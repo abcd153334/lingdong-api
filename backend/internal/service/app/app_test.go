@@ -76,6 +76,11 @@ func TestNormalizeBrand(t *testing.T) {
 	}{
 		{"缺展示名", BrandInput{}, "展示名称必填"},
 		{"非法链接", BrandInput{DisplayName: "A", HelpURL: "javascript:alert(1)"}, "帮助文档链接必须是 http(s) 地址"},
+		{"网页端链接非法协议", BrandInput{DisplayName: "A", WebURL: "javascript:alert(1)"}, "网页端链接必须是 http(s) 地址"},
+		{"网页端链接相对路径", BrandInput{DisplayName: "A", WebURL: "/app"}, "网页端链接必须是 http(s) 地址"},
+		{"网页端链接无主机", BrandInput{DisplayName: "A", WebURL: "https://"}, "网页端链接必须是 http(s) 地址"},
+		{"网页端链接过长", BrandInput{DisplayName: "A", WebURL: "https://x.com/" + strings.Repeat("a", 500)}, "网页端链接不超过 512 个字符"},
+		{"网页端链接通过", BrandInput{DisplayName: "A", WebURL: "https://app.example.com"}, ""},
 		{"QQ 非数字", BrandInput{DisplayName: "A", QQ: "abc123"}, "QQ 号应为 5-15 位数字"},
 		{"QQ 过短", BrandInput{DisplayName: "A", QQ: "1234"}, "QQ 号应为 5-15 位数字"},
 		{"微信二维码非上传", BrandInput{DisplayName: "A", WechatQRIcon: "builtin:openai-gpt"}, "微信二维码必须上传图片"},

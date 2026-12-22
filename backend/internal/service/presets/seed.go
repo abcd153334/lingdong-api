@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"lingdong-api/internal/conf"
 	"lingdong-api/internal/model"
+	"lingdong-api/internal/modelcontract"
 	"lingdong-api/internal/pkg/logger"
 	channelsvc "lingdong-api/internal/service/channel"
 	"lingdong-api/internal/service/contractderive"
@@ -177,7 +178,7 @@ func seedGroup(gdb *gorm.DB, g presetGroup) error {
 				logger.L().Warn("写入内置模型能力规则失败", zap.String("model", m.ID), zap.Error(serr))
 				continue
 			}
-		case preset.Capability != nil || g.MarkerKey == arkPresetMarkerKey:
+		case preset.Capability != nil || len(preset.ExtraParams) > 0 || g.MarkerKey == arkPresetMarkerKey:
 			// 同 ID 模型可能先被另一组建过（跨组共享）。后组只补绑定、不重建规则，
 			// 于是它显式声明的能力（参考素材/画幅/质量/时长）会被“只补不改”丢掉。
 			// 这里把本组声明的覆盖项合并进既有规则，未声明的部分原样保留。
@@ -192,12 +193,14 @@ func seedGroup(gdb *gorm.DB, g presetGroup) error {
 			if merr != nil {
 				continue
 			}
+			// 额外参数同样按 key 合并：补齐预设新增键，但不覆盖运营已有内容。
+			mergedExtra := mergeExtraParams(existingExtra, preset.ExtraParams)
 			// 合并结果与原值等价时不写：每次启动都写一遍会让几十个模型各多一次
 			// 跨机房往返，而内容一个字节都没变。
-			if jsonSame(merged, orig) && jsonSame(extra, existingExtra) {
+			if jsonSame(merged, orig) && jsonSame(mergedExtra, existingExtra) {
 				break
 			}
-			if _, serr := contractderive.SaveConfig(gdb, m.ID, merged, existingExtra, 0, nil); serr != nil {
+			if _, serr := contractderive.SaveConfig(gdb, m.ID, merged, mergedExtra, 0, nil); serr != nil {
 				logger.L().Warn("合并内置模型能力规则失败", zap.String("model", m.ID), zap.Error(serr))
 				continue
 			}
@@ -207,6 +210,44 @@ func seedGroup(gdb *gorm.DB, g presetGroup) error {
 		}
 	}
 	return nil
+}
+
+// mergeExtraParams 把预设新增的额外参数按 key 合并进既有配置：只追加缺失键，
+// 不覆盖运营已改过的同名项；既有内容为空时直接采用预设定义。
+func mergeExtraParams(existingRaw []byte, preset []modelcontract.ParamElement) []byte {
+	if len(preset) == 0 {
+		if len(existingRaw) == 0 {
+			return []byte("[]")
+		}
+		return existingRaw
+	}
+	var current []modelcontract.ParamElement
+	if len(existingRaw) > 0 {
+		if err := json.Unmarshal(existingRaw, &current); err != nil {
+			current = nil
+		}
+	}
+	have := make(map[string]bool, len(current))
+	for _, p := range current {
+		have[p.Key] = true
+	}
+	changed := false
+	for _, p := range preset {
+		if strings.TrimSpace(p.Key) == "" || have[p.Key] {
+			continue
+		}
+		current = append(current, p)
+		have[p.Key] = true
+		changed = true
+	}
+	if !changed && len(existingRaw) > 0 {
+		return existingRaw
+	}
+	raw, err := json.Marshal(current)
+	if err != nil {
+		return existingRaw
+	}
+	return raw
 }
 
 // jsonSame 比较两段 JSON 的语义（键序、空白、nil 与空集合的差异都不算变化）。

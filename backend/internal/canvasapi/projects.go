@@ -199,11 +199,8 @@ func createProject(c *gin.Context) {
 		appID = defaultAppID()
 	}
 	settings := map[string]any{}
-	if req.CanvasSettings != nil {
-		settings["canvas"] = req.CanvasSettings
-	} else {
-		settings["canvas"] = map[string]any{}
-	}
+	creationDefaults := projectCreationCanvasDefaults(c.Request.Context(), uid)
+	settings["canvas"] = mergeNestedSlotSettings(creationDefaults, req.CanvasSettings)
 	if req.AspectRatio != "" {
 		settings["aspectRatio"] = req.AspectRatio
 	}
@@ -306,10 +303,7 @@ func patchProject(c *gin.Context) {
 		updates["name"] = name
 	}
 	if req.Settings != nil {
-		merged := projectSettings([]byte(p.Settings))
-		for key, value := range req.Settings {
-			merged[key] = value
-		}
+		merged := mergeProjectSettingsFields(projectSettings([]byte(p.Settings)), req.Settings)
 		raw, err := model.NewJSON(merged)
 		if err != nil {
 			response.FailDef(c, errs.Internal)
@@ -336,7 +330,7 @@ func patchProject(c *gin.Context) {
 
 // deleteProject DELETE /api/canvas/projects/:pid
 //
-// 硬删除：取消执行面 → 删目录 → 事务内清映射/任务/队列/作业/项目行 → 立即真删长期文件。
+// 硬删除：取消执行面 → 事务内锁项目行、清协作域映射/任务/队列/项目行 → 登记无引用 blob 待回收。
 // 幂等：项目行不存在时也清理残留（半删目录、孤儿映射），重复删除返回成功。
 func deleteProject(c *gin.Context) {
 	uid := c.GetUint64("user_id")

@@ -138,12 +138,14 @@ func cloudEntryFrom(snap *contract.Snapshot, modelID string) (ModelEntry, bool) 
 
 // cloudEntryOf 把契约元素投影成执行期条目（唯一转换点）。
 func cloudEntryOf(element modelcontract.ModelElement) ModelEntry {
+	imageEdit := element.Capabilities.Image != nil && element.Capabilities.Image.Edit
 	return ModelEntry{
 		ID:         cloudEntryPrefix + element.Model,
 		VendorID:   CloudVendorID,
 		ModelID:    element.Model,
 		Capability: string(element.Capability),
 		Enabled:    true,
+		ImageEdit:  imageEdit,
 	}
 }
 
