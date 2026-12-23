@@ -142,6 +142,19 @@ func KickCanvasTasks(_ context.Context) {
 		}
 		go func(v *tasks.TaskView) {
 			defer func() { <-canvasTaskSlots }()
+			// 单条任务的 panic 必须在本协程内吃掉：漏出去就是整个进程退出，
+			// 正在执行的其它任务与全部 API 请求一起中断（与 worker 任务轮询同口径）。
+			defer func() {
+				if r := recover(); r != nil {
+					logger.L().Error("画布媒体任务 panic（已隔离）",
+						zap.Bool("canvas_task_panic", true), zap.String("task_id", v.ID),
+						zap.Any("panic", r), zap.Stack("stack"))
+					func() {
+						defer func() { _ = recover() }()
+						canvasTaskFail(v, "generation_failed", "生成失败，请稍后重试", false)
+					}()
+				}
+			}()
 			runCanvasTask(v)
 		}(view)
 	}

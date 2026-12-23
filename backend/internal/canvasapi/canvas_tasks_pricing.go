@@ -143,6 +143,8 @@ func quoteCanvasImage(ctx context.Context, element modelcontract.ModelElement, m
 	q, err := task.QuoteAsync(ctx, task.QuoteInput{
 		Model: modelID, Body: raw, ExpectModality: "image",
 		EndpointKey: "images/generations", Group: "default",
+		// 画布图片走同步执行（relay.ExecuteCanvasImageNoBilling），能力预检按同步端点判定。
+		Sync: true,
 	})
 	if err != nil {
 		return tasks.PricedItem{}, wrapCanvasPricingErr(err)

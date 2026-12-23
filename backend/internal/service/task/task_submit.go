@@ -108,7 +108,7 @@ func Submit(ctx context.Context, in SubmitInput) (*model.Task, error) {
 		return nil, ErrModalityNotAllowed
 	}
 
-	priced, err := priceAndRoute(ctx, cat, in.Req, item, modality, in.Group, in.EndpointKey)
+	priced, err := priceAndRoute(ctx, cat, in.Req, item, modality, in.Group, in.EndpointKey, false)
 	if err != nil {
 		return nil, err
 	}

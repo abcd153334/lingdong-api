@@ -75,7 +75,12 @@ var (
 	// 以前它表现为一个 502「渠道配置错误」——用户以为是平台挂了，运维去查渠道，
 	// 而真实答案在请求体里（去掉 async 就能用）。
 	ErrAsyncUnsupported = errors.New("task: 该模型的渠道不支持异步任务")
-	ErrUpstreamSubmit   = errors.New("task: 上游提交失败")
+	// ErrSyncUnsupported 表示「这个模型的渠道接不了同步端点」（画布图片走同步执行）。
+	//
+	// 与 ErrAsyncUnsupported 对称：同步/异步是两类互斥的渠道能力，
+	// 预检必须按实际执行方式判定，不能拿异步能力去拦同步调用。
+	ErrSyncUnsupported = errors.New("task: 该模型的渠道不支持同步调用")
+	ErrUpstreamSubmit  = errors.New("task: 上游提交失败")
 	// ErrRateLimited 表示候选渠道全部被限流（一次上游都没打出去）。
 	// 与 ErrUpstreamSubmit 必须分开：前者对外 429（等几秒再来），后者 5xx（报障）。
 	ErrRateLimited   = errors.New("task: 渠道限流")

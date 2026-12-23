@@ -21,13 +21,17 @@ type pricedRequest struct {
 	candidates []relay.Candidate
 }
 
-// priceAndRoute 是异步请求「定价 + 契约校验 + 路由预检」的唯一实现：提交与报价共用。
+// priceAndRoute 是定价 + 契约校验 + 路由预检的唯一实现：提交与报价共用。
+//
+// syncExec=true 表示本次按同步端点执行（画布图片走 relay 同步链路），
+// 路由能力预检按同步能力判定；false 保持原有的异步任务端点预检。
 func priceAndRoute(
 	ctx context.Context,
 	cat *pricing.Snapshot,
 	req *SubmitRequest,
 	item *pricing.ModelItem,
 	modality, rawGroup, endpointKey string,
+	syncExec bool,
 ) (*pricedRequest, error) {
 	group := strings.TrimSpace(rawGroup)
 	if group == "" {
@@ -81,33 +85,61 @@ func priceAndRoute(
 	if len(candidates) == 0 {
 		return nil, ErrNoChannel
 	}
-	// 异步能力预检：候选渠道里至少要有一个承接入站端点，否则这次 async 必然 502。
+	// 端点能力预检：候选渠道里至少要有一个承接该端点的执行方式，否则冻结后必然失败。
 	// 放在冻结之前 —— 钱、任务行、出站尝试都不该为"注定无人承接"的请求发生。
-	if key := strings.TrimSpace(endpointKey); key != "" {
-		supported := false
-		for _, c := range candidates {
-			if c.Channel != nil && relay.TaskEndpointSupported(c.AdapterID, key) {
-				supported = true
-				break
-			}
+	// 同步执行（画布图片）判同步能力；异步任务判异步端点能力，两者不可混用。
+	if key := strings.TrimSpace(endpointKey); key != "" && !endpointCandidatesSupported(candidates, key, syncExec) {
+		if syncExec {
+			return nil, fmt.Errorf("%w：模型 %s 的渠道不支持同步端点 %s", ErrSyncUnsupported, req.Model, key)
 		}
-		if !supported {
-			return nil, fmt.Errorf("%w：模型 %s 的渠道只支持同步调用，请去掉 async 按同步请求",
-				ErrAsyncUnsupported, req.Model)
-		}
+		return nil, fmt.Errorf("%w：模型 %s 的渠道只支持同步调用，请去掉 async 按同步请求",
+			ErrAsyncUnsupported, req.Model)
 	}
 	return &pricedRequest{
 		group: group, snapshot: snap, usage: usage, amount: amount, candidates: candidates,
 	}, nil
 }
 
-// QuoteInput 是异步请求报价输入（不落库、不冻结）。
+// endpointCandidatesSupported 判断候选渠道里是否至少有一个承接该端点的调用方式。
+//
+// syncExec=true 按同步端点能力判定（如画布图片走同步执行）；
+// syncExec=false 按异步任务端点能力判定。endpointKey 为空视为不需要端点预检。
+func endpointCandidatesSupported(candidates []relay.Candidate, endpointKey string, syncExec bool) bool {
+	key := strings.TrimSpace(endpointKey)
+	if key == "" {
+		return true
+	}
+	var kind relay.EndpointKind
+	var kindOK bool
+	if syncExec {
+		kind, kindOK = relay.EndpointKindByPath(key)
+	}
+	for _, c := range candidates {
+		if c.Channel == nil {
+			continue
+		}
+		if syncExec {
+			if kindOK && relay.SupportsEndpointOn(c.AdapterID, kind) {
+				return true
+			}
+			continue
+		}
+		if relay.TaskEndpointSupported(c.AdapterID, key) {
+			return true
+		}
+	}
+	return false
+}
+
+// QuoteInput 是报价输入（不落库、不冻结）。
 type QuoteInput struct {
 	Model          string
 	Body           []byte
 	ExpectModality string
 	EndpointKey    string
 	Group          string
+	// Sync 表示按同步端点执行（画布图片）；零值 false 保持异步任务预检。
+	Sync bool
 }
 
 // QuoteResult 是异步请求的报价结果。
@@ -149,7 +181,7 @@ func QuoteAsync(ctx context.Context, in QuoteInput) (*QuoteResult, error) {
 	if want := strings.TrimSpace(in.ExpectModality); want != "" && modality != want {
 		return nil, fmt.Errorf("%w：模型 %s 的模态是 %s，不能用于 %s 任务", ErrInvalidParam, req.Model, modality, want)
 	}
-	priced, err := priceAndRoute(ctx, cat, req, item, modality, in.Group, in.EndpointKey)
+	priced, err := priceAndRoute(ctx, cat, req, item, modality, in.Group, in.EndpointKey, in.Sync)
 	if err != nil {
 		return nil, err
 	}
