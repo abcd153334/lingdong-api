@@ -230,6 +230,8 @@ func (s *ossStore) mapErr(err error) error {
 			return ErrBackendGone
 		case se.StatusCode == http.StatusNotFound, se.Code == "NoSuchKey", se.Code == "NoSuchObject":
 			return ErrObjectNotFound
+		case se.StatusCode == http.StatusRequestedRangeNotSatisfiable, se.Code == "InvalidRange":
+			return ErrRangeNotSatisfiable
 		case se.StatusCode == http.StatusForbidden, se.Code == "InvalidAccessKeyId",
 			se.Code == "SignatureDoesNotMatch", se.Code == "AccessDenied", se.Code == "SecurityTokenExpired":
 			// 只回错误码，不回显 AK/签名原文（错误串会进日志与任务详情）。

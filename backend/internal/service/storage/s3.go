@@ -318,6 +318,11 @@ func (s *s3Store) OpenRange(ctx context.Context, key string, offset, length int6
 		cancel()
 		return nil, ErrObjectNotFound
 	}
+	if resp.StatusCode == http.StatusRequestedRangeNotSatisfiable {
+		resp.Body.Close()
+		cancel()
+		return nil, ErrRangeNotSatisfiable
+	}
 	// 206 是正常区间响应；部分实现忽略 Range 直接回 200 全量，也接受（由调用方按长度截断）。
 	if resp.StatusCode != http.StatusPartialContent && resp.StatusCode/100 != 2 {
 		defer resp.Body.Close()

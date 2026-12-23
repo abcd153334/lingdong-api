@@ -469,6 +469,11 @@ func openRefContent(ctx context.Context, ref storage.Ref, objectSize int64, offs
 		return body, size, size, nil
 	}
 	total := objectSize
+	// 起点越界：统一返回空体 + 总长度，由调用方既有的 `start >= Total` 分支输出 416。
+	// 先按记录长度短路，避免无意义的云存储请求；后端仍报越界（例如长度记录过期）时同样归一。
+	if total > 0 && offset >= total {
+		return io.NopCloser(strings.NewReader("")), 0, total, nil
+	}
 	if total > 0 {
 		body, err := storage.OpenRangeRef(ctx, ref, offset, length)
 		switch {
@@ -478,6 +483,8 @@ func openRefContent(ctx context.Context, ref storage.Ref, objectSize int64, offs
 				size = total - offset
 			}
 			return body, size, total, nil
+		case errors.Is(err, storage.ErrRangeNotSatisfiable):
+			return io.NopCloser(strings.NewReader("")), 0, total, nil
 		case errors.Is(err, storage.ErrRangeUnsupported):
 			// 落到下面的「全量 + 跳过前缀」：语义正确，只是多读一些字节。
 		case errors.Is(err, storage.ErrObjectNotFound):
@@ -491,6 +498,10 @@ func openRefContent(ctx context.Context, ref storage.Ref, objectSize int64, offs
 	body, size, err := storage.OpenRef(ctx, ref)
 	if err != nil {
 		return nil, 0, 0, err
+	}
+	if size > 0 && offset >= size {
+		body.Close()
+		return io.NopCloser(strings.NewReader("")), 0, size, nil
 	}
 	if offset > 0 {
 		if _, err := io.CopyN(io.Discard, body, offset); err != nil {

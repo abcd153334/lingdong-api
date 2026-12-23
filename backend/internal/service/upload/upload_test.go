@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -20,6 +21,7 @@ import (
 	"lingdong-api/internal/db"
 	"lingdong-api/internal/model"
 	"lingdong-api/internal/pkg/uploadcfg"
+	"lingdong-api/internal/service/storage"
 )
 
 // ---------- 纯函数用例 ----------
@@ -658,5 +660,19 @@ func TestCreateCompressedMetadata(t *testing.T) {
 	}
 	if rec.SizeBytes >= int64(len(body)) {
 		t.Fatalf("记录体积应是压缩后的字节数：rec=%d 原始=%d", rec.SizeBytes, len(body))
+	}
+}
+
+// TestOpenRefContentBeyondEndReturnsEmpty 复现越界 Range 缺陷：以前会请求云后端并把
+// 416 当成存储不可用（对外 503）；现在直接返回空体 + 总长度，由调用方输出 416。
+func TestOpenRefContentBeyondEndReturnsEmpty(t *testing.T) {
+	body, size, total, err := openRefContent(context.Background(), storage.Ref{Backend: "missing"}, 10, 10, 4, true)
+	if err != nil {
+		t.Fatalf("越界区间不应返回错误: %v", err)
+	}
+	defer body.Close()
+	got, _ := io.ReadAll(body)
+	if len(got) != 0 || size != 0 || total != 10 {
+		t.Fatalf("越界区间应返回空体与总数 10，实际 body=%q size=%d total=%d", got, size, total)
 	}
 }

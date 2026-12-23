@@ -5,7 +5,11 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net/http"
 	"testing"
+
+	"github.com/aliyun/aliyun-oss-go-sdk/oss"
+	"github.com/tencentyun/cos-go-sdk-v5"
 )
 
 // TestLocalOpenRange 验证本地存储的区间读取（B1-4：播放器拖动进度条依赖它）。
@@ -57,5 +61,21 @@ func TestLocalStoreImplementsRangeOpener(t *testing.T) {
 	var s Store = &localStore{root: t.TempDir()}
 	if _, ok := s.(RangeOpener); !ok {
 		t.Fatal("localStore 必须实现 RangeOpener")
+	}
+}
+
+// TestCloudRangeErrorsNormalizeToNotSatisfiable 验证云后端 416/InvalidRange 归一到
+// ErrRangeNotSatisfiable，而不是 ErrUnavailable（否则对外会被映射为 503）。
+func TestCloudRangeErrorsNormalizeToNotSatisfiable(t *testing.T) {
+	cosStore := &cosStore{name: "cos"}
+	cosErr := &cos.ErrorResponse{Code: "InvalidRange", Response: &http.Response{StatusCode: http.StatusRequestedRangeNotSatisfiable}}
+	if err := cosStore.mapErr(cosErr); !errors.Is(err, ErrRangeNotSatisfiable) {
+		t.Fatalf("COS 416 应归 ErrRangeNotSatisfiable，实际 %v", err)
+	}
+
+	ossStore := &ossStore{name: "oss"}
+	ossErr := oss.ServiceError{Code: "InvalidRange", StatusCode: http.StatusRequestedRangeNotSatisfiable}
+	if err := ossStore.mapErr(ossErr); !errors.Is(err, ErrRangeNotSatisfiable) {
+		t.Fatalf("OSS 416 应归 ErrRangeNotSatisfiable，实际 %v", err)
 	}
 }

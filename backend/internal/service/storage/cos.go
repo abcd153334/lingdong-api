@@ -219,6 +219,8 @@ func (s *cosStore) mapErr(err error) error {
 			return ErrBackendGone
 		case status == http.StatusNotFound, code == "NoSuchKey":
 			return ErrObjectNotFound
+		case status == http.StatusRequestedRangeNotSatisfiable, code == "InvalidRange":
+			return ErrRangeNotSatisfiable
 		case status == http.StatusForbidden, code == "AccessDenied",
 			code == "InvalidAccessKeyId", code == "SignatureDoesNotMatch":
 			// 只回错误码，不回显密钥/签名原文。

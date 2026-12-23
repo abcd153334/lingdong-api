@@ -42,6 +42,11 @@ var (
 	ErrNeedLength = errors.New("storage: 写入必须提供真实长度")
 	// ErrRangeUnsupported 表示后端不支持区间读取，调用方应降级为全量读取。
 	ErrRangeUnsupported = errors.New("storage: 后端不支持区间读取")
+	// ErrRangeNotSatisfiable 表示请求的区间起点超出对象长度（对外 416）。
+	//
+	// 与 ErrRangeUnsupported 严格区分：前者是「后端不会做 Range」（可降级全量），
+	// 后者是「区间本身越界」（必须 416 + bytes */total，不能降级成全量跳过失败）。
+	ErrRangeNotSatisfiable = errors.New("storage: 请求的字节范围不可满足")
 	// ErrInvalidKey 表示对象 key 非法（越界路径）。
 	ErrInvalidKey = errors.New("storage: 非法对象 key")
 	// ErrNotConfigured 表示 system_config 里没有可用的 storage 配置。
