@@ -72,6 +72,7 @@ func registerMediaLibrary(g *gin.RouterGroup) {
 	ml.POST("", mediaLibraryUpload)
 	ml.POST("/remove", mediaLibraryRemove)
 	ml.POST("/batch", mediaLibraryBatch)
+	ml.GET("/archive", mediaLibraryArchive)
 	ml.GET("/groups", mediaGroupList)
 	ml.POST("/groups", mediaGroupCreate)
 	ml.POST("/groups/reorder", mediaGroupReorder)

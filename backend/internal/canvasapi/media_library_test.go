@@ -44,6 +44,7 @@ func TestMediaLibraryRoutesRegister(t *testing.T) {
 		"POST /api/canvas/media-library",
 		"POST /api/canvas/media-library/remove",
 		"POST /api/canvas/media-library/batch",
+		"GET /api/canvas/media-library/archive",
 		"GET /api/canvas/media-library/groups",
 		"POST /api/canvas/media-library/groups",
 		"POST /api/canvas/media-library/groups/reorder",
