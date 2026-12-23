@@ -1,6 +1,7 @@
 package textx
 
 import (
+	"net/url"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -91,5 +92,25 @@ func TestTruncateRunesRepairsInvalidUTF8(t *testing.T) {
 		if n := utf8.RuneCountInString(got); n > 10 {
 			t.Fatalf("%s 截断后 %d 字符，超过 10", name, n)
 		}
+	}
+}
+
+func TestRedactValuesRedactsMediaTicketAndRealtimeTicket(t *testing.T) {
+	q := url.Values{
+		"mt":     {"ldm_secret"},
+		"ticket": {"ws_secret"},
+		"path":   {"assets/a.png"},
+		"MT":     {"ldm_upper"},
+	}
+	if !RedactValues(q) {
+		t.Fatal("应发生脱敏")
+	}
+	for _, key := range []string{"mt", "ticket", "MT"} {
+		if got := q.Get(key); got != "REDACTED" {
+			t.Fatalf("%s 应被脱敏，实际 %q", key, got)
+		}
+	}
+	if got := q.Get("path"); got != "assets/a.png" {
+		t.Fatalf("普通参数不应被改动，实际 %q", got)
 	}
 }

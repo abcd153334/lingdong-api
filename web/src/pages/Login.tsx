@@ -179,9 +179,11 @@ export function Login() {
     // 关闭门户时只认管理台内的回跳 —— `/home` 之类是门户守卫塞进来的，
     // 落地必被守卫再弹一次。
     const next = new URLSearchParams(window.location.search).get("redirect");
-    const accepted = open
+    const oauthAuthorize =
+      next && /^\/api\/oauth\/authorize(?:\?|$)/.test(next) && !next.startsWith("//");
+    const accepted = oauthAuthorize || (open
       ? next && next.startsWith("/") && !next.startsWith("//")
-      : next && next.startsWith("/admin/");
+      : next && next.startsWith("/admin/"));
     if (accepted && next) {
       window.location.assign(next);
       return;

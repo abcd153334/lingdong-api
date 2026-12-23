@@ -52,14 +52,14 @@ func TestReservedDocumentPaths(t *testing.T) {
 			t.Fatalf("客户端保留路径应拒绝: %s", p)
 		}
 	}
-	allowed := []string{"assets/n1/a.png", "assets/trumanMap/kiln/session/a.json", "assets/n1/scene.json", "notes.md"}
+	allowed := []string{"assets/n1/a.png", "assets/previz/kiln/session/a.json", "assets/n1/scene.json", "notes.md"}
 	for _, p := range allowed {
 		if IsReservedDocumentPath(p) {
 			t.Fatalf("普通素材路径不应拒绝: %s", p)
 		}
 	}
 	// worker internal：允许 .agent/** 与 assets/** 会话/场景 JSON；仍禁止画布 JSON/正文/project.json。
-	for _, p := range []string{".agent/sessions/a.jsonl", "assets/trumanMap/kiln/session/a.json", "assets/n1/out.mp4"} {
+	for _, p := range []string{".agent/sessions/a.jsonl", "assets/previz/kiln/session/a.json", "assets/n1/out.mp4"} {
 		if !IsWorkerWritablePath(p) {
 			t.Fatalf("worker 合法写入被拒: %s", p)
 		}

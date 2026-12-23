@@ -15,10 +15,11 @@
 
 ## Web 端独立静态站（跨域）
 
-Web 端（画布 SPA）不再由服务端内嵌 `/canvas/`，独立部署到同站子域（如 `app.example.com`）。
-静态站配置、`config.js` 与管理台站点设置统一由主仓库生成：根 `.env` 两行配置后执行
-`pnpm build:web`，按 `apps/desktop/out/web-deploy/宝塔部署说明.txt` 操作；完整说明见主仓库
-`docs/guides/web-bt-deploy.md`。本仓库入口层只负责 API 域名反代（见下）。
+Web 端（画布 SPA）不再由服务端内嵌 `/canvas/`，独立部署到同站子域或独立域名（如 `web.example.com`）。
+部署不需要修改 API 入口的 Nginx：在主仓库执行 `pnpm build:web` 后，把 `apps/desktop/out/web`
+全部文件上传到宝塔静态站点根目录，按产物内附的 `宝塔部署说明.txt` 操作（修改 `config.js`
+并在本仓库 `deploy/.env` 配置 `LD_ALLOWED_ORIGINS`，执行 `bash deploy/ld.sh up` 生效）。
+完整说明见主仓库 `docs/guides/web-bt-deploy.md`。本仓库入口层只负责 API 域名反代（见下）。
 
 ## 两种入口，选一种
 

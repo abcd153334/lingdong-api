@@ -25,11 +25,13 @@ COPY deploy/canvas-worker/onnxWorker.js ./onnxWorker.js
 COPY deploy/canvas-worker/assets ./assets
 
 # Kiln 运行时：独立目录，只在领 kiln 作业的实例里使用。
-# 桥文件与 node_modules 由构建脚本从桌面资源同步过来，版本与哈希必须一致。
+# 仓库只提交 package.json/package-lock.json/evaluatorBridge.mjs；镜像构建按 lock 安装完整依赖，
+# 并在镜像内做版本/桥哈希/模块导入冒烟，缺失或版本不符直接让镜像构建失败。
 COPY deploy/canvas-worker/kiln/package.json ./kiln/package.json
 COPY deploy/canvas-worker/kiln/package-lock.json ./kiln/package-lock.json
 COPY deploy/canvas-worker/kiln/evaluatorBridge.mjs ./kiln/evaluatorBridge.mjs
 RUN cd /app/kiln && npm ci --omit=dev --ignore-scripts --no-audit --no-fund \
+ && node --input-type=module -e "import {readFileSync} from 'node:fs'; import {createHash} from 'node:crypto'; const v=JSON.parse(readFileSync('node_modules/@instruktlabs/kiln/package.json','utf8')).version; if(v!=='1.6.0') throw new Error('kiln version '+v); const h=createHash('sha256').update(readFileSync('evaluatorBridge.mjs')).digest('hex'); if(h!=='7692ea55bcc31092ede8a21da9ee29c319e554008db4da54d31136ba685e5574') throw new Error('kiln bridge hash '+h); const prim=await import('@instruktlabs/kiln/primitives'); if(typeof prim.buildSandboxGlobals!=='function') throw new Error('kiln primitives'); await import('@instruktlabs/kiln/evaluator'); await import('@instruktlabs/kiln/mcp'); console.log('kiln runtime ok');" \
  && npm cache clean --force
 
 ENV NODE_ENV=production \

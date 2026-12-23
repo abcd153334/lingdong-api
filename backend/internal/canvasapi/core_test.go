@@ -10,13 +10,13 @@ import (
 
 func TestNormalizeRel(t *testing.T) {
 	ok := map[string]string{
-		"":                       "",
-		"画布1.json":               "画布1.json",
-		"assets/a.png":           "assets/a.png",
-		"assets\\a.png":          "assets/a.png",
-		"assets/./a.png":         "assets/a.png",
-		"assets/node/../a.png":   "assets/a.png",
-		"assets/trumanMap/x.glb": "assets/trumanMap/x.glb",
+		"":                     "",
+		"画布1.json":             "画布1.json",
+		"assets/a.png":         "assets/a.png",
+		"assets\\a.png":        "assets/a.png",
+		"assets/./a.png":       "assets/a.png",
+		"assets/node/../a.png": "assets/a.png",
+		"assets/previz/x.glb":  "assets/previz/x.glb",
 	}
 	for input, want := range ok {
 		got, err := normalizeRel(input)

@@ -466,6 +466,8 @@ func models() []any {
 		// 认证域：会话是登录态的唯一真相源；auth_events 是认证事件流（与 admin_audit 分开）；
 		// 两张 MFA 表在批次 A 就建好（索引依赖表存在），业务逻辑随后接。
 		&model.UserSession{},
+		&model.WebOAuthCode{},
+		&model.WebAccessToken{},
 		&model.AuthEvent{},
 		&model.UserMFA{},
 		&model.UserMFABackupCode{},

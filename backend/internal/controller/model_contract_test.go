@@ -123,6 +123,28 @@ func TestModelContractByModel(t *testing.T) {
 	}
 }
 
+func TestModelContractsIgnoresSessionBearer(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	snap := fakeContractSnapshot()
+	stubContract(t, snap)
+
+	for _, token := range []string{"lda_web-token", "lds_session-ticket"} {
+		c, w := newContractContext(http.MethodGet, "/api/model-contracts")
+		c.Request.Header.Set("Authorization", "Bearer "+token)
+		ModelContracts(c)
+		if w.Code != http.StatusOK {
+			t.Fatalf("会话类 Bearer %q 不应被当作 API KEY 拒绝，实际 %d body=%s", token, w.Code, w.Body.String())
+		}
+		var envelope modelcontract.ModelContract
+		if err := json.Unmarshal(w.Body.Bytes(), &envelope); err != nil {
+			t.Fatalf("decode envelope: %v", err)
+		}
+		if len(envelope.Models) != 1 || envelope.Models[0].Model != "m1" {
+			t.Fatalf("应返回完整公开目录，实际 %+v", envelope.Models)
+		}
+	}
+}
+
 func TestModelContractsInvalidKey401(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	stubContract(t, fakeContractSnapshot())

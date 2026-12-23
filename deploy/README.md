@@ -3,10 +3,13 @@
 > 这份文档从“一台空服务器”讲到“网站可用”。命令都可以直接复制。
 > 遇到问题先看最后一节「常见问题」。
 >
-> **Web 创作端已独立部署**：本仓库不再内嵌 `/canvas/` 静态页；Web 端静态产物（`out/web`）
-> 由独立同站子域托管，构建配置与宝塔站点配置统一由主仓库 `pnpm build:web` 生成，说明见主仓库
-> `docs/guides/web-bt-deploy.md`。服务端自动信任管理台站点地址 `site_url`，标准部署无需修改
-> 服务端 `.env`；`LD_ALLOWED_ORIGINS` 仅额外多个 Web 域名时可选。
+> **Web 创作端已独立部署**：本仓库不再内嵌 `/canvas/` 静态页；Web 端静态产物（`out/web`，
+> 内附 `宝塔部署说明.txt`）是独立静态应用：跨注册域部署只需在 Web 根 `config.js` 配置 `apiBase`，
+> 并在本仓库 `deploy/.env` 配置 `LD_ALLOWED_ORIGINS`（精确 https 来源，用于 CORS/OAuth redirect/WS/媒体 CORS），
+> 改完执行 `bash deploy/ld.sh up` 生效（`restart` 不会读取新配置）；浏览器业务
+> 请求走 Bearer 独立面（`/api/oauth/*`、`/api/web/*`、`/api/canvas-desktop/*`、`/api/apps/*`），
+> 认证为 API 域统一登录 + OAuth PKCE，无第三方 Cookie/CSRF，无需改 Nginx。同源部署 `apiBase` 留空并使用 `/canvas/` 子目录。
+> 面向非开发者的完整步骤见主仓库 `docs/guides/web-bt-deploy.md`。
 
 ## 目录
 

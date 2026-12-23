@@ -16,7 +16,7 @@ lines.on("line", line => {
     try {
       const result=await renderGLBViaSubprocess(input.code,input.options,{...input.controls,signal:controller.signal,maxHeapMb:512});
       if(result.tris>50000) throw new Error("模型超过 50000 个三角形，请降低几何细分或拆分资产");
-      process.stdout.write(JSON.stringify(encodeRenderResultV2("toonflowKiln",result)));
+      process.stdout.write(JSON.stringify(encodeRenderResultV2("lingdongKiln",result)));
     } catch(error) {
       process.exitCode=1;
       process.stderr.write(error instanceof Error?error.message:"Kiln 编译失败");

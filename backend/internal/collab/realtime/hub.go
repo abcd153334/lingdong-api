@@ -26,7 +26,6 @@ import (
 	"lingdong-api/internal/model"
 	"lingdong-api/internal/pkg/errs"
 	"lingdong-api/internal/pkg/logger"
-	"lingdong-api/internal/pkg/sitecfg"
 	"lingdong-api/internal/pkg/siteurl"
 )
 
@@ -380,14 +379,7 @@ func defaultOriginAllowed(r *http.Request, origin string) bool {
 	if originHostname == reqHostname {
 		return true
 	}
-	for _, h := range sitecfg.Load().Hosts() {
-		hh := strings.ToLower(h)
-		if hh == originHost || hh == originHostname {
-			return true
-		}
-	}
-	// 与 CORS/CSRF 共用同一份浏览器来源判定：LD_ALLOWED_ORIGINS 或管理台站点地址
-	// （site_url，独立部署的 Web 域名）都会放行。
+	// 与 CORS/CSRF 共用同一份浏览器来源判定：只认 LD_ALLOWED_ORIGINS。
 	return siteurl.BrowserOriginAllowed(origin)
 }
 

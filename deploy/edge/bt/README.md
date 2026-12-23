@@ -2,8 +2,8 @@
 
 > 主部署流程见 [`deploy/README.md`](../../README.md)。本文只讲宝塔这一种 HTTPS 入口。
 >
-> Web 创作端是独立纯静态站点，不在这里配置：由主仓库 `pnpm build:web` 生成 `宝塔-Web站点.conf`，
-> 见主仓库 `docs/guides/web-bt-deploy.md`。
+> Web 创作端是独立纯静态站点，不在这里配置：主仓库执行 `pnpm build:web` 后上传 `out/web`
+> （内附 `宝塔部署说明.txt`），跨域部署无需修改 Nginx，按主仓库 `docs/guides/web-bt-deploy.md` 操作。
 
 ## 4 步操作
 

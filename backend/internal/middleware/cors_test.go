@@ -1,7 +1,6 @@
 package middleware
 
 import (
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -84,56 +83,5 @@ func TestCORSExposesHeadersAndAllowsCrossOrigin(t *testing.T) {
 	r.ServeHTTP(evil, ereq)
 	if got := evil.Header().Get("Access-Control-Allow-Origin"); got != "" {
 		t.Fatalf("恶意来源不应获得 Allow-Origin，实际 %q", got)
-	}
-}
-
-// TestCORSAllowsSiteURLWithoutEnvOrigins 守住“标准宝塔部署不改服务端 .env”：
-// 只在管理台填了站点地址（site_url），CORS 也必须放行该 Web 来源。
-func TestCORSAllowsSiteURLWithoutEnvOrigins(t *testing.T) {
-	oldApp, hadApp := os.LookupEnv("APP_ENV")
-	oldOrigins, hadOrigins := os.LookupEnv("LD_ALLOWED_ORIGINS")
-	prev := conf.System().All()
-	_ = os.Setenv("APP_ENV", "prod")
-	_ = os.Unsetenv("LD_ALLOWED_ORIGINS")
-	conf.Load()
-	t.Cleanup(func() {
-		conf.System().Reload(prev)
-		if hadApp {
-			_ = os.Setenv("APP_ENV", oldApp)
-		} else {
-			_ = os.Unsetenv("APP_ENV")
-		}
-		if hadOrigins {
-			_ = os.Setenv("LD_ALLOWED_ORIGINS", oldOrigins)
-		} else {
-			_ = os.Unsetenv("LD_ALLOWED_ORIGINS")
-		}
-		conf.Load()
-	})
-	raw, err := json.Marshal(map[string]any{"site_url": "https://app.example.com"})
-	if err != nil {
-		t.Fatalf("构造 site 配置失败：%v", err)
-	}
-	conf.System().Reload(map[string]json.RawMessage{"site": raw})
-
-	gin.SetMode(gin.TestMode)
-	r := gin.New()
-	r.Use(CORS())
-	r.GET("/api/ping", func(c *gin.Context) { c.Status(http.StatusOK) })
-
-	w := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "https://api.example.com/api/ping", nil)
-	req.Header.Set("Origin", "https://app.example.com")
-	r.ServeHTTP(w, req)
-	if got := w.Header().Get("Access-Control-Allow-Origin"); got != "https://app.example.com" {
-		t.Fatalf("site_url 对应的 Web 来源应获得 Allow-Origin，实际 %q", got)
-	}
-
-	evil := httptest.NewRecorder()
-	ereq := httptest.NewRequest(http.MethodGet, "https://api.example.com/api/ping", nil)
-	ereq.Header.Set("Origin", "https://evil.example.com")
-	r.ServeHTTP(evil, ereq)
-	if got := evil.Header().Get("Access-Control-Allow-Origin"); got != "" {
-		t.Fatalf("未登记来源不应获得 Allow-Origin，实际 %q", got)
 	}
 }

@@ -110,8 +110,12 @@ func agentRun(c *gin.Context) {
 		response.FailDef(c, errs.InvalidParam)
 		return
 	}
-	// 与桌面一致：纯附件/纯提及消息允许没有正文；三者全空才是无效请求。
-	if strings.TrimSpace(in.Prompt) == "" && rawListLen(in.Attachments) == 0 && rawListLen(in.Mentions) == 0 {
+	if !rawGoalStartEmpty(in.GoalStart) && !hasAgentGoalStart(in.GoalStart) {
+		response.FailDef(c, errs.InvalidParam)
+		return
+	}
+	// 与桌面/运行时一致：空正文仅允许用于恢复目标的隐藏续轮（goalStart 合法且无附件/提及）。
+	if !agentPromptAllowed(in) {
 		response.FailDef(c, errs.InvalidParam)
 		return
 	}
@@ -488,4 +492,47 @@ func rawListLen(raw json.RawMessage) int {
 		return 0
 	}
 	return len(list)
+}
+
+// rawGoalStartEmpty 判断 goalStart 是否未提供（缺失或 null）。
+func rawGoalStartEmpty(raw json.RawMessage) bool {
+	if len(raw) == 0 {
+		return true
+	}
+	return strings.TrimSpace(string(raw)) == "null"
+}
+
+// hasAgentGoalStart 校验 goalStart 形状：对象 {id 非空字符串, revision 正整数}。
+func hasAgentGoalStart(raw json.RawMessage) bool {
+	if rawGoalStartEmpty(raw) {
+		return false
+	}
+	var ref struct {
+		ID       string `json:"id"`
+		Revision int    `json:"revision"`
+	}
+	if json.Unmarshal(raw, &ref) != nil {
+		return false
+	}
+	return strings.TrimSpace(ref.ID) != "" && ref.Revision > 0
+}
+
+// rawListEmpty 判断列表字段是否为空：缺失/null/空数组为空，坏数据或非数组视为非空。
+func rawListEmpty(raw json.RawMessage) bool {
+	if len(raw) == 0 || strings.TrimSpace(string(raw)) == "null" {
+		return true
+	}
+	var list []json.RawMessage
+	if json.Unmarshal(raw, &list) != nil {
+		return false
+	}
+	return len(list) == 0
+}
+
+// agentPromptAllowed 与桌面 IPC/运行时一致：非空正文，或 goalStart 合法且无附件/提及。
+func agentPromptAllowed(in agentRunInput) bool {
+	if strings.TrimSpace(in.Prompt) != "" {
+		return true
+	}
+	return hasAgentGoalStart(in.GoalStart) && rawListEmpty(in.Attachments) && rawListEmpty(in.Mentions)
 }

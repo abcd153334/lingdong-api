@@ -5,7 +5,7 @@
 # 形态：backend（Go 单进程，内嵌管理台/门户；Web 创作端独立部署到独立静态域名）、
 # postgres、redis、plugin-runner 与 5 个 canvas-worker-* 执行节点。
 # 对外只有**一个 API 端口**：宿主 127.0.0.1:8088（`APP_PORT` 可改）。
-# Web 静态站独立域名通过 config.js 指向 API 域名；服务端自动信任管理台 site_url（LD_ALLOWED_ORIGINS 仅额外多域名可选）。
+# Web 静态站独立域名通过 config.js 指向 API 域名；跨域 Web 来源由 deploy/.env 的 LD_ALLOWED_ORIGINS 配置（改完执行 bash deploy/ld.sh up）。
 #
 # 8088 只绑回环是刻意的：前面必须有一层终止 TLS 的入口，二选一
 #   ① 宝塔面板「网站 → 反向代理」→ http://127.0.0.1:8088   （见 deploy/edge/bt/）

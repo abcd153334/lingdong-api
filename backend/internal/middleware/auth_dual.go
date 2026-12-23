@@ -22,7 +22,7 @@ func tokenOrCookieAuth(allowKey bool) gin.HandlerFunc {
 	bearer := userTokenAuth(allowKey)
 	cookie := UserAuth()
 	return func(c *gin.Context) {
-		if bearerToken(c) != "" {
+		if bearerToken(c) != "" || hasMediaTicket(c) {
 			bearer(c)
 			return
 		}

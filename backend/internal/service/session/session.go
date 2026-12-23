@@ -114,6 +114,33 @@ func (s *Service) trimExcess(ctx context.Context, uid uint64, limit int) error {
 		}).Error
 }
 
+// LookupActive 按会话 ID 校验会话是否仍有效（Web 会话绑定访问令牌/媒体票据用）。
+// 与 Authenticate 共用同一判据：已撤销、绝对过期、空闲超时均失效；空闲超时顺手落库。
+func (s *Service) LookupActive(ctx context.Context, id uint64) (*model.UserSession, error) {
+	if id == 0 {
+		return nil, errs.Unauthorized
+	}
+	var row model.UserSession
+	if err := s.gdb.WithContext(ctx).First(&row, id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, errs.SessionExpired
+		}
+		return nil, err
+	}
+	if row.RevokedAt != nil {
+		return nil, errs.SessionExpired
+	}
+	now := time.Now()
+	if !row.ExpiresAt.After(now) {
+		return nil, errs.SessionExpired
+	}
+	if now.Sub(row.LastSeenAt) > authcfg.Session().IdleTTL {
+		_ = s.Revoke(ctx, row.ID, model.SessionRevokeIdle)
+		return nil, errs.SessionExpired
+	}
+	return &row, nil
+}
+
 // Authenticate 按票据取会话并校验有效性。
 //
 // 不在这里加载用户：中间件需要自己决定「用户不存在 / 被禁用」返回什么，

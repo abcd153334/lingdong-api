@@ -62,6 +62,55 @@ func TestAgentRunInputToMapHasNoToken(t *testing.T) {
 	}
 }
 
+// goalStart 必须原样透传到 worker 入参；缺失/空值时按 null 传递。
+func TestAgentRunInputToMapGoalStart(t *testing.T) {
+	in := agentRunInput{Prompt: "", GoalStart: json.RawMessage(`{"id":"g1","revision":2}`)}
+	got := in.toMap("run-1", "run-1.jsonl")
+	raw, err := json.Marshal(got)
+	if err != nil {
+		t.Fatalf("序列化失败：%v", err)
+	}
+	if !strings.Contains(string(raw), `"goalStart":{"id":"g1","revision":2}`) {
+		t.Fatalf("goalStart 未透传：%s", raw)
+	}
+	empty := agentRunInput{Prompt: "你好"}
+	rawEmpty, err := json.Marshal(empty.toMap("run-1", "run-1.jsonl"))
+	if err != nil {
+		t.Fatalf("序列化失败：%v", err)
+	}
+	if !strings.Contains(string(rawEmpty), `"goalStart":null`) {
+		t.Fatalf("缺省 goalStart 应为 null：%s", rawEmpty)
+	}
+}
+
+// 空正文仅允许 goalStart 合法且无附件/提及（恢复目标的隐藏续轮）。
+func TestAgentPromptAllowed(t *testing.T) {
+	validGoal := json.RawMessage(`{"id":"g1","revision":2}`)
+	cases := []struct {
+		name string
+		in   agentRunInput
+		want bool
+	}{
+		{name: "非空正文", in: agentRunInput{Prompt: "画一个太阳"}, want: true},
+		{name: "空正文+合法goalStart", in: agentRunInput{Prompt: "  ", GoalStart: validGoal}, want: true},
+		{name: "空正文+goalStart+空数组", in: agentRunInput{Prompt: "", GoalStart: validGoal, Attachments: json.RawMessage(`[]`), Mentions: json.RawMessage(`[]`)}, want: true},
+		{name: "空正文无goalStart", in: agentRunInput{Prompt: "  "}, want: false},
+		{name: "空正文+goalStart+附件", in: agentRunInput{Prompt: "", GoalStart: validGoal, Attachments: json.RawMessage(`[{"name":"a"}]`)}, want: false},
+		{name: "空正文+goalStart+提及", in: agentRunInput{Prompt: "", GoalStart: validGoal, Mentions: json.RawMessage(`[{"id":"m1"}]`)}, want: false},
+		{name: "goalStart为null", in: agentRunInput{Prompt: "", GoalStart: json.RawMessage(`null`)}, want: false},
+		{name: "goalStart坏JSON", in: agentRunInput{Prompt: "", GoalStart: json.RawMessage(`{`)}, want: false},
+		{name: "goalStart缺revision", in: agentRunInput{Prompt: "", GoalStart: json.RawMessage(`{"id":"g1"}`)}, want: false},
+		{name: "goalStart空id", in: agentRunInput{Prompt: "", GoalStart: json.RawMessage(`{"id":" ","revision":1}`)}, want: false},
+		{name: "goalStart非正revision", in: agentRunInput{Prompt: "", GoalStart: json.RawMessage(`{"id":"g1","revision":0}`)}, want: false},
+		{name: "坏附件数据不算空", in: agentRunInput{Prompt: "", GoalStart: validGoal, Attachments: json.RawMessage(`{`)}, want: false},
+	}
+	for _, tc := range cases {
+		if got := agentPromptAllowed(tc.in); got != tc.want {
+			t.Fatalf("%s：agentPromptAllowed=%v want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
 // 模型可用性：必须启用、能力为 llm；需要图片输入时还必须由平台契约声明
 // `capabilities.llm.inputs.image`。
 //

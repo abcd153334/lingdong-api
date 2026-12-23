@@ -15,6 +15,8 @@ import (
 	"lingdong-api/internal/pkg/response"
 	"lingdong-api/internal/service/apikey"
 	"lingdong-api/internal/service/contract"
+	"lingdong-api/internal/service/session"
+	"lingdong-api/internal/service/webauth"
 )
 
 // 可在测试中替换的注入点，避免控制器用例必须连库。
@@ -135,9 +137,12 @@ func bearerOrAPIKey(c *gin.Context) string {
 }
 
 // contractRequestKey 认证可选的 API key；返回 false 表示已写出错误响应。
+//
+// 契约目录是公开只读接口：会话票（lds_）与 Web 访问令牌（lda_）不是 API KEY，
+// 不应因为没有模型白名单而被判无效 KEY；只有真正的 API KEY 才参与按密钥过滤。
 func contractRequestKey(c *gin.Context) (*model.APIKey, bool) {
 	token := bearerOrAPIKey(c)
-	if token == "" {
+	if token == "" || session.IsTicket(token) || webauth.IsToken(token) {
 		return nil, true
 	}
 	key, _, err := contractAuth(token)

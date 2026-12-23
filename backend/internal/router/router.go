@@ -169,6 +169,7 @@ func New() *gin.Engine {
 	mountPublic(r, api)
 	mountPortal(api, portal)
 	mountUserAPI(r, portal)
+	mountWeb(r)
 	adminGroup := mountAdmin(api)
 	mountCanvas(r, adminGroup)
 	mountGateway(r)

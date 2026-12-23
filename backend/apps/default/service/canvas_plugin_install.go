@@ -1152,7 +1152,7 @@ func inspectCanvasPluginEntry(body []byte, detected PackageDetected) (canvasPlug
 	if detected.Kind == dm.ContentKindNode {
 		if source, readErr := readManifest(entryFile); readErr == nil {
 			if bytes.Contains(source, []byte(".ai.runAgentLoop")) {
-				out.Partial = append(out.Partial, "依赖 Toonflow 智能体运行时，部分能力不可用")
+				out.Partial = append(out.Partial, "依赖节点宿主智能体运行时，部分能力不可用")
 			}
 		}
 	}

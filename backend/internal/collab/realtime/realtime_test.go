@@ -298,38 +298,6 @@ func TestDefaultOriginAllowed(t *testing.T) {
 	}
 }
 
-// 标准宝塔部署不改服务端 .env：只在管理台填站点地址（site_url），
-// 独立部署的 Web 域名也必须能建立 WebSocket 连接。
-func TestDefaultOriginAllowedTrustsSiteURL(t *testing.T) {
-	oldOrigins, had := os.LookupEnv("LD_ALLOWED_ORIGINS")
-	prev := conf.System().All()
-	_ = os.Unsetenv("LD_ALLOWED_ORIGINS")
-	conf.Load()
-	t.Cleanup(func() {
-		conf.System().Reload(prev)
-		if had {
-			_ = os.Setenv("LD_ALLOWED_ORIGINS", oldOrigins)
-		} else {
-			_ = os.Unsetenv("LD_ALLOWED_ORIGINS")
-		}
-		conf.Load()
-	})
-	raw, err := json.Marshal(map[string]any{"site_url": "https://app.example.com"})
-	if err != nil {
-		t.Fatalf("构造 site 配置失败：%v", err)
-	}
-	conf.System().Reload(map[string]json.RawMessage{"site": raw})
-
-	r := httptest.NewRequest(http.MethodGet, "https://api.example.com/ws", nil)
-	r.Host = "api.example.com"
-	if !defaultOriginAllowed(r, "https://app.example.com") {
-		t.Fatal("site_url 对应的 Web Origin 应允许建立实时连接")
-	}
-	if defaultOriginAllowed(r, "https://evil.example.com") {
-		t.Fatal("未登记来源必须拒绝")
-	}
-}
-
 func TestMemoryStoreFencing(t *testing.T) {
 	store := NewMemoryRoomStore()
 	epochA, _ := store.Claim("p", "a", time.Minute)

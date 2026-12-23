@@ -10,8 +10,10 @@ import (
 	"lingdong-api/internal/pkg/errs"
 	"lingdong-api/internal/pkg/keyscope"
 	"lingdong-api/internal/pkg/response"
+	"lingdong-api/internal/pkg/webmedia"
 	"lingdong-api/internal/service/apikey"
 	"lingdong-api/internal/service/session"
+	"lingdong-api/internal/service/webauth"
 )
 
 // 本文件是 `/api/user/*`（对外开放用户 API）的鉴权实现。
@@ -151,19 +153,57 @@ func HostedKeyFromCtx(c *gin.Context) (*model.APIKey, bool) {
 	return k, true
 }
 
+// WebTokenAuth 只接受 Web 独立应用的 OAuth 访问令牌（lda_）；GET/HEAD 媒体请求额外允许短时效媒体票据（mt）。
+// 绝不读取 Cookie，因此不需要 CSRF。
+func WebTokenAuth() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		token := bearerToken(c)
+		if token == "" {
+			if attachMediaTicket(c) {
+				c.Next()
+				return
+			}
+			if !c.Writer.Written() {
+				response.FailDef(c, errs.Unauthorized)
+			}
+			return
+		}
+		if !webauth.IsToken(token) {
+			response.FailDef(c, errs.Unauthorized)
+			return
+		}
+		if !attachWebTokenUser(c, token) {
+			return
+		}
+		c.Next()
+	}
+}
+
 // userTokenAuth 是两种鉴权级别的共同实现。
 func userTokenAuth(allowKey bool) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		token := bearerToken(c)
 		if token == "" {
-			// 不区分"没带"和"带错了"：401 的语义就是"请带上有效凭证"。
-			response.FailDef(c, errs.Unauthorized)
+			// 浏览器 DOM 媒体无法带 Authorization：允许 GET/HEAD 媒体路径用短时效 mt 票据（仍做 ACL）。
+			if attachMediaTicket(c) {
+				c.Next()
+				return
+			}
+			if !c.Writer.Written() {
+				// 不区分"没带"和"带错了"：401 的语义就是"请带上有效凭证"。
+				response.FailDef(c, errs.Unauthorized)
+			}
 			return
 		}
 
 		switch {
 		case session.IsTicket(token):
 			if !attachSessionUser(c, token) {
+				return
+			}
+		case webauth.IsToken(token):
+			// Web OAuth 访问令牌：会话等价能力（不是 API KEY），不额外放开写权限边界。
+			if !attachWebTokenUser(c, token) {
 				return
 			}
 		case apikey.IsKeyToken(token):
@@ -191,6 +231,59 @@ func userTokenAuth(allowKey bool) gin.HandlerFunc {
 	}
 }
 
+func hasMediaTicket(c *gin.Context) bool {
+	if c == nil || c.Request == nil {
+		return false
+	}
+	if c.Request.Method != "GET" && c.Request.Method != "HEAD" {
+		return false
+	}
+	return strings.TrimSpace(c.Query("mt")) != ""
+}
+
+// isWebMediaPath 限定媒体票据只能读媒体内容路径，不能当通用 API 凭证。
+func isWebMediaPath(p string) bool {
+	patterns := []string{
+		"/paths/content", "/media-library/", "/assets/", "/contents/", "/media/", "/attachments/",
+		"/cover", "/video", "/thumbnail", "/files/", "/works/",
+	}
+	for _, part := range patterns {
+		if strings.Contains(p, part) {
+			return true
+		}
+	}
+	return false
+}
+
+// attachMediaTicket 校验短时效媒体票据（mt）与底层会话并写入上下文；失败返回 false，由调用方统一写 401。
+func attachMediaTicket(c *gin.Context) bool {
+	if !hasMediaTicket(c) || !isWebMediaPath(c.Request.URL.Path) {
+		return false
+	}
+	uid, sid, err := webmedia.Verify(c.Query("mt"))
+	if err != nil {
+		return false
+	}
+	sess, err := session.New(db.DB).LookupActive(c.Request.Context(), sid)
+	if err != nil || sess.UID != uid {
+		return false
+	}
+	return attachSessionRow(c, sess, "web-media")
+}
+
+func attachWebTokenUser(c *gin.Context, token string) bool {
+	_, sess, err := webauth.Authenticate(c.Request.Context(), db.DB, token)
+	if err != nil {
+		if def, ok := errs.AsDef(err); ok {
+			response.FailDef(c, def)
+		} else {
+			response.FailDef(c, errs.Internal)
+		}
+		return false
+	}
+	return attachSessionRow(c, sess, "web-token")
+}
+
 // attachSessionUser 校验会话票并写入请求上下文；失败时已写响应。
 func attachSessionUser(c *gin.Context, ticket string) bool {
 	ctx := c.Request.Context()
@@ -203,6 +296,12 @@ func attachSessionUser(c *gin.Context, ticket string) bool {
 		}
 		return false
 	}
+	return attachSessionRow(c, sess, "session-token")
+}
+
+// attachSessionRow 统一会话/Web 访问令牌/媒体票据的上下文写入、用户状态与续期。
+func attachSessionRow(c *gin.Context, sess *model.UserSession, channel string) bool {
+	ctx := c.Request.Context()
 	var u model.User
 	// 同 authenticate：鉴权热路径不取 avatar（几 KB 的 TOAST 读，用不上）。
 	if err := db.DB.WithContext(ctx).Omit("avatar").First(&u, sess.UID).Error; err != nil {
@@ -224,7 +323,7 @@ func attachSessionUser(c *gin.Context, ticket string) bool {
 	c.Set("username", u.Username)
 	c.Set("session_id", sess.ID)
 	c.Set("session_expires_at", sess.ExpiresAt)
-	c.Set("auth_channel", "session-token")
+	c.Set("auth_channel", channel)
 	// 续期与门户共用同一条节流路径：token 客户端同样是"活跃即续期"，
 	// 否则 7 天绝对过期会让长期运行的脚本毫无预兆地掉线。
 	session.New(db.DB).Touch(ctx, sess)
