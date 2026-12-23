@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -64,6 +65,22 @@ type clientIPKey struct{}
 // WithClientIP 把来源 IP 放进上下文（由 controller 调用）。
 func WithClientIP(ctx context.Context, ip string) context.Context {
 	return context.WithValue(ctx, clientIPKey{}, ip)
+}
+
+// returnURLKey 是浏览器支付完成回跳基址的上下文键。
+type returnURLKey struct{}
+
+// WithReturnURL 把受信浏览器回跳基址放进上下文（由门户/Web 下单类 handler 调用）。
+func WithReturnURL(ctx context.Context, url string) context.Context {
+	return context.WithValue(ctx, returnURLKey{}, url)
+}
+
+// returnURLOf 取受信浏览器回跳基址；非浏览器/门户根路径场景返回空串。
+func returnURLOf(ctx context.Context) string {
+	if v, ok := ctx.Value(returnURLKey{}).(string); ok {
+		return strings.TrimSpace(v)
+	}
+	return ""
 }
 
 // 唯一约束冲突的判据只有 pkg/pgerr 一份（见该包注释：三种呈现必须一起认）。

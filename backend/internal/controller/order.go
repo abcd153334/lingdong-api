@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"context"
 	"strconv"
 	"strings"
 
@@ -13,9 +14,20 @@ import (
 	"lingdong-api/internal/pkg/money"
 	"lingdong-api/internal/pkg/pagination"
 	"lingdong-api/internal/pkg/response"
+	"lingdong-api/internal/pkg/siteurl"
 	"lingdong-api/internal/pkg/sorting"
 	"lingdong-api/internal/service/order"
 )
+
+// portalOrderContext 组装下单上下文：来源 IP + 受信 Web 浏览器的支付回跳基址。
+// 同源门户根路径不命中 BrowserBaseForWeb，保持原有 site_url/topup 回落。
+func portalOrderContext(c *gin.Context) context.Context {
+	ctx := order.WithClientIP(c.Request.Context(), c.ClientIP())
+	if base, ok := siteurl.BrowserBaseForWeb(c); ok {
+		ctx = order.WithReturnURL(ctx, base)
+	}
+	return ctx
+}
 
 // orderStatuses 是订单状态白名单（筛选参数校验用）。
 //
@@ -125,7 +137,7 @@ func PortalTopup(c *gin.Context) {
 		}
 		amount = v
 	}
-	ctx := order.WithClientIP(c.Request.Context(), c.ClientIP())
+	ctx := portalOrderContext(c)
 	res, err := order.New(db.DB).Create(ctx, order.CreateInput{
 		UserID: c.GetUint64("user_id"), PackageID: req.PackageID,
 		Amount: amount, Method: req.Method,
@@ -143,7 +155,7 @@ func PortalOrderContinue(c *gin.Context) {
 	if !ok {
 		return
 	}
-	res, err := order.New(db.DB).Continue(c.Request.Context(), c.GetUint64("user_id"), id)
+	res, err := order.New(db.DB).Continue(portalOrderContext(c), c.GetUint64("user_id"), id)
 	if err != nil {
 		respondErr(c, err)
 		return
@@ -160,7 +172,7 @@ func PortalOrderRetryPay(c *gin.Context) {
 	if !ok {
 		return
 	}
-	ctx := order.WithClientIP(c.Request.Context(), c.ClientIP())
+	ctx := portalOrderContext(c)
 	res, err := order.New(db.DB).RetryPay(ctx, c.GetUint64("user_id"), id)
 	if err != nil {
 		respondErr(c, err)

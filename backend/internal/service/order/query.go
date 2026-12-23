@@ -258,7 +258,7 @@ func (s *Service) RetryPay(ctx context.Context, userID, orderID uint64) (*Create
 		}
 	}
 
-	notifyURL, returnURL, err := payURLs(ch)
+	notifyURL, returnURL, err := payURLs(ctx, ch)
 	if err != nil {
 		return nil, err
 	}

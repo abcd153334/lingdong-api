@@ -431,6 +431,10 @@ func RunMigrations(gdb *gorm.DB) error {
 	if err := MigrateCanvasMediaTagsDrop(gdb); err != nil {
 		return err
 	}
+	// Web 独立站内认证能力整体下线（2026-12）：模型已移出 models()，清理旧表。
+	if err := MigrateWebAuthDrop(gdb); err != nil {
+		return err
+	}
 	// 官网能力整体下线（2026-12）：接口与模型已移除，但旧表与官网媒资行保留
 	// （无损升级 / 可回滚），这里只写一次性迁移标记。
 	if err := MigrateSiteDrop(gdb); err != nil {
@@ -466,8 +470,6 @@ func models() []any {
 		// 认证域：会话是登录态的唯一真相源；auth_events 是认证事件流（与 admin_audit 分开）；
 		// 两张 MFA 表在批次 A 就建好（索引依赖表存在），业务逻辑随后接。
 		&model.UserSession{},
-		&model.WebOAuthCode{},
-		&model.WebAccessToken{},
 		&model.AuthEvent{},
 		&model.UserMFA{},
 		&model.UserMFABackupCode{},
@@ -527,6 +529,7 @@ func models() []any {
 		&model.ProjectOutput{},
 		&model.CanvasTaskMessage{},
 		&model.CanvasTaskCall{},
+		&model.CanvasRunEvent{},
 		// 素材库（用户级通用媒体）：分组 / 素材（标签能力已整体移除）。
 		&model.CanvasMediaGroup{},
 		&model.CanvasMediaItem{},

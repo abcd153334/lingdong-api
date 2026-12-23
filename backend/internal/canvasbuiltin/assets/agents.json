@@ -77,6 +77,7 @@
       "description": "写剧本、分集、台词、旁白与宣传片文案，并按视频类型选择对应场景 SOP；写剧本或文案类任务时使用。",
       "version": "2.0.0",
       "skills": [
+        "video-workflow",
         "video-methods",
         "video-sop-shortdrama",
         "video-sop-promotionalvideos",

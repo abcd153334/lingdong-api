@@ -13,7 +13,7 @@ import (
 	"lingdong-api/internal/collab/acl"
 	"lingdong-api/internal/collab/events"
 	"lingdong-api/internal/db"
-		"lingdong-api/internal/pkg/errs"
+	"lingdong-api/internal/pkg/errs"
 	"lingdong-api/internal/pkg/logger"
 	"lingdong-api/internal/pkg/response"
 )
@@ -73,7 +73,7 @@ func agentSessionCall(c *gin.Context, op string, payload gin.H, access int) {
 	}
 	if errorCode != "" {
 		logger.L().Warn("画布助手同步调用失败", zap.String("request_id", c.GetHeader("X-Request-Id")), zap.String("error_code", errorCode))
-		response.FailDef(c, errs.CanvasWorkerUnavailable)
+		failAgentSessionError(c, result)
 		return
 	}
 	// 会话元数据写操作：发一次结构化会话事件，其他端局部更新列表/当前会话，不广播通用 path 事件。
@@ -94,6 +94,42 @@ func agentSessionCall(c *gin.Context, op string, payload gin.H, access int) {
 	}
 	// 原样透传：返回值形状由 worker（pi 语义）决定，Go 不重新序列化。
 	response.OK(c, jsonRawMessage(result))
+}
+
+// agentSessionErrorDef 业务状态到错误定义的唯一映射；未知状态按执行节点不可用处理。
+func agentSessionErrorDef(status int) errs.Def {
+	switch status {
+	case 400:
+		return errs.CanvasAgentInvalid
+	case 404:
+		return errs.CanvasAgentNotFound
+	case 409:
+		return errs.CanvasAgentConflict
+	default:
+		return errs.CanvasWorkerUnavailable
+	}
+}
+
+// failAgentSessionError 将 worker 结构化业务错误还原为对应 HTTP 状态；未知错误仍按不可用处理。
+func failAgentSessionError(c *gin.Context, result []byte) {
+	var payload struct {
+		Error *struct {
+			Status  int    `json:"status"`
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(result, &payload); err != nil || payload.Error == nil {
+		response.FailDef(c, errs.CanvasWorkerUnavailable)
+		return
+	}
+	def := agentSessionErrorDef(payload.Error.Status)
+	msg := strings.TrimSpace(payload.Error.Message)
+	if msg == "" {
+		response.FailDef(c, def)
+		return
+	}
+	response.FailDefMsg(c, def, msg)
 }
 
 func sessionMetaActionOf(op string) string {
@@ -321,6 +357,7 @@ func filterAgentSkillPool(skills []agentSkillContext, agent agentManifestWire) [
 		}
 	}
 	out := make([]gin.H, 0, len(allowed))
+	seen := make(map[string]struct{}, len(allowed))
 	for _, skill := range skills {
 		if strings.TrimSpace(skill.Kind) == "framework" {
 			continue
@@ -328,6 +365,11 @@ func filterAgentSkillPool(skills []agentSkillContext, agent agentManifestWire) [
 		if _, ok := allowed[skill.Slug]; !ok {
 			continue
 		}
+		// 与运行时按 slug 解析一致：同名技能内置优先，不重复投影。
+		if _, dup := seen[skill.Slug]; dup {
+			continue
+		}
+		seen[skill.Slug] = struct{}{}
 		id := skill.ID
 		if strings.TrimSpace(id) == "" {
 			id = "builtin:" + skill.Slug

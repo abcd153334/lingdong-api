@@ -30,6 +30,7 @@ var apiSurfacePrefixes = []string{
 	"/suno/",
 	"/dashboard/",
 	"/api/user/",
+	"/api/canvas-desktop/",
 	"/api/apps/",
 	"/api/pay/",
 	"/api/icons/",
@@ -40,9 +41,12 @@ var apiSurfacePrefixes = []string{
 
 // apiSurfaceExact 是必须**精确匹配**的路径（避免 /api/healthxyz 这类前缀逃逸）。
 var apiSurfaceExact = map[string]bool{
-	"/api/health":          true,
-	"/api/model-contracts": true,
-	"/metrics":             true,
+	"/api/health":            true,
+	"/api/model-contracts":   true,
+	"/api/pricing":           true,
+	"/api/auth/capabilities": true,
+	"/api/portal/config":     true,
+	"/metrics":               true,
 }
 
 // APISurfaceAllows 判断某路径是否属于「纯 API 节点」的对外面。

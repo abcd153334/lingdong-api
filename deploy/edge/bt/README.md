@@ -33,8 +33,10 @@ sed -e 's|__UPSTREAM__|http://127.0.0.1:8088|g' \
 | `client_max_body_size` | 1m | `256m` | 超过 1M 的参考图直接 413 |
 | `/api/canvas/realtime` `Upgrade/Connection` | 无升级（SSE 旧口径） | 独立 location 显式透传 `Upgrade` + `Connection "upgrade"` | WebSocket 握手 400，实时协作/任务/聊天/助手事件全断 |
 
-另外两处不是性能问题，是功能错误：
+另外几处不是性能问题，是功能错误：
 
+- 宝塔全局 `proxy.conf` 可能默认开启 `proxy_cache cache_one`；反代 API 必须显式 `proxy_cache off`，
+  否则 Nginx 会吞掉 `Range` 请求头、把媒体 206 降级为 200 整文件（视频拖动/断点续传失效）。
 - `X-Forwarded-Host` 必须传 `$http_host`（不是 `$host`）。`$host` 会砍掉端口，
   非 443 端口访问时登录可能 403。
 - `/api/icons/` 必须单独一段，且**不要加任何 `add_header`**：

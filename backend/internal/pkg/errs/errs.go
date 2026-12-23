@@ -187,6 +187,9 @@ const (
 	CodeCanvasSessionBusy       = "canvas_session_busy"
 	CodeCanvasAgentModelMissing = "canvas_agent_model_required"
 	CodeCanvasAgentReferenced   = "canvas_agent_referenced"
+	CodeCanvasAgentInvalid      = "canvas_agent_invalid"
+	CodeCanvasAgentNotFound     = "canvas_agent_not_found"
+	CodeCanvasAgentConflict     = "canvas_agent_conflict"
 	// 本地模型域（`/api/canvas/projects/:pid/local-models/**`）。
 	//
 	// 三个「不可执行」的原因必须分开：开关关闭（等发布/排障）、没有在线执行节点（等部署）、
@@ -880,6 +883,9 @@ var (
 	CanvasSessionBusy       = Def{CodeCanvasSessionBusy, 409, "会话正在被其他操作修改，请稍后重试"}
 	CanvasAgentModelMissing = Def{CodeCanvasAgentModelMissing, 400, "没有可用于画布助手的语言模型"}
 	CanvasAgentReferenced   = Def{CodeCanvasAgentReferenced, 409, "智能体仍被委派引用"}
+	CanvasAgentInvalid      = Def{CodeCanvasAgentInvalid, 400, "助手请求不合法"}
+	CanvasAgentNotFound     = Def{CodeCanvasAgentNotFound, 404, "助手资源不存在"}
+	CanvasAgentConflict     = Def{CodeCanvasAgentConflict, 409, "当前助手状态不允许此操作，请刷新后重试"}
 	// 本地模型域：不可执行的三种原因分开给码；配额超限用 429 + Retry-After。
 	CanvasLocalModelDisabled     = Def{CodeCanvasLocalModelDisabled, 503, "本地模型执行已被关闭"}
 	CanvasLocalModelNoWorker     = Def{CodeCanvasLocalModelNoWorker, 503, "本地模型服务暂不可用，请稍后重试"}
@@ -994,6 +1000,9 @@ var registry = map[string]Def{
 	CanvasSessionBusy.Code:              CanvasSessionBusy,
 	CanvasAgentModelMissing.Code:        CanvasAgentModelMissing,
 	CanvasAgentReferenced.Code:          CanvasAgentReferenced,
+	CanvasAgentInvalid.Code:             CanvasAgentInvalid,
+	CanvasAgentNotFound.Code:            CanvasAgentNotFound,
+	CanvasAgentConflict.Code:            CanvasAgentConflict,
 	CanvasLocalModelDisabled.Code:       CanvasLocalModelDisabled,
 	CanvasLocalModelNoWorker.Code:       CanvasLocalModelNoWorker,
 	CanvasLocalModelNotInstalled.Code:   CanvasLocalModelNotInstalled,

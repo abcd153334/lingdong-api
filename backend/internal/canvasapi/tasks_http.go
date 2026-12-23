@@ -227,6 +227,7 @@ func cancelProjectTask(c *gin.Context) {
 		failErr(c, err)
 		return
 	}
+	_ = ensureRunStreamTerminal(c.Request.Context(), got.ID)
 	response.OK(c, view)
 }
 
@@ -342,6 +343,7 @@ func workerTaskComplete(c *gin.Context) {
 		failErr(c, err)
 		return
 	}
+	_ = ensureRunStreamTerminal(c.Request.Context(), c.Param("id"))
 	response.OK(c, view)
 }
 
@@ -367,6 +369,7 @@ func workerTaskCancel(c *gin.Context) {
 		failErr(c, err)
 		return
 	}
+	_ = ensureRunStreamTerminal(c.Request.Context(), task.ID)
 	response.OK(c, view)
 }
 
@@ -392,5 +395,6 @@ func workerTaskFail(c *gin.Context) {
 		failErr(c, err)
 		return
 	}
+	_ = ensureRunStreamTerminal(c.Request.Context(), c.Param("id"))
 	response.OK(c, view)
 }

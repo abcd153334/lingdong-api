@@ -13,6 +13,11 @@
 
 #PROXY-START/
 
+# 宝塔全局 /www/server/nginx/conf/proxy.conf 可能默认开启 `proxy_cache cache_one`；
+# 反代动态 API 必须显式关闭缓存，否则 Nginx 会吞掉 Range 请求头并把 206 降级为 200 整文件，
+# 视频拖动/断点续传与 SSE 流式响应都会被破坏。server 上下文声明一次即可覆盖下方所有 location。
+proxy_cache off;
+
 # 图标资源（/api/icons/b/<key>、/api/icons/u/<id>）单独一个 location。
 #
 # 为什么必须单独提出来：下方通用 location 里那条「按扩展名判静态」的规则

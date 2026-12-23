@@ -10954,6 +10954,7 @@ var IPC = {
   CANVAS_PREVIZ_AGENT_READ_SKILL: "canvas:previz-agent:read-skill",
   CANVAS_PREVIZ_AGENT_PENDING_CALLS: "canvas:previz-agent:pending-calls",
   CANVAS_PREVIZ_AGENT_EVENT: "canvas:previz-agent:event",
+  CANVAS_RUN_STREAM_GET: "canvas:run-stream:get",
   CANVAS_ASSISTANT_MEMORY_READ: "canvas:assistant-memory:read",
   CANVAS_ASSISTANT_MEMORY_SAVE: "canvas:assistant-memory:save",
   CANVAS_ASSISTANT_MEMORY_UNDO: "canvas:assistant-memory:undo",
@@ -38251,114 +38252,133 @@ var canvasSchemas = {
 var canvasOperations = [
   {
     name: "getCanvas",
+    access: "read",
     label: "\u753B\u5E03\u6982\u89C8",
     description: "\u8BFB\u53D6\u76EE\u6807\u753B\u5E03\u7684 ID\u3001\u8282\u70B9\u6570\u3001\u8FDE\u7EBF\u6570\u3001\u9009\u4E2D\u6570\u91CF\u548C\u89C6\u53E3\uFF0C\u4E0D\u8FD4\u56DE\u5168\u90E8\u8282\u70B9\u3001\u8FDE\u7EBF\u6216\u51FD\u6570\u3002include \u6309\u9700\u9009\u62E9 canvases\uFF08\u753B\u5E03\u5217\u8868\uFF09\u6216 nodeTypes\uFF08availableNodeTypes\uFF09\uFF0C\u4E8C\u8005\u5171\u7528 cursor/limit \u5206\u9875\u3002\u5DF2\u77E5\u8282\u70B9 ID \u65F6\u53EF\u76F4\u63A5\u8BFB\u53D6\u8282\u70B9\u3002\u6240\u6709\u8BFB\u53D6\u5DE5\u5177\u6BCF\u6B21\u6700\u591A 64 KiB\uFF0C\u8FD4\u56DE hasMore/nextCursor\uFF1B\u7EE7\u7EED\u5206\u9875\u987B\u4FDD\u7559\u539F\u53C2\u6570\uFF0C\u4EC5\u66FF\u6362 cursor\u3002cursor \u5931\u6548\u65F6\u91CD\u65B0\u67E5\u8BE2\u3002canvasId \u53EF\u9009\uFF0C\u6307\u5B9A\u540E\u8BFB\u53D6\u8BE5\u753B\u5E03\u800C\u4E0D\u5207\u6362\u754C\u9762\uFF1B\u7701\u7565\u65F6\u4F7F\u7528\u672C\u8F6E\u7ED1\u5B9A\u7684\u753B\u5E03\u3002\u4E0D\u8981\u76F4\u63A5\u4FEE\u6539\u753B\u5E03 JSON\u3002",
     parameters: canvasSchemas.getCanvas
   },
   {
     name: "findCanvasNodes",
+    access: "read",
     label: "\u67E5\u627E\u753B\u5E03\u8282\u70B9",
     description: "\u6309 query\uFF08\u8282\u70B9 ID \u6216\u5B8C\u6574\u540D\u79F0\uFF09\u3001types \u548C selectedOnly \u7B5B\u9009\u8282\u70B9\uFF0C\u7701\u7565\u7B5B\u9009\u65F6\u5206\u9875\u5217\u4E3E\uFF1B\u8FD4\u56DE nodes \u7B80\u8981\u4FE1\u606F\uFF0C\u5176\u4E2D\u540D\u79F0\u9884\u89C8\u6700\u591A 512 \u5B57\u7B26\uFF0C\u4E0D\u8FD4\u56DE\u6B63\u6587\u548C\u51FD\u6570\u5B9A\u4E49\u3002limit \u9ED8\u8BA4 30\u3001\u6700\u591A 100\uFF0C\u6BCF\u6B21\u6700\u591A\u626B\u63CF 2000 \u4E2A\u8282\u70B9\u3002totalNodes \u662F\u753B\u5E03\u8282\u70B9\u603B\u6570\u800C\u975E\u547D\u4E2D\u6570\uFF1BselectedOnly \u6309\u5404\u9875\u8BFB\u53D6\u65F6\u7684\u9009\u62E9\u72B6\u6001\u7B5B\u9009\uFF0C\u5E76\u975E\u51BB\u7ED3\u5FEB\u7167\u3002\u5373\u4F7F nodes \u4E3A\u7A7A\uFF0ChasMore \u4E3A true \u4ECD\u987B\u4F7F\u7528 nextCursor \u7EE7\u7EED\u626B\u63CF\u3002\u5904\u7406\u5168\u90E8\u8282\u70B9\u65F6\u9010\u6279\u5B8C\u6210\u5E76\u4FDD\u7559\u6458\u8981\u548C\u6E38\u6807\uFF0C\u907F\u514D\u5C06\u5404\u9875\u8BE6\u60C5\u4E0D\u65AD\u5806\u8FDB\u4E0A\u4E0B\u6587\u3002",
     parameters: canvasSchemas.findCanvasNodes
   },
   {
     name: "getCanvasNodes",
+    access: "read",
     label: "\u8BFB\u53D6\u8282\u70B9\u8BE6\u60C5",
     description: "\u6309\u5DF2\u77E5\u4E14\u4E0D\u91CD\u590D\u7684 nodeIds \u8BFB\u53D6\u6700\u591A 20 \u4E2A\u8282\u70B9\uFF0Cfields \u9ED8\u8BA4 label/type/position\uFF1B\u6309\u9700\u6307\u5B9A ports\u3001data\u3001outputs\u3002dataKeys \u4EC5\u9009\u62E9 data \u7684\u81EA\u8EAB\u5C5E\u6027\u3002\u6BCF\u4E2A\u8282\u70B9\u8FD8\u4F1A\u8FD4\u56DE references\uFF08\u975E\u7A7A\u65F6\uFF09\uFF1A\u6309\u5B9E\u9645\u5165\u8FB9\u4E0E data.referenceOrder \u6392\u597D\u5E8F\u7684 {{ref N}} \u6620\u5C04\uFF0C\u542B source\u3001sourceHandle\u3001dataType\u3001label\u3001\u5A92\u4F53 url \u4E0E\u6587\u672C empty \u6807\u8BB0\uFF0C\u53EF\u76F4\u63A5\u7528\u4E8E\u6838\u5BF9\u63D0\u793A\u8BCD\u91CC\u7684\u5F15\u7528\u3002path \u53EF\u8BFB\u53D6\u6295\u5F71\u5B57\u6BB5\u4E0B\u7684\u5D4C\u5957\u503C\uFF0C\u5982 ['data','promptModel']\uFF0C\u4EC5\u8BBF\u95EE\u81EA\u8EAB\u5C5E\u6027\uFF0Cports \u5BF9\u5E94 data.handles\u3002path \u8FD4\u56DE value\uFF0C\u6570\u7EC4/\u5BF9\u8C61\u6309 valueOffset/valueLimit \u5206\u9875\uFF08\u9ED8\u8BA4 30\u3001\u6700\u591A 100\uFF09\uFF0C\u5B57\u7B26\u4E32\u6309 textOffset/textLimit \u5206\u6BB5\uFF08\u9ED8\u8BA4 1000\u3001\u6700\u591A 4000 \u5B57\u7B26\uFF09\u3002textOffset \u6216 valueOffset \u5927\u4E8E 0 \u65F6\u5FC5\u987B\u63D0\u4F9B path\u3002\u68C0\u67E5\u6BCF\u8282\u70B9 truncated \u7684\u8DEF\u5F84\u3001total\u3001nextOffset\uFF0C\u6CBF\u8BE5\u8DEF\u5F84\u7EE7\u7EED\u8BFB\u53D6\uFF0C\u4E0D\u80FD\u628A\u622A\u65AD\u5F53\u5B8C\u6574\u3002\u5DF2\u6709\u6587\u672C\u6587\u4EF6\u8DEF\u5F84\u5E94\u4EA4\u7ED9\u6587\u4EF6\u8BFB\u53D6\u5DE5\u5177\u3002\u54CD\u5E94\u53D7 64 KiB \u9650\u5236\uFF0ChasMore \u65F6\u4FDD\u7559\u53C2\u6570\u7528 nextCursor \u7EE7\u7EED\u3002",
     parameters: canvasSchemas.getCanvasNodes
   },
   {
     name: "getCanvasEdges",
+    access: "read",
     label: "\u8BFB\u53D6\u753B\u5E03\u8FDE\u7EBF",
     description: "\u5206\u9875\u8BFB\u53D6 nodeIds \u76F8\u5173\u7684\u5C40\u90E8\u8FDE\u7EBF\uFF1Bdirection \u4E3A incoming/outgoing/both\uFF0C\u9ED8\u8BA4 both\u3002\u7701\u7565 nodeIds \u65F6\u5206\u9875\u904D\u5386\u5168\u56FE\u8FDE\u7EBF\uFF0Climit \u9ED8\u8BA4 100\u3001\u6700\u591A 200\uFF0C\u6BCF\u6B21\u6700\u591A\u626B\u63CF 2000 \u6761\u8FB9\u3002totalEdges \u662F\u753B\u5E03\u8FDE\u7EBF\u603B\u6570\u800C\u975E\u547D\u4E2D\u6570\u3002\u8FD4\u56DE edges \u4E0E\u5206\u9875\u4FE1\u606F\uFF0C\u7A7A edges \u4F46 hasMore \u4E3A true \u65F6\u7EE7\u7EED nextCursor\u3002\u67E5\u8BE2\u4E0A\u6E38\u65F6\u9010\u5C42\u9650\u5236\u8303\u56F4\uFF0C\u4E0D\u4E00\u6B21\u5C55\u5F00\u6574\u5F20\u56FE\u3002",
     parameters: canvasSchemas.getCanvasEdges
   },
   {
     name: "getNodeTools",
+    access: "read",
     label: "\u67E5\u8BE2\u8282\u70B9\u51FD\u6570",
     description: "\u6309\u6700\u591A 20 \u4E2A\u4E0D\u91CD\u590D\u7684 nodeIds \u67E5\u8BE2\u5B9E\u9645\u6CE8\u518C\u7684\u51FD\u6570\uFF1B\u9996\u6B21\u67E5\u8BE2\u8BF7\u7701\u7565 names\uFF0C\u6309\u8FD4\u56DE\u7684 nodeTools[].name \u539F\u6837\u7B5B\u9009\u8C03\u7528\u3002names \u53EA\u63A5\u53D7\u5B8C\u6574 node:\u51FD\u6570\u540D\uFF0C\u4F20\u4E86\u4E0D\u5B58\u5728\u7684\u540D\u79F0\u65F6\u4E0D\u4F1A\u9759\u9ED8\u8FD4\u56DE\u7A7A\u5217\u8868\uFF0C\u800C\u662F\u8FD4\u56DE\u8BE5\u8282\u70B9\u5B9E\u9645\u53EF\u7528\u7684\u51FD\u6570\u540D\u3002\u51FD\u6570\u5F88\u591A\u65F6\u5148\u4F20 brief:true \u53EA\u679A\u4E3E\u540D\u79F0\u4E0E\u63CF\u8FF0\uFF0C\u518D\u6309 names \u53D6\u5B8C\u6574\u53C2\u6570\u3002limit \u9ED8\u8BA4 20\u3001\u6700\u591A 50\uFF1B\u6279\u91CF\u67E5\u8BE2\u88AB 64 KiB \u6216 limit \u622A\u65AD\u65F6\u8FD4\u56DE hasMore\u3001totalMatched \u4E0E remainingNodeTools\uFF08\u5269\u4F59\u5B8C\u6574 node:\u51FD\u6570\u540D\uFF09\u548C remainingCount\uFF0C\u4E0D\u8981\u56E0\u4E3A\u4E00\u9875\u6CA1\u770B\u5230\u5C31\u5224\u65AD\u51FD\u6570\u4E0D\u5B58\u5728\uFF0C\u7EE7\u7EED\u5206\u9875\u6216\u7528 names \u7CBE\u786E\u67E5\u8BE2\uFF08names \u6BCF\u6B21\u6700\u591A 20 \u4E2A\uFF0C\u5269\u4F59\u8F83\u591A\u65F6\u5206\u6279\u4F20\uFF09\u3002\u8FD4\u56DE nodeTools\uFF0C\u6BCF\u9879\u542B nodeId/name/description/parameters\uFF1Bbrief \u4E3A true \u65F6\u4E0D\u542B parameters\u3002\u51FD\u6570 schema \u4FDD\u6301\u5B8C\u6574\uFF0C\u5355\u9879\u8FC7\u5927\u65F6\u660E\u786E\u62A5\u9519\u3002\u6839\u636E\u67E5\u8BE2\u5230\u7684 schema \u6784\u9020\u53C2\u6570\u518D\u8C03\u7528 nodeTools\uFF0C\u4E0D\u731C\u6D4B\u51FD\u6570\u540D\u6216\u53C2\u6570\u3002",
     parameters: canvasSchemas.getNodeTools
   },
   {
     name: "addCanvas",
+    access: "write",
     label: "\u65B0\u589E\u753B\u5E03",
     description: "\u5728\u5F53\u524D\u5DE5\u4F5C\u533A\u521B\u5EFA\u7A7A\u767D\u753B\u5E03 JSON \u5E76\u5207\u6362\u5230\u65B0\u753B\u5E03\u3002name \u53EF\u9009\u4E14\u4E0D\u542B .json \u6269\u5C55\u540D\uFF1B\u7701\u7565\u65F6\u81EA\u52A8\u4F7F\u7528\u672A\u5360\u7528\u7684\u753B\u5E03N\uFF0C\u540C\u540D\u6587\u4EF6\u4E0D\u4F1A\u88AB\u8986\u76D6\u3002\u8FD4\u56DE\u65B0\u753B\u5E03\u72B6\u6001\uFF0C\u672C\u8F6E\u540E\u7EED\u8C03\u7528\u53EF\u7EE7\u7EED\u65B0\u589E\u8282\u70B9\u3002",
     parameters: canvasSchemas.addCanvas
   },
   {
     name: "switchCanvas",
+    access: "write",
     label: "\u5207\u6362\u753B\u5E03",
     description: "\u5148\u4ECE getCanvas({include:['canvases']}) \u5206\u9875\u83B7\u53D6 canvasId\uFF0C\u518D\u5207\u6362\u6FC0\u6D3B\u753B\u5E03\u3002\u7B49\u5F85\u5F53\u524D\u4FEE\u6539\u4FDD\u5B58\uFF0C\u8FD4\u56DE\u65B0\u753B\u5E03\u6982\u89C8\uFF0C\u672C\u8F6E\u540E\u7EED\u64CD\u4F5C\u7EE7\u7EED\u4F5C\u7528\u4E8E\u65B0\u753B\u5E03\u3002",
     parameters: canvasSchemas.switchCanvas
   },
   {
     name: "renameCanvas",
+    access: "write",
     label: "\u91CD\u547D\u540D\u753B\u5E03",
     description: "\u91CD\u547D\u540D\u5F53\u524D\u5DE5\u4F5C\u533A\u753B\u5E03\uFF0C\u540C\u65F6\u4FEE\u6539\u5BF9\u5E94 JSON \u6587\u4EF6\u540D\u3002\u7701\u7565 canvasId \u65F6\u91CD\u547D\u540D\u672C\u8F6E\u7ED1\u5B9A\u7684\u753B\u5E03\uFF1B\u6307\u5B9A\u540E\u91CD\u547D\u540D\u76EE\u6807\u753B\u5E03\u800C\u4E0D\u5207\u6362\u663E\u793A\u3002name \u4E0D\u542B .json \u6269\u5C55\u540D\uFF0C\u4E0D\u4F1A\u8986\u76D6\u5DF2\u6709\u6587\u4EF6\uFF0C\u8FD4\u56DE\u91CD\u547D\u540D\u540E\u7684\u753B\u5E03\u6982\u89C8\u3002",
     parameters: canvasSchemas.renameCanvas
   },
   {
     name: "setProjectCover",
+    access: "write",
     label: "\u8BBE\u4E3A\u9879\u76EE\u5C01\u9762",
     description: "\u628A\u8282\u70B9\u56FE\u7247\u8F93\u51FA\u6216\u6307\u5B9A\u753B\u5E03\u5DE5\u4F5C\u533A\u56FE\u7247\u8BBE\u4E3A\u9879\u76EE\u5C01\u9762\u3002\u4F18\u5148\u53D6\u8282\u70B9\u81EA\u8EAB IMAGE \u8F93\u51FA\uFF0C\u6CA1\u6709\u5219\u53D6\u4E0A\u6E38\u7B2C\u4E00\u5F20\u56FE\u7247\uFF1B\u4E5F\u53EF\u7528 path \u6307\u5B9A assets/...\u3002\u53CC\u7AEF\u53EF\u7528\uFF1B\u56FE\u7247\u4EC5\u652F\u6301 PNG/JPG/WebP/GIF\uFF0C\u8BBE\u7F6E\u4F1A\u8986\u76D6\u5F53\u524D\u9879\u76EE\u5C01\u9762\uFF0C\u4E0D\u4FEE\u6539\u63D0\u793A\u8BCD\u4E0E\u751F\u6210\u7D20\u6750\u3002",
     parameters: canvasSchemas.setProjectCover
   },
   {
     name: "addNode",
+    access: "write",
     label: "\u65B0\u589E\u8282\u70B9",
     description: "\u5728\u76EE\u6807\u753B\u5E03\u7684\u753B\u5E03\u5750\u6807 position \u65B0\u589E\u8282\u70B9\uFF0Ctype \u5FC5\u987B\u6765\u81EA getCanvas({include:['nodeTypes']}) \u7684 availableNodeTypes\u3002\u8FD4\u56DE\u65B0\u589E\u8282\u70B9\u4FE1\u606F\uFF1B\u8282\u70B9\u51FD\u6570\u901A\u8FC7 getNodeTools \u6309\u9700\u67E5\u8BE2\u3002",
     parameters: canvasSchemas.addNode
   },
   {
     name: "deleteNodes",
+    access: "write",
     label: "\u5220\u9664\u8282\u70B9",
     description: "\u4ECE\u76EE\u6807\u753B\u5E03\u6279\u91CF\u5220\u9664\u6307\u5B9A nodeIds \u7684\u8282\u70B9\u53CA\u5176\u8FDE\u63A5\u8FB9\uFF1B\u540C\u4E00\u6279\u6B21\u5185\u7684\u7236\u5B50\u8282\u70B9\u53EF\u4EE5\u4E00\u8D77\u5220\u9664\uFF0C\u4EFB\u4E00\u8282\u70B9\u6821\u9A8C\u5931\u8D25\u5219\u6574\u4F53\u4E0D\u6267\u884C\u3002\u8FD4\u56DE removedEdgeCount\u3001\u6700\u591A 100 \u9879 removedEdgeIds \u53CA truncated\uFF1B\u622A\u65AD\u53EA\u5F71\u54CD\u5220\u9664\u56DE\u6267\uFF0C\u4E0D\u4EE3\u8868\u4EC5\u5220\u9664\u4E86\u90E8\u5206\u8FDE\u7EBF\u3002",
     parameters: canvasSchemas.deleteNodes
   },
   {
     name: "moveNodes",
+    access: "write",
     label: "\u79FB\u52A8\u8282\u70B9",
     description: "\u5C06\u76EE\u6807\u753B\u5E03\u6307\u5B9A\u8282\u70B9\u6279\u91CF\u79FB\u52A8\u5230\u5404\u81EA\u7684\u753B\u5E03\u5750\u6807 position\uFF0C\u4E00\u6B21\u53EF\u4F20\u5165\u591A\u4E2A\u8282\u70B9\uFF0C\u4EFB\u4E00\u9879\u6821\u9A8C\u5931\u8D25\u5219\u6574\u4F53\u4E0D\u6267\u884C\u3002",
     parameters: canvasSchemas.moveNodes
   },
   {
     name: "renameNodes",
+    access: "write",
     label: "\u91CD\u547D\u540D\u8282\u70B9",
     description: "\u6279\u91CF\u4FEE\u6539\u76EE\u6807\u753B\u5E03\u6307\u5B9A\u8282\u70B9\u7684\u663E\u793A\u540D\u79F0\uFF0C\u4E00\u6B21\u53EF\u4F20\u5165\u591A\u4E2A\u8282\u70B9\uFF0C\u4EFB\u4E00\u9879\u6821\u9A8C\u5931\u8D25\u5219\u6574\u4F53\u4E0D\u6267\u884C\u3002",
     parameters: canvasSchemas.renameNodes
   },
   {
     name: "connectNodes",
+    access: "write",
     label: "\u8FDE\u63A5\u8282\u70B9",
     description: "\u6279\u91CF\u8FDE\u63A5\u76EE\u6807\u753B\u5E03\u7684\u8F93\u51FA\u7AEF\u53E3 sourceHandle \u548C\u8F93\u5165\u7AEF\u53E3 targetHandle\uFF0C\u4E00\u6B21\u53EF\u4F20\u5165\u591A\u7EC4\u8FDE\u63A5\u3002\u5148\u7528 getCanvasNodes \u7684 ports \u5B57\u6BB5\u786E\u8BA4\u76EE\u6807\u8282\u70B9\u4E0E\u7AEF\u53E3\uFF1B\u6CBF\u7528\u753B\u5E03\u548C\u8282\u70B9\u7684\u8FDE\u63A5\u6821\u9A8C\uFF0C\u4EFB\u4E00\u9879\u6821\u9A8C\u5931\u8D25\u5219\u6574\u4F53\u4E0D\u6267\u884C\u3002",
     parameters: canvasSchemas.connectNodes
   },
   {
     name: "deleteEdges",
+    access: "write",
     label: "\u5220\u9664\u8FDE\u7EBF",
     description: "\u4ECE\u76EE\u6807\u753B\u5E03\u6279\u91CF\u5220\u9664\u6307\u5B9A edgeIds \u7684\u8FDE\u7EBF\uFF0C\u4EFB\u4E00\u9879\u6821\u9A8C\u5931\u8D25\u5219\u6574\u4F53\u4E0D\u6267\u884C\u3002",
     parameters: canvasSchemas.deleteEdges
   },
   {
     name: "selectNodes",
+    access: "read",
     label: "\u9009\u62E9\u8282\u70B9",
     description: "\u9009\u62E9\u76EE\u6807\u753B\u5E03\u4E2D\u6307\u5B9A nodeIds \u7684\u8282\u70B9\uFF1B\u4F20\u7A7A\u6570\u7EC4\u53D6\u6D88\u8282\u70B9\u9009\u62E9\u3002",
     parameters: canvasSchemas.selectNodes
   },
   {
     name: "arrangeCanvas",
+    access: "write",
     label: "\u6574\u7406\u753B\u5E03",
     description: "\u6839\u636E\u8282\u70B9\u5B9E\u9645\u5C3A\u5BF8\u548C\u8FDE\u7EBF\uFF0C\u5C06\u76EE\u6807\u753B\u5E03\u7684\u5168\u90E8\u9876\u5C42\u8282\u70B9\u4ECE\u5DE6\u5230\u53F3\u81EA\u52A8\u6392\u5217\uFF0C\u5E76\u9002\u5E94\u89C6\u56FE\u3002\u5B50\u8282\u70B9\u4FDD\u6301\u76F8\u5BF9\u4F4D\u7F6E\uFF0C\u4E0D\u4FEE\u6539\u5185\u5BB9\u3001\u8FDE\u7EBF\u6216\u9009\u62E9\uFF0C\u4E0D\u89E6\u53D1\u751F\u6210\u3002\u8FD4\u56DE arrangedCount\u3001\u6700\u591A 100 \u9879 arrangedNodeIds\u3001truncated \u548C viewport\uFF1Btruncated \u4EC5\u6307 ID \u56DE\u6267\u7F29\u7565\uFF0C\u4E0D\u4EE3\u8868\u4EC5\u6574\u7406\u4E86\u90E8\u5206\u8282\u70B9\u3002\u8282\u70B9\u5C3A\u5BF8\u672A\u5C31\u7EEA\u6216\u5B58\u5728\u4E0D\u53EF\u79FB\u52A8\u8282\u70B9\u65F6\u62D2\u7EDD\u6574\u7406\u3002\u4EC5\u5728\u9700\u8981\u6574\u7406\u6574\u5E45\u753B\u5E03\u65F6\u8C03\u7528\uFF1B\u5C40\u90E8\u8C03\u6574\u4F7F\u7528 moveNodes\uFF0C\u5355\u7EAF\u67E5\u770B\u4F7F\u7528 fitCanvas\u3002",
     parameters: canvasSchemas.arrangeCanvas
   },
   {
     name: "fitCanvas",
+    access: "read",
     label: "\u9002\u5E94\u753B\u5E03",
     description: "\u8C03\u6574\u76EE\u6807\u753B\u5E03\u89C6\u53E3\u4EE5\u5C55\u793A nodeIds \u6307\u5B9A\u7684\u8282\u70B9\uFF1B\u7701\u7565 nodeIds \u6216\u4F20\u7A7A\u6570\u7EC4\u90FD\u5C55\u793A\u5168\u90E8\u8282\u70B9\u3002\u8FD4\u56DE fitted\u3001viewport\u3001nodeCount\uFF0C\u4F20\u5165\u975E\u7A7A nodeIds \u65F6\u53E6\u8FD4\u56DE\u6700\u591A 100 \u9879 nodeIds \u548C truncated\uFF1B\u622A\u65AD\u53EA\u5F71\u54CD\u56DE\u6267\u3002",
     parameters: canvasSchemas.fitCanvas
   },
   {
     name: "nodeTools",
+    access: "write",
     label: "\u8C03\u7528\u8282\u70B9\u51FD\u6570",
     description: "\u8C03\u7528\u76EE\u6807\u753B\u5E03\u8282\u70B9\u6CE8\u518C\u7684 node:functionName\u3002\u5148\u901A\u8FC7 getNodeTools \u8BFB\u53D6\u8BE5\u8282\u70B9\u5B9E\u9645\u51FD\u6570\u7684\u5B8C\u6574 parameters\uFF0C\u518D\u6309 schema \u586B\u5199 args\u3002\u65B0\u5EFA\u8282\u70B9\u53EF\u5728\u540C\u8F6E\u67E5\u8BE2\u548C\u8C03\u7528\uFF1B\u4E0D\u8981\u901A\u8FC7\u4FEE\u6539\u753B\u5E03 JSON \u4EE3\u66FF\u8282\u70B9\u51FD\u6570\u3002\u8FD4\u56DE\u503C\u7531\u5177\u4F53\u4E1A\u52A1\u51FD\u6570\u51B3\u5B9A\uFF0C\u4E94\u4E2A\u753B\u5E03\u8BFB\u53D6\u5DE5\u5177\u7684 64 KiB \u9650\u5236\u4E0D\u9002\u7528\u4E8E\u6B64\u6267\u884C\u5165\u53E3\u3002",
     parameters: canvasSchemas.nodeTools
@@ -40344,13 +40364,13 @@ function mergeSearchSources(query, groups, maxResults) {
   const usable = filtered.length ? filtered : scored;
   return usable.sort((left, right) => right.score - left.score).slice(0, maxResults).map((item) => item.source);
 }
-function tool(name, label, description, parameters, execute, guidelines = []) {
+function tool(name, label, description, parameters2, execute, guidelines = []) {
   return {
     name,
     label,
     description,
     ...guidelines.length ? { promptGuidelines: guidelines } : {},
-    parameters: external_exports.toJSONSchema(parameters, { io: "input", target: "draft-07" }),
+    parameters: external_exports.toJSONSchema(parameters2, { io: "input", target: "draft-07" }),
     async execute(_id, params, signal) {
       const result = await execute(params, signal);
       return { content: [{ type: "text", text: JSON.stringify(result ?? null) }], details: result };
@@ -40464,13 +40484,13 @@ var IMAGE_EXTENSIONS = {
   "image/avif": ".avif",
   "image/bmp": ".bmp"
 };
-function tool2(name, label, description, parameters, execute, guidelines = []) {
+function tool2(name, label, description, parameters2, execute, guidelines = []) {
   return {
     name,
     label,
     description,
     ...guidelines.length ? { promptGuidelines: guidelines } : {},
-    parameters: external_exports.toJSONSchema(parameters, { io: "input", target: "draft-07" }),
+    parameters: external_exports.toJSONSchema(parameters2, { io: "input", target: "draft-07" }),
     async execute(_id, params, signal) {
       const result = await execute(params, signal);
       return { content: [{ type: "text", text: JSON.stringify(result ?? null) }], details: result };
@@ -40906,14 +40926,14 @@ init_host();
 function text(value) {
   return typeof value === "string" ? value : JSON.stringify(value);
 }
-function definition(name, label, description, parameters, execute, options = {}) {
+function definition(name, label, description, parameters2, execute, options = {}) {
   return {
     name,
     label,
     description,
     ...options.snippet ? { promptSnippet: options.snippet } : {},
     ...options.guidelines ? { promptGuidelines: options.guidelines } : {},
-    parameters: external_exports.toJSONSchema(parameters, { io: "input", target: "draft-07" }),
+    parameters: external_exports.toJSONSchema(parameters2, { io: "input", target: "draft-07" }),
     ...options.sequential ? { executionMode: "sequential" } : {},
     async execute(id, params, signal) {
       const result = await execute(params, signal, id);
@@ -41122,31 +41142,6 @@ function createAgentTools(deps) {
     includeUnavailable: external_exports.boolean().optional(),
     limit: external_exports.number().int().min(1).max(100).optional().describe("\u6458\u8981\u6863\u6BCF\u80FD\u529B\u6700\u591A\u8FD4\u56DE\u591A\u5C11\u884C\uFF0C\u9ED8\u8BA4 20\uFF1B\u8BE6\u7EC6\u6863\u4E0D\u53D7\u9650")
   }), async (args) => buildCanvasModelsResult(deps, args)));
-  if (deps.mode !== "subagent") {
-    tools.push(definition("exit_plan_mode", "\u63D0\u4EA4\u8BA1\u5212", "\u8BA1\u5212\u6A21\u5F0F\u4E0B\u63D0\u4EA4 Markdown \u8BA1\u5212\u4F9B\u7528\u6237\u8BC4\u5BA1\u3002", external_exports.strictObject({
-      plan: external_exports.string().trim().min(1).max(64e3).regex(/^#\s+\S/, "\u8BA1\u5212\u987B\u4EE5 Markdown \u4E00\u7EA7\u6807\u9898\u5F00\u5934")
-    }), async (args, signal, toolCallId) => {
-      if (!deps.getPlan().active)
-        throw new Error("\u5F53\u524D\u5BF9\u8BDD\u672A\u5F00\u542F\u8BA1\u5212\u6A21\u5F0F");
-      if (!deps.question)
-        throw new Error("\u5F53\u524D\u5BF9\u8BDD\u65E0\u6CD5\u5C55\u793A\u8BA1\u5212\u8BC4\u5BA1");
-      signal?.throwIfAborted();
-      const answer = await deps.question.ask(toolCallId ?? "exit_plan_mode", {
-        title: "\u8BA1\u5212\u8BC4\u5BA1",
-        question: args.plan,
-        fields: [
-          { field: "decision", title: "\u8BC4\u5BA1\u7ED3\u679C", type: "radio", options: ["approve", "reject"], required: true },
-          { field: "feedback", title: "\u53CD\u9988", type: "textarea" }
-        ]
-      }, signal);
-      if (answer.values?.decision !== "approve") {
-        const feedback = answer.values?.feedback;
-        throw new Error(typeof feedback === "string" && feedback ? `\u7528\u6237\u8981\u6C42\u7EE7\u7EED\u89C4\u5212\u3002\u53CD\u9988\uFF1A${feedback}` : "\u8BA1\u5212\u5C1A\u672A\u83B7\u6279\uFF0C\u8BF7\u4FEE\u8BA2\u540E\u91CD\u65B0\u63D0\u4EA4\u3002");
-      }
-      deps.setPlan(false);
-      return "\u7528\u6237\u5DF2\u6279\u51C6\u6B64\u8BA1\u5212\uFF0C\u8BA1\u5212\u6A21\u5F0F\u5DF2\u5173\u95ED\u3002";
-    }, { sequential: true }));
-  }
   if (deps.question) {
     tools.push(definition("askUser", "\u8BE2\u95EE\u7528\u6237", "\u9700\u8981\u7528\u6237\u8865\u5145\u4FE1\u606F\u6216\u4F5C\u51FA\u9009\u62E9\u65F6\u8C03\u7528\u3002\u5355\u4E2A\u9009\u62E9\u9898\u4F7F\u7528 options\uFF0C\u591A\u4E2A\u95EE\u9898\u4F7F\u7528 fields\uFF1B\u7ED3\u679C\u5305\u542B answer\uFF0C\u591A\u95EE\u9898\u8FD8\u5305\u542B values\u3002", questionSchema, async (args, signal, toolCallId) => deps.question.ask(toolCallId ?? "askUser", args, signal), { sequential: true }));
   }
@@ -41995,8 +41990,68 @@ var ASSISTANT_MEMORY_SUMMARY_CHARS = 1600;
 var ASSISTANT_MEMORY_AUTO_TURN_INTERVAL = 8;
 var ASSISTANT_MEMORY_MIN_DELTA_CHARS = 80;
 
+// packages/canvas-agent/dist/runtime/plan.js
+var PLAN_INSTRUCTIONS = "\u8BA1\u5212\u6A21\u5F0F\u5DF2\u5F00\u542F\u3002\u5148\u4E86\u89E3\u7528\u6237\u7684\u76EE\u6807\uFF0C\u53EF\u4EE5\u8BFB\u53D6\u8D44\u6599\u3001\u68C0\u67E5\u753B\u5E03\u5E76\u63D0\u95EE\u3002\u6B64\u9636\u6BB5\u4EC5\u505A\u63A2\u7D22\u548C\u65B9\u6848\u8BBE\u8BA1\uFF0C\u4E0D\u4FEE\u6539\u5DE5\u4F5C\u533A\u3001\u753B\u5E03\u3001\u7D20\u6750\u6216\u8BBE\u7F6E\uFF0C\u4E0D\u542F\u52A8\u751F\u6210\uFF0C\u4E5F\u4E0D\u59D4\u6D3E\u8FD9\u4E9B\u64CD\u4F5C\u3002\u65B9\u6848\u5B8C\u6574\u540E\u5355\u72EC\u8C03\u7528 exit_plan_mode\uFF0C\u7528 Markdown \u63D0\u4EA4\u8BA1\u5212\u4F9B\u7528\u6237\u8BC4\u5BA1\u3002\u7528\u6237\u6279\u51C6\u540E\u624D\u6267\u884C\uFF0C\u8981\u6C42\u7EE7\u7EED\u89C4\u5212\u65F6\u6839\u636E\u53CD\u9988\u4FEE\u8BA2\u3002";
+function lastEntry2(items, match) {
+  for (let index = items.length - 1; index >= 0; index--) {
+    if (match(items[index]))
+      return items[index];
+  }
+  return void 0;
+}
+function readPlanModeFromBranch(branch) {
+  const entry = lastEntry2(branch, (item) => item.type === "custom" && matchesCustomType(item.customType, "planMode"));
+  return entry?.type === "custom" && entry.data === true;
+}
+function readPlanMode(manager) {
+  return readPlanModeFromBranch(manager.getBranch());
+}
+function setPlanMode(manager, active) {
+  if (readPlanMode(manager) !== active)
+    manager.appendCustomEntry(SESSION_ENTRY.planMode, active);
+  return { active };
+}
+var parameters = external_exports.strictObject({
+  plan: external_exports.string().trim().min(1).max(64e3).regex(/^#\s+\S/, "\u8BA1\u5212\u987B\u4EE5 Markdown \u4E00\u7EA7\u6807\u9898\u5F00\u5934")
+});
+function createPlanTool(manager, question, publish) {
+  return {
+    name: "exit_plan_mode",
+    label: "\u63D0\u4EA4\u8BA1\u5212",
+    description: "\u4EC5\u5728\u8BA1\u5212\u6A21\u5F0F\u4E2D\u4F7F\u7528\u3002\u7528 Markdown \u4E00\u7EA7\u6807\u9898\u5F00\u5934\u63D0\u4EA4\u5B8C\u6574\u8BA1\u5212\uFF0C\u7B49\u5F85\u7528\u6237\u6279\u51C6\uFF1B\u7528\u6237\u8981\u6C42\u7EE7\u7EED\u89C4\u5212\u65F6\u6309\u53CD\u9988\u4FEE\u8BA2\u540E\u91CD\u65B0\u63D0\u4EA4\u3002",
+    parameters: external_exports.toJSONSchema(parameters, { io: "input", target: "draft-07" }),
+    executionMode: "sequential",
+    async execute(toolCallId, params, signal) {
+      if (!readPlanMode(manager))
+        throw new Error("\u5F53\u524D\u5BF9\u8BDD\u672A\u5F00\u542F\u8BA1\u5212\u6A21\u5F0F");
+      if (!question)
+        throw new Error("\u5F53\u524D\u5BF9\u8BDD\u65E0\u6CD5\u5C55\u793A\u8BA1\u5212\u8BC4\u5BA1");
+      const { plan } = parameters.parse(params);
+      signal?.throwIfAborted();
+      const answer = await question.ask(toolCallId, {
+        title: "\u8BA1\u5212\u8BC4\u5BA1",
+        question: plan,
+        fields: [
+          { field: "decision", title: "\u8BC4\u5BA1\u7ED3\u679C", type: "radio", options: ["approve", "reject"], required: true },
+          { field: "feedback", title: "\u53CD\u9988", type: "textarea" }
+        ]
+      }, signal);
+      signal?.throwIfAborted();
+      if (answer.values?.decision !== "approve") {
+        const feedback = answer.values?.feedback;
+        throw new Error(typeof feedback === "string" && feedback ? `\u7528\u6237\u8981\u6C42\u7EE7\u7EED\u89C4\u5212\u3002\u53CD\u9988\uFF1A${feedback}` : "\u8BA1\u5212\u5C1A\u672A\u83B7\u6279\uFF0C\u8BF7\u4FEE\u8BA2\u540E\u91CD\u65B0\u63D0\u4EA4\u3002");
+      }
+      const next = setPlanMode(manager, false);
+      publish(next);
+      return {
+        content: [{ type: "text", text: "\u7528\u6237\u5DF2\u6279\u51C6\u6B64\u8BA1\u5212\uFF0C\u8BA1\u5212\u6A21\u5F0F\u5DF2\u5173\u95ED\u3002\u8BF7\u5F00\u59CB\u6267\u884C\u83B7\u6279\u7684\u8BA1\u5212\u3002" }],
+        details: { approved: true }
+      };
+    }
+  };
+}
+
 // packages/canvas-agent/dist/runtime/prompt.js
-var PLAN_INSTRUCTIONS = "\u8BA1\u5212\u6A21\u5F0F\u5DF2\u5F00\u542F\u3002\u5148\u4E86\u89E3\u7528\u6237\u7684\u76EE\u6807\uFF0C\u53EF\u4EE5\u8BFB\u53D6\u8D44\u6599\u3001\u68C0\u67E5\u753B\u5E03\u5E76\u63D0\u95EE\u3002\u6B64\u9636\u6BB5\u4EC5\u505A\u63A2\u7D22\u548C\u65B9\u6848\u8BBE\u8BA1\uFF0C\u4E0D\u4FEE\u6539\u5DE5\u4F5C\u533A\u3001\u753B\u5E03\u3001\u7D20\u6750\u6216\u8BBE\u7F6E\uFF0C\u4E0D\u542F\u52A8\u751F\u6210\u3002\u65B9\u6848\u5B8C\u6574\u540E\u5355\u72EC\u8C03\u7528 exit_plan_mode\uFF0C\u7528 Markdown \u63D0\u4EA4\u8BA1\u5212\u4F9B\u7528\u6237\u8BC4\u5BA1\u3002\u7528\u6237\u6279\u51C6\u540E\u624D\u6267\u884C\uFF0C\u8981\u6C42\u7EE7\u7EED\u89C4\u5212\u65F6\u6839\u636E\u53CD\u9988\u4FEE\u8BA2\u3002";
 var EFFECTIVE_SOURCE_LABEL = {
   override: "\u4F1A\u8BDD\u6307\u5B9A",
   project: "\u9879\u76EE\u9ED8\u8BA4",
@@ -42132,7 +42187,7 @@ import { createAgentSession, DefaultResourceLoader, SettingsManager } from "@ear
 // packages/canvas-agent/dist/sessions.js
 import { randomUUID as randomUUID4 } from "node:crypto";
 import { basename as basename2, dirname as dirname5, join as join7, resolve as resolve5 } from "node:path";
-import { mkdir as mkdir4, readFile as readFile5, readdir as readdir4, rm as rm4, stat as stat3, writeFile as writeFile3 } from "node:fs/promises";
+import { readFile as readFile5, readdir as readdir4, mkdir as mkdir4, rm as rm4, stat as stat3, writeFile as writeFile3 } from "node:fs/promises";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 
 // packages/canvas-agent/dist/runtime/model-error.js
@@ -42234,6 +42289,8 @@ function applyGoalCommand(host, command) {
   if (command.action === "edit") {
     if (goal.status === "completed")
       throw conflict2("\u5DF2\u5B8C\u6210\u7684\u76EE\u6807\u4E0D\u80FD\u7F16\u8F91");
+    if (host.goalRound)
+      throw conflict2("\u76EE\u6807\u8F6E\u6B21\u8FD0\u884C\u4E2D\uFF0C\u8BF7\u5728\u56DE\u5408\u7ED3\u675F\u540E\u7F16\u8F91\u76EE\u6807");
     return saveGoal(host, { ...next, objective: goalObjective.parse(command.objective) });
   }
   if (command.action === "resume") {
@@ -42254,7 +42311,7 @@ function applyGoalCommand(host, command) {
   }
   return result;
 }
-function beginGoalRound(host, start, options) {
+function beginGoalRound(host, start) {
   host.signal.throwIfAborted();
   const goal = currentGoal(host.manager);
   if (start && (host.goalRound || !goal || goal.status !== "active" || goal.id !== start.id || goal.revision !== start.revision)) {
@@ -42262,7 +42319,7 @@ function beginGoalRound(host, start, options) {
   }
   if (!goal || goal.status !== "active")
     return void 0;
-  if (!start && host.goalRound?.id !== goal.id && !options?.allowFresh)
+  if (!start && host.goalRound?.id !== goal.id)
     return void 0;
   if (goal.rounds >= goal.maxRounds) {
     saveGoal(host, { ...goal, status: "blocked", revision: goal.revision + 1, reason: "\u76EE\u6807\u5DF2\u8FBE\u81EA\u52A8\u6267\u884C\u8F6E\u6570\u4E0A\u9650" });
@@ -42293,7 +42350,7 @@ async function runGoalLoop(host, port, options) {
       if (stopped)
         return { stoppedReason: stopped, rounds };
     }
-    const round = beginGoalRound(host, first ? start : void 0, first && !start ? { allowFresh: options.allowFresh === true } : void 0);
+    const round = beginGoalRound(host, first ? start : void 0);
     if (!round)
       return { rounds };
     if (first && !hidden && options.firstText !== void 0) {
@@ -42386,6 +42443,38 @@ function findRun(runId) {
 }
 function findRunBySession(sessionFile) {
   return activeSessions.get(keyOf(sessionFile));
+}
+var sessionFileLocks = /* @__PURE__ */ new Map();
+async function withSessionFileLock(path, run2) {
+  const key = keyOf(path);
+  const previous = sessionFileLocks.get(key) ?? Promise.resolve();
+  let release;
+  const gate = new Promise((resolve8) => {
+    release = resolve8;
+  });
+  const tail = previous.catch(() => void 0).then(() => gate);
+  sessionFileLocks.set(key, tail);
+  await previous.catch(() => void 0);
+  try {
+    return await run2();
+  } finally {
+    release();
+    if (sessionFileLocks.get(key) === tail)
+      sessionFileLocks.delete(key);
+  }
+}
+async function withSession(cwd, file2, run2) {
+  const path = sessionPathOf(cwd, file2);
+  const current3 = findRunBySession(path);
+  if (current3)
+    return await run2({ manager: current3.manager, active: current3 });
+  return await withSessionFileLock(path, async () => {
+    const active = findRunBySession(path);
+    if (active)
+      return await run2({ manager: active.manager, active });
+    const manager = await openSession(cwd, file2);
+    return await run2({ manager });
+  });
 }
 var queuedMessageIds = /* @__PURE__ */ new WeakMap();
 function queuedMessageId(message) {
@@ -42847,11 +42936,11 @@ function conversationOf(cwd, file2, manager, run2) {
       continue;
     assistant.issues = assistant.issues.map((issue2) => issue2.source === "model" ? { ...issue2, fatal: true, recoverable: false } : issue2);
   }
-  const plan = { active: readPlanFromBranch(branch) };
+  const plan = { active: readPlanModeFromBranch(branch) };
   const goal = readGoal(branch, run2);
   const agentId = readStoredAgentId(branch) ?? origin?.agentId;
   const subAgents = readSubAgents(branch);
-  const model = lastEntry2(branch, (item) => item.type === "custom" && matchesCustomType(item.customType, "model"));
+  const model = lastEntry3(branch, (item) => item.type === "custom" && matchesCustomType(item.customType, "model"));
   const modelData = model?.type === "custom" ? model.data : null;
   const stats = run2?.session ? run2.session.getSessionStats() : void 0;
   const subUsage = subAgents.reduce((sum, agent) => {
@@ -42940,7 +43029,7 @@ function readSubAgents(branch) {
   return order.map((file2) => byFile.get(file2));
 }
 function readSubAgentOrigin(branch) {
-  const entry = lastEntry2(branch, (item) => item.type === "custom" && matchesCustomType(item.customType, "subAgentOrigin"));
+  const entry = lastEntry3(branch, (item) => item.type === "custom" && matchesCustomType(item.customType, "subAgentOrigin"));
   if (entry?.type !== "custom" || !entry.data || typeof entry.data !== "object")
     return void 0;
   const data2 = entry.data;
@@ -42954,25 +43043,15 @@ function readSubAgentOrigin(branch) {
     task: typeof data2.task === "string" ? data2.task : ""
   };
 }
-function lastEntry2(items, match) {
+function lastEntry3(items, match) {
   for (let index = items.length - 1; index >= 0; index--) {
     if (match(items[index]))
       return items[index];
   }
   return void 0;
 }
-function readPlanFromBranch(branch) {
-  const entry = lastEntry2(branch, (item) => item.type === "custom" && matchesCustomType(item.customType, "planMode"));
-  return entry?.type === "custom" && entry.data === true;
-}
-function readPlanMode(manager) {
-  return readPlanFromBranch(manager.getBranch());
-}
-function appendPlanMode(manager, enabled) {
-  manager.appendCustomEntry(SESSION_ENTRY.planMode, enabled);
-}
 function readGoal(branch, run2) {
-  const entry = lastEntry2(branch, (item) => item.type === "custom" && matchesCustomType(item.customType, "goal"));
+  const entry = lastEntry3(branch, (item) => item.type === "custom" && matchesCustomType(item.customType, "goal"));
   if (entry?.type !== "custom" || entry.data === null || entry.data === void 0)
     return null;
   const goal = parseGoalState(entry.data);
@@ -43065,6 +43144,7 @@ function mapSessionEvent(event, send, activeRun, state, onCompactionError, emitS
   }
   if (event.type === "tool_execution_start") {
     const id = String(event.toolCallId);
+    state.toolResultSent?.set(id, "");
     send({
       type: "tool",
       blockId: state.toolBlocks.get(id) ?? id,
@@ -43093,10 +43173,14 @@ function mapSessionEvent(event, send, activeRun, state, onCompactionError, emitS
     const id = String(event.toolCallId);
     const partial2 = event.partialResult;
     const value = partial2?.content?.map((item) => item.text ?? "").join("\n") ?? "";
+    const sent = state.toolResultSent?.get(id) ?? "";
+    const delta = value.startsWith(sent) ? value.slice(sent.length) : value;
+    state.toolResultSent?.set(id, value.startsWith(sent) ? value : value);
     send({
       type: "tool",
       blockId: state.toolBlocks.get(id) ?? id,
-      tool: { id, name: String(event.toolName), args: {}, status: "running", result: value }
+      tool: { id, name: String(event.toolName), args: {}, status: "running" },
+      ...delta ? { resultDelta: delta } : {}
     });
     return;
   }
@@ -43382,6 +43466,7 @@ async function runSubAgentTask(input2) {
       projectRoot: input2.cwd,
       sessionFile: file2,
       signal: input2.signal,
+      manager,
       queueRevision: 0,
       abort: async () => {
         stop();
@@ -43642,56 +43727,42 @@ function listPendingCanvasCalls(cwd) {
   return out;
 }
 
+// packages/canvas-agent/dist/tools/access.js
+var READ_ONLY_TOOL_NAMES = /* @__PURE__ */ new Set([
+  "read",
+  "ls",
+  "find",
+  "grep",
+  "ffprobe",
+  "webFetch",
+  "webSearch",
+  "skillOperator",
+  "canvasModels",
+  "askUser",
+  "exit_plan_mode",
+  "getGoal"
+]);
+var CANVAS_ACCESS = new Map(canvasOperations.map((operation) => [operation.name, operation.access]));
+function toolAccessOf(name, params) {
+  if (name === "memory") {
+    const action = params && typeof params === "object" ? params.action : void 0;
+    return action === "read" ? "read" : "write";
+  }
+  const canvasAccess = CANVAS_ACCESS.get(name);
+  if (canvasAccess)
+    return canvasAccess;
+  return READ_ONLY_TOOL_NAMES.has(name) ? "read" : "write";
+}
+function isToolReadOnly(name, params) {
+  return toolAccessOf(name, params) === "read";
+}
+
 // packages/canvas-agent/dist/runtime/tool-guard.js
-var WRITE_TOOLS = /* @__PURE__ */ new Set([
-  "write",
-  "edit",
-  "ffmpeg",
-  "downloadImage",
-  "transcribeAudio",
-  "kilnPrepare",
-  "kilnTool",
-  "kilnExport",
-  // 委派会启动子 Agent，子 Agent 的写入同样必须被计划模式禁止。
-  "delegate"
-]);
-var CANVAS_WRITE_TOOLS = /* @__PURE__ */ new Set([
-  "addCanvas",
-  "switchCanvas",
-  "renameCanvas",
-  "setProjectCover",
-  "addNode",
-  "deleteNodes",
-  "moveNodes",
-  "renameNodes",
-  "connectNodes",
-  "deleteEdges",
-  "arrangeCanvas",
-  "nodeTools"
-]);
-function actionOf(params) {
-  if (!params || typeof params !== "object")
-    return void 0;
-  const action = params.action;
-  return typeof action === "string" ? action : void 0;
-}
-function isWriteAttempt(name, params) {
-  if (WRITE_TOOLS.has(name) || CANVAS_WRITE_TOOLS.has(name))
-    return true;
-  if (name.startsWith("plugin_"))
-    return true;
-  const action = actionOf(params);
-  if (!action)
-    return false;
-  if (name === "memory")
-    return action === "save";
-  return false;
-}
 function guardToolDefinitions(tools, isPlanActive) {
   return tools.map((tool3) => ({
     ...tool3,
     async execute(toolCallId, params, signal, onUpdate, ctx) {
-      if (isPlanActive() && isWriteAttempt(tool3.name, params)) {
+      if (isPlanActive() && !isToolReadOnly(tool3.name, params)) {
         return {
           content: [{ type: "text", text: `\u8BA1\u5212\u6A21\u5F0F\u4E0B\u4E0D\u80FD\u4FEE\u6539\u5185\u5BB9\uFF08${tool3.name}\uFF09\uFF1B\u8BF7\u5148\u9000\u51FA\u8BA1\u5212\u6A21\u5F0F\u518D\u6267\u884C\u3002` }],
           details: { blocked: true },
@@ -44297,7 +44368,7 @@ async function readCanvasProjectName(projectRoot, readText = readLocalText) {
 }
 
 // packages/canvas-agent/dist/runtime/index.js
-function lastEntry3(items, match) {
+function lastEntry4(items, match) {
   for (let index = items.length - 1; index >= 0; index--) {
     if (match(items[index]))
       return items[index];
@@ -44329,9 +44400,7 @@ var CanvasAgentRuntime = class {
   }
   async get(projectRoot, file2) {
     const cwd = await this.cwdOf(projectRoot);
-    const manager = await openSession(cwd, file2);
-    const run2 = findRunBySession(sessionPathOf(cwd, file2));
-    return conversationOf(cwd, file2, manager, run2);
+    return await withSession(cwd, file2, ({ manager, active }) => conversationOf(cwd, file2, manager, active));
   }
   list(projectRoot) {
     return this.cwdOf(projectRoot).then((cwd) => listHistory(cwd));
@@ -44431,20 +44500,21 @@ var CanvasAgentRuntime = class {
       }
     };
     const unregister = registerRun(activeRun);
-    const goalHost = this.goalHostOf(manager, activeRun, send);
-    const state = { plan: { active: planState } };
+    const goalHost = activeRun;
+    const hiddenResume = Boolean(input2.goalStart) && !input2.prompt.trim();
+    let goalStopReasonPending;
     let canvasBridge;
     let questionBridge;
     let unsubscribe;
     let unsubscribeAgent;
-    const initialLastUserId = lastEntry3(manager.getBranch(), (item) => item.type === "message" && item.message.role === "user")?.id;
+    const initialLastUserId = lastEntry4(manager.getBranch(), (item) => item.type === "message" && item.message.role === "user")?.id;
     const recordedIssueSnapshots = /* @__PURE__ */ new Map();
     let terminalSent = false;
     let lastModelIssue;
     let lastCompactionIssue;
     let lastCompactionRaw;
     const runReplyTo = () => {
-      const entry = lastEntry3(manager.getBranch(), (item) => item.type === "message" && item.message.role === "user");
+      const entry = lastEntry4(manager.getBranch(), (item) => item.type === "message" && item.message.role === "user");
       return entry && entry.id !== initialLastUserId ? entry.id : void 0;
     };
     const turnIssueId = (source) => `${source}:${source === "model" ? runReplyTo() ?? initialLastUserId ?? runId : runReplyTo() ?? runId}`;
@@ -44492,15 +44562,13 @@ var CanvasAgentRuntime = class {
         });
         sendIssueProgress(issue2);
       }) : void 0;
-      questionBridge = createQuestionContext(cwd, (event) => send(event), () => {
+      questionBridge = createQuestionContext(cwd, (event) => {
+        if (event.type === "question" && event.title === "\u8BA1\u5212\u8BC4\u5BA1")
+          activeRun.planReviewPending = true;
+        send(event);
+      }, () => {
         void activeRun.abort();
       });
-      const setPlan = (next) => {
-        appendPlanMode(manager, next);
-        state.plan = { active: next };
-        send({ type: "plan", plan: state.plan });
-        return state.plan;
-      };
       if (!this.deps.getAgent || !this.deps.listAgents) {
         throw new Error("\u672A\u63D0\u4F9B\u667A\u80FD\u4F53\u5E93\uFF0C\u65E0\u6CD5\u8FD0\u884C\u753B\u5E03\u52A9\u624B");
       }
@@ -44599,9 +44667,6 @@ var CanvasAgentRuntime = class {
           supportsNativeAudio: llmInputKinds(modelConfig.entry.capabilities).audio,
           ...canvasBridge ? { canvas: canvasBridge.context } : {},
           ...mode === "primary" ? { question: questionBridge.context } : {},
-          mode,
-          getPlan: () => state.plan,
-          setPlan,
           sessionFile: layer.sessionFile,
           listSkills: () => currentPool.infos,
           readSkill: async (name, path = "SKILL.md") => this.skillRuntime.readPoolSkill(name, path, currentPool.manifests),
@@ -44613,6 +44678,7 @@ var CanvasAgentRuntime = class {
         });
         if (mode === "primary") {
           tools2.push(...createKilnTools({ projectRoot }));
+          tools2.push(createPlanTool(manager, questionBridge.context, (plan) => send({ type: "plan", plan })));
           tools2.push(...createGoalTools(goalHost));
         }
         const delegate = createDelegateTool({
@@ -44634,7 +44700,7 @@ var CanvasAgentRuntime = class {
             model: { modelRuntime: modelConfig.runtime, model: modelConfig.model },
             applyPayload: (payload) => modelConfig.applyPayload(payload),
             compaction: modelConfig.compaction,
-            planActive: () => state.plan.active,
+            planActive: () => readPlanMode(manager),
             planInstructions: PLAN_INSTRUCTIONS,
             report: layer.reportSubAgent,
             sendChildEvent: layer.sendChildEvent,
@@ -44647,7 +44713,7 @@ var CanvasAgentRuntime = class {
                 catalog: childPool.infos,
                 activated: []
               });
-              const childTools = guardToolDefinitions(buildTools(child, depth + 1, "subagent", childLayer), () => state.plan.active);
+              const childTools = guardToolDefinitions(buildTools(child, depth + 1, "subagent", childLayer), () => readPlanMode(manager));
               const childShared = buildSharedContextBlock({
                 settings,
                 cwd,
@@ -44680,7 +44746,7 @@ var CanvasAgentRuntime = class {
         return tools2;
       };
       const rootLayer = makeLayer(manager, sessionFile, runId);
-      const tools = guardToolDefinitions(buildTools(agent, 0, "primary", rootLayer), () => state.plan.active);
+      const tools = guardToolDefinitions(buildTools(agent, 0, "primary", rootLayer), () => readPlanMode(manager));
       const toolNames = tools.map((tool3) => tool3.name);
       const sharedContext = buildSharedContextBlock({
         settings,
@@ -44723,7 +44789,7 @@ var CanvasAgentRuntime = class {
         thinkingLevel: input2.thinkingLevel ?? null,
         explicit: explicitModel
       };
-      const lastModel = lastEntry3(manager.getBranch(), (item) => item.type === "custom" && matchesCustomType(item.customType, "model"));
+      const lastModel = lastEntry4(manager.getBranch(), (item) => item.type === "custom" && matchesCustomType(item.customType, "model"));
       if (!lastModel || lastModel.type !== "custom" || JSON.stringify(lastModel.data) !== JSON.stringify(modelRecord)) {
         manager.appendCustomEntry(SESSION_ENTRY.model, modelRecord);
       }
@@ -44749,15 +44815,15 @@ var CanvasAgentRuntime = class {
         stopSession();
       else
         controller.signal.addEventListener("abort", stopSession, { once: true });
-      applyAgentSessionHooks(session, modelConfig, () => state.plan.active, PLAN_INSTRUCTIONS);
+      applyAgentSessionHooks(session, modelConfig, () => readPlanMode(manager), PLAN_INSTRUCTIONS);
       send({ type: "session", file: sessionFile, runId });
-      if (state.plan.active) {
+      if (readPlanMode(manager)) {
         const currentGoal2 = readAgentGoal(goalHost);
         if (currentGoal2?.status === "active") {
           applyGoalCommand(goalHost, { action: "pause", id: currentGoal2.id, revision: currentGoal2.revision });
         }
       }
-      send({ type: "plan", plan: state.plan });
+      send({ type: "plan", plan: { active: readPlanMode(manager) } });
       send({ type: "goal", goal: readAgentGoal(goalHost) });
       let compactionError;
       let preflightTokens = 0;
@@ -44789,7 +44855,7 @@ var CanvasAgentRuntime = class {
           ...contextUsage ? { contextUsage } : {}
         });
       };
-      const messageState = { messageIndex: 0, toolBlocks: /* @__PURE__ */ new Map(), modelIssueId: void 0, modelAttempt: void 0 };
+      const messageState = { messageIndex: 0, toolBlocks: /* @__PURE__ */ new Map(), toolResultSent: /* @__PURE__ */ new Map(), modelIssueId: void 0, modelAttempt: void 0 };
       let explicitMemorySave = false;
       let compactionSummary;
       unsubscribe = session.subscribe((event) => {
@@ -44819,6 +44885,9 @@ var CanvasAgentRuntime = class {
         mapSessionEvent(event, (mapped) => {
           if (mapped.type === "issue" && mapped.issue.source === "model")
             lastModelIssue = mapped.issue;
+          if (mapped.type === "tool" && mapped.tool.name === "exit_plan_mode" && mapped.tool.status !== "running") {
+            activeRun.planReviewPending = false;
+          }
           send(mapped);
         }, activeRun, messageState, (raw2) => {
           if (!raw2 || !raw2.trim())
@@ -44837,15 +44906,18 @@ var CanvasAgentRuntime = class {
           sendIssueProgress(issue2);
         }, emitStats);
       });
-      let sentUserId = lastEntry3(manager.getBranch(), (item) => item.type === "message" && item.message.role === "user")?.id;
-      let messageAccepted = false;
+      let sentUserId = lastEntry4(manager.getBranch(), (item) => item.type === "message" && item.message.role === "user")?.id;
+      let initialPromptPending = !hiddenResume;
       const sendUserMessage = () => {
-        const entry2 = lastEntry3(manager.getBranch(), (item) => item.type === "message" && item.message.role === "user");
+        const entry2 = lastEntry4(manager.getBranch(), (item) => item.type === "message" && item.message.role === "user");
         if (!entry2 || entry2.type !== "message" || entry2.id === sentUserId)
           return;
         sentUserId = entry2.id;
-        const first = !messageAccepted;
-        messageAccepted = true;
+        const first = initialPromptPending;
+        if (first)
+          initialPromptPending = false;
+        else if (activeRun.goalRound && !activeRun.goalRound.handlingFollowUp)
+          activeRun.goalRound.handlingFollowUp = true;
         const attachments = first ? input2.attachments ?? [] : [];
         const mentions = first ? input2.mentions ?? [] : [];
         const content = first ? input2.prompt.trim() : contentText(entry2.message.content);
@@ -44870,7 +44942,7 @@ var CanvasAgentRuntime = class {
         if (event.type === "message_end" && event.message.role === "user")
           sendUserMessage();
         if (event.type === "message_end" && event.message.role === "custom" && matchesCustomType(event.message.customType, "goalRound")) {
-          const entry2 = lastEntry3(manager.getBranch(), (item) => item.type === "custom_message" && matchesCustomType(item.customType, "goalRound"));
+          const entry2 = lastEntry4(manager.getBranch(), (item) => item.type === "custom_message" && matchesCustomType(item.customType, "goalRound"));
           if (entry2?.type === "custom_message")
             send({ type: "goalRound", replyTo: entry2.id });
         }
@@ -44890,7 +44962,6 @@ var CanvasAgentRuntime = class {
           }));
         }
       } else {
-        const hiddenResume = Boolean(input2.goalStart) && !input2.prompt.trim();
         let text2 = "";
         let images = [];
         if (!hiddenResume) {
@@ -44946,20 +45017,20 @@ var CanvasAgentRuntime = class {
             return friendlyCompactionErrorText(compactionError);
           if (lastModelIssue)
             return lastModelIssue.message;
+          if (goalHost.goalRound?.handlingFollowUp)
+            return "\u68C0\u6D4B\u5230\u7528\u6237\u63D2\u8BDD\uFF0C\u76EE\u6807\u5DF2\u6682\u505C\uFF1B\u786E\u8BA4\u540E\u53EF\u6062\u590D";
+          if (readPlanMode(manager))
+            return "\u8BA1\u5212\u6A21\u5F0F\u5DF2\u5F00\u542F\uFF0C\u76EE\u6807\u81EA\u52A8\u7EED\u8F6E\u5DF2\u6682\u505C";
           const lastAssistant = [...session.agent.state.messages].reverse().find((message) => message.role === "assistant");
           if (lastAssistant?.stopReason === "length")
             return "\u6A21\u578B\u56DE\u590D\u56E0\u957F\u5EA6\u9650\u5236\u88AB\u622A\u65AD\uFF0C\u672A\u80FD\u5B8C\u6574\u751F\u6210\u56DE\u7B54\u3002";
-          if (state.plan.active)
-            return "\u8BA1\u5212\u6A21\u5F0F\u5DF2\u5F00\u542F\uFF0C\u76EE\u6807\u81EA\u52A8\u7EED\u8F6E\u5DF2\u6682\u505C";
           return void 0;
         };
         const runNormalPrompt = async () => {
           await session.prompt(text2, { expandPromptTemplates: false, ...images.length ? { images } : {} });
           modelConfig.setPayloadParts([]);
         };
-        const activeGoal = readAgentGoal(goalHost);
-        const goalLoop = Boolean(input2.goalStart) || activeGoal?.status === "active" && !state.plan.active;
-        if (goalLoop) {
+        if (input2.goalStart) {
           const outcome = await runGoalLoop(goalHost, {
             prompt: async (promptText, options) => {
               await session.prompt(promptText, {
@@ -44973,18 +45044,17 @@ var CanvasAgentRuntime = class {
               await session.sendCustomMessage({ customType: SESSION_ENTRY.goalRound, content, display: false }, { triggerTurn: true });
             }
           }, {
-            ...input2.goalStart ? { start: input2.goalStart } : {},
+            start: input2.goalStart,
             ...!hiddenResume ? { firstText: text2 } : {},
             ...images.length ? { firstImages: images } : {},
             hiddenFirst: hiddenResume,
-            allowFresh: !input2.goalStart,
             signal: controller.signal,
             stopReason: goalStopReason
           });
           if (outcome.rounds === 0 && !hiddenResume && text2)
             await runNormalPrompt();
           else if (outcome.stoppedReason)
-            finishGoalRun(goalHost, outcome.stoppedReason);
+            goalStopReasonPending = outcome.stoppedReason;
         } else {
           await runNormalPrompt();
         }
@@ -45025,6 +45095,7 @@ var CanvasAgentRuntime = class {
         throw new RunIssueError(updateAgentIssue(lastModelIssue, { fatal: true, recoverable: false }));
       }
       emitStats();
+      finishGoalRun(goalHost, goalStopReasonPending);
       send({ type: "done" });
       await this.captureMemoryAfterRun({
         manager,
@@ -45044,7 +45115,7 @@ var CanvasAgentRuntime = class {
       if (aborted2) {
         finishGoalRun(goalHost, "\u5DF2\u624B\u52A8\u505C\u6B62");
         if (!terminalSent)
-          send({ type: "done" });
+          send({ type: "done", status: "canceled", reason: "stopped" });
         return { runId, sessionFile };
       }
       let issue2;
@@ -45075,16 +45146,13 @@ var CanvasAgentRuntime = class {
       const terminal = sendTerminalIssue(issue2);
       this.deps.notify?.({ title: "\u753B\u5E03\u52A9\u624B\u6267\u884C\u5931\u8D25", body: terminal.message });
     } finally {
-      try {
-        finishGoalRun(goalHost);
-      } finally {
-        unsubscribe?.();
-        unsubscribeAgent?.();
-        unregister();
-        canvasBridge?.dispose();
-        questionBridge?.dispose();
-        resolveFinished();
-      }
+      activeRun.planReviewPending = false;
+      unsubscribe?.();
+      unsubscribeAgent?.();
+      unregister();
+      canvasBridge?.dispose();
+      questionBridge?.dispose();
+      resolveFinished();
     }
     return { runId, sessionFile };
   }
@@ -45097,30 +45165,33 @@ var CanvasAgentRuntime = class {
   }
   async command(projectRoot, file2, command) {
     const cwd = await this.cwdOf(projectRoot);
-    const active = findRunBySession(sessionPathOf(cwd, file2));
-    const manager = active?.manager ?? await openSession(cwd, file2);
-    const host = this.goalHostOf(manager, active);
-    if (command.action === "plan") {
-      if (active) {
-        throw Object.assign(new Error("\u5F53\u524D\u5BF9\u8BDD\u6B63\u5728\u8FD0\u884C\uFF0C\u8BF7\u5728\u56DE\u590D\u7ED3\u675F\u540E\u5207\u6362\u8BA1\u5212\u6A21\u5F0F"), { status: 409 });
-      }
-      if (command.enabled) {
-        const goal2 = readAgentGoal(host);
-        if (goal2?.status === "active") {
-          throw Object.assign(new Error("\u8BF7\u5148\u6682\u505C\u6216\u6E05\u9664\u5F53\u524D\u76EE\u6807\uFF0C\u518D\u5F00\u542F\u8BA1\u5212\u6A21\u5F0F"), { status: 409 });
+    return await withSession(cwd, file2, ({ manager, active }) => {
+      const host = active ?? { manager, signal: new AbortController().signal, send: () => {
+      } };
+      if (command.action === "plan") {
+        if (active?.planReviewPending) {
+          throw Object.assign(new Error("\u8BA1\u5212\u8BC4\u5BA1\u8FDB\u884C\u4E2D\uFF0C\u8BF7\u5148\u5B8C\u6210\u8BC4\u5BA1\u518D\u5207\u6362\u8BA1\u5212\u6A21\u5F0F"), { status: 409 });
         }
+        if (command.enabled) {
+          const goal2 = readAgentGoal(host);
+          if (goal2?.status === "active") {
+            throw Object.assign(new Error("\u8BF7\u5148\u6682\u505C\u6216\u6E05\u9664\u5F53\u524D\u76EE\u6807\uFF0C\u518D\u5F00\u542F\u8BA1\u5212\u6A21\u5F0F"), { status: 409 });
+          }
+        }
+        const plan = setPlanMode(manager, command.enabled);
+        if (active)
+          active.send({ type: "plan", plan });
+        return { plan, goal: readAgentGoal(host) };
       }
-      appendPlanMode(manager, command.enabled);
-      return { plan: { active: command.enabled }, goal: readAgentGoal(host) };
-    }
-    if (active && (command.action === "create" || command.action === "resume" || command.action === "edit")) {
-      throw Object.assign(new Error(command.action === "edit" ? "\u5F53\u524D\u5BF9\u8BDD\u6B63\u5728\u8FD0\u884C\uFF0C\u8BF7\u5728\u56DE\u590D\u7ED3\u675F\u540E\u7F16\u8F91\u76EE\u6807" : "\u5F53\u524D\u5BF9\u8BDD\u6B63\u5728\u8FD0\u884C\uFF0C\u8BF7\u5728\u56DE\u590D\u7ED3\u675F\u540E\u542F\u52A8\u76EE\u6807"), { status: 409 });
-    }
-    if ((command.action === "create" || command.action === "resume") && readPlanMode(manager)) {
-      throw Object.assign(new Error("\u8BF7\u5148\u5173\u95ED\u8BA1\u5212\u6A21\u5F0F\uFF0C\u518D\u542F\u52A8\u76EE\u6807\u6A21\u5F0F"), { status: 409 });
-    }
-    const goal = applyGoalCommand(host, command);
-    return { plan: { active: readPlanMode(manager) }, goal };
+      if (active && (command.action === "create" || command.action === "resume" || command.action === "edit")) {
+        throw Object.assign(new Error(command.action === "edit" ? "\u5F53\u524D\u5BF9\u8BDD\u6B63\u5728\u8FD0\u884C\uFF0C\u8BF7\u5728\u56DE\u590D\u7ED3\u675F\u540E\u7F16\u8F91\u76EE\u6807" : "\u5F53\u524D\u5BF9\u8BDD\u6B63\u5728\u8FD0\u884C\uFF0C\u8BF7\u5728\u56DE\u590D\u7ED3\u675F\u540E\u542F\u52A8\u76EE\u6807"), { status: 409 });
+      }
+      if ((command.action === "create" || command.action === "resume") && readPlanMode(manager)) {
+        throw Object.assign(new Error("\u8BF7\u5148\u5173\u95ED\u8BA1\u5212\u6A21\u5F0F\uFF0C\u518D\u542F\u52A8\u76EE\u6807\u6A21\u5F0F"), { status: 409 });
+      }
+      const goal = applyGoalCommand(host, command);
+      return { plan: { active: readPlanMode(manager) }, goal };
+    });
   }
   async queue(projectRoot, file2, runId) {
     const run2 = findRun(runId);
@@ -45272,31 +45343,6 @@ var CanvasAgentRuntime = class {
     } catch (error62) {
       console.warn("[canvas-agent] \u81EA\u52A8\u8BB0\u5FC6\u63D0\u70BC\u5931\u8D25\uFF0C\u5DF2\u8DF3\u8FC7", error62);
     }
-  }
-  /**
-   * 构造目标宿主：运行中经 getter/setter 直接代理到 ActiveRun，
-   * 保证 command 与运行循环读写同一份 goalRound/signal/send。
-   */
-  goalHostOf(manager, active, send) {
-    const idleSignal = active ? void 0 : new AbortController().signal;
-    const host = {
-      manager,
-      send: send ?? active?.send ?? (() => {
-      }),
-      get signal() {
-        return active?.signal ?? idleSignal;
-      },
-      get goalRound() {
-        return active?.goalRound;
-      },
-      set goalRound(value) {
-        if (active)
-          active.goalRound = value;
-      }
-    };
-    if (active)
-      host.abort = () => active.abort();
-    return host;
   }
   async buildPrompt(projectRoot, input2) {
     return buildPrompt2(projectRoot, input2);
@@ -46111,6 +46157,13 @@ var SESSION_OPS = [
   "session.branch",
   "session.mention"
 ];
+function sessionErrorInfo(error62) {
+  const record2 = error62 && typeof error62 === "object" ? error62 : {};
+  const status = typeof record2.status === "number" && [400, 404, 409].includes(record2.status) ? record2.status : 500;
+  const code = typeof record2.code === "string" && record2.code.trim() ? record2.code.trim().slice(0, 64) : "agent_session_error";
+  const message = typeof record2.message === "string" && record2.message.trim() ? record2.message.trim() : typeof error62 === "string" ? error62 : "\u52A9\u624B\u4F1A\u8BDD\u64CD\u4F5C\u5931\u8D25";
+  return { status, code, message };
+}
 async function runSessionCall(ctx) {
   const { call, protocol, workspaceRoot, workerId, log: log2 } = ctx;
   const cacheRoot = join12(workspaceRoot, "session-cache", String(call.UserID), encodeURIComponent(call.ProjectID));
@@ -46143,8 +46196,9 @@ async function runSessionCall(ctx) {
     await pushSessions(protocol, call.UserID, call.ProjectID, localRoot, pulled, owner, readOnly);
     await protocol.finishCall(call.ID, workerId, "done", result ?? null);
   } catch (error62) {
-    log2(`\u4F1A\u8BDD\u8C03\u7528\u5931\u8D25 ${call.Op}: ${error62.message}`);
-    await protocol.finishCall(call.ID, workerId, "failed", null, error62.message);
+    const info = sessionErrorInfo(error62);
+    log2(`\u4F1A\u8BDD\u8C03\u7528\u5931\u8D25 ${call.Op}: ${info.message}`);
+    await protocol.finishCall(call.ID, workerId, "failed", { error: info }, "agent_session_error");
   }
 }
 
@@ -46265,7 +46319,10 @@ var previzAgentRunInputSchema = external_exports.strictObject({
   attachments: external_exports.array(attachmentSchema).optional(),
   tools: external_exports.array(toolSchema).min(1).max(128),
   hostTools: external_exports.array(external_exports.string().trim().min(1).max(64)).max(32).optional(),
-  kilnTools: external_exports.boolean().optional()
+  kilnTools: external_exports.boolean().optional(),
+  streamVersion: external_exports.literal(2).optional(),
+  requestId: external_exports.string().trim().min(1).max(128).optional(),
+  clientInstanceId: external_exports.string().trim().min(1).max(128).optional()
 }).superRefine((input2, context) => {
   const names = input2.tools.map((tool3) => tool3.name);
   if (new Set(names).size !== names.length) {
@@ -46281,149 +46338,66 @@ var previzAgentRunInputSchema = external_exports.strictObject({
   }
 });
 
-// packages/shared/dist/canvas/agent-stream.js
-function createAgentReplyDraft(replyTo) {
-  return { ...replyTo ? { replyTo } : {}, blocks: [], issues: [], questionCallIds: [] };
+// packages/shared/dist/canvas/run-stream.js
+var RUN_STREAM_MAX_EVENT_BYTES = 256 * 1024;
+var RUN_STREAM_DEFAULT_FLUSH_MS = 80;
+var RUN_STREAM_LOG_RETENTION_MS = 60 * 60 * 1e3;
+function utf8Bytes(text2) {
+  let bytes = 0;
+  for (let index = 0; index < text2.length; index += 1) {
+    const code = text2.charCodeAt(index);
+    bytes += code < 128 ? 1 : code < 2048 ? 2 : code >= 55296 && code <= 56319 ? 4 : 3;
+    if (code >= 55296 && code <= 56319)
+      index += 1;
+  }
+  return bytes;
 }
-function cloneBlocks(blocks) {
-  return blocks.map((block) => block.type === "tool" ? { ...block, tool: { ...block.tool } } : { ...block });
+function isDeltaEvent(event) {
+  if (!event || typeof event !== "object")
+    return false;
+  const record2 = event;
+  return (record2.type === "text" || record2.type === "thinking") && typeof record2.blockId === "string" && typeof record2.delta === "string" && record2.content === void 0 && !record2.done;
 }
-function cloneAgentReplyDraft(draft) {
-  return {
-    ...draft.replyTo ? { replyTo: draft.replyTo } : {},
-    blocks: cloneBlocks(draft.blocks),
-    issues: draft.issues.map((issue2) => ({ ...issue2 })),
-    questionCallIds: [...draft.questionCallIds]
-  };
+function isToolDeltaEvent(event) {
+  if (!event || typeof event !== "object")
+    return false;
+  const record2 = event;
+  return record2.type === "tool" && typeof record2.blockId === "string" && typeof record2.resultDelta === "string";
 }
-function mergeToolCall(current3, incoming) {
-  const base = current3 ? { ...current3 } : { id: incoming.id ?? "", name: incoming.name ?? "", args: incoming.args ?? {}, status: incoming.status ?? "running" };
-  const nextArgs = incoming.args && Object.keys(incoming.args).length > 0 ? incoming.args : base.args;
-  return {
-    ...base,
-    id: incoming.id || base.id,
-    name: incoming.name || base.name,
-    status: incoming.status || base.status,
-    ...nextArgs ? { args: nextArgs } : {},
-    ...incoming.result !== void 0 ? { result: incoming.result } : base.result !== void 0 ? { result: base.result } : {},
-    ...incoming.question !== void 0 ? { question: incoming.question } : base.question !== void 0 ? { question: base.question } : {}
-  };
+function isLiveEvent(event) {
+  return Boolean(event && typeof event === "object" && event.type === "live");
 }
-function reduceAgentReplyEvent(current3, event) {
-  const draft = cloneAgentReplyDraft(current3);
-  const type = String(event.type ?? "");
-  if (type === "session") {
-    const old = draft.replyTo ?? null;
-    return { draft: createAgentReplyDraft(), replyToChanged: old };
+function coalesceRunStreamEvent(prev, next) {
+  if (isLiveEvent(prev) && isLiveEvent(next))
+    return next;
+  if (isDeltaEvent(prev) && isDeltaEvent(next) && prev.type === next.type && prev.blockId === next.blockId) {
+    const combined = prev.delta + next.delta;
+    if (utf8Bytes(combined) > 32 * 1024)
+      return null;
+    return { ...next, delta: combined };
   }
-  if (type === "userMessage") {
-    const record2 = event;
-    const id = typeof record2.id === "string" && record2.id ? record2.id : void 0;
-    const changed = draft.replyTo !== id;
-    const next = createAgentReplyDraft(id);
-    return { draft: next, ...changed ? { replyToChanged: draft.replyTo ?? null } : {} };
+  if (isToolDeltaEvent(prev) && isToolDeltaEvent(next) && prev.blockId === next.blockId) {
+    const combined = prev.resultDelta + next.resultDelta;
+    if (utf8Bytes(combined) > 32 * 1024)
+      return null;
+    return { ...next, resultDelta: combined };
   }
-  if (type === "text" || type === "thinking") {
-    const record2 = event;
-    const blockId = typeof record2.blockId === "string" ? record2.blockId : "";
-    if (!blockId)
-      return { draft };
-    let index = draft.blocks.findIndex((block2) => block2.id === blockId && block2.type === type);
-    if (index < 0) {
-      draft.blocks.push({ id: blockId, type, content: "" });
-      index = draft.blocks.length - 1;
-    }
-    const block = draft.blocks[index];
-    const delta = typeof record2.delta === "string" ? record2.delta : "";
-    const content = typeof record2.content === "string" ? record2.content : block.content + delta;
-    block.content = content;
-    if (record2.done === true)
-      block.done = true;
-    return { draft };
-  }
-  if (type === "tool") {
-    const record2 = event;
-    const tool3 = record2.tool;
-    if (!tool3)
-      return { draft };
-    const blockId = typeof record2.blockId === "string" && record2.blockId ? record2.blockId : tool3.id;
-    const index = draft.blocks.findIndex((block) => block.type === "tool" && (block.id === blockId || block.tool.id === tool3.id));
-    if (index >= 0) {
-      const block = draft.blocks[index];
-      block.tool = mergeToolCall(block.tool, tool3);
-    } else {
-      draft.blocks.push({ id: blockId, type: "tool", tool: mergeToolCall(void 0, tool3) });
-    }
-    return { draft };
-  }
-  if (type === "question") {
-    const record2 = event;
-    const callId = typeof record2.callId === "string" ? record2.callId : "";
-    const toolCallId = typeof record2.toolCallId === "string" ? record2.toolCallId : "";
-    if (!callId || !toolCallId)
-      return { draft };
-    if (draft.questionCallIds.includes(callId))
-      return { draft };
-    let index = draft.blocks.findIndex((block) => block.type === "tool" && (block.id === toolCallId || block.tool.id === toolCallId));
-    const question = {
-      callId,
-      title: typeof record2.title === "string" ? record2.title : "",
-      question: typeof record2.question === "string" ? record2.question : "",
-      ...Array.isArray(record2.options) ? { options: record2.options } : {},
-      ...Array.isArray(record2.fields) ? { fields: record2.fields } : {}
-    };
-    if (index < 0) {
-      draft.blocks.push({
-        id: toolCallId,
-        type: "tool",
-        tool: {
-          id: toolCallId,
-          name: record2.title === "\u8BA1\u5212\u8BC4\u5BA1" ? "exit_plan_mode" : "askUser",
-          args: {},
-          status: "running",
-          question
-        }
-      });
-      index = draft.blocks.length - 1;
-    } else {
-      const block = draft.blocks[index];
-      block.tool = { ...block.tool, question };
-    }
-    draft.questionCallIds.push(callId);
-    return { draft };
-  }
-  if (type === "issue") {
-    const issue2 = event.issue;
-    if (issue2)
-      draft.issues = mergeAgentIssues(draft.issues, [issue2]);
-    return { draft };
-  }
-  if (type === "retry") {
-    const prefix = typeof event.blockPrefix === "string" ? String(event.blockPrefix) : "";
-    draft.blocks = draft.blocks.filter((block) => !block.id.startsWith(prefix));
-    return { draft };
-  }
-  return { draft };
+  return null;
 }
-
-// apps/canvas-worker/src/jobs/agent-outbox.ts
-var MAX_DELTA_BYTES = 32 * 1024;
-var DEFAULT_MAX_BYTES = 256 * 1024;
 var MAX_QUEUE_EVENTS = 512;
-function eventBytes(event) {
-  return Buffer.byteLength(JSON.stringify(event), "utf8");
+var DEFAULT_MAX_BYTES = 256 * 1024;
+var MAX_RETRY_ATTEMPTS = 3;
+function delay(ms) {
+  return new Promise((resolve8) => setTimeout(resolve8, ms));
 }
-function isPureDelta(event) {
-  return (event.type === "text" || event.type === "thinking") && typeof event.delta === "string" && event.content === void 0 && !event.done;
-}
-function isLive(event) {
-  return event.type === "live";
-}
-function createAgentOutbox(options) {
-  const { runId, sessionFile, flushMs, send, log: log2 } = options;
-  const batchLimit = Math.max(1, Math.min(options.batchSize || 32, 64));
-  const maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES;
+function createRunStreamEmitter(options) {
+  const flushMs = Math.max(10, options.flushMs ?? RUN_STREAM_DEFAULT_FLUSH_MS);
+  const batchLimit = Math.max(1, Math.min(options.maxBatchEvents ?? 32, 64));
+  const maxBytes = options.maxBatchBytes ?? DEFAULT_MAX_BYTES;
   const maxQueue = options.maxQueue ?? MAX_QUEUE_EVENTS;
+  const coalesce = options.coalesce ?? coalesceRunStreamEvent;
+  const now = options.now ?? (() => Date.now());
+  const eventBytes = (event) => utf8Bytes(JSON.stringify(event ?? null));
   let queue = [];
   let retryBatch = null;
   let nextSeq = 0;
@@ -46431,74 +46405,51 @@ function createAgentOutbox(options) {
   let retryTimer = null;
   let flushing = null;
   let terminalizing = false;
+  let terminalEmitted = false;
   let disposed = false;
   const clearTimer = () => {
-    if (timer) clearTimeout(timer);
+    if (timer)
+      clearTimeout(timer);
     timer = null;
   };
   const clearRetryTimer = () => {
-    if (retryTimer) clearTimeout(retryTimer);
+    if (retryTimer)
+      clearTimeout(retryTimer);
     retryTimer = null;
   };
-  const stopForTerminalError = () => {
+  const stopForFatal = () => {
     disposed = true;
     clearTimer();
     clearRetryTimer();
     queue = [];
     retryBatch = null;
   };
-  const logNonTerminal = (prefix, error62) => {
-    if (!isWorkerTaskLeaseLost(error62)) log2(`${prefix}${error62.message}`);
+  const reportError = (prefix, error62) => {
+    if (options.isFatalError?.(error62))
+      return;
+    options.onError?.(new Error(`${prefix}${error62 instanceof Error ? error62.message : String(error62)}`, { cause: error62 }));
   };
   const totalBytes = () => queue.reduce((sum, event) => sum + eventBytes(event), 0);
-  function enqueueInternal(event, allowTerminal = false) {
-    if (disposed) return false;
-    if (terminalizing && !allowTerminal) return false;
-    if (isLive(event)) {
-      queue = queue.filter((item) => !isLive(item));
-      queue.push(event);
-      return true;
-    }
-    if (isPureDelta(event)) {
-      const last = queue.length ? queue[queue.length - 1] : void 0;
-      if (last && isPureDelta(last) && last.type === event.type && last.blockId === event.blockId && Buffer.byteLength((last.delta ?? "") + (event.delta ?? ""), "utf8") <= MAX_DELTA_BYTES) {
-        last.delta = (last.delta ?? "") + (event.delta ?? "");
-        queue[queue.length - 1] = last;
+  function enqueueInternal(event, allowTerminal) {
+    if (disposed)
+      return false;
+    if (terminalizing && !allowTerminal)
+      return false;
+    if (queue.length) {
+      const merged = coalesce(queue[queue.length - 1], event);
+      if (merged !== null) {
+        queue[queue.length - 1] = merged;
         return true;
       }
     }
     queue.push(event);
     while (queue.length > maxQueue) {
-      const index = queue.findIndex((item) => isPureDelta(item) && item !== event);
-      if (index < 0) break;
+      const index = queue.findIndex((item) => isDeltaEvent(item) || isToolDeltaEvent(item));
+      if (index < 0)
+        break;
       queue.splice(index, 1);
     }
     return true;
-  }
-  function schedule() {
-    if (timer || terminalizing || disposed) return;
-    timer = setTimeout(() => {
-      timer = null;
-      void flush().catch((error62) => logNonTerminal("\u4E8B\u4EF6\u53D1\u9001\u5931\u8D25\uFF1A", error62));
-    }, Math.max(10, flushMs));
-  }
-  async function sendWithRetry(batch, attempts) {
-    const frames = batch.map((item) => ({
-      channel: "agent",
-      data: { runId, sessionFile, seq: item.seq, event: item.event }
-    }));
-    let lastError = null;
-    for (let attempt = 0; attempt < attempts; attempt += 1) {
-      try {
-        await send(frames);
-        return;
-      } catch (error62) {
-        lastError = error62;
-        if (isWorkerTaskLeaseLost(error62)) break;
-        if (attempt < attempts - 1) await new Promise((resolve8) => setTimeout(resolve8, 200 * 2 ** attempt));
-      }
-    }
-    throw lastError instanceof Error ? lastError : new Error(String(lastError ?? "\u4E8B\u4EF6\u53D1\u9001\u5931\u8D25"));
   }
   function takeBatch() {
     if (retryBatch) {
@@ -46511,22 +46462,39 @@ function createAgentOutbox(options) {
     while (queue.length && drafted.length < batchLimit) {
       const next = queue[0];
       const size = eventBytes(next);
-      if (drafted.length > 0 && bytes + size > maxBytes) break;
+      if (drafted.length > 0 && bytes + size > maxBytes)
+        break;
       queue.shift();
       drafted.push(next);
       bytes += size;
     }
-    return drafted.map((event) => ({ seq: ++nextSeq, event }));
+    return drafted.map((event) => ({ runId: options.runId, seq: ++nextSeq, at: now(), event }));
   }
-  async function flushLoop(attempts) {
+  async function sendBatch(batch, attempts) {
+    let lastError = null;
+    for (let attempt = 0; attempt < attempts; attempt += 1) {
+      try {
+        await options.sendBatch(batch);
+        return;
+      } catch (error62) {
+        lastError = error62;
+        if (options.isFatalError?.(error62) || attempt >= attempts - 1)
+          break;
+        await delay(200 * 2 ** attempt);
+      }
+    }
+    throw lastError instanceof Error ? lastError : new Error(String(lastError ?? "\u4E8B\u4EF6\u53D1\u9001\u5931\u8D25"));
+  }
+  async function flushLoop() {
     for (; ; ) {
-      if (!retryBatch && queue.length === 0) return;
+      if (!retryBatch && queue.length === 0)
+        return;
       const batch = takeBatch();
       try {
-        await sendWithRetry(batch, attempts);
+        await sendBatch(batch, MAX_RETRY_ATTEMPTS);
       } catch (error62) {
-        if (isWorkerTaskLeaseLost(error62)) {
-          stopForTerminalError();
+        if (options.isFatalError?.(error62)) {
+          stopForFatal();
         } else {
           retryBatch = batch;
         }
@@ -46535,65 +46503,93 @@ function createAgentOutbox(options) {
     }
   }
   function flush() {
-    if (flushing) return flushing;
-    const run2 = flushLoop(3).catch((error62) => {
-      if (!isWorkerTaskLeaseLost(error62) && !disposed && !retryTimer) {
+    if (flushing)
+      return flushing;
+    const run2 = flushLoop().catch((error62) => {
+      if (!options.isFatalError?.(error62) && !disposed && !retryTimer) {
         retryTimer = setTimeout(() => {
           retryTimer = null;
-          void flush().catch((err2) => logNonTerminal("\u4E8B\u4EF6\u91CD\u8BD5\u5931\u8D25\uFF1A", err2));
+          void flush().catch((err2) => reportError("\u4E8B\u4EF6\u91CD\u8BD5\u5931\u8D25\uFF1A", err2));
         }, 500);
       }
       throw error62;
     }).finally(() => {
-      if (flushing === run2) flushing = null;
+      if (flushing === run2)
+        flushing = null;
     });
     flushing = run2;
     return run2;
   }
+  function schedule() {
+    if (timer || terminalizing || disposed)
+      return;
+    timer = setTimeout(() => {
+      timer = null;
+      void flush().catch((error62) => reportError("\u4E8B\u4EF6\u53D1\u9001\u5931\u8D25\uFF1A", error62));
+    }, flushMs);
+  }
+  async function sendTerminal(event, attempts = 4) {
+    if (terminalEmitted)
+      return false;
+    terminalEmitted = true;
+    terminalizing = true;
+    clearTimer();
+    clearRetryTimer();
+    if (flushing)
+      await flushing.catch(() => void 0);
+    if (disposed)
+      return false;
+    enqueueInternal(event, true);
+    let lastError = null;
+    for (let attempt = 0; attempt < attempts; attempt += 1) {
+      try {
+        await flush();
+        return true;
+      } catch (error62) {
+        lastError = error62;
+        if (options.isFatalError?.(error62))
+          return false;
+        await delay(300 * 2 ** attempt);
+      }
+    }
+    return lastError === null;
+  }
   return {
-    enqueue(event) {
-      const accepted = enqueueInternal(event);
-      if (!accepted) return false;
+    emit(event) {
+      if (disposed)
+        return false;
+      if (options.isTerminal(event)) {
+        if (terminalizing)
+          return false;
+        void sendTerminal(event).catch((error62) => reportError("\u7EC8\u6001\u4E8B\u4EF6\u53D1\u9001\u5931\u8D25\uFF1A", error62));
+        return true;
+      }
+      const accepted = enqueueInternal(event, false);
+      if (!accepted)
+        return false;
       if (queue.length >= batchLimit || totalBytes() >= maxBytes) {
         clearTimer();
-        void flush().catch((error62) => logNonTerminal("\u4E8B\u4EF6\u53D1\u9001\u5931\u8D25\uFF1A", error62));
+        void flush().catch((error62) => reportError("\u4E8B\u4EF6\u53D1\u9001\u5931\u8D25\uFF1A", error62));
       } else {
         schedule();
       }
       return true;
     },
-    flush,
+    emitTerminal: sendTerminal,
     async beginTerminal() {
+      if (terminalEmitted)
+        return;
       terminalizing = true;
       clearTimer();
       clearRetryTimer();
-      if (flushing) await flushing.catch(() => void 0);
+      if (flushing)
+        await flushing.catch(() => void 0);
       try {
         await flush();
       } catch {
       }
     },
-    async sendTerminal(event, attempts = 4) {
-      terminalizing = true;
-      clearTimer();
-      clearRetryTimer();
-      if (flushing) await flushing.catch(() => void 0);
-      if (disposed) return false;
-      enqueueInternal(event, true);
-      let lastError = null;
-      for (let attempt = 0; attempt < attempts; attempt += 1) {
-        try {
-          await flush();
-          return true;
-        } catch (error62) {
-          lastError = error62;
-          if (isWorkerTaskLeaseLost(error62)) return false;
-          log2(`\u7EC8\u6001\u4E8B\u4EF6\u53D1\u9001\u5931\u8D25\uFF08\u7B2C ${attempt + 1} \u6B21\uFF09\uFF1A${error62.message}`);
-          await new Promise((resolve8) => setTimeout(resolve8, 300 * 2 ** attempt));
-        }
-      }
-      return lastError === null;
-    },
+    flush,
     async drain(attempts = 4) {
       terminalizing = true;
       clearTimer();
@@ -46603,10 +46599,16 @@ function createAgentOutbox(options) {
           await flush();
           return !retryBatch && queue.length === 0;
         } catch {
-          await new Promise((resolve8) => setTimeout(resolve8, 200 * 2 ** attempt));
+          await delay(200 * 2 ** attempt);
         }
       }
       return false;
+    },
+    pendingCount() {
+      return queue.length + (retryBatch?.length ?? 0);
+    },
+    lastSeq() {
+      return nextSeq;
     },
     dispose() {
       disposed = true;
@@ -46614,12 +46616,41 @@ function createAgentOutbox(options) {
       clearRetryTimer();
       queue = [];
       retryBatch = null;
+    }
+  };
+}
+
+// apps/canvas-worker/src/jobs/agent-outbox.ts
+function isTerminal(event) {
+  return event.type === "done" || event.type === "error";
+}
+function createAgentOutbox(options) {
+  const emitter = createRunStreamEmitter({
+    runId: options.runId,
+    flushMs: options.flushMs,
+    maxBatchEvents: options.batchSize,
+    maxQueue: options.maxQueue,
+    maxBatchBytes: options.maxBytes,
+    now: options.now,
+    coalesce: coalesceRunStreamEvent,
+    isTerminal,
+    isFatalError: (error62) => isWorkerTaskLeaseLost(error62),
+    onError: (error62) => options.log(error62.message),
+    sendBatch: async (envelopes) => {
+      const frames = envelopes.map((envelope) => ({
+        channel: "agent",
+        data: { runId: options.runId, sessionFile: options.sessionFile, seq: envelope.seq, event: envelope.event }
+      }));
+      await options.send(frames);
+    }
+  });
+  return {
+    ...emitter,
+    enqueue(event) {
+      return emitter.emit(event);
     },
-    pendingCount() {
-      return queue.length + (retryBatch?.length ?? 0);
-    },
-    lastSeq() {
-      return nextSeq;
+    sendTerminal(event, attempts) {
+      return emitter.emitTerminal(event, attempts);
     }
   };
 }
@@ -47168,9 +47199,6 @@ async function runAgentJob(ctx) {
     send: (events) => protocol.events(job.ID, workerId, events),
     log: log2
   });
-  let liveDraft = createAgentReplyDraft();
-  let liveMeta = {};
-  let liveTimer = null;
   let stopped = false;
   let watchdogReason = "";
   let watchdogIssue;
@@ -47179,60 +47207,6 @@ async function runAgentJob(ctx) {
   let terminalizing = false;
   let runError = "";
   let terminalIssue;
-  const LIVE_INTERVAL_MS = 400;
-  const LIVE_MAX_EVENT_BYTES = 48 * 1024;
-  const LIVE_RESULT_LIMIT = 1024;
-  const observeForLive = (event) => {
-    if (event.type === "done" || event.type === "error" || event.type === "live") return;
-    if (event.type === "stats" || event.type === "queue" || event.type === "plan" || event.type === "goal" || event.type === "compaction") {
-      if (event.type === "stats") {
-        liveMeta.stats = event.stats;
-        if (event.contextUsage) liveMeta.contextUsage = event.contextUsage;
-      } else if (event.type === "queue") {
-        if (!liveMeta.queue || event.revision >= liveMeta.queue.revision) {
-          const { type: _type, ...queue } = event;
-          liveMeta.queue = queue;
-        }
-      } else if (event.type === "plan") {
-        liveMeta.plan = event.plan;
-      } else if (event.type === "goal") {
-        liveMeta.goal = event.goal;
-      } else if (event.type === "compaction") {
-        const { type: _type, ...compaction } = event;
-        liveMeta.compaction = compaction;
-      }
-    }
-    const result = reduceAgentReplyEvent(liveDraft, event);
-    liveDraft = result.draft;
-  };
-  const buildLiveEvent = () => {
-    if (!liveDraft.replyTo) return null;
-    if (!liveDraft.blocks.length && !liveDraft.issues.length && !Object.keys(liveMeta).length) return null;
-    const base = {
-      type: "live",
-      replyTo: liveDraft.replyTo,
-      blocks: liveDraft.blocks,
-      ...liveDraft.issues.length ? { issues: liveDraft.issues } : {},
-      ...Object.keys(liveMeta).length ? { meta: { ...liveMeta } } : {}
-    };
-    if (Buffer.byteLength(JSON.stringify(base), "utf8") <= LIVE_MAX_EVENT_BYTES) return base;
-    const blocks = liveDraft.blocks.map((block) => {
-      if (block.type !== "tool" || block.tool.result === void 0) return block;
-      if (block.tool.result.length <= LIVE_RESULT_LIMIT) return block;
-      return {
-        ...block,
-        resultTruncated: true,
-        tool: { ...block.tool, result: block.tool.result.slice(0, LIVE_RESULT_LIMIT) }
-      };
-    });
-    const trimmed = { ...base, blocks };
-    return Buffer.byteLength(JSON.stringify(trimmed), "utf8") <= LIVE_MAX_EVENT_BYTES ? trimmed : null;
-  };
-  const emitLive = () => {
-    if (terminalizing) return;
-    const live = buildLiveEvent();
-    if (live) outbox.enqueue(live);
-  };
   const persistRunIssue = async (issue2) => {
     if (!job.SessionFile) return;
     try {
@@ -47254,7 +47228,6 @@ async function runAgentJob(ctx) {
     }
     if (terminalizing) return;
     lastActivityAt = Date.now();
-    observeForLive(event);
     const type = event.type ?? "";
     if (event.type === "userMessage") requestSessionSync("userMessage");
     else if (event.type === "issue" || event.type === "plan" || event.type === "goal" || event.type === "compaction" && !event.active || (event.type === "text" || event.type === "thinking") && event.done === true || event.type === "tool" && event.tool.status !== "running" || event.type === "subAgent" && event.agent.status !== "running") {
@@ -47282,8 +47255,6 @@ async function runAgentJob(ctx) {
   };
   const emitTerminal = async (type, message, issue2) => {
     terminalizing = true;
-    if (liveTimer) clearInterval(liveTimer);
-    liveTimer = null;
     if (watchdog) clearInterval(watchdog);
     watchdog = null;
     if (resendTimer) clearInterval(resendTimer);
@@ -47425,7 +47396,6 @@ async function runAgentJob(ctx) {
     await rm6(projectRoot, { recursive: true, force: true }).catch(() => void 0);
     return { status: "canceled", errorCode: "agent_stopped" };
   }
-  liveTimer = setInterval(emitLive, LIVE_INTERVAL_MS);
   sessionHeartbeatTimer = setInterval(() => {
     if (sessionSyncDirty && !terminalizing) void runSessionSync("heartbeat");
   }, Math.max(1e3, config2.sessionSyncMs || 5e3));
@@ -47494,8 +47464,6 @@ async function runAgentJob(ctx) {
     terminalizing = true;
     if (watchdog) clearInterval(watchdog);
     if (resendTimer) clearInterval(resendTimer);
-    if (liveTimer) clearInterval(liveTimer);
-    liveTimer = null;
     if (sessionSyncTimer) clearTimeout(sessionSyncTimer);
     if (sessionHeartbeatTimer) clearInterval(sessionHeartbeatTimer);
     sessionSyncTimer = null;
@@ -53776,14 +53744,14 @@ function validateSourcePolicy(code, helperNames) {
       scopes.set(value, scope);
       if (value.type === "FunctionDeclaration" && isNode(value.id))
         declarePattern(value.id, scope);
-      const parameters = { parent: scope, functionScope: false, declarations: /* @__PURE__ */ new Set() };
-      const body = { parent: parameters, functionScope: true, declarations: /* @__PURE__ */ new Set() };
+      const parameters2 = { parent: scope, functionScope: false, declarations: /* @__PURE__ */ new Set() };
+      const body = { parent: parameters2, functionScope: true, declarations: /* @__PURE__ */ new Set() };
       if (value.type === "FunctionExpression" && isNode(value.id))
-        declarePattern(value.id, parameters);
-      value.params.forEach((parameter) => declarePattern(parameter, parameters));
+        declarePattern(value.id, parameters2);
+      value.params.forEach((parameter) => declarePattern(parameter, parameters2));
       if (isNode(value.id))
-        collect(value.id, value.type === "FunctionDeclaration" ? scope : parameters, depth + 1);
-      collect(value.params, parameters, depth + 1);
+        collect(value.id, value.type === "FunctionDeclaration" ? scope : parameters2, depth + 1);
+      collect(value.params, parameters2, depth + 1);
       collect(value.body, body, depth + 1);
       return;
     }
@@ -55930,8 +55898,8 @@ function createPrevizToolDefinitions(tools, bridge, options) {
 }
 
 // packages/canvas-agent/dist/previz/events.js
-function createPrevizEventState(runId = "run") {
-  return { runId, messageIndex: 0, toolBlocks: /* @__PURE__ */ new Map(), textBlocks: /* @__PURE__ */ new Map(), thinkingBlocks: /* @__PURE__ */ new Map(), finalText: "", modelAttempt: 0, issues: [] };
+function createPrevizEventState(runId = "run", streamVersion) {
+  return { runId, ...streamVersion === 2 ? { streamVersion } : {}, messageIndex: 0, toolBlocks: /* @__PURE__ */ new Map(), textBlocks: /* @__PURE__ */ new Map(), thinkingBlocks: /* @__PURE__ */ new Map(), finalText: "", modelAttempt: 0, issues: [] };
 }
 function isMessage2(value) {
   return !!value && typeof value === "object" && Array.isArray(value.content);
@@ -55961,19 +55929,29 @@ function mapPrevizEvent(event, state, send) {
       state.thinkingBlocks.set(blockId, "");
       send({ type: "thinking", blockId, content: "" });
     } else if (update.type === "text_delta") {
-      const text2 = ((state.textBlocks.get(blockId) ?? "") + (update.delta ?? "")).slice(0, 12e3);
+      const raw2 = (state.textBlocks.get(blockId) ?? "") + (update.delta ?? "");
+      const text2 = state.streamVersion === 2 ? raw2 : raw2.slice(0, 12e3);
       state.textBlocks.set(blockId, text2);
-      send({ type: "text", blockId, content: text2 });
+      if (state.streamVersion === 2)
+        send({ type: "text", blockId, delta: update.delta ?? "" });
+      else
+        send({ type: "text", blockId, content: text2 });
     } else if (update.type === "thinking_delta") {
-      const text2 = ((state.thinkingBlocks.get(blockId) ?? "") + (update.delta ?? "")).slice(0, 12e3);
+      const raw2 = (state.thinkingBlocks.get(blockId) ?? "") + (update.delta ?? "");
+      const text2 = state.streamVersion === 2 ? raw2 : raw2.slice(0, 12e3);
       state.thinkingBlocks.set(blockId, text2);
-      send({ type: "thinking", blockId, content: text2 });
+      if (state.streamVersion === 2)
+        send({ type: "thinking", blockId, delta: update.delta ?? "" });
+      else
+        send({ type: "thinking", blockId, content: text2 });
     } else if (update.type === "text_end") {
-      const text2 = (update.content ?? state.textBlocks.get(blockId) ?? "").slice(0, 12e3);
+      const raw2 = update.content ?? state.textBlocks.get(blockId) ?? "";
+      const text2 = state.streamVersion === 2 ? raw2 : raw2.slice(0, 12e3);
       state.textBlocks.set(blockId, text2);
       send({ type: "text", blockId, content: text2, done: true });
     } else if (update.type === "thinking_end") {
-      const text2 = (update.content ?? state.thinkingBlocks.get(blockId) ?? "").slice(0, 12e3);
+      const raw2 = update.content ?? state.thinkingBlocks.get(blockId) ?? "";
+      const text2 = state.streamVersion === 2 ? raw2 : raw2.slice(0, 12e3);
       state.thinkingBlocks.set(blockId, text2);
       send({ type: "thinking", blockId, content: text2, done: true });
     } else if (update.type === "toolcall_start" || update.type === "toolcall_end") {
@@ -56262,7 +56240,7 @@ ${custom2}` : ""
     }
   }
   async execute(projectRoot, input2, active, send, question) {
-    const state = createPrevizEventState(active.runId);
+    const state = createPrevizEventState(active.runId, input2.streamVersion);
     const cwd = this.deps.workspaceDir?.(projectRoot) ?? projectRoot;
     let errored = false;
     const emit = (event) => {
@@ -56396,7 +56374,15 @@ ${custom2}` : ""
           const current3 = recordIssue(terminal);
           emit({ type: "error", message: current3.message, issue: current3 });
         }
-        if (!errored) {
+        if (!errored && active.controller.signal.aborted) {
+          send({
+            type: "done",
+            text: state.finalText,
+            status: "canceled",
+            reason: "stopped",
+            ...state.issues.length ? { issues: state.issues } : {}
+          });
+        } else if (!errored) {
           send({ type: "complete" });
           send({
             type: "done",
@@ -56416,6 +56402,8 @@ ${custom2}` : ""
         send({
           type: "done",
           text: state.finalText,
+          status: "canceled",
+          reason: "stopped",
           ...state.issues.length ? { issues: state.issues } : {}
         });
       } else {
@@ -56525,8 +56513,6 @@ ${text2}` });
       projectRoot,
       ...this.deps.getSettings ? { getSettings: this.deps.getSettings } : {},
       question,
-      getPlan: () => ({ active: false }),
-      setPlan: () => ({ active: false }),
       sessionFile: "previz",
       listSkills: () => this.skills(projectRoot),
       readSkill: async (name, path) => await this.readSkill(projectRoot, name, path),
@@ -56588,8 +56574,6 @@ ${text2}` });
 // apps/canvas-worker/src/jobs/previz.ts
 var MESSAGE_POLL_MS = 300;
 var MAX_SKILL_FILE_BYTES2 = 512 * 1024;
-var TEXT_THROTTLE_MS = 100;
-var TEXT_THROTTLE_CLEANUP_MS = 6e4;
 var MAX_MESSAGE_RETRIES = 2;
 var KILN_RATE_LIMIT_RETRIES = 4;
 var KILN_RATE_LIMIT_BACKOFF_MS = 2e3;
@@ -56737,56 +56721,6 @@ function framePrevizEvent(event, runId, nodeId2, maxEventBytes) {
 }
 function truncatedDetailFallback(detail) {
   return detail.slice(0, 200) + "\u2026\uFF08\u8BE6\u60C5\u8FC7\u5927\u5DF2\u622A\u65AD\uFF09";
-}
-async function publishPrevizEvents(deps, events) {
-  if (!events.length) return;
-  const { protocol, jobId, workerId, log: log2, onLeaseLost } = deps;
-  try {
-    await protocol.events(jobId, workerId, events);
-  } catch (error62) {
-    if (error62 instanceof WorkerApiError && error62.status === 413 && events.length > 1) {
-      const middle = Math.ceil(events.length / 2);
-      await publishPrevizEvents(deps, events.slice(0, middle));
-      await publishPrevizEvents(deps, events.slice(middle));
-      return;
-    }
-    if (error62 instanceof WorkerApiError && error62.status === 403) {
-      await onLeaseLost();
-      return;
-    }
-    log2(`\u4E8B\u4EF6\u53D1\u9001\u5931\u8D25\uFF08${events.length} \u6761\uFF09\uFF1A${error62.message}`);
-  }
-}
-function createPrevizTextThrottle(windowMs, cleanupMs) {
-  const lastSent = /* @__PURE__ */ new Map();
-  const pending = /* @__PURE__ */ new Map();
-  return {
-    offer(event, now = Date.now()) {
-      if (event.type !== "text" && event.type !== "thinking") return event;
-      const key = `${event.type}:${event.blockId}`;
-      pending.delete(key);
-      if (event.done) return event;
-      if (now - (lastSent.get(key) ?? 0) < windowMs) {
-        pending.set(key, event);
-        return null;
-      }
-      lastSent.set(key, now);
-      return event;
-    },
-    release(now = Date.now()) {
-      const out = [];
-      for (const [key, event] of pending) {
-        if (now - (lastSent.get(key) ?? 0) < windowMs) continue;
-        pending.delete(key);
-        lastSent.delete(key);
-        out.push(event);
-      }
-      for (const [key, at2] of lastSent) {
-        if (now - at2 > cleanupMs) lastSent.delete(key);
-      }
-      return out;
-    }
-  };
 }
 async function handlePrevizMessage(deps, message) {
   const { service, projectRoot, runId, send, log: log2, failures, onStop } = deps;
@@ -56963,66 +56897,75 @@ async function runPrevizJob(ctx) {
     isBuiltinToolEnabled: (name) => name !== "ffmpeg" && name !== "ffprobe" && !(context.disabledTools ?? []).includes(name),
     ...kilnTools ? { createKilnTools: () => kilnTools } : {}
   });
-  let outbox = Promise.resolve();
   let callOutbox = Promise.resolve();
-  let buffer = [];
-  let flushTimer = null;
   let runId = "";
   let stopped = false;
   let leaseLost = false;
+  let terminalStatus;
+  let terminalSent = false;
+  let runError = "";
+  const maxEventBytes = Number(context.limits.maxEventBytes);
   const onLeaseLost = async () => {
     if (leaseLost) return;
     leaseLost = true;
     stopped = true;
-    log2("\u4F5C\u4E1A\u79DF\u7EA6\u5DF2\u5931\u6548\uFF08\u4E8B\u4EF6\u88AB\u62D2\uFF09\uFF1A\u7ACB\u5373\u4E2D\u6B62\u672C\u5730\u6267\u884C\u5E76\u8865\u53D1\u7EC8\u6001");
+    log2("\u4F5C\u4E1A\u79DF\u7EA6\u5DF2\u5931\u6548\uFF08\u4E8B\u4EF6\u88AB\u62D2\uFF09\uFF1A\u7ACB\u5373\u4E2D\u6B62\u672C\u5730\u6267\u884C");
     await service.stop(runId).catch(() => void 0);
-    const leaseIssue = createAgentIssue({ source: "runtime", raw: "\u4F5C\u4E1A\u79DF\u7EA6\u5DF2\u5931\u6548\uFF0C\u672C\u8F6E\u5DF2\u4E2D\u6B62", fatal: true });
-    const terminal2 = {
-      channel: "previz",
-      data: { runId: job.RunID, nodeId: nodeId2, event: { type: "error", message: leaseIssue.message, issue: leaseIssue } }
-    };
-    await protocol.events(job.ID, workerId, [terminal2]).catch((error62) => {
-      log2(`\u79DF\u7EA6\u5931\u6548\u540E\u7684\u7EC8\u6001\u8865\u53D1\u5931\u8D25\uFF1A${error62.message}`);
-    });
   };
-  const publishDeps = { protocol, jobId: job.ID, workerId, log: log2, onLeaseLost };
-  const flush = async () => {
-    if (!buffer.length) return;
-    const batch = buffer;
-    buffer = [];
-    await publishPrevizEvents(publishDeps, batch);
-  };
-  const schedule = () => {
-    if (flushTimer) return;
-    flushTimer = setTimeout(() => {
-      flushTimer = null;
-      void flush();
-    }, config2.eventFlushMs);
-  };
-  const maxEventBytes = Number(context.limits.maxEventBytes);
-  const throttle = createPrevizTextThrottle(TEXT_THROTTLE_MS, TEXT_THROTTLE_CLEANUP_MS);
-  const push = async (event) => {
-    const { frame, size } = framePrevizEvent(event, job.RunID, nodeId2, maxEventBytes);
-    if (size > maxEventBytes) log2(`\u4E8B\u4EF6\u8D85\u8FC7\u4E0A\u9650\u4F46\u4E0D\u53EF\u4E22\uFF1A${event.type}\uFF08${size} \u5B57\u8282\uFF09`);
-    buffer.push(frame);
-    if (buffer.length >= config2.eventBatch) await flush();
-    else schedule();
-  };
-  const enqueue = async (event) => {
-    const ready = throttle.offer(event);
-    if (ready) await push(ready);
-  };
-  const releaseThrottled = () => {
-    for (const event of throttle.release()) {
-      outbox = outbox.then(() => push(event)).catch((error62) => log2(`\u8282\u6D41\u5E27\u8865\u53D1\u5931\u8D25\uFF1A${error62.message}`));
+  const sendFramesStrict = async (events) => {
+    if (!events.length) return;
+    try {
+      await protocol.events(job.ID, workerId, events);
+    } catch (error62) {
+      if (error62 instanceof WorkerApiError && error62.status === 413 && events.length > 1) {
+        const middle = Math.ceil(events.length / 2);
+        await sendFramesStrict(events.slice(0, middle));
+        await sendFramesStrict(events.slice(middle));
+        return;
+      }
+      if (error62 instanceof WorkerApiError && error62.status === 403) {
+        await onLeaseLost();
+        return;
+      }
+      throw error62;
     }
   };
-  const throttleTimer = setInterval(releaseThrottled, TEXT_THROTTLE_MS);
-  let runError = "";
+  const emitter = createRunStreamEmitter({
+    runId: job.RunID,
+    flushMs: Math.max(20, config2.eventFlushMs || 80),
+    maxBatchEvents: config2.eventBatch || 32,
+    coalesce: coalesceRunStreamEvent,
+    isTerminal: (event) => event.type === "done" || event.type === "error",
+    isFatalError: (error62) => isWorkerTaskLeaseLost(error62),
+    onError: (error62) => log2(`\u4E8B\u4EF6\u53D1\u9001\u5931\u8D25\uFF1A${error62.message}`),
+    sendBatch: async (envelopes) => {
+      const frames = [];
+      for (const envelope of envelopes) {
+        const { frame, size } = framePrevizEvent(envelope.event, job.RunID, nodeId2, maxEventBytes);
+        if (size > maxEventBytes) log2(`\u4E8B\u4EF6\u8D85\u8FC7\u4E0A\u9650\u4F46\u4E0D\u53EF\u4E22\uFF1A${envelope.event.type}\uFF08${size} \u5B57\u8282\uFF09`);
+        frames.push({ ...frame, channel: "previz", data: { ...frame.data, seq: envelope.seq, at: envelope.at } });
+      }
+      await sendFramesStrict(frames);
+    }
+  });
   let finishRun;
   const terminal = new Promise((resolve8) => {
     finishRun = resolve8;
   });
+  const emitEvent = (event) => {
+    if (event.type === "done") terminalStatus = event.status === "canceled" ? "canceled" : event.status === "stopped" ? "stopped" : "succeeded";
+    else if (event.type === "error") terminalStatus = "failed";
+    else if (event.type === "previzCall" || event.type === "question") return;
+    emitter.emit(event);
+  };
+  const finalize2 = async (event) => {
+    if (terminalSent) return;
+    terminalSent = true;
+    if (event.type === "done") terminalStatus = event.status === "canceled" ? "canceled" : event.status === "stopped" ? "stopped" : "succeeded";
+    else terminalStatus = "failed";
+    await emitter.emitTerminal(event).catch((error62) => log2(`\u7EC8\u6001\u4E8B\u4EF6\u53D1\u9001\u5931\u8D25\uFF1A${error62.message}`));
+    finishRun?.();
+  };
   const send = (_runId, rawEvent) => {
     const event = redactPrevizEvent(rawEvent, secrets);
     if (event.type === "error") runError = event.message;
@@ -57039,13 +56982,16 @@ async function runPrevizJob(ctx) {
           kind === "question" ? PREVIZ_QUESTION_TTL_SEC : PREVIZ_CALL_TTL_SEC,
           event
         );
-        await enqueue(event);
+        emitEvent(event);
       });
       callOutbox = registered.catch((error62) => log2(`\u56DE\u8C03\u767B\u8BB0\u5931\u8D25 ${callId}\uFF1A${error62.message}`));
       return registered;
     }
-    outbox = outbox.then(() => enqueue(event)).catch((error62) => log2(`\u4E8B\u4EF6\u5165\u961F\u5931\u8D25\uFF1A${error62.message}`));
-    if (event.type === "done" || event.type === "error") finishRun?.();
+    if (event.type === "done" || event.type === "error") {
+      void finalize2(event);
+      return;
+    }
+    emitEvent(event);
   };
   const ack = async (ids) => {
     if (!ids.length) return;
@@ -57103,7 +57049,9 @@ async function runPrevizJob(ctx) {
         kind === "question" ? PREVIZ_QUESTION_TTL_SEC : PREVIZ_CALL_TTL_SEC,
         event
       ),
-      enqueue: (event) => callOutbox.then(() => enqueue(event)),
+      enqueue: (event) => callOutbox.then(() => {
+        emitter.emit(redactPrevizEvent(event, secrets));
+      }),
       log: log2
     }).catch((error62) => log2(`\u672A\u51B3\u8C03\u7528\u91CD\u53D1\u5931\u8D25\uFF1A${error62.message}`));
   }, PREVIZ_PENDING_RESEND_MS);
@@ -57114,28 +57062,32 @@ async function runPrevizJob(ctx) {
   try {
     runId = (await runWithAgentHost(host, () => service.run(projectRoot, input2, send))).runId;
     await terminal;
-    await outbox.catch(() => void 0);
     await callOutbox.catch(() => void 0);
-    await flush();
-    if (stopped || signal.aborted) return { status: "canceled", errorCode: "previz_stopped" };
-    if (runError) return { status: "failed", errorCode: "previz_run_failed", errorMessage: runError };
+    if (!terminalSent) {
+      await finalize2({ type: "done", text: "", ...stopped || signal.aborted ? { status: "canceled", reason: "stopped" } : {} });
+    }
+    if (terminalStatus === "canceled" || terminalStatus === "stopped" || stopped || signal.aborted) {
+      return { status: "canceled", errorCode: "previz_stopped" };
+    }
+    if (terminalStatus === "failed" || runError) {
+      return { status: "failed", errorCode: "previz_run_failed", errorMessage: runError || "\u767D\u6A21\u9884\u6F14\u8FD0\u884C\u5931\u8D25" };
+    }
     return { status: "succeeded", result: { runId: job.RunID, nodeId: nodeId2 } };
   } catch (error62) {
     const message = redactPrevizSecrets(error62 instanceof Error ? error62.message : String(error62), secrets);
     if (!stopped && !signal.aborted) log2(`\u767D\u6A21\u9884\u6F14\u8FD0\u884C\u5931\u8D25\uFF1A${message}`);
     const issue2 = createAgentIssue({ source: "runtime", raw: message, fatal: true });
-    void send(job.RunID, { type: "error", message: issue2.message, issue: issue2 });
-    await outbox.catch(() => void 0);
+    if (!terminalSent) {
+      await finalize2({ type: "error", message: issue2.message, issue: issue2 });
+    }
     await callOutbox.catch(() => void 0);
-    await flush().catch(() => void 0);
     if (stopped || signal.aborted) return { status: "canceled", errorCode: "previz_stopped" };
     return { status: "failed", errorCode: "previz_run_failed", errorMessage: issue2.message };
   } finally {
     stopped = true;
     clearInterval(resendTimer);
-    clearInterval(throttleTimer);
-    if (flushTimer) clearTimeout(flushTimer);
     signal.removeEventListener("abort", stopOnAbort);
+    emitter.dispose();
     await pump.catch(() => void 0);
     await rm8(projectRoot, { recursive: true, force: true }).catch(() => void 0);
   }

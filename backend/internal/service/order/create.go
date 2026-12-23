@@ -295,7 +295,7 @@ func (s *Service) placeOrder(ctx context.Context, in placeInput) (*CreateResult,
 	if err != nil {
 		return nil, err
 	}
-	notifyURL, returnURL, err := payURLs(ch)
+	notifyURL, returnURL, err := payURLs(ctx, ch)
 	if err != nil {
 		return nil, err
 	}

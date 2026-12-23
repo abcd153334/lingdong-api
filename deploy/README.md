@@ -5,10 +5,10 @@
 >
 > **Web 创作端已独立部署**：本仓库不再内嵌 `/canvas/` 静态页；Web 端静态产物（`out/web`，
 > 内附 `宝塔部署说明.txt`）是独立静态应用：跨注册域部署只需在 Web 根 `config.js` 配置 `apiBase`，
-> 并在本仓库 `deploy/.env` 配置 `LD_ALLOWED_ORIGINS`（精确 https 来源，用于 CORS/OAuth redirect/WS/媒体 CORS），
+> 并在本仓库 `deploy/.env` 配置 `LD_ALLOWED_ORIGINS`（精确 https 来源，用于 CORS/CSRF/WS/媒体来源判定），
 > 改完执行 `bash deploy/ld.sh up` 生效（`restart` 不会读取新配置）；浏览器业务
-> 请求走 Bearer 独立面（`/api/oauth/*`、`/api/web/*`、`/api/canvas-desktop/*`、`/api/apps/*`），
-> 认证为 API 域统一登录 + OAuth PKCE，无第三方 Cookie/CSRF，无需改 Nginx。同源部署 `apiBase` 留空并使用 `/canvas/` 子目录。
+> 请求走开放接口 Bearer 面（`/api/user/*`、`/api/canvas-desktop/*`、`/api/apps/*`），
+> 认证为应用内登录/注册弹窗 + `/api/user/login` 内存会话票，无第三方 Cookie/CSRF，无需改 Nginx。同源部署 `apiBase` 留空并使用 `/canvas/` 子目录。
 > 面向非开发者的完整步骤见主仓库 `docs/guides/web-bt-deploy.md`。
 
 ## 目录

@@ -1,6 +1,7 @@
 package order
 
 import (
+	"context"
 	"net/url"
 	"strings"
 	"time"
@@ -152,7 +153,7 @@ func resolveRetryChannel(o *model.Order) (payment.Channel, payment.Method, error
 // 只校验「是绝对 URL」与长度，不做 IP 校验：apiBase 来自**管理员配置**（不是我方要请求的目标），
 // SSRF 面在于「我方主动请求用户给的地址」，这里恰好相反——是上游来请求我们。
 // 强制 IP 校验会让本地开发（127.0.0.1）与内网预发环境完全无法下单。
-func payURLs(ch payment.Channel) (notify, returnURL string, err error) {
+func payURLs(ctx context.Context, ch payment.Channel) (notify, returnURL string, err error) {
 	apiBase, siteBase := siteURLs()
 	if apiBase == "" {
 		return "", "", errs.PayNotConfigured
@@ -165,8 +166,12 @@ func payURLs(ch payment.Channel) (notify, returnURL string, err error) {
 	if perr != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
 		return "", "", errs.PayNotConfigured
 	}
-	// 渠道级 return_url 优先（可用于分渠道的落地页）；否则回落站点充值页。
-	returnURL = strings.TrimSpace(ch.Params.ReturnURL)
+	// 优先受信 Web 页面注入的浏览器回跳基址（仅独立 Web / 同源 /canvas/），
+	// 其次渠道级 return_url，最后回落站点充值页（门户/桌面旧行为）。
+	returnURL = returnURLOf(ctx)
+	if returnURL == "" {
+		returnURL = strings.TrimSpace(ch.Params.ReturnURL)
+	}
 	if returnURL == "" && siteBase != "" {
 		returnURL = siteBase + "/topup"
 	}

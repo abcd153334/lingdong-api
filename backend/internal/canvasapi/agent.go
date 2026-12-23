@@ -47,10 +47,11 @@ type agentRunInput struct {
 	Mentions          json.RawMessage `json:"mentions"`
 	StreamingBehavior string          `json:"streamingBehavior"`
 	GoalStart         json.RawMessage `json:"goalStart"`
+	StreamVersion     int             `json:"streamVersion"`
 }
 
 func (in agentRunInput) toMap(runID, sessionFile string) gin.H {
-	return gin.H{
+	out := gin.H{
 		"prompt": in.Prompt, "sessionFile": sessionFile, "canvasId": in.CanvasID,
 		"agentId": in.AgentID, "skillId": in.SkillID, "runId": runID,
 		"expectedRunId": in.ExpectedRunID, "entryId": in.EntryID,
@@ -60,6 +61,10 @@ func (in agentRunInput) toMap(runID, sessionFile string) gin.H {
 		"mentions": rawOrNull(in.Mentions), "streamingBehavior": in.StreamingBehavior,
 		"goalStart": rawOrNull(in.GoalStart),
 	}
+	if in.StreamVersion == 2 {
+		out["streamVersion"] = 2
+	}
+	return out
 }
 
 var agentRunIDRE = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
@@ -114,11 +119,7 @@ func agentRun(c *gin.Context) {
 		response.FailDef(c, errs.InvalidParam)
 		return
 	}
-	// 与桌面/运行时一致：空正文仅允许用于恢复目标的隐藏续轮（goalStart 合法且无附件/提及）。
-	if !agentPromptAllowed(in) {
-		response.FailDef(c, errs.InvalidParam)
-		return
-	}
+	// 消息语义（空正文、隐藏恢复、附件/提及组合）统一由运行时判定，边界只做结构校验。
 	if len(in.Attachments) > 2<<20 || len(in.Mentions) > 256<<10 {
 		response.FailDef(c, errs.InvalidParam)
 		return
@@ -482,18 +483,6 @@ func rawOrNull(raw json.RawMessage) any {
 	return raw
 }
 
-// rawListLen 统计 JSON 数组元素个数；缺失/坏数据一律按 0（内容由运行时再校验）。
-func rawListLen(raw json.RawMessage) int {
-	if len(raw) == 0 {
-		return 0
-	}
-	var list []json.RawMessage
-	if json.Unmarshal(raw, &list) != nil {
-		return 0
-	}
-	return len(list)
-}
-
 // rawGoalStartEmpty 判断 goalStart 是否未提供（缺失或 null）。
 func rawGoalStartEmpty(raw json.RawMessage) bool {
 	if len(raw) == 0 {
@@ -515,24 +504,4 @@ func hasAgentGoalStart(raw json.RawMessage) bool {
 		return false
 	}
 	return strings.TrimSpace(ref.ID) != "" && ref.Revision > 0
-}
-
-// rawListEmpty 判断列表字段是否为空：缺失/null/空数组为空，坏数据或非数组视为非空。
-func rawListEmpty(raw json.RawMessage) bool {
-	if len(raw) == 0 || strings.TrimSpace(string(raw)) == "null" {
-		return true
-	}
-	var list []json.RawMessage
-	if json.Unmarshal(raw, &list) != nil {
-		return false
-	}
-	return len(list) == 0
-}
-
-// agentPromptAllowed 与桌面 IPC/运行时一致：非空正文，或 goalStart 合法且无附件/提及。
-func agentPromptAllowed(in agentRunInput) bool {
-	if strings.TrimSpace(in.Prompt) != "" {
-		return true
-	}
-	return hasAgentGoalStart(in.GoalStart) && rawListEmpty(in.Attachments) && rawListEmpty(in.Mentions)
 }

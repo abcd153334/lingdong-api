@@ -169,6 +169,9 @@ func ReapCanvasTasks(ctx context.Context) {
 		if _, err := events.PurgeProcessed(db.DB, time.Now().Add(-7*24*time.Hour)); err != nil {
 			logger.L().Warn("协作 outbox 清理失败", zap.Error(err))
 		}
+		if err := cleanupExpiredRunEvents(ctx); err != nil {
+			logger.L().Warn("助手运行事件清理失败", zap.Error(err))
+		}
 	}
 }
 

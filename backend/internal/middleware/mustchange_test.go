@@ -27,6 +27,7 @@ func TestPasswordSetupExemptIsExactPath(t *testing.T) {
 		"/api/portal/auth/logout",
 		"/api/portal/auth/sessions/revoke-all",
 		"/api/user/self",
+		"/api/user/media-ticket",
 		"/api/user/password/change",
 		"/api/user/logout",
 		"/api/user/sessions/revoke-all",
@@ -51,6 +52,7 @@ func TestPasswordSetupExemptIsExactPath(t *testing.T) {
 		"/api/user/orders",
 		"/api/portal/usage",
 		"/api/portal/me/avatar",
+		"/api/user/anything-new",
 		"/v1/chat/completions",
 	}
 	for _, p := range deny {

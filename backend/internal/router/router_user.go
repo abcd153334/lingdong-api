@@ -4,6 +4,7 @@ package router
 import (
 	"github.com/gin-gonic/gin"
 
+	"lingdong-api/internal/canvasapi"
 	"lingdong-api/internal/controller"
 	"lingdong-api/internal/middleware"
 	"lingdong-api/internal/relay"
@@ -132,6 +133,14 @@ func mountUserAPI(r *gin.Engine, portal *gin.RouterGroup) {
 	)
 	userSess.POST("/logout", controller.UserLogout)
 	userSess.POST("/password/change", controller.UserChangePassword)
+	// Web/桌面控制台读接口（仅会话票）：用量概览、项目用量、上传附件策略。
+	userSess.GET("/overview", controller.PortalOverview)
+	userSess.GET("/projects/:pid/usage", relay.PortalProjectUsage)
+	// 显式注册 GET /files/config，避免被 DELETE /files/:id 的路径树判为 405。
+	userSess.GET("/files/config", controller.PortalFileConfig)
+	// 媒体短时效票据：Web DOM 媒体不能带 Bearer，只能凭 mt 访问受保护媒体路径。
+	userSess.POST("/media-ticket",
+		middleware.RateLimitN(60, "user_media_ticket"), controller.UserMediaTicket)
 	// 联系方式换绑（发码 + 绑定）。
 	//
 	// **只给会话票**：换绑会踢掉该用户其它设备并禁用其全部 API KEY
@@ -221,6 +230,14 @@ func mountUserAPI(r *gin.Engine, portal *gin.RouterGroup) {
 	userSess.POST("/mfa/disable", controller.UserMFADisable)
 	userSess.POST("/mfa/backup-codes/regenerate", controller.MFABackupCodesRegenerate)
 
+	// 顶部 LLM 对话（用户级、非项目作用域；仅会话票，不读 Cookie）。
+	userChat := userAPI.Group("/chat",
+		middleware.RateLimitN(120, "user_chat"),
+		middleware.SessionTokenAuth(),
+		middleware.ScopeGuard(),
+	)
+	canvasapi.RegisterUserChat(userChat)
+
 	portal.GET("/usage", relay.PortalUsage)
 	// 门户调用记录导出（S17）：作用域恒为当前 JWT 用户
 	portal.GET("/usage/export", relay.PortalUsageExport)
@@ -244,7 +261,7 @@ func mountUserAPI(r *gin.Engine, portal *gin.RouterGroup) {
 	portal.GET("/overview", controller.PortalOverview)
 
 	// 门户自定义模型策略（与 /api/user/apps/:slug/local-models 同一 handler/同一 service）：
-	// Web 只有 Cookie 会话，/api/user 面挂的是 UserTokenAuth，读不到；这里补一条 Cookie 读口。
+	// 门户浏览器只有 Cookie 凭证面，故保留一条门户读口；独立 Web 走 /api/user 开放接口。
 	portal.GET("/apps/:slug/local-models", controller.UserAppLocalModels)
 
 	// 门户公告时间线（S10）：时间线读取 + 按 id 锚标记已读

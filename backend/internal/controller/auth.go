@@ -184,13 +184,7 @@ func Login(c *gin.Context) {
 // 门户端关闭时这里是**唯一**能拿到门户会话的地方（会话层闸门只挡已有凭证），
 // 所以「只有管理员能登录」的判定必须落在这里。
 func mfaSetCookies(c *gin.Context, res *auth.LoginResult) {
-	// 非管理员在门户关闭时不许拿到凭证。放在发券点而不是校验密码之前：
-	// 凭据阶段按角色拒绝，等于给登录页一个「这个账号是不是管理员」的探测口。
-	if int(res.User.Role) != 0 && !conf.PortalEnabled() {
-		// 会话已经在 auth.Login/LoginMFA 里落库了：不撤销的话每拒绝一次就多一条
-		// 活会话（设备列表里出现从未发出去的「幽灵设备」，还占 max_active 名额）。
-		_ = session.New(db.DB).Revoke(c.Request.Context(), res.Session.ID, model.SessionRevokePortalClosed)
-		response.FailDef(c, errs.PortalDisabled)
+	if rejectPortalClosed(c, res) {
 		return
 	}
 	ttl := int(authcfg.Session().AbsoluteTTL.Seconds())
@@ -200,6 +194,19 @@ func mfaSetCookies(c *gin.Context, res *auth.LoginResult) {
 		"user":       auth.ViewOf(res.User),
 		"expires_in": ttl,
 	})
+}
+
+// rejectPortalClosed 在门户关闭时拒绝非管理员拿到凭证，并撤销刚建立的多余会话。
+// 返回 true 表示已写响应，调用方必须直接返回。
+func rejectPortalClosed(c *gin.Context, res *auth.LoginResult) bool {
+	if int(res.User.Role) == 0 || conf.PortalEnabled() {
+		return false
+	}
+	// 会话已经在 auth.Login/LoginMFA 里落库了：不撤销的话每拒绝一次就多一条
+	// 活会话（设备列表里出现从未发出去的「幽灵设备」，还占 max_active 名额）。
+	_ = session.New(db.DB).Revoke(c.Request.Context(), res.Session.ID, model.SessionRevokePortalClosed)
+	response.FailDef(c, errs.PortalDisabled)
+	return true
 }
 
 // LoginMFA 处理 POST /api/portal/auth/login/mfa：登录第二步。

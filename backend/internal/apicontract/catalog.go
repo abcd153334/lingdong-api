@@ -24,6 +24,7 @@ const (
 	GroupBilling  = "账单"
 	GroupTasks    = "任务"
 	GroupFiles    = "文件"
+	GroupChat     = "对话"
 )
 
 // GroupOrder 返回分组在文档导航中的位置（数字小的在前）。
@@ -50,6 +51,8 @@ func GroupOrder(g string) int {
 		return 7
 	case GroupFiles:
 		return 8
+	case GroupChat:
+		return 9
 	default:
 		return 99
 	}
@@ -274,6 +277,18 @@ var catalog = []Endpoint{
 		Method: "GET", Path: "/api/user/usage/:id", Auth: AuthReader,
 		Media: MediaJSON,
 	},
+	{
+		Key: "usage.overview", Group: GroupUsage, Title: "查询用量概览",
+		Method: "GET", Path: "/api/user/overview", Auth: AuthSession,
+		Media: MediaJSON,
+		Notes: "控制台概览（今日/本月用量、趋势与充值）；仅会话票",
+	},
+	{
+		Key: "usage.project", Group: GroupUsage, Title: "查询项目用量",
+		Method: "GET", Path: "/api/user/projects/:pid/usage", Auth: AuthSession,
+		Media: MediaJSON,
+		Notes: "按项目成员归属校验；range 取 all/month/30d/7d；仅会话票",
+	},
 
 	// ---------------- 账单 ----------------
 	{
@@ -360,6 +375,56 @@ var catalog = []Endpoint{
 		Method: "GET", Path: "/api/user/storage/usage", Auth: AuthReader,
 		Media: MediaJSON,
 		Notes: "配额与有效期来自当前用户分组的 group_discount 配置；未分配时 enabled=false，但已用/文件数仍会返回。",
+	},
+	{
+		Key: "files.config", Group: GroupFiles, Title: "查询上传与附件策略",
+		Method: "GET", Path: "/api/user/files/config", Auth: AuthSession,
+		Media: MediaJSON,
+		Notes: "上传限额、类型表与 LLM 附件策略（llm）；仅会话票，供 Web/桌面控制台预检",
+	},
+	{
+		Key: "media.ticket", Group: GroupFiles, Title: "签发媒体访问票据",
+		Method: "POST", Path: "/api/user/media-ticket", Auth: AuthSession,
+		Media: MediaJSON,
+		Notes: "签发短时效媒体票据 mt（约 10 分钟），供 Web DOM 媒体访问受保护路径；仅会话票",
+	},
+
+	// ---------------- 对话 ----------------
+	{
+		Key: "chat.session_get", Group: GroupChat, Title: "读取顶部对话会话",
+		Method: "GET", Path: "/api/user/chat/session", Auth: AuthSession,
+		Media: MediaJSON,
+		Notes: "用户级服务端会话；仅会话票",
+	},
+	{
+		Key: "chat.session_model", Group: GroupChat, Title: "设置顶部对话模型",
+		Method: "PUT", Path: "/api/user/chat/session/model", Auth: AuthSession,
+		Media: MediaJSON,
+		Notes: "生成中返回 canvas_session_busy；仅会话票",
+	},
+	{
+		Key: "chat.session_reset", Group: GroupChat, Title: "重置顶部对话会话",
+		Method: "POST", Path: "/api/user/chat/session/reset", Auth: AuthSession,
+		Media: MediaJSON,
+		Notes: "保留已选模型、清空消息并释放未引用附件；生成中返回冲突；仅会话票",
+	},
+	{
+		Key: "chat.attachments", Group: GroupChat, Title: "上传对话附件",
+		Method: "POST", Path: "/api/user/chat/attachments", Auth: AuthSession,
+		Media: MediaJSON,
+		Notes: "multipart/form-data 字段 file；类型/数量/体积以 files.config 的 llm 策略为准；仅会话票",
+	},
+	{
+		Key: "chat.send", Group: GroupChat, Title: "发送对话消息",
+		Method: "POST", Path: "/api/user/chat/send", Auth: AuthSession,
+		Media: MediaJSON,
+		Notes: "成功返回 text/event-stream（事件 delta/done），失败返回 JSON 信封；并发发送冲突返回 canvas_session_busy；仅会话票",
+	},
+	{
+		Key: "chat.cancel", Group: GroupChat, Title: "取消对话生成",
+		Method: "POST", Path: "/api/user/chat/cancel", Auth: AuthSession,
+		Media: MediaJSON,
+		Notes: "取消当前会话进行中的生成；仅会话票",
 	},
 
 	// ---------------- 应用 ----------------
@@ -506,7 +571,7 @@ var catalog = []Endpoint{
 		Method: "GET", Path: "/api/apps/:slug/canvas/agents/:id", Auth: AuthOpen,
 		Media:  MediaJSON,
 		Public: &PublicPolicy{RouteLimit: 300, MaxAge: 30},
-		Notes: "**不需要凭证**。仅返回内置智能体原始清单；不读取用户覆盖，也不暴露任意用户自建智能体。",
+		Notes:  "**不需要凭证**。仅返回内置智能体原始清单；不读取用户覆盖，也不暴露任意用户自建智能体。",
 	},
 	{
 		Key: "works.mine", Group: GroupApp, Title: "查询我的分享",

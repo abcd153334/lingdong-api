@@ -106,17 +106,20 @@ type previzTool struct {
 
 // previzRunInput 与共享契约 `PrevizAgentRunInput` 字段一致（入参快照，不含密钥）。
 type previzRunInput struct {
-	NodeID        string        `json:"nodeId"`
-	EntryID       string        `json:"entryId"`
-	ProviderID    string        `json:"providerId"`
-	ModelID       string        `json:"modelId"`
-	ThinkingLevel string        `json:"thinkingLevel"`
-	SystemPrompt  string        `json:"systemPrompt"`
-	Prompt        string        `json:"prompt"`
-	Images        []previzImage `json:"images"`
-	Tools         []previzTool  `json:"tools"`
-	HostTools     []string      `json:"hostTools"`
-	KilnTools     *bool         `json:"kilnTools"`
+	NodeID           string        `json:"nodeId"`
+	EntryID          string        `json:"entryId"`
+	ProviderID       string        `json:"providerId"`
+	ModelID          string        `json:"modelId"`
+	ThinkingLevel    string        `json:"thinkingLevel"`
+	SystemPrompt     string        `json:"systemPrompt"`
+	Prompt           string        `json:"prompt"`
+	Images           []previzImage `json:"images"`
+	Tools            []previzTool  `json:"tools"`
+	HostTools        []string      `json:"hostTools"`
+	KilnTools        *bool         `json:"kilnTools"`
+	StreamVersion    int           `json:"streamVersion"`
+	RequestID        string        `json:"requestId"`
+	ClientInstanceID string        `json:"clientInstanceId"`
 }
 
 func (in previzRunInput) toMap(runID string) gin.H {
@@ -141,6 +144,15 @@ func (in previzRunInput) toMap(runID string) gin.H {
 	if in.KilnTools != nil {
 		out["kilnTools"] = *in.KilnTools
 	}
+	if in.StreamVersion == 2 {
+		out["streamVersion"] = 2
+	}
+	if strings.TrimSpace(in.RequestID) != "" {
+		out["requestId"] = strings.TrimSpace(in.RequestID)
+	}
+	if strings.TrimSpace(in.ClientInstanceID) != "" {
+		out["clientInstanceId"] = strings.TrimSpace(in.ClientInstanceID)
+	}
 	return out
 }
 
@@ -159,6 +171,12 @@ func (in previzRunInput) validate() string {
 		if _, ok := previzThinkingLevel[in.ThinkingLevel]; !ok {
 			return "思考档位无效"
 		}
+	}
+	if in.StreamVersion != 0 && in.StreamVersion != 2 {
+		return "运行流协议版本无效"
+	}
+	if len(in.RequestID) > 128 || len(in.ClientInstanceID) > 128 {
+		return "运行标识过长"
 	}
 	if strings.TrimSpace(in.SystemPrompt) == "" || len(in.SystemPrompt) > previzLimits.PromptMaxChars {
 		return "系统提示词为空或过长"
@@ -268,6 +286,26 @@ func previzRun(c *gin.Context) {
 	in.ProviderID = entry.VendorID
 	in.ModelID = entry.ModelID
 
+	// 幂等重试：同一 requestId 已创建过任务则直接返回原 runId（响应丢失后重试不创建双 run）。
+	if strings.TrimSpace(in.RequestID) != "" {
+		var existing model.CanvasTask
+		findErr := db.DB.WithContext(c.Request.Context()).
+			Where("kind = ? AND project_id = ? AND params->'input'->>'requestId' = ?",
+				model.CanvasTaskKindPrevizRun, p.ID, strings.TrimSpace(in.RequestID)).
+			Order("created_at DESC, id DESC").First(&existing).Error
+		if findErr == nil {
+			payload := gin.H{"runId": taskRunID(&existing), "nodeId": in.NodeID}
+			if existing.ModelEntryID != "" {
+				payload["entryId"] = existing.ModelEntryID
+			}
+			response.OK(c, payload)
+			return
+		}
+		if findErr != gorm.ErrRecordNotFound {
+			failAgentInternal(c, "previz_idempotency_query", "", "", findErr)
+			return
+		}
+	}
 	// 同一节点同时只允许一个运行：应用层先查（给出可读错误）。
 	activeStatus := []string{model.CanvasTaskStatusQueued, model.CanvasTaskStatusRunning}
 	var active model.CanvasTask

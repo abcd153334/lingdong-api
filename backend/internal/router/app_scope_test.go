@@ -64,6 +64,17 @@ var appScopeDecl = map[string]scopeKind{
 	"GET /api/user/apps":                           scopeApp,     // hosted 时只返回本应用
 	"GET /api/user/apps/:slug/local-models":        scopeApp,     // hosted 只允许本应用 slug
 	"GET /api/user/apps/:slug/local-models/stream": scopeApp,
+	// ---- Web 控制台开放接口补齐（仅会话票）----
+	"GET /api/user/overview":            scopeAccount,
+	"GET /api/user/projects/:pid/usage": scopeAccount,
+	"GET /api/user/files/config":        scopeAccount,
+	"POST /api/user/media-ticket":       scopeAccount,
+	"GET /api/user/chat/session":        scopeAccount,
+	"PUT /api/user/chat/session/model":  scopeAccount,
+	"POST /api/user/chat/session/reset": scopeAccount,
+	"POST /api/user/chat/attachments":   scopeAccount,
+	"POST /api/user/chat/send":          scopeAccount,
+	"POST /api/user/chat/cancel":        scopeAccount,
 
 	// ---- 写面（AuthWriter + scope）----
 	"POST /api/user/orders":              scopeApp,

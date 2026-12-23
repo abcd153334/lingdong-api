@@ -63,6 +63,8 @@ func Register(g *gin.RouterGroup) {
 	g.GET("/projects/:pid/tasks", listProjectTasks)
 	g.GET("/projects/:pid/tasks/:id", getProjectTask)
 	g.POST("/projects/:pid/tasks/:id/cancel", cancelProjectTask)
+	// ---- 助手运行流（agent / previz 共用事件日志）----
+	g.GET("/projects/:pid/runs/:runId/stream", runStreamGet)
 
 	// ---- 实时连接票据（WS 升级端点注册在 router_canvas）----
 	// ---- 协作文档只读快照（初始加载/离线缓存校准/导出）----
@@ -149,6 +151,8 @@ func Register(g *gin.RouterGroup) {
 	previz.GET("/skills", previzSkills)
 	previz.POST("/read-skill", previzReadSkill)
 	previz.GET("/pending-calls", previzPendingCalls)
+	// 与统一运行流接口同源别名（白模 v2 协议契约）。
+	previz.GET("/runs/:runId", runStreamGet)
 
 	// ---- 智能体 / 技能 / 插件 ----
 	g.GET("/agent", listAgents)

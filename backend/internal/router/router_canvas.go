@@ -44,15 +44,6 @@ func mountCanvas(r *gin.Engine, admin *gin.RouterGroup) {
 	canvasTicket.POST("/realtime/ticket", canvasapi.IssueRealtimeTicket)
 	canvasapi.RegisterAdmin(admin)
 
-	// 顶部 LLM 对话（Web）：用户级、非项目作用域；与画布 chat 共用内容块构建。
-	chat := r.Group("/api/chat",
-		middleware.Audit(),
-		middleware.UserAuth(),
-		middleware.CSRF(),
-		middleware.RateLimitN(120, "chat"),
-	)
-	canvasapi.RegisterUserChat(chat)
-
 	// 桌面通道：**同一套 handler，不同的凭证面**。
 	//
 	// 桌面主进程只有 Bearer 会话票（`lds_`），没有 Cookie；而 `/api/canvas` 挂的是

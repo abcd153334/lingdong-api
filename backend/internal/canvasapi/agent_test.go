@@ -83,30 +83,39 @@ func TestAgentRunInputToMapGoalStart(t *testing.T) {
 	}
 }
 
-// 空正文仅允许 goalStart 合法且无附件/提及（恢复目标的隐藏续轮）。
-func TestAgentPromptAllowed(t *testing.T) {
-	validGoal := json.RawMessage(`{"id":"g1","revision":2}`)
+// goalStart 边界只做形状校验；空正文/附件等消息语义由运行时单点判定。
+func TestHasAgentGoalStart(t *testing.T) {
+	valid := []string{`{"id":"g1","revision":2}`, `{"id":"  g1  ","revision":1}`}
+	for _, raw := range valid {
+		if !hasAgentGoalStart(json.RawMessage(raw)) {
+			t.Fatalf("%s 应为合法 goalStart", raw)
+		}
+	}
+	invalid := []string{"", "null", "{", `{"id":"g1"}`, `{"id":" ","revision":1}`, `{"id":"g1","revision":0}`, `{"id":"g1","revision":-1}`, `{"id":"g1","revision":1.5}`}
+	for _, raw := range invalid {
+		if hasAgentGoalStart(json.RawMessage(raw)) {
+			t.Fatalf("%s 应被拒绝", raw)
+		}
+	}
+}
+
+// worker 结构化业务错误按状态映射，禁止统一压成 503；未知状态才按执行节点不可用。
+func TestAgentSessionErrorDef(t *testing.T) {
 	cases := []struct {
-		name string
-		in   agentRunInput
-		want bool
+		status int
+		code   string
+		http   int
 	}{
-		{name: "非空正文", in: agentRunInput{Prompt: "画一个太阳"}, want: true},
-		{name: "空正文+合法goalStart", in: agentRunInput{Prompt: "  ", GoalStart: validGoal}, want: true},
-		{name: "空正文+goalStart+空数组", in: agentRunInput{Prompt: "", GoalStart: validGoal, Attachments: json.RawMessage(`[]`), Mentions: json.RawMessage(`[]`)}, want: true},
-		{name: "空正文无goalStart", in: agentRunInput{Prompt: "  "}, want: false},
-		{name: "空正文+goalStart+附件", in: agentRunInput{Prompt: "", GoalStart: validGoal, Attachments: json.RawMessage(`[{"name":"a"}]`)}, want: false},
-		{name: "空正文+goalStart+提及", in: agentRunInput{Prompt: "", GoalStart: validGoal, Mentions: json.RawMessage(`[{"id":"m1"}]`)}, want: false},
-		{name: "goalStart为null", in: agentRunInput{Prompt: "", GoalStart: json.RawMessage(`null`)}, want: false},
-		{name: "goalStart坏JSON", in: agentRunInput{Prompt: "", GoalStart: json.RawMessage(`{`)}, want: false},
-		{name: "goalStart缺revision", in: agentRunInput{Prompt: "", GoalStart: json.RawMessage(`{"id":"g1"}`)}, want: false},
-		{name: "goalStart空id", in: agentRunInput{Prompt: "", GoalStart: json.RawMessage(`{"id":" ","revision":1}`)}, want: false},
-		{name: "goalStart非正revision", in: agentRunInput{Prompt: "", GoalStart: json.RawMessage(`{"id":"g1","revision":0}`)}, want: false},
-		{name: "坏附件数据不算空", in: agentRunInput{Prompt: "", GoalStart: validGoal, Attachments: json.RawMessage(`{`)}, want: false},
+		{400, "canvas_agent_invalid", 400},
+		{404, "canvas_agent_not_found", 404},
+		{409, "canvas_agent_conflict", 409},
+		{500, "canvas_worker_unavailable", 503},
+		{0, "canvas_worker_unavailable", 503},
 	}
 	for _, tc := range cases {
-		if got := agentPromptAllowed(tc.in); got != tc.want {
-			t.Fatalf("%s：agentPromptAllowed=%v want %v", tc.name, got, tc.want)
+		def := agentSessionErrorDef(tc.status)
+		if def.Code != tc.code || def.HTTP != tc.http {
+			t.Fatalf("status=%d 映射为 %s/%d，期望 %s/%d", tc.status, def.Code, def.HTTP, tc.code, tc.http)
 		}
 	}
 }
@@ -170,25 +179,5 @@ func TestCanvasSettingsOf(t *testing.T) {
 	}
 	if got := canvasSettingsOf(nil); len(got) != 0 {
 		t.Fatalf("空数据应返回空对象：%v", got)
-	}
-}
-
-// rawListLen 只认 JSON 数组：缺失/坏数据按 0，供「纯附件消息」入参校验使用。
-func TestRawListLen(t *testing.T) {
-	cases := []struct {
-		name string
-		raw  string
-		want int
-	}{
-		{name: "缺失", raw: "", want: 0},
-		{name: "空数组", raw: `[]`, want: 0},
-		{name: "两项", raw: `[{"path":"a"},{"path":"b"}]`, want: 2},
-		{name: "坏 JSON", raw: `{`, want: 0},
-		{name: "非数组", raw: `{}`, want: 0},
-	}
-	for _, tc := range cases {
-		if got := rawListLen(json.RawMessage(tc.raw)); got != tc.want {
-			t.Fatalf("%s：rawListLen=%d want %d", tc.name, got, tc.want)
-		}
 	}
 }

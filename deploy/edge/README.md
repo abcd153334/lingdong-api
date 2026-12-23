@@ -63,7 +63,7 @@ nginx -s reload
 | `client_max_body_size` | `256m` | 超过 1M 的参考图直接 413 |
 | `Upgrade` / `Connection` | 模板 `map $http_upgrade $connection_upgrade` + 片段透传 | `/api/canvas/realtime` WebSocket 握手 400，实时协作/任务/聊天/助手事件全断 |
 
-模板已内置 `map` 与透传；不要把 `proxy-common.conf` 里的 `Connection` 改回空字符串（那只适用于纯 HTTP）。
+模板已内置 `map`、透传与 `proxy_cache off`；不要把 `proxy-common.conf` 里的 `Connection` 改回空字符串（那只适用于纯 HTTP）。若宿主机全局 `proxy.conf` 开启了 `proxy_cache`，API location 必须显式关闭，否则媒体 Range 请求会退化成 200 整文件，视频拖动/断点续传失效。
 
 还必须传：
 

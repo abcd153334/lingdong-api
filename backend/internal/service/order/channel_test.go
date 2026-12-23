@@ -1,6 +1,7 @@
 package order
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"testing"
@@ -10,6 +11,40 @@ import (
 	"lingdong-api/internal/pkg/errs"
 	"lingdong-api/internal/service/payment"
 )
+
+func TestPayURLsReturnURLOverride(t *testing.T) {
+	raw, err := json.Marshal(map[string]any{
+		"site_url": "https://www.example.com", "api_base_urls": []string{"https://api.example.com"},
+	})
+	if err != nil {
+		t.Fatalf("序列化 site 配置失败: %v", err)
+	}
+	prev, had := conf.System().Get("site")
+	conf.System().Set("site", raw)
+	t.Cleanup(func() {
+		if had {
+			conf.System().Set("site", prev)
+		}
+	})
+
+	ch := payment.Channel{ID: "epay"}
+	if _, ret, err := payURLs(context.Background(), ch); err != nil || ret != "https://www.example.com/topup" {
+		t.Fatalf("无覆盖时应回落 site_url/topup，实际 %q err=%v", ret, err)
+	}
+
+	chWithReturn := payment.Channel{ID: "epay", Params: payment.ChannelParams{ReturnURL: "https://channel.example.com/done"}}
+	if _, ret, err := payURLs(context.Background(), chWithReturn); err != nil || ret != "https://channel.example.com/done" {
+		t.Fatalf("无上下文覆盖时应优先渠道 return_url，实际 %q err=%v", ret, err)
+	}
+
+	ctx := WithReturnURL(context.Background(), "https://web.example.com/")
+	if _, ret, err := payURLs(ctx, ch); err != nil || ret != "https://web.example.com/" {
+		t.Fatalf("有受信浏览器基址时应优先覆盖，实际 %q err=%v", ret, err)
+	}
+	if _, ret, err := payURLs(ctx, chWithReturn); err != nil || ret != "https://web.example.com/" {
+		t.Fatalf("上下文覆盖应优先于渠道 return_url，实际 %q err=%v", ret, err)
+	}
+}
 
 // setPayChannels 临时替换 pay_channels 内存配置（resolveChannel 读的是 conf 镜像，不需要 DB）。
 func setPayChannels(t *testing.T, chs []map[string]any) {

@@ -19,15 +19,10 @@ var consoleOnlyPrefixes = []string{
 	"/api/admin/",
 	"/api/docs/",
 	"/api/auth/",
-	// 画布 Web 端：只服务浏览器控制台（Cookie 会话 + CSRF），不是对外 API 面。
-	// 画布静态产物同理（`/canvas` 与 `/canvas/`）。
+	// 画布 Cookie 端：只服务浏览器控制台（Cookie 会话 + CSRF），不是对外 API 面。
+	// 画布静态产物同理（`/canvas` 与 `/canvas/`）。`/api/canvas-desktop/` 是 Web/桌面共用的
+	// Bearer 面，已在 API 允许表，不属于 consoleOnly。
 	"/api/canvas/",
-	"/api/canvas-desktop/",
-	// 顶部 LLM 对话：用户控制台专用（Cookie 会话 + CSRF），不是对外 API 面。
-	"/api/chat/",
-	// 独立 Web 应用的 Bearer-only 镜像面与 OAuth 端点：只服务浏览器控制台，不是对外 API 面。
-	"/api/web/",
-	"/api/oauth/",
 	// 执行节点专用对话入口：run token 鉴权，不是对外 API 面。
 	"/api/canvas-llm/",
 	// 执行节点内部通道：仅内网 + 共享密钥，不属于对外 API 面。
@@ -36,9 +31,6 @@ var consoleOnlyPrefixes = []string{
 }
 
 func isConsoleOnly(path string) bool {
-	if path == "/api/pricing" {
-		return true
-	}
 	for _, prefix := range consoleOnlyPrefixes {
 		if strings.HasPrefix(path, prefix) {
 			return true

@@ -57,8 +57,48 @@ func isCloudResolved(resolved *usermodel.Resolved) bool {
 	return resolved != nil && resolved.IsCloud
 }
 
-func resolveCloudEntryID(ctx context.Context, uid uint64, entryID string) (*usermodel.Resolved, bool) {
+func imageEditEntryUsable(entry usermodel.ModelEntry) bool {
+	return entry.Enabled && entry.Capability == "image" && entry.ImageEdit
+}
+
+// resolveImageEditFallback 图片编辑精确槽：按候选顺序取首个可用且支持 image.edit 的云端条目；
+// 不自动选首候选。与 TS resolveImageEditSelection 同序（项目 imageEdit → 用户全局 → 服务端默认图片模型）。
+func resolveImageEditFallback(
+	candidates []string,
+	resolve func(id string) (*usermodel.Resolved, bool),
+) (*usermodel.Resolved, bool) {
+	for _, raw := range candidates {
+		id := strings.TrimSpace(raw)
+		if id == "" {
+			continue
+		}
+		if resolved, ok := resolve(id); ok && imageEditEntryUsable(resolved.Entry) {
+			return resolved, true
+		}
+	}
+	return nil, false
+}
+
+func resolveImageEditForUser(
+	ctx context.Context,
+	uid uint64,
+	candidates ...string,
+) (*usermodel.Resolved, bool) {
+	return resolveImageEditFallback(candidates, func(id string) (*usermodel.Resolved, bool) {
+		return resolveCloudEntryID(ctx, uid, id)
+	})
+}
+
+func normalizeCloudEntryID(entryID string) string {
 	id := strings.TrimSpace(entryID)
+	if id == "" || strings.HasPrefix(id, "cloud:") {
+		return id
+	}
+	return "cloud:" + id
+}
+
+func resolveCloudEntryID(ctx context.Context, uid uint64, entryID string) (*usermodel.Resolved, bool) {
+	id := normalizeCloudEntryID(entryID)
 	if id == "" {
 		return nil, false
 	}
@@ -115,7 +155,8 @@ func capabilityOfSlot(slot string) string {
 }
 
 // projectCreationCanvasDefaults 项目首次创建时的六槽默认快照（按 cloud scope 全局生效默认解析）。
-// 只写入可解析且可用的槽位；imageEdit 走精确要求（capability=image 且契约 image.edit），不自动选首模型。
+// 只写入可解析且可用的槽位；imageEdit 走精确要求（capability=image 且契约 image.edit），
+// 用户显式配置优先，未配置回退服务端默认图片模型，不自动选首模型。
 func projectCreationCanvasDefaults(ctx context.Context, uid uint64) map[string]any {
 	out := map[string]any{}
 	snap, err := usermodel.Load(ctx, uid)
@@ -134,11 +175,13 @@ func projectCreationCanvasDefaults(ctx context.Context, uid uint64) map[string]a
 			out[slot] = map[string]any{"modelEntryId": resolved.Entry.ID}
 		}
 	}
-	if imageEditID := strings.TrimSpace(snap.ImageEditModel); imageEditID != "" {
-		if resolved, ok := resolveCloudEntryID(ctx, uid, imageEditID); ok &&
-			resolved.Entry.Enabled && resolved.Entry.Capability == "image" && resolved.Entry.ImageEdit {
-			out["imageEdit"] = map[string]any{"modelEntryId": resolved.Entry.ID}
-		}
+	if resolved, ok := resolveImageEditForUser(
+		ctx,
+		uid,
+		snap.ImageEditModel,
+		pricingDefaultForSlot("image"),
+	); ok {
+		out["imageEdit"] = map[string]any{"modelEntryId": resolved.Entry.ID}
 	}
 	return out
 }
@@ -159,6 +202,24 @@ func resolveCanvasModelForProject(ctx context.Context, uid uint64, projectID str
 			}
 			return nil, errCanvasModelExplicitUnavailable
 		}
+	}
+	if slot == "imageEdit" {
+		var imageEditModel string
+		if uid != 0 {
+			if snap, err := usermodel.Load(ctx, uid); err == nil && snap != nil {
+				imageEditModel = snap.ImageEditModel
+			}
+		}
+		if resolved, ok := resolveImageEditForUser(
+			ctx,
+			uid,
+			projectCanvasDefault(ctx, uid, projectID, "imageEdit"),
+			imageEditModel,
+			pricingDefaultForSlot("image"),
+		); ok {
+			return resolved, nil
+		}
+		return nil, errCanvasModelMissing
 	}
 	var routing []string
 	if uid != 0 {
@@ -190,6 +251,9 @@ func resolveCanvasModelForProject(ctx context.Context, uid uint64, projectID str
 func slotEntryUsable(entry usermodel.ModelEntry, slot string) bool {
 	if slot == "assistant" {
 		return agentEntryUsable(entry, false)
+	}
+	if slot == "imageEdit" {
+		return imageEditEntryUsable(entry)
 	}
 	if !entry.Enabled || entry.Capability != capabilityOfSlot(slot) {
 		return false
@@ -238,14 +302,14 @@ func resolveProjectModelPolicy(ctx context.Context, uid uint64, projectID string
 		}
 	}
 	imageEditID := projectCanvasDefault(ctx, uid, projectID, "imageEdit")
-	if imageEditID == "" {
-		imageEditID = strings.TrimSpace(snap.ImageEditModel)
-	}
-	if imageEditID != "" {
-		if resolved, ok := resolveCloudEntryID(ctx, uid, imageEditID); ok &&
-			resolved.Entry.Enabled && resolved.Entry.Capability == "image" && resolved.Entry.ImageEdit {
-			out["imageEdit"] = resolved.Entry.ID
-		}
+	if resolved, ok := resolveImageEditForUser(
+		ctx,
+		uid,
+		imageEditID,
+		snap.ImageEditModel,
+		pricingDefaultForSlot("image"),
+	); ok {
+		out["imageEdit"] = resolved.Entry.ID
 	}
 	return out
 }

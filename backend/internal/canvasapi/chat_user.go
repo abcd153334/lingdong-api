@@ -134,7 +134,7 @@ func loadUserChatRow(ctx context.Context, uid uint64, lock bool) (*model.LlmChat
 	return &row, nil
 }
 
-// RegisterUserChat 把顶部对话接口挂到 `/api/chat`（调用方已挂 UserAuth+CSRF+Audit）。
+// RegisterUserChat 把顶部对话接口挂到 `/api/user/chat`（调用方已挂 Audit+SessionTokenAuth+ScopeGuard）。
 func RegisterUserChat(g *gin.RouterGroup) {
 	g.GET("/session", userChatGet)
 	g.PUT("/session/model", userChatSetModel)

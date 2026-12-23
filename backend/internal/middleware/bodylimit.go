@@ -59,7 +59,7 @@ var uploadPrefixes = []string{"/v1/", "/v1beta/", "/suno/"}
 // 除下列四条外都在前缀档里。插件内容资产走独立的带参路径，见 bodyLimitFor。
 var uploadExactPaths = []string{
 	"/api/portal/files",
-	"/api/chat/attachments",
+	"/api/user/chat/attachments",
 	"/api/portal/me/avatar",
 	"/api/user/me/avatar",
 	"/api/admin/icons",

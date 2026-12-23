@@ -146,11 +146,10 @@ type Env struct {
 	// 同站子域（app.example.com ↔ api.example.com）用 lax；真正跨站才需要 none（必须 Secure）。
 	CookieSameSiteMode string
 	// AllowedOrigins 是独立 Web 应用的允许来源（LD_ALLOWED_ORIGINS，逗号分隔）：
-	// 统一用于 CORS 预检、OAuth redirect_uri 校验、WebSocket Origin 与媒体 CORS。
+	// 统一用于 CORS 预检、WebSocket Origin、支付回跳/邀请链接与媒体 CORS。
 	//
 	// 空 = 只允许同源（默认）。同源部署（nginx 反代）下 CSRF 靠 Origin 校验即可，
-	// 不需要任何 CORS 头。**不要**填 `*`：`*` 与 credentials 互斥，
-	// 而写成回显任意 Origin 等于把 CSRF 防护交给攻击者。
+	// 不需要任何 CORS 头。**不要**填 `*`：允许来源必须精确匹配。
 	AllowedOrigins string
 	// CaptchaTestCode 是测试环境的固定验证码（LD_CAPTCHA_TEST_CODE）。
 	//

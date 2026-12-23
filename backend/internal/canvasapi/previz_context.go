@@ -8,6 +8,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"lingdong-api/internal/assistantmemory"
+	"lingdong-api/internal/canvasbuiltin"
 	"lingdong-api/internal/canvasjob"
 	"lingdong-api/internal/collab/acl"
 	"lingdong-api/internal/pkg/errs"
@@ -82,8 +83,16 @@ func previzSkills(c *gin.Context) {
 		return
 	}
 	out := make([]gin.H, 0, len(skills))
+	seen := make(map[string]struct{}, len(skills))
 	for _, item := range skills {
-		// 作用域与启停已由 buildAgentSkills 判定，这里只做投影。
+		// 菜单只展示可选域：与画布助手一致排除框架技能，并按 slug 去重（内置优先）。
+		if strings.TrimSpace(item.Kind) == "framework" {
+			continue
+		}
+		if _, dup := seen[item.Slug]; dup {
+			continue
+		}
+		seen[item.Slug] = struct{}{}
 		out = append(out, gin.H{
 			"name":        item.Slug,
 			"displayName": item.DisplayName,
@@ -117,7 +126,32 @@ func previzReadSkill(c *gin.Context) {
 	if pathErr != nil || clean == "" {
 		clean = "SKILL.md"
 	}
-	text, err := readSkillText(uid, name, clean)
+	slug := strings.TrimPrefix(strings.TrimPrefix(name, "builtin:"), "user:")
+	skills, skillsErr := buildAgentSkills(c.Request.Context(), uid)
+	if skillsErr != nil {
+		response.FailDef(c, errs.Internal)
+		return
+	}
+	readable := false
+	for _, item := range skills {
+		if item.Slug == slug {
+			readable = true
+			break
+		}
+	}
+	if !readable {
+		if _, ok := canvasbuiltin.Skill(slug); ok {
+			response.FailDefMsg(c, errs.CanvasPluginNotFound, "技能当前不可用（已停用或未作用于画布）："+name)
+			return
+		}
+		if _, ok := installedSkillRoot(uid, slug); ok {
+			response.FailDefMsg(c, errs.CanvasPluginNotFound, "技能当前不可用（已停用或未作用于画布）："+name)
+			return
+		}
+		response.FailDefMsg(c, errs.CanvasPluginNotFound, "技能不存在："+name)
+		return
+	}
+	text, err := readSkillText(uid, slug, clean)
 	switch {
 	case err == nil:
 		response.OK(c, text)
@@ -192,10 +226,10 @@ func workerPrevizContext(c *gin.Context, job *workerContextJob, taskID string) {
 		},
 		"projectSettings": agentProjectSettings(c.Request.Context(), actorID, job.ProjectID),
 		"settings":        settings,
-		"skills":        skills,
-		"skillRoots":    gin.H{"builtin": "/app/assets/skills", "plugins": "/plugins"},
-		"disabledTools": disabledTools,
-		"brand_name":    projectBrandName(c.Request.Context(), job.ProjectID),
+		"skills":          skills,
+		"skillRoots":      gin.H{"builtin": "/app/assets/skills", "plugins": "/plugins"},
+		"disabledTools":   disabledTools,
+		"brand_name":      projectBrandName(c.Request.Context(), job.ProjectID),
 		// 不下发 maxRunMs：白模预演作业的看门狗用自己的超时口径，从不读这个字段
 		// （只有助手作业读），下发一个没人读的数只会让两端看起来像同源。
 		"limits": gin.H{"maxEventBytes": previzLimits.EventMaxBytes},

@@ -325,6 +325,19 @@ type CanvasTaskCall struct {
 
 func (CanvasTaskCall) TableName() string { return "canvas_task_calls" }
 
+// CanvasRunEvent 是画布/白模助手运行期事件日志（运行期唯一真相，终态后按保留窗口清理）。
+type CanvasRunEvent struct {
+	RunID     string    `gorm:"size:64;primaryKey"`
+	Seq       int64     `gorm:"primaryKey"`
+	ProjectID string    `gorm:"size:26;not null;index:idx_canvas_run_events_project,priority:1"`
+	Kind      string    `gorm:"size:16;not null"`
+	Type      string    `gorm:"size:32;not null;default:''"`
+	Payload   JSON      `gorm:"type:jsonb;not null"`
+	CreatedAt time.Time `gorm:"type:timestamptz;not null;index:idx_canvas_run_events_created"`
+}
+
+func (CanvasRunEvent) TableName() string { return "canvas_run_events" }
+
 // ProjectOutput 是服务端只读输出投影（节点端口 → blob）。
 type ProjectOutput struct {
 	ProjectID    string     `gorm:"size:26;primaryKey"`

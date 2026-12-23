@@ -235,6 +235,9 @@ var noBodyWriteEndpoints = map[string]bool{
 	"works.asset_video":   true,
 	"works.asset_project": true,
 	"works.submit":        true,
+	// 顶部对话重置、媒体票据签发：POST 但无请求体。
+	"chat.session_reset": true,
+	"media.ticket":       true,
 }
 
 // TestMethodWithBodyHasBodyParam 保证写方法要么声明了 body，要么在白名单里。

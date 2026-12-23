@@ -228,3 +228,35 @@ func TestPutPathCASNoopAndInternal(t *testing.T) {
 		t.Fatalf("短路不应 bump/发事件: rev=%d outbox=%d", revision(), outboxCount())
 	}
 }
+
+// TestPutPathCreateOnly 守：expectedVersion < 0 只在路径不存在时创建；已存在必须冲突，不能覆盖。
+func TestPutPathCreateOnly(t *testing.T) {
+	gdb := blobTestDB(t)
+	ctx := context.Background()
+	svc := NewService(gdb)
+	now := time.Now()
+	const pid = "PBLOBCREATE1"
+	if err := gdb.Create(&model.CanvasProject{
+		ID: pid, Name: "blob-create-test", Status: model.CanvasProjectStatusEnabled, Revision: 1, CreatedAt: now, UpdatedAt: now,
+	}).Error; err != nil {
+		t.Fatalf("建项目失败: %v", err)
+	}
+	blobA := strings.Repeat("c", 64)
+	blobB := strings.Repeat("d", 64)
+	for _, sha := range []string{blobA, blobB} {
+		if err := gdb.Create(&model.Blob{Sha256: sha, Size: 1, Mime: "text/plain", CreatedAt: now}).Error; err != nil {
+			t.Fatalf("建 blob 失败: %v", err)
+		}
+	}
+	const path = "assets/n1/scene.json"
+	v1, err := svc.PutPath(ctx, pid, path, "file", blobA, 1, -1)
+	if err != nil || v1.Version != 1 {
+		t.Fatalf("首次创建应成功: v=%+v err=%v", v1, err)
+	}
+	if _, err := svc.PutPath(ctx, pid, path, "file", blobB, 1, -1); !errors.Is(err, errs.CanvasRevisionConflict) && err != errs.CanvasRevisionConflict {
+		t.Fatalf("已存在路径 create-only 必须冲突，实际 %v", err)
+	}
+	if _, err := svc.PutPath(ctx, pid, path, "file", blobA, 1, 1); err != nil {
+		t.Fatalf("普通 CAS 版本匹配应可更新: %v", err)
+	}
+}

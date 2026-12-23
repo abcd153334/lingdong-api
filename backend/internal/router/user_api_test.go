@@ -169,6 +169,39 @@ func TestUserAPITokenFlow(t *testing.T) {
 	}
 }
 
+// TestUserAPIMediaTicket 锁死 Web 媒体票据只认会话票、无 Cookie 依赖。
+func TestUserAPIMediaTicket(t *testing.T) {
+	r, token := setupUserAPI(t)
+
+	rec := doAPI(t, r, http.MethodPost, "/api/user/media-ticket", token, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("会话票签发媒体票据应 200，实际 %d %s", rec.Code, rec.Body.String())
+	}
+	if rec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("媒体票据响应必须 no-store，实际 %q", rec.Header().Get("Cache-Control"))
+	}
+	data := dataOf(t, rec)
+	ticket, _ := data["media_ticket"].(string)
+	if ticket == "" {
+		t.Fatalf("响应缺少 media_ticket: %s", rec.Body.String())
+	}
+	if _, ok := data["expires_in"].(float64); !ok {
+		t.Fatalf("响应缺少数值 expires_in: %s", rec.Body.String())
+	}
+
+	// 无凭证 / 只带 Cookie 均 401（Bearer-only 面永不读 Cookie）。
+	if anon := doAPI(t, r, http.MethodPost, "/api/user/media-ticket", "", nil); anon.Code != http.StatusUnauthorized {
+		t.Fatalf("匿名签发媒体票据应 401，实际 %d %s", anon.Code, anon.Body.String())
+	}
+	req := httptest.NewRequest(http.MethodPost, "http://example.com/api/user/media-ticket", nil)
+	req.AddCookie(&http.Cookie{Name: session.CookieName, Value: token})
+	cookieRec := httptest.NewRecorder()
+	r.ServeHTTP(cookieRec, req)
+	if cookieRec.Code != http.StatusUnauthorized {
+		t.Fatalf("只带 Cookie 签发媒体票据应 401，实际 %d %s", cookieRec.Code, cookieRec.Body.String())
+	}
+}
+
 // TestUserAPIIgnoresCookieSession 锁死「本组不认 Cookie」。
 //
 // 用一张**完全有效**的会话票塞进 ld_session Cookie：若某次重构把 authenticate()

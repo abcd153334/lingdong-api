@@ -217,24 +217,29 @@ type agentSkillContext struct {
 	ObjectDir string         `json:"objectDir,omitempty"`
 }
 
-// skillVisibleForCanvas 是技能进入画布助手作用域的唯一判定：停用/框架/非画布一律不可见；
-// agents 缺省（含市场安装）视为全可见，与桌面 `isSkillAvailableForCanvas` 同口径。
-// 投影端点（agent/skills、previz/skills）不再重复过滤。
-func skillVisibleForCanvas(enabled bool, kind string, agents []string) bool {
+// skillReadableForCanvas 是运行时可读域判定：启用且作用于 canvas（含框架技能）。
+// 供执行节点下发的技能清单使用：skillOperator read 可读全部启用 canvas 技能与框架资料。
+func skillReadableForCanvas(enabled bool, agents []string) bool {
 	if !enabled {
 		return false
 	}
-	if strings.TrimSpace(kind) == "framework" {
+	return len(agents) == 0 || containsString(agents, "canvas")
+}
+
+// skillVisibleForCanvas 是技能可选域判定：停用/框架/非画布一律不可选；
+// agents 缺省（含市场安装）视为全可见，与桌面 `isSkillAvailableForCanvas` 同口径。
+func skillVisibleForCanvas(enabled bool, kind string, agents []string) bool {
+	if !skillReadableForCanvas(enabled, agents) {
 		return false
 	}
-	return len(agents) == 0 || containsString(agents, "canvas")
+	return strings.TrimSpace(kind) != "framework"
 }
 
 func buildAgentSkills(ctx context.Context, userID uint64) ([]agentSkillContext, error) {
 	out := make([]agentSkillContext, 0, 8)
 	if builtin, err := canvasbuiltin.Skills(); err == nil {
 		for _, item := range builtin {
-			if !skillVisibleForCanvas(true, item.Kind, item.Agents) {
+			if !skillReadableForCanvas(true, item.Agents) {
 				continue
 			}
 			out = append(out, agentSkillContext{
@@ -258,7 +263,7 @@ func buildAgentSkills(ctx context.Context, userID uint64) ([]agentSkillContext, 
 			enabled = value
 		}
 		meta := readInstalledSkillMeta(row)
-		if !skillVisibleForCanvas(enabled, meta.Kind, meta.Agents) {
+		if !skillReadableForCanvas(enabled, meta.Agents) {
 			continue
 		}
 		rootRel := path.Dir(filepath.ToSlash(row.EntryRel))

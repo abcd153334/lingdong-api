@@ -36,6 +36,8 @@ func taskStopByRun(ctx context.Context, projectID, kind, runID string, actorID u
 		!errors.Is(err, errs.CanvasTaskNotFound) {
 		return err
 	}
+	// 取消后立刻补写取消终态事件（幂等）；执行节点迟到事件不会再改变终态。
+	_ = ensureRunStreamTerminal(ctx, view.ID)
 	if wasRunning {
 		// best-effort：任务已 canceled，stop 消息只是让执行节点更快收尾；即使投递失败，
 		// 执行节点下一次心跳/消息轮询也会收到 canceled 并中止。

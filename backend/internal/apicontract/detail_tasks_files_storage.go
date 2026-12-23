@@ -299,4 +299,161 @@ var detailTasksFilesStorage = map[string]Detail{
 		},
 		TrialRisk: RiskSafe,
 	},
+	"files.config": {
+		Returns: []Return{
+			ret("enabled", TypeBoolean, "上传功能是否启用"),
+			ret("daily_limit_per_key", TypeInteger, "每日上传次数上限"),
+			ret("retention_hours", TypeInteger, "临时文件保留小时数"),
+			ret("user_total_mb", TypeInteger, "账号文件容量上限（MB）"),
+			ret("concurrency", TypeInteger, "上传并发上限"),
+			ret("today_count", TypeInteger, "今日已上传次数"),
+			ret("total_bytes", TypeInteger, "当前占用字节数"),
+			ret("types", TypeArray, "允许的上传类型与单文件上限"),
+			ret("limits", TypeObject, "各类型限额"),
+			ret("llm", TypeObject, "LLM 附件策略（version/kinds/数量/上限）"),
+			ret("quota_scope", TypeString, "今日次数统计主体"),
+		},
+		Errors: []ErrCode{
+			errCode("unauthorized", "缺少或无效的凭证"),
+			errCode("session_required", "仅会话票可用"),
+		},
+		RespExample: map[string]any{
+			"enabled": true, "daily_limit_per_key": 500, "retention_hours": 24,
+			"user_total_mb": 1024, "concurrency": 3, "today_count": 0, "total_bytes": 0,
+			"types": []any{}, "limits": map[string]any{}, "llm": map[string]any{}, "quota_scope": "account",
+		},
+		TrialRisk:  RiskSafe,
+		SessionWhy: WhySession,
+	},
+	"media.ticket": {
+		Returns: []Return{
+			ret("media_ticket", TypeString, "短时效媒体票据 mt"),
+			ret("expires_in", TypeInteger, "有效期秒数"),
+		},
+		Errors: []ErrCode{
+			errCode("unauthorized", "缺少或无效的凭证"),
+			errCode("session_required", "仅会话票可用"),
+			errCode("auth_unavailable", "票据签发服务暂不可用"),
+		},
+		RespExample: map[string]any{"media_ticket": "ldm_...", "expires_in": 600},
+		TrialRisk:   RiskConfirm,
+		SessionWhy:  WhySession,
+	},
+
+	// ==================== 对话（6 条，仅会话票） ====================
+	"chat.session_get": {
+		Returns: []Return{
+			ret("schema_version", TypeInteger, "会话结构版本"),
+			ret("sessionId", TypeString, "会话 ID"),
+			ret("modelEntryId", TypeString, "当前模型条目"),
+			ret("messages", TypeArray, "消息列表"),
+			ret("updatedAt", TypeInteger, "更新时间（毫秒）"),
+		},
+		Errors: []ErrCode{
+			errCode("unauthorized", "缺少或无效的凭证"),
+			errCode("session_required", "仅会话票可用"),
+		},
+		RespExample: map[string]any{
+			"schema_version": 1, "sessionId": "ucs_...", "modelEntryId": "cloud:deepseek",
+			"messages": []any{}, "updatedAt": 1762318830,
+		},
+		TrialRisk:  RiskSafe,
+		SessionWhy: WhySession,
+	},
+	"chat.session_model": {
+		Params: []Param{
+			body("modelEntryId", TypeString, ReqRequired, "模型条目 ID").WithExample("cloud:deepseek"),
+		},
+		Returns: []Return{
+			ret("schema_version", TypeInteger, "会话结构版本"),
+			ret("sessionId", TypeString, "会话 ID"),
+			ret("modelEntryId", TypeString, "当前模型条目"),
+			ret("messages", TypeArray, "消息列表"),
+			ret("updatedAt", TypeInteger, "更新时间（毫秒）"),
+		},
+		Errors: []ErrCode{
+			errCode("invalid_param", "缺少或非法 modelEntryId"),
+			errCode("canvas_session_busy", "上一条消息仍在生成"),
+			errCode("session_required", "仅会话票可用"),
+		},
+		ReqExample:  map[string]any{"modelEntryId": "cloud:deepseek"},
+		RespExample: map[string]any{"schema_version": 1, "sessionId": "ucs_...", "modelEntryId": "cloud:deepseek", "messages": []any{}, "updatedAt": 1762318830},
+		TrialRisk:   RiskConfirm,
+		SessionWhy:  WhySession,
+	},
+	"chat.session_reset": {
+		Returns: []Return{
+			ret("schema_version", TypeInteger, "会话结构版本"),
+			ret("sessionId", TypeString, "会话 ID"),
+			ret("modelEntryId", TypeString, "保留的模型条目"),
+			ret("messages", TypeArray, "清空后的消息列表"),
+			ret("updatedAt", TypeInteger, "更新时间（毫秒）"),
+		},
+		Errors: []ErrCode{
+			errCode("canvas_session_busy", "上一条消息仍在生成"),
+			errCode("session_required", "仅会话票可用"),
+		},
+		RespExample: map[string]any{"schema_version": 1, "sessionId": "ucs_...", "modelEntryId": "cloud:deepseek", "messages": []any{}, "updatedAt": 1762318830},
+		TrialRisk:   RiskConfirm,
+		SessionWhy:  WhySession,
+	},
+	"chat.attachments": {
+		Params: []Param{
+			form("file", TypeFile, ReqRequired, "附件文件（multipart/form-data 字段）"),
+		},
+		Returns: []Return{
+			ret("id", TypeString, "附件 ID"),
+			ret("name", TypeString, "文件名"),
+			ret("kind", TypeString, "附件类别"),
+			ret("mime", TypeString, "MIME 类型"),
+			ret("format", TypeString, "格式"),
+			ret("size", TypeInteger, "字节数"),
+			ret("storageKey", TypeString, "服务端存储键"),
+			ret("url", TypeString, "可选访问地址"),
+		},
+		Errors: []ErrCode{
+			errCode("invalid_param", "缺少附件、类型不支持或内容不匹配"),
+			errCode("file_too_large", "超过附件体积上限"),
+			errCode("session_required", "仅会话票可用"),
+		},
+		ReqExample:  map[string]any{"file": "<binary>"},
+		RespExample: map[string]any{"id": "lca_...", "name": "a.png", "kind": "image", "mime": "image/png", "size": 1024, "storageKey": "lca_...", "format": "png"},
+		TrialRisk:   RiskConfirm,
+		SessionWhy:  WhySession,
+	},
+	"chat.send": {
+		Params: []Param{
+			body("content", TypeString, ReqOptional, "消息文本（与 attachmentIds 至少一个非空）"),
+			body("attachmentIds", TypeArray, ReqOptional, "附件 ID 列表"),
+		},
+		Returns: []Return{
+			ret("event", TypeString, "SSE 事件名（delta/done）"),
+			ret("data", TypeObject, "事件载荷"),
+		},
+		Errors: []ErrCode{
+			errCode("invalid_param", "消息为空、过长或附件非法"),
+			errCode("canvas_session_busy", "上一条消息仍在生成"),
+			errCode("session_required", "仅会话票可用"),
+		},
+		ReqExample:  map[string]any{"content": "你好", "attachmentIds": []any{}},
+		RespExample: map[string]any{"event": "done", "data": map[string]any{}},
+		TrialRisk:   RiskConfirm,
+		SessionWhy:  WhySession,
+	},
+	"chat.cancel": {
+		Params: []Param{
+			body("sessionId", TypeString, ReqRequired, "会话 ID"),
+		},
+		Returns: []Return{
+			ret("ok", TypeBoolean, "是否已取消"),
+		},
+		Errors: []ErrCode{
+			errCode("invalid_param", "缺少 sessionId"),
+			errCode("session_required", "仅会话票可用"),
+		},
+		ReqExample:  map[string]any{"sessionId": "ucs_..."},
+		RespExample: map[string]any{"ok": true},
+		TrialRisk:   RiskConfirm,
+		SessionWhy:  WhySession,
+	},
 }

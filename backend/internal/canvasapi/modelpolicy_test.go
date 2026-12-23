@@ -90,6 +90,7 @@ func TestSlotEntryUsableChecksCapabilityAndEnabled(t *testing.T) {
 	video := usermodel.ModelEntry{ID: "cloud:vid", ModelID: "vid", Capability: "video", Enabled: true}
 	disabled := usermodel.ModelEntry{ID: "cloud:off", ModelID: "off", Capability: "image", Enabled: false}
 	llm := usermodel.ModelEntry{ID: "cloud:llm", ModelID: "llm", Capability: "llm", Enabled: true}
+	edit := usermodel.ModelEntry{ID: "cloud:edit", ModelID: "edit", Capability: "image", Enabled: true, ImageEdit: true}
 	if !slotEntryUsable(image, "image") {
 		t.Fatalf("image 槽应接受启用的图片模型")
 	}
@@ -98,5 +99,62 @@ func TestSlotEntryUsableChecksCapabilityAndEnabled(t *testing.T) {
 	}
 	if !slotEntryUsable(llm, "assistant") || slotEntryUsable(image, "assistant") {
 		t.Fatalf("assistant 槽只接受 llm 条目")
+	}
+	if !slotEntryUsable(edit, "imageEdit") || slotEntryUsable(image, "imageEdit") || slotEntryUsable(disabled, "imageEdit") {
+		t.Fatalf("imageEdit 槽只接受启用且声明 image.edit 的图片模型")
+	}
+}
+
+func TestNormalizeCloudEntryID(t *testing.T) {
+	cases := map[string]string{
+		"":                    "",
+		" gpt-image-2.5 ":     "cloud:gpt-image-2.5",
+		"cloud:gpt-image-2.5": "cloud:gpt-image-2.5",
+	}
+	for input, want := range cases {
+		if got := normalizeCloudEntryID(input); got != want {
+			t.Fatalf("normalizeCloudEntryID(%q)=%q want %q", input, got, want)
+		}
+	}
+}
+
+func TestResolveImageEditFallbackOrderAndFilter(t *testing.T) {
+	entries := map[string]usermodel.ModelEntry{
+		"project-edit": {ID: "cloud:project-edit", ModelID: "project-edit", Capability: "image", Enabled: true, ImageEdit: true},
+		"user-edit":    {ID: "cloud:user-edit", ModelID: "user-edit", Capability: "image", Enabled: true, ImageEdit: true},
+		"server-edit":  {ID: "cloud:server-edit", ModelID: "server-edit", Capability: "image", Enabled: true, ImageEdit: true},
+		"server-plain": {ID: "cloud:server-plain", ModelID: "server-plain", Capability: "image", Enabled: true},
+		"disabled":     {ID: "cloud:disabled", ModelID: "disabled", Capability: "image", Enabled: false, ImageEdit: true},
+	}
+	resolve := func(id string) (*usermodel.Resolved, bool) {
+		entry, ok := entries[id]
+		if !ok {
+			return nil, false
+		}
+		return &usermodel.Resolved{Entry: entry, IsCloud: true}, true
+	}
+
+	cases := []struct {
+		name       string
+		candidates []string
+		want       string
+		ok         bool
+	}{
+		{"项目优先", []string{"project-edit", "user-edit", "server-edit"}, "cloud:project-edit", true},
+		{"用户配置优先于服务端默认", []string{"", "user-edit", "server-edit"}, "cloud:user-edit", true},
+		{"未配置回退服务端默认图片模型", []string{"", "", "server-edit"}, "cloud:server-edit", true},
+		{"无效或不可编辑项跳过", []string{"missing", "disabled", "server-plain", "server-edit"}, "cloud:server-edit", true},
+		{"服务端默认不支持编辑且无其它候选时不自动选首候选", []string{"", "", "server-plain"}, "", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := resolveImageEditFallback(tc.candidates, resolve)
+			if ok != tc.ok {
+				t.Fatalf("ok=%v want %v, got=%+v", ok, tc.ok, got)
+			}
+			if tc.ok && (got == nil || got.Entry.ID != tc.want) {
+				t.Fatalf("want %q got %+v", tc.want, got)
+			}
+		})
 	}
 }

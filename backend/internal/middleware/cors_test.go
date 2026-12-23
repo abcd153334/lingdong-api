@@ -57,11 +57,11 @@ func TestCORSExposesHeadersAndAllowsCrossOrigin(t *testing.T) {
 	if got := w.Header().Get("Access-Control-Allow-Origin"); got != "https://app.example.com" {
 		t.Fatalf("Allow-Origin=%q", got)
 	}
-	if got := w.Header().Get("Access-Control-Allow-Credentials"); got != "true" {
-		t.Fatalf("Allow-Credentials=%q", got)
+	if got := w.Header().Get("Access-Control-Allow-Credentials"); got != "" {
+		t.Fatalf("Bearer 跨域面不应返回 Allow-Credentials，实际 %q", got)
 	}
 	allowHeaders := w.Header().Get("Access-Control-Allow-Headers")
-	for _, want := range []string{"Idempotency-Key", "X-CSRF-Token", "Range", "If-None-Match"} {
+	for _, want := range []string{"Idempotency-Key", "X-CSRF-Token", "Range", "If-None-Match", "Cache-Control", "Pragma"} {
 		if !strings.Contains(allowHeaders, want) {
 			t.Errorf("Allow-Headers 缺少 %s：%q", want, allowHeaders)
 		}

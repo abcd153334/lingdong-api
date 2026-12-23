@@ -2,6 +2,7 @@ package canvasapi
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"strings"
@@ -165,7 +166,7 @@ func workerTaskRegisterCall(c *gin.Context) {
 
 // workerTaskEvents POST /worker/tasks/:id/events
 //
-// 事件经统一 WS 通道转发（chat → 用户流，其余 → 项目任务通道）。
+// 运行流事件（agent/previz）先按 (runId, seq) 落库去重，再广播；其余频道直接转发。
 func workerTaskEvents(c *gin.Context) {
 	var in struct {
 		WorkerID string        `json:"workerId"`
@@ -182,35 +183,72 @@ func workerTaskEvents(c *gin.Context) {
 		response.FailDef(c, errs.RequestTooLarge)
 		return
 	}
-	// 第一遍：全部校验通过才发布，避免旧实现「边发边校验」导致半批已广播。
-	lastSeq := float64(0)
-	for index, item := range in.Events {
+	runItems := make([]workerEvent, 0, len(in.Events))
+	otherItems := make([]workerEvent, 0, len(in.Events))
+	for _, item := range in.Events {
 		channel := strings.TrimSpace(item.Channel)
 		if _, allowed := canvasEventChannels[channel]; !allowed {
 			response.FailDefMsg(c, errs.InvalidParam, "不支持的事件频道："+channel)
 			return
 		}
-		if channel != EventAgent {
+		if channel == EventAgent || channel == "previz" {
+			runItems = append(runItems, workerEvent{Channel: channel, Data: item.Data})
+		} else {
+			otherItems = append(otherItems, item)
+		}
+	}
+	if len(runItems) > 0 {
+		_, inserted, ingestErr := ingestWorkerRunEvents(c.Request.Context(), task, runItems)
+		if ingestErr != nil {
+			if errors.Is(ingestErr, errRunStreamGap) || strings.Contains(ingestErr.Error(), "seq 必须随批次严格递增") {
+				response.FailDefMsg(c, errs.RateLimited, "事件序号不连续，请稍后重试")
+				return
+			}
+			if strings.Contains(ingestErr.Error(), "非法") || strings.Contains(ingestErr.Error(), "不一致") || strings.Contains(ingestErr.Error(), "不支持的事件频道") {
+				response.FailDefMsg(c, errs.InvalidParam, ingestErr.Error())
+				return
+			}
+			response.FailDef(c, errs.Internal)
+			return
+		}
+		// 先落库成功后再广播；仅广播本次新增事件，重试重复批不会重复推送。
+		for _, item := range inserted {
+			publishCanvasEvent(task.CreatedBy, task.ProjectID, item.Channel, item.Data)
+		}
+	} else {
+		if _, _, _, err := validateAgentWorkerEventForChannel(task, in.Events); err != nil {
+			response.FailDefMsg(c, errs.InvalidParam, err.Error())
+			return
+		}
+	}
+	for _, item := range otherItems {
+		publishCanvasEvent(task.CreatedBy, task.ProjectID, strings.TrimSpace(item.Channel), item.Data)
+	}
+	response.OK(c, gin.H{"accepted": len(in.Events)})
+}
+
+// validateAgentWorkerEventForChannel 保留旧校验入口（非 agent/previz 频道不校验运行流）。
+func validateAgentWorkerEventForChannel(task *model.CanvasTask, events []workerEvent) (float64, bool, int, error) {
+	var lastSeq float64
+	hasAnySeq := false
+	for index, item := range events {
+		channel := strings.TrimSpace(item.Channel)
+		if channel != EventAgent && channel != "previz" {
 			continue
 		}
 		seq, hasSeq, err := validateAgentWorkerEvent(task, item.Data)
 		if err != nil {
-			response.FailDefMsg(c, errs.InvalidParam, fmt.Sprintf("第 %d 条助手事件非法：%v", index+1, err))
-			return
+			return 0, false, index, fmt.Errorf("第 %d 条助手事件非法：%w", index+1, err)
 		}
 		if hasSeq {
-			if lastSeq > 0 && seq <= lastSeq {
-				response.FailDefMsg(c, errs.InvalidParam, "助手事件 seq 必须随批次严格递增")
-				return
+			if hasAnySeq && seq <= lastSeq {
+				return 0, false, index, fmt.Errorf("第 %d 条助手事件 seq 必须随批次严格递增", index+1)
 			}
 			lastSeq = seq
+			hasAnySeq = true
 		}
 	}
-	// 第二遍：校验全部通过后统一发布。
-	for _, item := range in.Events {
-		publishCanvasEvent(task.CreatedBy, task.ProjectID, strings.TrimSpace(item.Channel), item.Data)
-	}
-	response.OK(c, gin.H{"accepted": len(in.Events)})
+	return lastSeq, hasAnySeq, -1, nil
 }
 
 // validateAgentWorkerEvent 校验 agent 信封归属与 seq；不修改/不理解事件业务语义。

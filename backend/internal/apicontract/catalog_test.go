@@ -44,7 +44,9 @@ import (
 //	应用品牌文档 = 80（+apps.docs：协议/关于正文独立公开端点）
 //	游客公开内置资源 = 85（+apps.canvas_skills/canvas_skill_files/canvas_skill_file/
 //	canvas_agents/canvas_agent：双端游客只读内置技能与智能体）
-const expectedRuleCount = 85
+//	Web 开放接口补齐 = 95（+usage.overview/usage.project/files.config/media.ticket/
+//	chat 6 条，均仅会话票）
+const expectedRuleCount = 95
 
 func TestRuleManifestSize(t *testing.T) {
 	if got := len(apicontract.Rules()); got != expectedRuleCount {

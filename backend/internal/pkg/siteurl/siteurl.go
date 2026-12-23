@@ -165,6 +165,64 @@ func BrowserOriginAllowed(origin string) bool {
 	return originallow.Allowed(conf.EnvConfig().AllowedOrigins, origin)
 }
 
+// BrowserBaseForWeb 识别本次请求是否来自受信的独立 Web 页面，返回其浏览器基址。
+//
+// 仅两种情况返回 ok=true：
+//  1. Origin 命中 LD_ALLOWED_ORIGINS 且与请求 origin 不同（跨域 Web）→ `origin + "/"`；
+//  2. 与请求同源且 Referer 路径以 `/canvas/` 开头（同源 Web 子目录）→ `origin + "/canvas/"`。
+//
+// 同源门户根路径（页面就在 API 根 /topup 等）返回 ok=false，调用方必须走原有回落，
+// 避免把门户支付回跳从 `/topup` 误改成 `/`。
+func BrowserBaseForWeb(c *gin.Context) (string, bool) {
+	origin, refererPath := browserOriginAndPath(c)
+	if origin == "" {
+		return "", false
+	}
+	reqOrigin, _ := originallow.Normalize(FromRequest(c))
+	if origin != reqOrigin && BrowserOriginAllowed(origin) {
+		return origin + "/", true
+	}
+	if origin == reqOrigin && strings.HasPrefix(refererPath, "/canvas/") {
+		return origin + "/canvas/", true
+	}
+	return "", false
+}
+
+// browserOriginAndPath 从 Origin（缺失时 Referer）提取归一 origin 与同源 Referer 路径。
+func browserOriginAndPath(c *gin.Context) (string, string) {
+	if c == nil {
+		return "", ""
+	}
+	rawOrigin := strings.TrimSpace(c.GetHeader("Origin"))
+	rawReferer := strings.TrimSpace(c.GetHeader("Referer"))
+	if rawOrigin != "" {
+		norm, ok := originallow.Normalize(rawOrigin)
+		if !ok {
+			return "", ""
+		}
+		path := ""
+		if u, err := url.Parse(rawReferer); err == nil {
+			refNorm, ok := originallow.Normalize(u.Scheme + "://" + u.Host)
+			if ok && refNorm == norm {
+				path = u.Path
+			}
+		}
+		return norm, path
+	}
+	if rawReferer == "" {
+		return "", ""
+	}
+	u, err := url.Parse(rawReferer)
+	if err != nil || u.Host == "" {
+		return "", ""
+	}
+	norm, ok := originallow.Normalize(u.Scheme + "://" + u.Host)
+	if !ok {
+		return "", ""
+	}
+	return norm, u.Path
+}
+
 // forwardedHost 取反代写进来的原始域名（`X-Forwarded-Host`）。
 //
 // 为什么必须优先它：本项目的 nginx 模板统一写 `proxy_set_header Host 127.0.0.1`

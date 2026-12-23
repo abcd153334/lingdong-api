@@ -426,7 +426,7 @@ func blobHashOf(blobID string) string {
 }
 
 // putPath 是 PutPath / PutPathWithExpectedHash 的统一实现。
-// expectedVersion > 0 按版本 CAS；expectedHash 非空按 blob 前 32 位 CAS（worker ifMatch）。
+// expectedVersion > 0 按版本 CAS；expectedVersion < 0 要求路径不存在（原子创建）；expectedHash 非空按 blob 前 32 位 CAS（worker ifMatch）。
 func (s *Service) putPath(ctx context.Context, projectID, rawPath, kind, blobID string, actorID uint64, expectedVersion int64, expectedHash string) (*PathView, error) {
 	p, err := NormalizeProjectPath(rawPath)
 	if err != nil {
@@ -453,7 +453,7 @@ func (s *Service) putPath(ctx context.Context, projectID, rawPath, kind, blobID 
 		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 			Where("project_id = ? AND path = ?", projectID, p).First(&existing).Error
 		if err == nil {
-			if expectedVersion > 0 && existing.Version != expectedVersion {
+			if expectedVersion < 0 || (expectedVersion > 0 && existing.Version != expectedVersion) {
 				return errs.CanvasRevisionConflict
 			}
 			if expectedHash != "" && blobHashOf(existing.BlobID) != expectedHash {

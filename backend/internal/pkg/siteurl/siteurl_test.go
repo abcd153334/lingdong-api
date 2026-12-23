@@ -193,3 +193,55 @@ func TestBrowserOriginAllowedOnlyAllowedOrigins(t *testing.T) {
 		t.Fatal("带路径的来源不是合法 Origin，必须拒绝")
 	}
 }
+
+func TestBrowserBaseForWeb(t *testing.T) {
+	oldOrigins, hadOrigins := os.LookupEnv("LD_ALLOWED_ORIGINS")
+	_ = os.Setenv("LD_ALLOWED_ORIGINS", "https://web.example.com")
+	conf.Load()
+	t.Cleanup(func() {
+		if hadOrigins {
+			_ = os.Setenv("LD_ALLOWED_ORIGINS", oldOrigins)
+		} else {
+			_ = os.Unsetenv("LD_ALLOWED_ORIGINS")
+		}
+		conf.Load()
+	})
+	setSiteBase(t, "")
+
+	// 跨域 Web：命中 LD_ALLOWED_ORIGINS 且与请求 origin 不同
+	c := ctxWith("api.example.com", "", "https")
+	c.Request.Header.Set("Origin", "https://web.example.com")
+	if got, ok := BrowserBaseForWeb(c); !ok || got != "https://web.example.com/" {
+		t.Fatalf("跨域 Web 应返回 origin+/，实际 %q / %v", got, ok)
+	}
+
+	// 无 Origin 时从 Referer 取来源
+	c = ctxWith("api.example.com", "", "https")
+	c.Request.Header.Set("Referer", "https://web.example.com/#/home")
+	if got, ok := BrowserBaseForWeb(c); !ok || got != "https://web.example.com/" {
+		t.Fatalf("Referer 跨域 Web 应返回 origin+/，实际 %q / %v", got, ok)
+	}
+
+	// 同源 /canvas/ 子目录
+	c = ctxWith("api.example.com", "", "https")
+	c.Request.Header.Set("Origin", "https://api.example.com")
+	c.Request.Header.Set("Referer", "https://api.example.com/canvas/#/home")
+	if got, ok := BrowserBaseForWeb(c); !ok || got != "https://api.example.com/canvas/" {
+		t.Fatalf("同源 /canvas/ 应返回 /canvas/，实际 %q / %v", got, ok)
+	}
+
+	// 同源门户根路径不得命中，避免覆盖原 /topup 回跳
+	c = ctxWith("api.example.com", "", "https")
+	c.Request.Header.Set("Origin", "https://api.example.com")
+	c.Request.Header.Set("Referer", "https://api.example.com/topup")
+	if got, ok := BrowserBaseForWeb(c); ok || got != "" {
+		t.Fatalf("同源门户根路径不应命中，实际 %q / %v", got, ok)
+	}
+
+	// 非白名单来源拒绝
+	c = ctxWith("api.example.com", "", "https")
+	c.Request.Header.Set("Origin", "https://evil.example.com")
+	if got, ok := BrowserBaseForWeb(c); ok || got != "" {
+		t.Fatalf("非法 Origin 不应命中，实际 %q / %v", got, ok)
+	}
+}

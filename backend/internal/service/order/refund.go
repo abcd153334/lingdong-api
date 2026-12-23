@@ -286,7 +286,7 @@ func (s *Service) Refund(ctx context.Context, in RefundInput) (*RefundOutcome, e
 	// 退款结果通知与支付回调共用同一个入口（官方直连会按 event_type 区分）。
 	// 地址拿不到不该阻断退款：微信只在有 notify_url 时才推退款回调，
 	// 拿不到就退化成「只能靠退款巡检」，比直接拒绝退款好。
-	refundNotify, _, nerr := payURLs(ch)
+	refundNotify, _, nerr := payURLs(ctx, ch)
 	if nerr != nil {
 		refundNotify = ""
 		logger.L().Warn("退款通知地址不可用，将依赖退款巡检",

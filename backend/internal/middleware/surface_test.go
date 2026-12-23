@@ -25,6 +25,11 @@ func TestAPISurfaceAllowList(t *testing.T) {
 		"/dashboard/billing/subscription",
 		"/api/user/me",
 		"/api/user/keys",
+		"/api/user/overview",
+		"/api/canvas-desktop/projects",
+		"/api/portal/config",
+		"/api/auth/capabilities",
+		"/api/pricing",
 		"/api/pay/notify",
 		"/api/pay/epay/notify",
 		"/api/icons/b/openai",
@@ -47,12 +52,9 @@ func TestAPISurfaceAllowList(t *testing.T) {
 		"/",
 		"/index.html",
 		"/assets/index-abc.js",
-		"/api/portal/config",
 		"/api/portal/auth/login",
-		"/api/auth/capabilities",
 		"/api/admin/system/health",
 		"/api/docs/catalog",
-		"/api/pricing",
 		"/api/health/", // 精确匹配：带尾斜杠不放行（不当成"前缀白名单"的近似写法）
 		"/api/healthz", // 防止前缀逃逸
 		"/v1",          // 无尾斜杠：今天也没有对应路由，保持一致
@@ -74,6 +76,7 @@ func TestAPISurfaceOnlyReturns404(t *testing.T) {
 	r.Use(APISurfaceOnly())
 	r.GET("/api/health", func(c *gin.Context) { c.Status(http.StatusOK) })
 	r.GET("/api/portal/config", func(c *gin.Context) { c.Status(http.StatusOK) })
+	r.GET("/api/portal/auth/login", func(c *gin.Context) { c.Status(http.StatusOK) })
 	r.Any("/v1/*p", func(c *gin.Context) { c.Status(http.StatusOK) })
 
 	cases := []struct {
@@ -82,7 +85,8 @@ func TestAPISurfaceOnlyReturns404(t *testing.T) {
 	}{
 		{"/api/health", http.StatusOK},
 		{"/v1/models", http.StatusOK},
-		{"/api/portal/config", http.StatusNotFound},
+		{"/api/portal/config", http.StatusOK},
+		{"/api/portal/auth/login", http.StatusNotFound},
 		{"/", http.StatusNotFound},
 	}
 	for _, tc := range cases {

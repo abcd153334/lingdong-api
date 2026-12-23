@@ -128,7 +128,7 @@ func TestModelContractsIgnoresSessionBearer(t *testing.T) {
 	snap := fakeContractSnapshot()
 	stubContract(t, snap)
 
-	for _, token := range []string{"lda_web-token", "lds_session-ticket"} {
+	for _, token := range []string{"lds_session-ticket"} {
 		c, w := newContractContext(http.MethodGet, "/api/model-contracts")
 		c.Request.Header.Set("Authorization", "Bearer "+token)
 		ModelContracts(c)

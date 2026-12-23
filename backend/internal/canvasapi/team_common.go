@@ -246,8 +246,14 @@ func hashInviteToken(token string) []byte {
 
 // inviteURL 构造 Web 邀请链接（hash 路由 fragment，不进 HTTP 访问日志）。
 func inviteURL(c *gin.Context, token string) string {
-	s := sitecfg.Load()
-	base := strings.TrimRight(strings.TrimSpace(s.SiteURL), "/")
+	base := ""
+	if webBase, ok := siteurl.BrowserBaseForWeb(c); ok {
+		base = strings.TrimRight(webBase, "/")
+	}
+	if base == "" {
+		s := sitecfg.Load()
+		base = strings.TrimRight(strings.TrimSpace(s.SiteURL), "/")
+	}
 	if base == "" {
 		base = strings.TrimRight(siteurl.FromRequest(c), "/")
 	}

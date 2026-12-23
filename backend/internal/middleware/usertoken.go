@@ -13,7 +13,6 @@ import (
 	"lingdong-api/internal/pkg/webmedia"
 	"lingdong-api/internal/service/apikey"
 	"lingdong-api/internal/service/session"
-	"lingdong-api/internal/service/webauth"
 )
 
 // 本文件是 `/api/user/*`（对外开放用户 API）的鉴权实现。
@@ -153,32 +152,6 @@ func HostedKeyFromCtx(c *gin.Context) (*model.APIKey, bool) {
 	return k, true
 }
 
-// WebTokenAuth 只接受 Web 独立应用的 OAuth 访问令牌（lda_）；GET/HEAD 媒体请求额外允许短时效媒体票据（mt）。
-// 绝不读取 Cookie，因此不需要 CSRF。
-func WebTokenAuth() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		token := bearerToken(c)
-		if token == "" {
-			if attachMediaTicket(c) {
-				c.Next()
-				return
-			}
-			if !c.Writer.Written() {
-				response.FailDef(c, errs.Unauthorized)
-			}
-			return
-		}
-		if !webauth.IsToken(token) {
-			response.FailDef(c, errs.Unauthorized)
-			return
-		}
-		if !attachWebTokenUser(c, token) {
-			return
-		}
-		c.Next()
-	}
-}
-
 // userTokenAuth 是两种鉴权级别的共同实现。
 func userTokenAuth(allowKey bool) gin.HandlerFunc {
 	return func(c *gin.Context) {
@@ -199,11 +172,6 @@ func userTokenAuth(allowKey bool) gin.HandlerFunc {
 		switch {
 		case session.IsTicket(token):
 			if !attachSessionUser(c, token) {
-				return
-			}
-		case webauth.IsToken(token):
-			// Web OAuth 访问令牌：会话等价能力（不是 API KEY），不额外放开写权限边界。
-			if !attachWebTokenUser(c, token) {
 				return
 			}
 		case apikey.IsKeyToken(token):
@@ -269,19 +237,6 @@ func attachMediaTicket(c *gin.Context) bool {
 		return false
 	}
 	return attachSessionRow(c, sess, "web-media")
-}
-
-func attachWebTokenUser(c *gin.Context, token string) bool {
-	_, sess, err := webauth.Authenticate(c.Request.Context(), db.DB, token)
-	if err != nil {
-		if def, ok := errs.AsDef(err); ok {
-			response.FailDef(c, def)
-		} else {
-			response.FailDef(c, errs.Internal)
-		}
-		return false
-	}
-	return attachSessionRow(c, sess, "web-token")
 }
 
 // attachSessionUser 校验会话票并写入请求上下文；失败时已写响应。

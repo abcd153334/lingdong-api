@@ -51,6 +51,11 @@ var indexes = []struct {
 		name: "idx_canvas_projects_app",
 		sql:  `CREATE INDEX IF NOT EXISTS idx_canvas_projects_app ON canvas_projects (app_id, updated_at DESC)`,
 	},
+	{
+		// 助手运行流：按 runId 定位 canvas_tasks（params->>'runId'），避免终态恢复全表扫描。
+		name: "idx_canvas_tasks_run_id",
+		sql:  `CREATE INDEX IF NOT EXISTS idx_canvas_tasks_run_id ON canvas_tasks ((params->>'runId')) WHERE params ? 'runId'`,
+	},
 	// ---- 素材库（canvas_media_groups / canvas_media_items）----
 	{
 		// 素材 ↔ 长期文件一对一：禁止共享对象 key（素材库与画布项目之间一律复制对象）。

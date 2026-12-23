@@ -85,6 +85,7 @@ var passwordSetupExempt = map[string]struct{}{
 	"/api/portal/auth/logout":              {}, // 登出
 	"/api/portal/auth/sessions/revoke-all": {}, // 止损：踢掉全部会话
 	"/api/user/self":                       {}, // 账号面读自己（同 /portal/me）
+	"/api/user/media-ticket":               {}, // 登录收口签发首个媒体票据（临时口令账号也需进入改密面板）
 	"/api/user/password/change":            {}, // 账号面改密
 	"/api/user/logout":                     {}, // 账号面登出
 	"/api/user/sessions/revoke-all":        {}, // 账号面止损

@@ -141,6 +141,7 @@ func WaitCall(ctx context.Context, db *gorm.DB, id uint64) ([]byte, string, erro
 			done = true
 			return true, nil
 		case model.CanvasCallFailed:
+			result = []byte(row.Result)
 			errorCode = row.ErrorCode
 			done = true
 			return true, nil

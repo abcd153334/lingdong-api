@@ -241,6 +241,49 @@ var detailUsageBilling = map[string]Detail{
 		TrialRisk: RiskSafe,
 	},
 
+	"usage.overview": {
+		Params: []Param{
+			query("days", TypeInteger, ReqOptional, "趋势窗口天数，仅支持 7 或 30").WithDefault("7"),
+		},
+		Returns: []Return{
+			ret("today", TypeObject, "今日用量汇总"),
+			ret("month", TypeObject, "本月用量汇总"),
+			ret("month_recharge", TypeInteger, "本月充值额度（微）"),
+			ret("trend", TypeArray, "按日趋势点"),
+			ret("generated_at", TypeString, "生成时间（RFC3339）"),
+		},
+		Errors: []ErrCode{
+			errCode("unauthorized", "缺少或无效的凭证"),
+			errCode("session_required", "仅会话票可用"),
+		},
+		RespExample: map[string]any{
+			"today": map[string]any{"requests": 0, "charge": 0}, "month": map[string]any{"requests": 0, "charge": 0},
+			"month_recharge": 0, "trend": []any{}, "generated_at": "2026-12-23T00:00:00Z",
+		},
+		TrialRisk:  RiskSafe,
+		SessionWhy: WhySession,
+	},
+	"usage.project": {
+		Params: []Param{
+			path("pid", "画布项目 ID"),
+			query("range", TypeString, ReqOptional, "统计窗口").WithEnum("all", "month", "30d", "7d").WithDefault("30d"),
+		},
+		Returns: []Return{
+			ret("range", TypeString, "实际窗口"),
+			ret("summary", TypeObject, "项目汇总"),
+			ret("items", TypeArray, "按成员/主体拆分的用量"),
+		},
+		Errors: []ErrCode{
+			errCode("invalid_param", "range 不在枚举内"),
+			errCode("not_found", "项目不存在或不属于当前用户"),
+			errCode("unauthorized", "缺少或无效的凭证"),
+			errCode("session_required", "仅会话票可用"),
+		},
+		RespExample: map[string]any{"range": "30d", "summary": map[string]any{}, "items": []any{}},
+		TrialRisk:   RiskSafe,
+		SessionWhy:  WhySession,
+	},
+
 	// ==================== 账单（5 条） ====================
 	//
 	// 对照：controller/order.go（PortalTransactionList / PortalPackages /
