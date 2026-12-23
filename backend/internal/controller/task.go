@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"strconv"
 	"strings"
@@ -369,6 +370,25 @@ func artifactFailDefOf(err error) errs.Def {
 // 其余（404 无此序号 / 409 未就绪 / 410 已过期 / 503 后端缺失）与 GET 同源。
 func headFailDefOf(err error) errs.Def { return artifactFailDefOf(err) }
 
+// downloadArtifactDisposition 返回内容出口的 Content-Disposition。
+//
+// 默认仍按 MIME 白名单决定 inline/attachment；`?download=1` 强制附件（跨域下载场景
+// 浏览器会忽略 <a download>，必须由服务端明确 attachment，同时保留 Range/206）。
+func downloadArtifactDisposition(c *gin.Context, inline bool) string {
+	if c.Query("download") == "1" {
+		if name := strings.TrimSpace(c.GetString("download_filename")); name != "" {
+			if cd := mime.FormatMediaType("attachment", map[string]string{"filename": name}); cd != "" {
+				return cd
+			}
+		}
+		return "attachment"
+	}
+	if inline {
+		return "inline"
+	}
+	return "attachment"
+}
+
 // writeArtifactMeta 输出 HEAD 的元信息（不读字节）。
 //
 // Content-Type 走与 GET 完全相同的白名单归一：HEAD 与 GET 给出不同的
@@ -377,11 +397,7 @@ func writeArtifactMeta(c *gin.Context, size int64, contentType string) {
 	safeType, inline := safecontent.ContentType(contentType)
 	c.Header("X-Content-Type-Options", "nosniff")
 	c.Header("Cache-Control", "private, max-age=300")
-	if inline {
-		c.Header("Content-Disposition", "inline")
-	} else {
-		c.Header("Content-Disposition", "attachment")
-	}
+	c.Header("Content-Disposition", downloadArtifactDisposition(c, inline))
 	c.Header("Accept-Ranges", "bytes")
 	if size > 0 {
 		c.Header("Content-Length", strconv.FormatInt(size, 10))
@@ -399,11 +415,7 @@ func writeArtifact(c *gin.Context, body io.Reader, size int64, contentType strin
 	safeType, inline := safecontent.ContentType(contentType)
 	c.Header("X-Content-Type-Options", "nosniff")
 	c.Header("Cache-Control", "private, max-age=300")
-	if inline {
-		c.Header("Content-Disposition", "inline")
-	} else {
-		c.Header("Content-Disposition", "attachment")
-	}
+	c.Header("Content-Disposition", downloadArtifactDisposition(c, inline))
 	if total > 0 {
 		c.Header("Accept-Ranges", "bytes")
 	}

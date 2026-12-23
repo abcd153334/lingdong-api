@@ -2,7 +2,9 @@ package canvasapi
 
 import (
 	"io"
+	"mime"
 	"net/http"
+	"path"
 	"strconv"
 	"strings"
 
@@ -94,7 +96,7 @@ func getProjectBlob(c *gin.Context) {
 	safeType, inline := safecontent.ContentType(blob.Mime)
 	c.Header("Content-Type", safeType)
 	c.Header("X-Content-Type-Options", "nosniff")
-	if inline {
+	if inline && c.Query("download") != "1" {
 		c.Header("Content-Disposition", "inline")
 	} else {
 		c.Header("Content-Disposition", "attachment")
@@ -143,7 +145,17 @@ func getProjectBlobByPath(c *gin.Context) {
 	}
 	safeType, inline := safecontent.ContentType(contentType)
 	c.Header("Content-Type", safeType)
-	if inline {
+	if c.Query("download") == "1" {
+		name := path.Base(rel)
+		if name == "" || name == "." || name == "/" {
+			name = "download"
+		}
+		if cd := mime.FormatMediaType("attachment", map[string]string{"filename": name}); cd != "" {
+			c.Header("Content-Disposition", cd)
+		} else {
+			c.Header("Content-Disposition", "attachment")
+		}
+	} else if inline {
 		c.Header("Content-Disposition", "inline")
 	} else {
 		c.Header("Content-Disposition", "attachment")

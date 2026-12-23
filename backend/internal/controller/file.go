@@ -235,6 +235,9 @@ func FileDirect(c *gin.Context) {
 		response.FailDef(c, errs.RangeNotSatisfiable)
 		return
 	}
+	if d.Upload != nil {
+		c.Set("download_filename", d.Upload.SafeName)
+	}
 	if c.Request.Method == http.MethodHead {
 		c.Header("Accept-Ranges", "bytes")
 		c.Status(http.StatusOK)

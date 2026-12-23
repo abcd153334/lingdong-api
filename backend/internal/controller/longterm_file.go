@@ -165,6 +165,9 @@ func LongTermFileDirect(c *gin.Context) {
 		response.FailDef(c, errs.RangeNotSatisfiable)
 		return
 	}
+	if d.File != nil {
+		c.Set("download_filename", d.File.SafeName)
+	}
 	if c.Request.Method == http.MethodHead {
 		c.Header("Accept-Ranges", "bytes")
 		if d.File.ContentType != "" {
