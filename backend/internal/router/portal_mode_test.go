@@ -163,6 +163,7 @@ func TestPortalClosedAuthPlane(t *testing.T) {
 
 		apiCode := postJSON(t, r, "/api/user/register/contact-code", map[string]any{
 			"channel": "email", "target": "api@example.com",
+			"captcha_id": "test-id", "captcha_answer": testCaptchaCode,
 		}, nil, "")
 		if code := decodeEnv(t, apiCode).ErrorCode; code == "portal_disabled" {
 			t.Fatalf("API 面发码被门户开关误伤：%d %s", apiCode.Code, apiCode.Body.String())

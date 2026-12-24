@@ -17,10 +17,12 @@ import (
 	"sync"
 	"time"
 
+	"go.uber.org/zap"
 	"gorm.io/gorm"
 
 	"lingdong-api/internal/model"
 	"lingdong-api/internal/pkg/errs"
+	"lingdong-api/internal/pkg/logger"
 	"lingdong-api/internal/service/authcfg"
 )
 
@@ -80,21 +82,30 @@ func (s *Service) Create(ctx context.Context, uid uint64, ip, ua string, superse
 	}
 
 	if supersededID != 0 && supersededID != row.ID {
-		_ = s.Revoke(ctx, supersededID, model.SessionRevokeSuperseded)
+		if err := s.Revoke(ctx, supersededID, model.SessionRevokeSuperseded); err != nil {
+			// 旧票撤销失败时不能发放新会话，否则会话固定保护失效：清理刚建的行并返回错误。
+			_ = s.gdb.WithContext(ctx).Delete(&model.UserSession{}, row.ID).Error
+			return "", nil, err
+		}
 	}
-	// 超额会话：按「最久没活动」淘汰。失败不影响登录（只是多一条会话）。
-	_ = s.trimExcess(ctx, uid, pol.MaxActive)
+	// 超额会话：按「最久没活动」淘汰。失败不影响登录本身，但必须留痕可观测。
+	if err := s.trimExcess(ctx, uid, pol.MaxActive); err != nil {
+		logger.L().Warn("裁剪超额会话失败", zap.Uint64("uid", uid), zap.Error(err))
+	}
 	return ticket, &row, nil
 }
 
 // trimExcess 把该用户的有效会话裁到 limit 条以内（保留最近活跃的）。
+// 已过期/空闲失效的会话不占用名额，避免幽灵会话把刚活跃的会话裁掉。
 func (s *Service) trimExcess(ctx context.Context, uid uint64, limit int) error {
 	if limit <= 0 {
 		return nil
 	}
+	now := time.Now()
+	idleCutoff := now.Add(-authcfg.Session().IdleTTL)
 	var rows []model.UserSession
 	if err := s.gdb.WithContext(ctx).
-		Where("uid = ? AND revoked_at IS NULL", uid).
+		Where("uid = ? AND revoked_at IS NULL AND expires_at > ? AND last_seen_at > ?", uid, now, idleCutoff).
 		Order("last_seen_at DESC, id DESC").
 		Find(&rows).Error; err != nil {
 		return err
@@ -282,8 +293,10 @@ func (s *Service) RevokeAll(ctx context.Context, uid uint64, reason string, exce
 // （HTTP 200，后端日志干净）。
 func (s *Service) List(ctx context.Context, uid uint64) ([]model.UserSession, error) {
 	rows := make([]model.UserSession, 0, 8)
+	now := time.Now()
+	idleCutoff := now.Add(-authcfg.Session().IdleTTL)
 	err := s.gdb.WithContext(ctx).
-		Where("uid = ? AND revoked_at IS NULL AND expires_at > ?", uid, time.Now()).
+		Where("uid = ? AND revoked_at IS NULL AND expires_at > ? AND last_seen_at > ?", uid, now, idleCutoff).
 		Order("last_seen_at DESC, id DESC").
 		Find(&rows).Error
 	return rows, err

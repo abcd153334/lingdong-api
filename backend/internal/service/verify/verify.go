@@ -201,6 +201,51 @@ func Issue(ctx context.Context, in IssueInput) (int, error) {
 	return int(codeTTL.Seconds()), nil
 }
 
+// IssueReset 是找回密码专用的异步发码：占用配额、写入验证码后立即返回，
+// 真正的邮件/短信下发在后台完成。
+//
+// 为什么需要它：找回发码对「账号不存在」只写限流键、对「账号存在」同步调用
+// SMTP/SMS，响应时间差会变成账号枚举侧信道。把发送移到请求路径之外后，
+// 两条分支都只做 Redis 操作并立即响应；发送失败仍回滚冷却键与验证码。
+func IssueReset(ctx context.Context, in IssueInput) (int, error) {
+	if !db.RedisReady() {
+		return 0, errs.AuthUnavailable
+	}
+	target := Normalize(in.Channel, in.Target)
+	if err := ValidateFormat(in.Channel, target); err != nil {
+		return 0, err
+	}
+	if !Ready(in.Channel) {
+		return 0, errs.BindMethodDisabled
+	}
+	if err := reserveSend(ctx, in, target); err != nil {
+		return 0, err
+	}
+	code, err := randomCode()
+	if err != nil {
+		return 0, errs.VerifyUnavailable
+	}
+	codeKey := keyOf("code", in.Scene, target)
+	if err := db.RDB.Set(ctx, codeKey, code, codeTTL).Err(); err != nil {
+		return 0, errs.AuthUnavailable
+	}
+	if err := db.RDB.Del(ctx, keyOf("try", in.Scene, target)).Err(); err != nil {
+		logger.L().Warn("清空验证码尝试计数失败", zap.Error(err))
+	}
+	scene, channel := in.Scene, in.Channel
+	go func() {
+		sendCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if err := notify.SendCode(sendCtx, sendScene(channel), target, code); err != nil {
+			_ = db.RDB.Del(sendCtx, keyOf("cool", scene, target)).Err()
+			_ = db.RDB.Del(sendCtx, codeKey).Err()
+			logger.L().Warn("找回密码验证码后台下发失败",
+				zap.String("scene", scene), zap.String("channel", channel), zap.Error(err))
+		}
+	}()
+	return int(codeTTL.Seconds()), nil
+}
+
 // MarkSent 只写限流键、不发码。
 //
 // 用于「账号不存在」的分支：找回密码时必须让「存在」与「不存在」两条路径
@@ -254,8 +299,8 @@ func reserveSend(ctx context.Context, in IssueInput, target string) error {
 
 // Check 校验验证码但**不消费**，失败累加尝试次数。
 //
-// 找回密码第 2 步用它：用户还要在第 3 步设新密码，若这一步就消费掉，
-// 密码不合规时用户必须重新等 60 秒收码。
+// 留作需要「先校验、稍后再消费」的场景使用；找回密码第 2 步现已直接
+// Consume 一次验证码并换取一次性 reset_ticket（弱密码不消耗 ticket）。
 func Check(ctx context.Context, scene, channel, target, code string) error {
 	if !db.RedisReady() {
 		return errs.AuthUnavailable

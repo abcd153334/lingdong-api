@@ -215,10 +215,10 @@ func devLikelyOrigin(u *url.URL) bool {
 	return !strings.Contains(h, ".") && !strings.Contains(h, ":")
 }
 
-// devLike 与 conf 的环境判定一致（dev/test 视为开发态；空值按 dev 处理）。
+// devLike 仅在 APP_ENV 显式为 dev/test 时放宽；空/未知环境按生产 fail-closed。
 func devLike() bool {
 	switch strings.ToLower(strings.TrimSpace(conf.EnvConfig().AppEnv)) {
-	case "", "dev", "test":
+	case "dev", "test":
 		return true
 	}
 	return false

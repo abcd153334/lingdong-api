@@ -63,9 +63,10 @@ func UserRegister(c *gin.Context) {
 // UserLogin 处理 POST /api/user/login：**只在响应体里回 token，不发 Cookie**。
 //
 // 这既是它存在的理由，也是它最大的风险，必须写清楚：
-//   - 响应体里的 token 是明文，JS 可读（不像 HttpOnly Cookie）。所以**浏览器页面
-//     绝不应该用它** —— 门户前端必须继续走 `/api/portal/auth/login`。
-//   - 它面向的是 CLI、移动端、第三方后端，这些客户端本来就没有 HttpOnly 的容器。
+//   - 响应体里的 token 是明文，JS 可读（不像 HttpOnly Cookie）。门户前端必须走
+//     `/api/portal/auth/login`；独立 Web 应用允许走本接口（Bearer 面、不读 Cookie），
+//     但必须按认证契约保护：短时持久化到 IndexedDB、不写 Cookie/localStorage、退出与失效立即清理。
+//   - 它同时面向 CLI、移动端、第三方后端，这些客户端本来就没有 HttpOnly 的容器。
 //
 // 会话固定防护仍然成立：若客户端带着旧票（`Authorization: Bearer lds_...`）重新登录，
 // 旧会话会在新会话建立时被撤销 —— 与 Cookie 路径共用 `auth.Login` 的同一段逻辑。
@@ -117,6 +118,9 @@ func UserLoginMFA(c *gin.Context) {
 // `csrf_token` 刻意不下发：它对 Bearer 客户端没有任何用处（CSRF 只与
 // "浏览器自动附带凭证"有关），发出去只会诱使有人把它当第二个密钥存起来。
 func respondUserToken(c *gin.Context, res *auth.LoginResult) {
+	// 凭证/挑战都不允许被浏览器或中间代理缓存。
+	c.Header("Cache-Control", "no-store")
+	c.Header("Pragma", "no-cache")
 	if res.MFARequired {
 		// 与门户一致：2FA 未完成时**不发放任何凭证**，只回挑战。
 		response.OK(c, gin.H{
@@ -143,7 +147,10 @@ func UserLogout(c *gin.Context) {
 	uid := c.GetUint64("user_id")
 	sid := middleware.SessionID(c)
 	if sid != 0 {
-		_ = session.New(db.DB).Revoke(ctx, sid, model.SessionRevokeLogout)
+		if err := session.New(db.DB).Revoke(ctx, sid, model.SessionRevokeLogout); err != nil {
+			respondErr(c, err)
+			return
+		}
 	}
 	// 不清会话 Cookie：这条路径不读 Cookie，清它反而会误伤
 	// 同一浏览器上的门户会话（用户可能只是想注销脚本那把票）。
@@ -156,6 +163,8 @@ func UserLogout(c *gin.Context) {
 
 // UserSelf 处理 GET /api/user/self：账户概览（与门户 /me 同一投影）。
 func UserSelf(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	c.Header("Pragma", "no-cache")
 	// 用 API KEY 访问时，这里读的是**账户级**余额，必须尊重建 KEY 时的
 	// 「允许查询用户额度」开关。整个端点就是账户，所以只能直接拒；
 	// 只读列表类端点则不拒，改为把余额字段置零（见 PortalTransactionList）。

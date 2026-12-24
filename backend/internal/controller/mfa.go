@@ -7,7 +7,6 @@ import (
 
 	"lingdong-api/internal/db"
 	"lingdong-api/internal/middleware"
-	"lingdong-api/internal/model"
 	"lingdong-api/internal/pkg/authcookie"
 	"lingdong-api/internal/pkg/errs"
 	"lingdong-api/internal/pkg/response"
@@ -15,7 +14,6 @@ import (
 	"lingdong-api/internal/service/authevent"
 	"lingdong-api/internal/service/mfa"
 	"lingdong-api/internal/service/notify"
-	"lingdong-api/internal/service/session"
 )
 
 // MFAStatus 处理 GET /api/portal/auth/mfa/status。
@@ -79,12 +77,11 @@ func MFAEnable(c *gin.Context) {
 		respondErr(c, err)
 		return
 	}
-	codes, err := mfa.New(db.DB).Enable(ctx, uid, req.Code)
+	codes, err := mfa.New(db.DB).Enable(ctx, uid, req.Code, middleware.SessionID(c))
 	if err != nil {
 		respondErr(c, err)
 		return
 	}
-	_, _ = session.New(db.DB).RevokeAll(ctx, uid, model.SessionRevokeMFAChanged, middleware.SessionID(c))
 	authevent.Record(ctx, authevent.Event{
 		UID: uid, Account: c.GetString("username"), Event: authevent.EventMFAEnable,
 		Result: authevent.ResultSuccess, IP: c.ClientIP(), SessionID: middleware.SessionID(c),
@@ -114,7 +111,6 @@ func mfaDisable(c *gin.Context, clearCookie bool) {
 		respondErr(c, err)
 		return
 	}
-	_, _ = session.New(db.DB).RevokeAll(ctx, uid, model.SessionRevokeMFAChanged, 0)
 	if clearCookie {
 		authcookie.Clear(c)
 	}

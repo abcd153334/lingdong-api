@@ -111,7 +111,10 @@ func TestRegisterContactCodeHonorsChannelPolicy(t *testing.T) {
 
 	// 该端点挂在公开写组（CSRFPublic）：只校验来源，不要求双提交令牌。
 	// 必须带 Origin，否则请求会在中间件层就被 403 挡掉，测不到被测逻辑。
-	rawBody, _ := json.Marshal(map[string]any{"channel": "sms", "target": "13800138000"})
+	rawBody, _ := json.Marshal(map[string]any{
+		"channel": "sms", "target": "13800138000",
+		"captcha_id": "test-id", "captcha_answer": testCaptchaCode,
+	})
 	req := httptest.NewRequest(http.MethodPost,
 		"http://example.com/api/portal/auth/register/contact-code", bytes.NewReader(rawBody))
 	req.Header.Set("Content-Type", "application/json")

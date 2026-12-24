@@ -146,7 +146,9 @@ func (s *Service) Setup(ctx context.Context, uid uint64, account, issuer string)
 }
 
 // Enable 用一次正确动态码确认绑定，返回**仅此一次**可见的备份码明文。
-func (s *Service) Enable(ctx context.Context, uid uint64, code string) ([]string, error) {
+// 启用、重建备份码与撤销其它会话在同一事务内完成：若撤销失败则整体回滚，
+// 避免出现「MFA 已开启但旧会话/旧 KEY 仍在」的半止血状态。
+func (s *Service) Enable(ctx context.Context, uid uint64, code string, exceptSessionID uint64) ([]string, error) {
 	var row model.UserMFA
 	err := s.gdb.WithContext(ctx).Where("uid = ?", uid).First(&row).Error
 	if err != nil {
@@ -166,32 +168,68 @@ func (s *Service) Enable(ctx context.Context, uid uint64, code string) ([]string
 	if err := s.verifyTOTP(ctx, uid, secret, code); err != nil {
 		return nil, err
 	}
-	now := time.Now()
-	// 必须用 map：`enabled=false` 这种零值会被 GORM 的 Updates(struct) 忽略 ——
-	// 这里正好是反向（要把 false 写成 true），但表结构里 enabled 带 default:false，
-	// 用 struct 更新会在一半场景静默不生效。
-	if err := s.gdb.WithContext(ctx).Model(&model.UserMFA{}).Where("uid = ?", uid).
-		Updates(map[string]any{"enabled": true, "enabled_at": now}).Error; err != nil {
+	codes, rows, err := buildBackupCodes(uid)
+	if err != nil {
 		return nil, err
 	}
-	return s.issueBackupCodes(ctx, uid)
+	now := time.Now()
+	err = s.gdb.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// 必须用 map：`enabled=false` 这种零值会被 GORM 的 Updates(struct) 忽略 ——
+		// 这里正好是反向（要把 false 写成 true），但表结构里 enabled 带 default:false，
+		// 用 struct 更新会在一半场景静默不生效。
+		res := tx.Model(&model.UserMFA{}).Where("uid = ? AND enabled = false", uid).
+			Updates(map[string]any{"enabled": true, "enabled_at": now})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return errs.MFAAlreadyEnabled
+		}
+		if err := tx.Where("uid = ?", uid).Delete(&model.UserMFABackupCode{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Create(&rows).Error; err != nil {
+			return err
+		}
+		return revokeSessionsTx(tx, uid, model.SessionRevokeMFAChanged, exceptSessionID)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return codes, nil
 }
 
-// Disable 关闭二次验证：删除密钥与全部备份码。
+// Disable 关闭二次验证：删除密钥与全部备份码，并撤销全部会话（含当前）。
 //
 // 必须同时校验一次动态码/备份码：只凭会话就能关闭 2FA，
 // 等于「拿到一个已登录的浏览器」就能永久摘掉第二因素。
+// 关闭与撤销全部会话同事务：失败则回滚，避免关闭 2FA 后旧会话仍存活。
 func (s *Service) Disable(ctx context.Context, uid uint64, code string) error {
 	if err := s.Verify(ctx, uid, code); err != nil {
 		return err
 	}
-	err := s.gdb.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	return s.gdb.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Where("uid = ?", uid).Delete(&model.UserMFABackupCode{}).Error; err != nil {
 			return err
 		}
-		return tx.Where("uid = ?", uid).Delete(&model.UserMFA{}).Error
+		if err := tx.Where("uid = ?", uid).Delete(&model.UserMFA{}).Error; err != nil {
+			return err
+		}
+		return revokeSessionsTx(tx, uid, model.SessionRevokeMFAChanged, 0)
 	})
-	return err
+}
+
+// revokeSessionsTx 在事务内撤销用户会话；exceptID 非 0 时保留当前会话。
+func revokeSessionsTx(tx *gorm.DB, uid uint64, reason string, exceptID uint64) error {
+	q := tx.Model(&model.UserSession{}).
+		Where("uid = ? AND revoked_at IS NULL", uid)
+	if exceptID != 0 {
+		q = q.Where("id <> ?", exceptID)
+	}
+	return q.Updates(map[string]any{
+		"revoked_at":    time.Now(),
+		"revoke_reason": reason,
+	}).Error
 }
 
 // Regenerate 重新生成备份码（旧码立即作废）。
@@ -337,22 +375,31 @@ func (s *Service) consumeBackupCode(ctx context.Context, uid uint64, code string
 	return nil
 }
 
-// issueBackupCodes 作废旧码并生成一批新的（明文只在返回值里出现一次）。
-func (s *Service) issueBackupCodes(ctx context.Context, uid uint64) ([]string, error) {
+// buildBackupCodes 生成一批备份码明文与待写入行（不在内部开启事务，供调用方统一事务化）。
+func buildBackupCodes(uid uint64) ([]string, []model.UserMFABackupCode, error) {
 	codes := make([]string, 0, backupCodeCount)
 	rows := make([]model.UserMFABackupCode, 0, backupCodeCount)
 	now := time.Now()
 	for i := 0; i < backupCodeCount; i++ {
 		raw, err := randomBackupCode()
 		if err != nil {
-			return nil, errs.Internal
+			return nil, nil, errs.Internal
 		}
 		codes = append(codes, raw[:backupCodeLen/2]+"-"+raw[backupCodeLen/2:])
 		rows = append(rows, model.UserMFABackupCode{
 			UID: uid, CodeHash: backupHash(uid, raw), CreatedAt: now,
 		})
 	}
-	err := s.gdb.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	return codes, rows, nil
+}
+
+// issueBackupCodes 作废旧码并生成一批新的（明文只在返回值里出现一次）。
+func (s *Service) issueBackupCodes(ctx context.Context, uid uint64) ([]string, error) {
+	codes, rows, err := buildBackupCodes(uid)
+	if err != nil {
+		return nil, err
+	}
+	err = s.gdb.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Where("uid = ?", uid).Delete(&model.UserMFABackupCode{}).Error; err != nil {
 			return err
 		}

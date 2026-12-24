@@ -209,23 +209,28 @@ func hasMediaTicket(c *gin.Context) bool {
 	return strings.TrimSpace(c.Query("mt")) != ""
 }
 
-// isWebMediaPath 限定媒体票据只能读媒体内容路径，不能当通用 API 凭证。
-func isWebMediaPath(p string) bool {
-	patterns := []string{
-		"/paths/content", "/media-library/", "/assets/", "/contents/", "/media/", "/attachments/",
-		"/cover", "/video", "/thumbnail", "/files/", "/works/",
-	}
-	for _, part := range patterns {
-		if strings.Contains(p, part) {
-			return true
-		}
-	}
-	return false
+// webMediaRouteAllowlist 限定媒体票据（mt）只能访问这些精确的 Gin 路由模板。
+//
+// 必须按 c.FullPath()（注册模板）白名单，不能用 URL 子串匹配：
+// 旧实现只要路径含 `/files/`、`/media/` 等片段就放行，配置/元数据 GET 接口
+// 也可能被短时票据当成通用凭证。新增媒体出口必须显式登记到这里并补测试。
+var webMediaRouteAllowlist = map[string]struct{}{
+	"/api/canvas-desktop/media-library/:id/content":   {},
+	"/api/canvas-desktop/media-library/archive":       {},
+	"/api/canvas-desktop/projects/:pid/paths/content": {},
+	"/api/canvas-desktop/projects/:pid/blobs/:sha":    {},
+	"/api/user/tasks/:id/contents/:index":             {},
+}
+
+// mediaTicketPathAllowed 只按路由模板精确判断；供单元测试直接验证白名单。
+func mediaTicketPathAllowed(fullPath string) bool {
+	_, ok := webMediaRouteAllowlist[fullPath]
+	return ok
 }
 
 // attachMediaTicket 校验短时效媒体票据（mt）与底层会话并写入上下文；失败返回 false，由调用方统一写 401。
 func attachMediaTicket(c *gin.Context) bool {
-	if !hasMediaTicket(c) || !isWebMediaPath(c.Request.URL.Path) {
+	if !hasMediaTicket(c) || !mediaTicketPathAllowed(c.FullPath()) {
 		return false
 	}
 	uid, sid, err := webmedia.Verify(c.Query("mt"))

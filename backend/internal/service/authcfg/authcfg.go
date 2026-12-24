@@ -16,7 +16,6 @@ package authcfg
 import (
 	"encoding/json"
 	"fmt"
-	"strings"
 	"time"
 
 	"lingdong-api/internal/conf"
@@ -170,7 +169,7 @@ func Login() LoginPolicy {
 	if out.IPFailWindow <= 0 {
 		out.IPFailWindow = defLoginIPWindow
 	}
-	if out.DelayMax < 0 {
+	if out.DelayMax <= 0 {
 		out.DelayMax = defLoginDelayMax
 	}
 	out.Backoff = make([]time.Duration, 0, len(v.BackoffSeconds))
@@ -380,18 +379,7 @@ func Validate(ready func(channel string) bool) error {
 			return fmt.Errorf("authcfg: 缺少认证配置键 %s（seed 未执行或被误删）", k)
 		}
 	}
-
-	sp := Session()
-	if sp.AbsoluteTTL <= sp.IdleTTL {
-		return fmt.Errorf("authcfg: 会话绝对有效期必须大于空闲超时")
-	}
-
-	rp := Register()
-	if rp.ContactVerify == ContactVerifyRequired && len(rp.AvailableChannels(ready)) == 0 {
-		return fmt.Errorf("authcfg: 注册要求联系方式验证，但所选渠道(%s)均不可用（未启用或缺少发送参数）",
-			strings.Join(rp.Channels, ","))
-	}
-	return nil
+	return ValidateCandidate(CurrentConfigGetter(), CandidateOptions{ChannelReady: ready})
 }
 
 // Encode 是给前端下发的认证配置（不含任何密钥）。

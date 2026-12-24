@@ -27,6 +27,7 @@ const testCaptchaCode = "12345"
 // 必须在 `conf.Load()` **之前**设置环境变量 —— Load 只在调用时读 env。
 func setupTestCaptcha(t *testing.T) {
 	t.Helper()
+	t.Setenv("APP_ENV", "dev")
 	t.Setenv("LD_APP_ENV", "dev")
 	t.Setenv("LD_CAPTCHA_TEST_CODE", testCaptchaCode)
 	conf.Load()

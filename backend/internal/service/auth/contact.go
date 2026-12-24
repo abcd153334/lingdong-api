@@ -4,11 +4,10 @@ import (
 	"context"
 	"time"
 
-	"go.uber.org/zap"
+	"gorm.io/gorm"
 
 	"lingdong-api/internal/model"
 	"lingdong-api/internal/pkg/errs"
-	"lingdong-api/internal/pkg/logger"
 	"lingdong-api/internal/service/apikey"
 	"lingdong-api/internal/service/authevent"
 	"lingdong-api/internal/service/verify"
@@ -67,28 +66,37 @@ func (s *Service) BindContact(ctx context.Context, uid, currentSessionID uint64,
 	if channel == verify.ChannelSMS {
 		col = "phone"
 	}
-	if err := s.gdb.WithContext(ctx).Model(&model.User{}).
-		Where("id = ?", uid).Update(col, normalized).Error; err != nil {
-		// 唯一索引兜底：并发绑定同一地址时，预检（若有）会让两个请求都通过。
-		return "", "", 0, mapDuplicate(err)
-	}
-
-	// 换绑后踢掉其他设备（保留当前），让原主能立刻切断可能已泄露的登录态。
-	_ = s.gdb.WithContext(ctx).Model(&model.UserSession{}).
-		Where("uid = ? AND id <> ? AND revoked_at IS NULL", uid, currentSessionID).
-		Updates(map[string]any{
-			"revoked_at":    time.Now(),
-			"revoke_reason": model.SessionRevokeUserRevoked,
-		}).Error
-
-	// 换绑同样要禁用自建 API KEY：与改密同理，这是账号接管后的止血动作。
-	// 托管密钥豁免（威胁模型正交，误禁会造成应用断供死局）。
-	revokedKeys, keyErr := apikey.RevokeSelfBuilt(ctx, uid)
-	if keyErr != nil {
-		// 撤 KEY 失败不该让换绑整体失败（邮箱已经改了，会话也踢了），
-		// 但必须留痕 —— 否则"换绑了但旧 KEY 还能花钱"会静默存在。
-		logger.L().Warn("换绑后禁用 API KEY 失败", zap.Uint64("uid", uid), zap.Error(keyErr))
-		revokedKeys = 0
+	var revokedKeys int64
+	// 换绑、踢掉其他设备（保留当前）与禁用自建 API KEY 必须在同一事务里完成：
+	// 任意一步失败都回滚，不能出现「邮箱已改但旧会话/旧 KEY 仍然有效」的半止血状态。
+	err := s.gdb.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		res := tx.Model(&model.User{}).Where("id = ?", uid).Update(col, normalized)
+		if res.Error != nil {
+			// 唯一索引兜底：并发绑定同一地址时，预检（若有）会让两个请求都通过。
+			return mapDuplicate(res.Error)
+		}
+		if res.RowsAffected == 0 {
+			return errs.Unauthorized
+		}
+		if err := tx.Model(&model.UserSession{}).
+			Where("uid = ? AND id <> ? AND revoked_at IS NULL", uid, currentSessionID).
+			Updates(map[string]any{
+				"revoked_at":    time.Now(),
+				"revoke_reason": model.SessionRevokeUserRevoked,
+			}).Error; err != nil {
+			return err
+		}
+		// 换绑同样要禁用自建 API KEY：与改密同理，这是账号接管后的止血动作。
+		// 托管密钥豁免（威胁模型正交，误禁会造成应用断供死局）。
+		n, keyErr := apikey.RevokeSelfBuiltTx(tx, uid)
+		if keyErr != nil {
+			return keyErr
+		}
+		revokedKeys = n
+		return nil
+	})
+	if err != nil {
+		return "", "", 0, err
 	}
 
 	authevent.Record(ctx, authevent.Event{

@@ -159,18 +159,13 @@ func Verify(ctx context.Context, id, answer string) error {
 	return nil
 }
 
-// TestCode 返回「测试环境固定验证码」。仅 APP_ENV=dev|test（或未设置）时非空。
+// TestCode 返回「测试环境固定验证码」。仅 APP_ENV 显式为 dev|test 时非空。
 //
-// 生产必须为空：它等于一个万能答案。conf.ValidateSecrets 会在非 dev/test
-// 拒绝设置 LD_CAPTCHA_TEST_CODE，这里是第二道闸（防止绕过 conf 直接注入）。
-//
-// 为什么「未设置」也算 dev：APP_ENV 的空值只可能出现在单测/未走启动校验的进程，
-// 真实的 prod 进程在 main 里已被 ValidateSecrets 拒绝启动。这里与
-// middleware.devLike 保持同一口径（它也把空值按 dev 处理），否则会出现
-// 「CSRF 放宽了、验证码却按生产校验」的半套开发态，单测里表现为莫名其妙的 400。
+// 生产必须为空：它等于一个万能答案；空/未知环境按生产 fail-closed，
+// 不依赖「调用方一定先跑了 ValidateSecrets」这一隐含前提。
 func TestCode() string {
-	switch conf.EnvConfig().AppEnv {
-	case "", "dev", "test":
+	switch strings.ToLower(strings.TrimSpace(conf.EnvConfig().AppEnv)) {
+	case "dev", "test":
 		return strings.TrimSpace(conf.EnvConfig().CaptchaTestCode)
 	}
 	return ""

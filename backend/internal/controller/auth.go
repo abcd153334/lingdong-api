@@ -92,7 +92,7 @@ func Register(c *gin.Context) {
 type contactCodeReq struct {
 	Channel string `json:"channel"`
 	Target  string `json:"target"`
-	// 找回密码的发码端点要图形验证码；注册发码不需要（见 RegisterContactCode）。
+	// 注册发码与找回发码都要求图形验证码（注册发码复用注册场景的现有 captcha）。
 	CaptchaID     string `json:"captcha_id"`
 	CaptchaAnswer string `json:"captcha_answer"`
 }
@@ -105,6 +105,14 @@ func RegisterContactCode(c *gin.Context) {
 		return
 	}
 	channel := normalChannel(req.Channel)
+	ctx := c.Request.Context()
+
+	// 注册发码同样要求图形验证码：发码是一条真实短信/邮件，复用注册场景的
+	// 现有 captcha（不新增场景/配置键）；前端在发码成功后刷新验证码供提交注册使用。
+	if err := captcha.Verify(ctx, req.CaptchaID, req.CaptchaAnswer); err != nil {
+		respondErr(c, err)
+		return
+	}
 
 	// 策略闸门：与注册提交（service/auth 的 MethodEnabled 判定）必须一致。
 	// 少了这一步，运营在后台取消勾选某个渠道后，这个端点仍能真的发出短信 ——
@@ -116,14 +124,7 @@ func RegisterContactCode(c *gin.Context) {
 		return
 	}
 
-	// 这里**不要求**图形验证码。
-	//
-	// 原因不是"省一道闸"，而是图形码一次性的：发码用掉一张，注册提交就必然
-	// 拿不到，用户得填两次。发码端点已有的防护是「同收件人 60 秒冷却 +
-	// 同 IP 每小时 20 次 + 整组 60rpm/IP」（service/verify），它不产生账号，
-	// 只花一条短信；真正的闸门在 POST /register。
-
-	expiresIn, err := verify.Issue(c.Request.Context(), verify.IssueInput{
+	expiresIn, err := verify.Issue(ctx, verify.IssueInput{
 		Scene: verify.SceneRegister, Channel: channel, Target: req.Target, IP: c.ClientIP(),
 	})
 	if err != nil {
@@ -234,7 +235,10 @@ func Logout(c *gin.Context) {
 	uid := c.GetUint64("user_id")
 	sid := middleware.SessionID(c)
 	if sid != 0 {
-		_ = session.New(db.DB).Revoke(ctx, sid, model.SessionRevokeLogout)
+		if err := session.New(db.DB).Revoke(ctx, sid, model.SessionRevokeLogout); err != nil {
+			respondErr(c, err)
+			return
+		}
 	}
 	authcookie.Clear(c)
 	authevent.Record(ctx, authevent.Event{
@@ -283,9 +287,9 @@ func ChangePassword(c *gin.Context) {
 
 // ResetContactCode 处理 POST /api/portal/auth/password/reset/contact-code。
 //
-// **枚举防护**：账号不存在时也返回 200，且写入同样的限流键。
-// 若不存在分支什么都不写，攻击者用「连续发两次，第二次是否 429」
-// 就能判断某个邮箱是否注册过。
+// **枚举防护**：账号不存在时也返回 200，且写入同样的限流键；存在账号分支
+// 使用异步 IssueReset（后台发送，失败回滚 Redis），两条分支响应都不等待
+// SMTP/SMS 网络耗时，避免用响应时间差枚举账号。
 func ResetContactCode(c *gin.Context) {
 	var req contactCodeReq
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -334,7 +338,7 @@ func ResetContactCode(c *gin.Context) {
 		return
 	}
 
-	expiresIn, err := verify.Issue(ctx, verify.IssueInput{
+	expiresIn, err := verify.IssueReset(ctx, verify.IssueInput{
 		Scene: verify.SceneReset, Channel: channel, Target: target, UID: u.ID, IP: c.ClientIP(),
 	})
 	if err != nil {
@@ -352,8 +356,8 @@ type resetVerifyReq struct {
 
 // ResetVerify 处理 POST /api/auth/password/reset/verify：校验验证码并换一次性凭据。
 //
-// **只校验不消费**：用户还需要在第 3 步设置新密码，若这一步就烧掉验证码，
-// 密码不符合强度要求时用户必须重新等 60 秒收码。
+// 验证码被消费后立即换成短时 reset_ticket；第 3 步先校验新密码强度再消费 ticket，
+// 保证弱密码不会让用户重新等 60 秒收码。ticket 只用于一次改密，过期需重新验证码。
 func ResetVerify(c *gin.Context) {
 	var req resetVerifyReq
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -383,6 +387,8 @@ func ResetVerify(c *gin.Context) {
 		respondErr(c, err)
 		return
 	}
+	c.Header("Cache-Control", "no-store")
+	c.Header("Pragma", "no-cache")
 	response.OK(c, gin.H{"reset_ticket": ticket, "expires_in": expiresIn})
 }
 
@@ -407,6 +413,11 @@ func resetPassword(c *gin.Context, clearCookie bool) {
 	var req resetPasswordReq
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.FailDef(c, errs.InvalidParam)
+		return
+	}
+	// 先校验新密码强度再消费一次性 reset ticket：弱密码不应让用户重新收验证码。
+	if err := auth.ValidatePassword(req.NewPassword); err != nil {
+		response.FailDef(c, errs.WeakPassword.WithMessage(err.Error()))
 		return
 	}
 	ctx := c.Request.Context()

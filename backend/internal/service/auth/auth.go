@@ -558,14 +558,18 @@ func (s *Service) Reauth(ctx context.Context, uid uint64, ip, password string) e
 	if err := s.gdb.WithContext(ctx).First(&u, uid).Error; err != nil {
 		return errs.Unauthorized
 	}
+	// 先读失败计数再比对密码：达到阈值后必须**无条件**返回 429，不能等
+	// bcrypt 结果出来后才按错误分支限流。否则锁定期内正确密码仍会成功，
+	// 且「错误=429 / 正确=200」的差异会变成可测的旧密码 oracle。
+	pol := authcfg.Login()
+	fails := readFails(ctx, failNSPassword, u.Username, ip)
+	if fails.Account >= pol.FailThreshold || (pol.IPFailLimit > 0 && fails.IP >= pol.IPFailLimit) {
+		return errs.RateLimited
+	}
 	if bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(password)) != nil {
 		// 已登录会话也可能被用来爆破旧密码（例如令牌被窃取后想彻底接管）。
 		// 走独立的 pwchange 命名空间计数，并在超限后要求稍后重试：
 		// 这里是已认证操作，429 不会造成账号 DoS。
-		//
-		// IP 维度也要判：不判的话"连错 20 次旧密码"只会锁住自己这个命名空间，
-		// 但会把同出口的**登录**桶打满（历史上两者共用同一个 ipFailKey）。
-		pol := authcfg.Login()
 		next := recordFail(ctx, failNSPassword, u.Username, ip)
 		if next.Account >= pol.FailThreshold || (pol.IPFailLimit > 0 && next.IP >= pol.IPFailLimit) {
 			return errs.RateLimited
@@ -616,12 +620,16 @@ func (s *Service) setPassword(ctx context.Context, uid uint64, newPassword, reas
 	return s.gdb.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// 改密顺带清掉「初始口令」标记：这是用户自己选的新口令，
 		// 不应该在下次登录时再被要求改一次。
-		if err := tx.Model(&model.User{}).Where("id = ?", uid).
+		res := tx.Model(&model.User{}).Where("id = ?", uid).
 			Updates(map[string]any{
 				"password_hash":        string(hash),
 				"must_change_password": false,
-			}).Error; err != nil {
-			return err
+			})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return errs.Unauthorized
 		}
 		// 同时禁用 API KEY：改密是"账号可能已被接管"的止血动作，
 		// 只撤会话等于止一半 —— 攻击者用会话建的自建 KEY（或已泄露的 KEY）
