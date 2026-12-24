@@ -139,6 +139,17 @@ func getProjectBlobByPath(c *gin.Context) {
 	c.Header("Accept-Ranges", "bytes")
 	c.Header("ETag", etag)
 	c.Header("Cache-Control", "private, max-age=0, must-revalidate")
+
+	ctx := c.Request.Context()
+	start, length, ranged := parseRange(c.GetHeader("Range"))
+	// 越界 Range 必须在写入内容头之前判定：FailDef 无法覆盖已设置的 Content-Type，
+	// 否则 416 的 JSON 错误信封会被标成原媒体的 MIME，且夹带原文件的 Content-Disposition。
+	if ranged && item.Size > 0 && start >= item.Size && c.Request.Method != http.MethodHead {
+		c.Header("Content-Range", "bytes */"+strconv.FormatInt(item.Size, 10))
+		response.FailDef(c, errs.RangeNotSatisfiable)
+		return
+	}
+
 	contentType := item.Mime
 	if contentType == "" {
 		contentType = "application/octet-stream"
@@ -172,8 +183,6 @@ func getProjectBlobByPath(c *gin.Context) {
 		return
 	}
 
-	ctx := c.Request.Context()
-	start, length, ranged := parseRange(c.GetHeader("Range"))
 	if ranged && start < item.Size {
 		_, rc, rangeErr := blobService().OpenRange(ctx, item.BlobID, start, length)
 		if rangeErr == nil {
@@ -191,11 +200,6 @@ func getProjectBlobByPath(c *gin.Context) {
 			return
 		}
 		// 存储后端不支持区间时退回整文件（浏览器仍可播放，仅拖动退化为全量下载）。
-	}
-	if ranged && item.Size > 0 && start >= item.Size && c.Request.Method != http.MethodHead {
-		c.Header("Content-Range", "bytes */"+strconv.FormatInt(item.Size, 10))
-		response.FailDef(c, errs.RangeNotSatisfiable)
-		return
 	}
 	_, rc, _, openErr := blobService().Open(ctx, item.BlobID)
 	if openErr != nil {
