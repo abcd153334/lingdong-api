@@ -83,9 +83,9 @@ sudo systemctl enable --now docker
 
 | 方式 | 适合谁 | 你会得到什么 | 难度 |
 |---|---|---|---|
-| 内置数据库（默认） | 单机、试用、小规模 | 应用 + PostgreSQL + Redis，三个容器 | 低 |
-| 外部数据库 | 数据库已有专人维护，或要托管库 | 只启动应用容器 | 中 |
-| 多机 | 多台应用共用一个库和 Redis | 每台一个应用容器 | 高，新手不建议 |
+| 内置数据库（默认） | 单机、试用、小规模 | 9 个容器：PostgreSQL、Redis，以及 7 个应用服务（backend、plugin-runner、5 个 canvas-worker-*） | 低 |
+| 外部数据库 | 数据库已有专人维护，或要托管库 | 7 个应用服务容器（不含 PostgreSQL、Redis） | 中 |
+| 多机 | 多台应用共用一个库和 Redis | 每台机器运行 7 个应用服务容器（backend、plugin-runner、5 个 canvas-worker-*） | 高，新手不建议 |
 
 第一次部署请选「内置数据库」。确认业务跑通后，再考虑外部库或多机。
 
@@ -231,7 +231,7 @@ sudo bash deploy/ld.sh updater status
 - 多台应用要共用一个库；
 - 本机不想跑数据库和 Redis 容器。
 
-外部库模式下，`deploy/ld.sh up` **只启动应用容器**，数据库和 Redis 由你准备。
+外部库模式下，`deploy/ld.sh up` 只启动全部应用服务容器（backend、plugin-runner、5 个 canvas-worker-*，共 7 个），PostgreSQL 和 Redis 由你准备。
 
 ### 6.2 准备数据库
 

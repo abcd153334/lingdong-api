@@ -38,9 +38,44 @@ func Seed(gdb *gorm.DB) error {
 	for _, g := range groups {
 		if err := seedGroup(gdb, g); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", g.MarkerKey, err))
+			continue
+		}
+		if err := fillDeepSeekContextWindow(gdb, g); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", g.MarkerKey, err))
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// deepSeekPresetMarkerKey 出厂 DeepSeek 预设组标记。
+const deepSeekPresetMarkerKey = "builtin_presets.deepseek"
+
+// fillDeepSeekContextWindow 把本组出厂声明的 context_window 补到仍为 0 的存量模型行。
+// 出厂预设「只补不改」不会更新已存在模型的 context_window 列，仅在本组 1M 窗口调整
+// 场景下补齐空值（含升级前已被运营设为非零的行绝不覆盖；软删行由 GORM 默认过滤不复活），
+// 并在实际写入后重编译契约。保持幂等：第二次启动 RowsAffected=0 直接跳过。
+func fillDeepSeekContextWindow(gdb *gorm.DB, g presetGroup) error {
+	if g.MarkerKey != deepSeekPresetMarkerKey {
+		return nil
+	}
+	for _, preset := range g.Models {
+		if preset.ContextWindow <= 0 {
+			continue
+		}
+		res := gdb.Model(&model.Model{}).
+			Where("id = ? AND context_window = 0", preset.ID).
+			Update("context_window", preset.ContextWindow)
+		if res.Error != nil {
+			return fmt.Errorf("db: 补齐内置模型 %s 上下文窗口失败: %w", preset.ID, res.Error)
+		}
+		if res.RowsAffected == 0 {
+			continue
+		}
+		if _, _, rerr := contractderive.Rebuild(gdb, preset.ID, 0); rerr != nil {
+			logger.L().Warn("补齐上下文窗口后契约编译失败", zap.String("model", preset.ID), zap.Error(rerr))
+		}
+	}
+	return nil
 }
 
 // seedGroup 写入/补齐一组预设。

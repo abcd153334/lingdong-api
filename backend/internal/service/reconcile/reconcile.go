@@ -14,6 +14,7 @@ import (
 
 	"lingdong-api/internal/db"
 	"lingdong-api/internal/model"
+	"lingdong-api/internal/service/affiliate"
 )
 
 // 样本上限与查询超时。
@@ -733,7 +734,8 @@ func checkRefunds(ctx context.Context, rep *Report) error {
 //     判据只看「未作废 + 未转出」：钱在不在用户手里由 transferred_at 决定，
 //     与「有没有到期」无关。旧实现比 `refund_done_at < available_at` 既会假报
 //     （应用时钟快于库时钟）也会漏报（upstream_only 不在 refund_status='success' 里）。
-//   - Missing（真差异）：订单已入账（有 recharge 流水）、未退款，却一行返利都没有 ——
+//   - Missing（真差异）：订单已入账（有 recharge 流水）、未退款，且按当前返利规则
+//     属于应发对象（排除无邀请人/超笔数上限/开关关闭/配置降级等正常跳过）却一行返利都没有 ——
 //     返利发放失败后的补发缺口，靠 BackfillMissing 修。
 //   - LedgerDiff（真差异）：已转出的返利总额与 invite 流水总额之差，应恒为 0。
 //   - Cooling（观察值）：当前冷却中、未转出的返利总额，用来核对
@@ -762,29 +764,30 @@ func checkAffiliate(ctx context.Context, rep *Report) error {
 		return err
 	}
 
-	// 「已入账但无返利行」：流水才是入账事实（订单状态可能被人改过）。
-	// 已退款的一律排除：补发出去就是「钱退了还能提返利」。
-	const missingWhere = `o.status = 'paid'
-		   AND (o.refund_status IS NULL OR o.refund_status = '')
-		   AND EXISTS (SELECT 1 FROM transactions t
-		                WHERE t.ref_type = 'order' AND t.ref_id = o.id::text AND t.type = 'recharge')
-		   AND NOT EXISTS (SELECT 1 FROM affiliate_rewards r WHERE r.order_id = o.id)`
-	if err := gdb.Raw(`SELECT count(*) FROM orders o WHERE ` + missingWhere).Row().
-		Scan(&rep.Affiliate.MissingRows); err != nil {
-		return err
-	}
-	if rep.Affiliate.MissingRows > 0 {
-		var miss []AffiliateDiff
-		if err := gdb.Raw(`
-			SELECT o.id AS order_id, o.user_id AS invitee_id,
-			       0 AS beneficiary_id, '' AS role, 0 AS amount,
-			       now() AS available_at, 'missing_reward' AS issue
-			  FROM orders o
-			 WHERE `+missingWhere+`
-			 ORDER BY o.id DESC LIMIT ?`, sampleLimit).Scan(&miss).Error; err != nil {
+	// 判据与补发 BackfillMissing 共用 affiliate.MissingRewardWhere：
+	// 无邀请人、已达 MaxRewards、返利关闭/降级等正常不发的订单不计入资金差异，
+	// 否则会污染 worker 的 fundDiff 并误触发每日资金差异 ERROR。
+	if where, args, ok := affiliate.MissingRewardWhere(affiliate.ConfigNow()); ok {
+		if err := gdb.Raw(`SELECT count(*) FROM orders o WHERE `+where, args...).Row().
+			Scan(&rep.Affiliate.MissingRows); err != nil {
 			return err
 		}
-		samples = append(samples, miss...)
+		if rep.Affiliate.MissingRows > 0 {
+			var miss []AffiliateDiff
+			sampleArgs := make([]any, 0, len(args)+1)
+			sampleArgs = append(sampleArgs, args...)
+			sampleArgs = append(sampleArgs, sampleLimit)
+			if err := gdb.Raw(`
+				SELECT o.id AS order_id, o.user_id AS invitee_id,
+				       0 AS beneficiary_id, '' AS role, 0 AS amount,
+				       now() AS available_at, 'missing_reward' AS issue
+				  FROM orders o
+				 WHERE `+where+`
+				 ORDER BY o.id DESC LIMIT ?`, sampleArgs...).Scan(&miss).Error; err != nil {
+				return err
+			}
+			samples = append(samples, miss...)
+		}
 	}
 	rep.Affiliate.Samples = samples
 

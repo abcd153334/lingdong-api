@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -1165,6 +1166,19 @@ func (h *Hub) handleOutboxEvent(row *model.TaskOutbox) {
 				Type:    protocol.FrameNotify,
 				Payload: p.Notification,
 			})
+		}
+	case events.EventStorageUsageChanged:
+		var p struct {
+			UserID string `json:"userId"`
+		}
+		if json.Unmarshal(payload, &p) == nil {
+			if uid, perr := strconv.ParseUint(strings.TrimSpace(p.UserID), 10, 64); perr == nil && uid > 0 {
+				// 复用用户 notify 通道（不新增 WS 通道）；旧客户端按未知帧类型忽略。
+				h.publishJSON(protocol.UserNotifyChannel(uid), protocol.RealtimeFrame{
+					Type:    protocol.FrameStorage,
+					Payload: json.RawMessage(payload),
+				})
+			}
 		}
 	case events.EventActivityCreated:
 		var p struct {

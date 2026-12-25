@@ -154,7 +154,7 @@ var duomiNanoLocalOnly = []string{
 
 // duomiGPTImageLocalOnly 是 gpt-image 出站时必须丢弃的键（同 nano 的分类）。
 //
-// 蒙版字段（modelcap.ResolveImageMaskField 解析后的出站字段）由适配器写进 payload；
+// 蒙版字段（modelcap.NormalizeImageMaskField 解析后的出站字段，留空默认 mask）由适配器写进 payload；
 // 历史别名 mask / mask_url 也列入丢弃，未映射键透传不会带出第二个字段名。
 var duomiGPTImageLocalOnly = []string{
 	"mask", "mask_url", "image_urls", "response_format",
@@ -305,8 +305,8 @@ func submitDuomiGPTImage(ctx context.Context, cfg *relay.ChannelConfig, opts *du
 	if v := strings.TrimSpace(body.Background); v != "" {
 		payload["background"] = v
 	}
-	// 蒙版：出站字段名非空按显式配置，留空跟随 duomiapi 默认 mask_url。
-	maskField := modelcap.ResolveImageMaskField(body.maskField, "duomiapi")
+	// 蒙版：出站字段名按模型能力配置解析，留空统一默认 mask（多米内置模型预设为 mask_url）。
+	maskField := modelcap.NormalizeImageMaskField(body.maskField)
 	if v := strings.TrimSpace(body.maskURL); v != "" {
 		u, uerr := duomiPublicURL(v, maskField)
 		if uerr != nil {

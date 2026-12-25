@@ -25,7 +25,7 @@ import (
 //
 // 有三个：`/api/user/` 是主面，`/api/auth/` 是只读的接入能力探测
 // （无凭证、只回准入策略），`/api/apps/` 是终端的公开面
-// （无凭证，三条端点分别读品牌+维护状态 / 公告 / 版本）。把它们都算进来，双向对账才能发现
+// （无凭证，公开端点分别读品牌+维护状态 / 文档 / 公告 / 广告 / 版本）。把它们都算进来，双向对账才能发现
 // "文档写了但路由没注册"——少一个前缀，那个前缀下的端点就永远不被对账。
 var exposedPrefixes = []string{"/api/user/", "/api/auth/", "/api/apps/"}
 
@@ -140,7 +140,7 @@ func TestContractMatchesUserAPIRoutes(t *testing.T) {
 func TestDeclaredLevelDistribution(t *testing.T) {
 	got := apicontract.CountByAuth()
 	want := map[apicontract.Auth]int{
-		apicontract.AuthOpen:    26,
+		apicontract.AuthOpen:    27,
 		apicontract.AuthReader:  22,
 		apicontract.AuthWriter:  6,
 		apicontract.AuthSession: 39,
@@ -160,7 +160,7 @@ func TestDeclaredLevelDistribution(t *testing.T) {
 //
 // 刻意重复一次而不是导出：两个包的期望值同时被改，才说明是真的有意变更；
 // 只改一处会红，这正是我们想要的摩擦。
-const expectedRuleCountForRouter = 93
+const expectedRuleCountForRouter = 94
 
 // TestAnonymousRejectedOnCredentialRequiredRoutes 无凭证访问 reader / session 端点必须 401。
 //

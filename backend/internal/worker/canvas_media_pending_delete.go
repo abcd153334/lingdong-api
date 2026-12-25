@@ -12,23 +12,25 @@ import (
 	"lingdong-api/internal/db"
 	"lingdong-api/internal/model"
 	"lingdong-api/internal/pkg/logger"
+	"lingdong-api/internal/service/storageusage"
 	"lingdong-api/internal/service/upload"
 )
 
 const (
-	// canvasMediaPendingDeleteInterval：素材硬删后的存储清理兜底节拍。
-	// 同步删除失败属于少数路径，小时级足够；残留期间用户已不可见该素材。
-	canvasMediaPendingDeleteInterval = time.Hour
+	// canvasMediaPendingDeleteInterval：长期文件待清理登记的兜底节拍。
+	// 同步删除失败属于少数路径，十分钟一轮即可在用户无感知的时间内收敛。
+	canvasMediaPendingDeleteInterval = 10 * time.Minute
 	// canvasMediaPendingDeleteBatch：单批上限，避免长事务与存储请求尖峰。
-	canvasMediaPendingDeleteBatch = 200
+	canvasMediaPendingDeleteBatch = 500
 	// pendingDeleteMaxRunes：失败原因落库长度上限（列宽 255）。
 	pendingDeleteMaxRunes = 240
 )
 
-// CanvasMediaPendingDeleteJob 反复真删「素材已删、存储未清」的长期文件。
+// CanvasMediaPendingDeleteJob 反复真删「owner 行已删、存储未清」的长期文件。
 //
-// 与 `CanvasMediaOrphanJob` 的分工：那个回收「长期文件已不在、素材行还在」的空壳行；
-// 这个回收「素材行已删、长期文件还在」的对象与行。两者互不重叠。
+// 泛化为「长期文件待清理队列」：素材库、顶部对话附件与上传/释放失败补偿都登记到
+// `canvas_media_pending_deletes`，本任务统一真删对象与长期文件行，并清掉仍指向它的
+// 素材/附件元数据行（半删态或补偿失败留下的残留）。
 //
 // 幂等：对象删除本身有 Head 复核（`DeleteRefVerified`），重复执行不会误删他人对象；
 // 长期文件行已不存在时按 `ErrNotFound` 视为已完成。
@@ -39,7 +41,7 @@ func NewCanvasMediaPendingDeleteJob() *CanvasMediaPendingDeleteJob {
 	return &CanvasMediaPendingDeleteJob{}
 }
 
-// Name 返回任务标识。
+// Name 返回任务标识（保持既有任务名以兼容部署与监控）。
 func (*CanvasMediaPendingDeleteJob) Name() string { return "canvas_media_pending_delete" }
 
 // Interval 返回清理节拍。
@@ -65,15 +67,23 @@ func (j *CanvasMediaPendingDeleteJob) Run(ctx context.Context) error {
 	for _, row := range rows {
 		err := upload.DeleteLongTermForce(ctx, row.LongTermFileID, upload.Scope{UserID: row.UserID})
 		if err == nil || errors.Is(err, upload.ErrNotFound) {
-			// 存储已确认删净：同事务里删掉仍指向它的素材行（用户上次删除失败留下的）与登记。
+			// 存储已确认删净：同事务里删掉仍指向它的素材/附件行（半删态或补偿失败留下的）与登记，
+			// 并入队用量失效事件（ErrNotFound 路径没有经过 DeleteLongTermForce 的事件入队）。
 			if derr := gdb.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-				if e := tx.Where("user_id = ? AND longterm_file_id = ?", row.UserID, row.LongTermFileID).
+				if e := tx.Where("longterm_file_id = ?", row.LongTermFileID).
 					Delete(&model.CanvasMediaItem{}).Error; e != nil {
 					return e
 				}
-				return tx.Delete(&model.CanvasMediaPendingDelete{}, "longterm_file_id = ?", row.LongTermFileID).Error
+				if e := tx.Where("longterm_file_id = ?", row.LongTermFileID).
+					Delete(&model.LlmChatAttachment{}).Error; e != nil {
+					return e
+				}
+				if e := tx.Delete(&model.CanvasMediaPendingDelete{}, "longterm_file_id = ?", row.LongTermFileID).Error; e != nil {
+					return e
+				}
+				return storageusage.EnqueueUsageChanged(tx, row.UserID)
 			}); derr != nil {
-				logger.L().Warn("素材库待清理收尾失败",
+				logger.L().Warn("长期文件待清理收尾失败",
 					zap.String("longterm_file_id", row.LongTermFileID), zap.Error(derr))
 				continue
 			}
@@ -87,16 +97,16 @@ func (j *CanvasMediaPendingDeleteJob) Run(ctx context.Context) error {
 				"attempts":   gorm.Expr("attempts + 1"),
 				"last_error": truncateRunes(err.Error(), pendingDeleteMaxRunes),
 			}).Error; uerr != nil {
-			logger.L().Warn("素材库待清理登记更新失败",
+			logger.L().Warn("长期文件待清理登记更新失败",
 				zap.String("longterm_file_id", row.LongTermFileID), zap.Error(uerr))
 		}
-		logger.L().Warn("素材库待清理重试失败（保留登记）",
+		logger.L().Warn("长期文件待清理重试失败（保留登记）",
 			zap.String("longterm_file_id", row.LongTermFileID),
 			zap.Int("attempts", row.Attempts+1), zap.Error(err))
 	}
 	j.last.Store(cleared)
 	if cleared > 0 {
-		logger.L().Info("素材库待清理回收完成", zap.Int64("cleared", cleared), zap.Int("scanned", len(rows)))
+		logger.L().Info("长期文件待清理回收完成", zap.Int64("cleared", cleared), zap.Int("scanned", len(rows)))
 	}
 	return nil
 }

@@ -65,6 +65,8 @@ const (
 	FrameActivity       = "activity"
 	FrameNotify         = "notify"
 	FrameStream         = "stream"
+	// FrameStorage 是用户级存储用量失效通知（复用 notify 通道；旧客户端按类型忽略）。
+	FrameStorage = "storage"
 	FrameResume         = "resume"
 	FrameError          = "error"
 )

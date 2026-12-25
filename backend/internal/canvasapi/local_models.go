@@ -338,6 +338,11 @@ func localModelJobSubmit(c *gin.Context) {
 		response.FailDef(c, errs.CanvasLocalModelQuota)
 		return
 	}
+	// 本地模型作业会向项目写入产物文件：创建任务前做存储容量预检。
+	if err := checkProjectStorageTaskGate(ctx, p.ID); err != nil {
+		failErr(c, err)
+		return
+	}
 	params := map[string]any{
 		"request": gin.H{
 			"requestId": job.RequestID, "kind": job.Kind, "source": job.Source,

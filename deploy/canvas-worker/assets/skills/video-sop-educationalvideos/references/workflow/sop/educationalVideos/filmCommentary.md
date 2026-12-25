@@ -67,7 +67,7 @@
 | S2–S3 | [资产设计](skill://video-methods/references/workflow/methods/assetDesign.md) 一、三、四 | 先做示意图与关系图，再定出镜与重演；重演角色用原创设计 |
 | S4 | [分段与装配](skill://video-methods/references/workflow/methods/segmentationAndAssembly.md) 四；[表演与动作](skill://video-methods/references/workflow/methods/actingAndMovement.md) 五、六；[镜头设计](skill://video-methods/references/workflow/methods/shotDesign.md) 一 | 出镜段一个论点一镜，每镜 2–5 个微动作（抬眼、倾身、手势），避免一张脸念稿；锁脸、锁衣着、锁背景 |
 | S5 | [画布与交付](skill://video-methods/references/workflow/methods/canvasAndDelivery.md) 三 | 出镜段与重演段先出；原片段落最后剪，方便逐段替换或删 |
-| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 九；[脚本与口播](skill://video-methods/references/workflow/methods/scriptsAndNarration.md) 四、六 | 解说每秒 4–5 字；引用台词与自己的话字幕样式不同 |
+| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 零、九；[脚本与口播](skill://video-methods/references/workflow/methods/scriptsAndNarration.md) 四、六 | 解说每秒 4–5 字；引用台词与自己的话字幕样式不同 |
 
 本类目用不上：故事与剧作。
 

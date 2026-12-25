@@ -68,7 +68,7 @@
 | S2–S3 | [资产设计](skill://video-methods/references/workflow/methods/assetDesign.md) 三至七 | 补 CG 时角色板与实机模型对齐；板的身份优先于风格 |
 | S4 | [分段与装配](skill://video-methods/references/workflow/methods/segmentationAndAssembly.md) 二、三、六、七；[镜头设计](skill://video-methods/references/workflow/methods/shotDesign.md) 二、七；[表演与动作](skill://video-methods/references/workflow/methods/actingAndMovement.md) 十、十一 | 按所选模型单次上限算条数，高光镜单独一条方便重跑；打斗写接触五段与打击感 |
 | S5 | [生成与返修](skill://video-methods/references/workflow/methods/generationAndRevision.md) 一 | 先拼一版无声粗剪确认节奏，再生成；CG 与实机分开跑 |
-| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 六、九 | 音乐先定，剪辑点贴拍；音效只补画面里没有的 |
+| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 零、六、九 | 音乐先定，剪辑点贴拍；音效只补画面里没有的 |
 
 本类目用不上：故事与剧作（除非是剧情向概念片）。
 

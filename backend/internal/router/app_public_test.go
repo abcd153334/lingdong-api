@@ -185,6 +185,17 @@ func TestAppPublicNoticesAndReleaseShape(t *testing.T) {
 		t.Fatalf("notices 的 Cache-Control = %q，期望 public, max-age=30", cc)
 	}
 
+	rec = publicGet(t, r, "/api/apps/"+app.Slug+"/ads", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("ads 应 200，实际 %d %s", rec.Code, rec.Body.String())
+	}
+	if raw := rec.Body.String(); !strings.Contains(raw, `"ads":[]`) {
+		t.Fatalf("无广告时必须返回 ads: []，实际 %s", raw)
+	}
+	if cc := rec.Header().Get("Cache-Control"); cc != "public, max-age=30" {
+		t.Fatalf("ads 的 Cache-Control = %q，期望 public, max-age=30", cc)
+	}
+
 	rec = publicGet(t, r, "/api/apps/"+app.Slug+"/release", "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("release 应 200，实际 %d %s", rec.Code, rec.Body.String())
@@ -293,7 +304,7 @@ func TestAppPublicMaintenanceFromSharedSnapshot(t *testing.T) {
 	}
 }
 
-// TestAppPublicRoutes 三条新路由存在、旧聚合路由已删。
+// TestAppPublicRoutes 公开面路由存在、旧聚合路由已删。
 //
 // 防的是"漏删"：旧 `/runtime` 留着就是一个仍然泄漏在线状态的入口。
 //
@@ -311,6 +322,8 @@ func TestAppPublicRoutes(t *testing.T) {
 		"GET /api/apps/:slug/profile",
 		"HEAD /api/apps/:slug/profile",
 		"GET /api/apps/:slug/notices",
+		"GET /api/apps/:slug/ads",
+		"HEAD /api/apps/:slug/ads",
 		"GET /api/apps/:slug/release",
 		"GET /api/apps/:slug/plugin-catalog",
 		"GET /api/apps/:slug/canvas/skills",

@@ -62,7 +62,7 @@
 | S2–S3 | [资产设计](skill://video-methods/references/workflow/methods/assetDesign.md) 一 | 不建角色板；只做口号字卡、日期落版、字幕模板 |
 | S4 | [镜头设计](skill://video-methods/references/workflow/methods/shotDesign.md) 七；[光与色](skill://video-methods/references/workflow/methods/lightingAndColor.md) 七；[提示词写法](skill://video-methods/references/workflow/methods/promptWriting.md) 二 | 只写氛围补镜，一条一句交付目标；与实拍素材同一调色 |
 | S5 | [画布与交付](skill://video-methods/references/workflow/methods/canvasAndDelivery.md) 三 | 先排记忆点，再看缺哪种氛围补镜 |
-| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 二、六 | 现场声优先，音乐让路；合唱段不加字幕盖住 |
+| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 零、二、六 | 现场声优先，音乐让路；合唱段不加字幕盖住 |
 
 本类目用不上：故事与剧作、表演与动作、分段与装配。
 

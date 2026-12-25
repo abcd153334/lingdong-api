@@ -3,16 +3,19 @@ package canvasapi
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
+	"net/http"
 	"strings"
 
 	"github.com/gin-gonic/gin"
 
 	"lingdong-api/internal/canvasjob"
 	"lingdong-api/internal/db"
+	"lingdong-api/internal/gateway"
+	"lingdong-api/internal/middleware"
 	"lingdong-api/internal/model"
 	"lingdong-api/internal/pkg/errs"
-	"lingdong-api/internal/pkg/response"
 	"lingdong-api/internal/relay"
 	"lingdong-api/internal/service/sessionkey"
 	"lingdong-api/internal/usermodel"
@@ -27,7 +30,7 @@ func CanvasRunTokenAuth() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		secret, err := canvasjob.WorkerSecret()
 		if err != nil {
-			response.FailDef(c, errs.CanvasWorkerUnavailable)
+			gateway.FailDef(c, errs.CanvasWorkerUnavailable)
 			c.Abort()
 			return
 		}
@@ -35,18 +38,18 @@ func CanvasRunTokenAuth() gin.HandlerFunc {
 		token := strings.TrimSpace(strings.TrimPrefix(raw, "Bearer "))
 		claims, err := canvasjob.ParseRunToken(secret, token)
 		if err != nil {
-			response.FailDef(c, errs.Unauthorized)
+			gateway.FailDef(c, errs.Unauthorized)
 			c.Abort()
 			return
 		}
 		active, activeErr := canvasjob.RunTokenActive(c.Request.Context(), db.DB, claims)
 		if activeErr != nil {
-			response.FailDef(c, errs.Internal)
+			gateway.FailDef(c, errs.Internal)
 			c.Abort()
 			return
 		}
 		if !active {
-			response.FailDef(c, errs.Unauthorized)
+			gateway.FailDef(c, errs.Unauthorized)
 			c.Abort()
 			return
 		}
@@ -68,10 +71,16 @@ func RegisterLLMGateway(g *gin.RouterGroup) {
 	g.POST("/v1/chat/completions", llmChatCompletions)
 }
 
-// llmGatewayMaxBody 是执行节点对话请求体上限；超限显式返回 413，禁止截断后转发。
-const llmGatewayMaxBody = 64 << 20
+// 本地上限触发 413 时不得复用 errs.RequestTooLarge：其码 request_too_large 命中 pi-ai
+// 的上下文溢出正则，会把传输超限误判成 token 溢出并进入无效压缩重试。
+const chatPayloadTooLargeCode = "payload_too_large"
+
+func failChatPayloadTooLarge(c *gin.Context) {
+	gateway.Fail(c, http.StatusRequestEntityTooLarge, chatPayloadTooLargeCode, "请求内容过大，请压缩或拆分后重试")
+}
 
 // llmChatCompletions 把执行节点的对话请求转发到云端 relay。
+// 请求体上限统一使用 middleware.MaxChatBodyBytes，与 BodyLimit/relay 同源。
 //
 // 请求体是标准 OpenAI chat（`model` 传 entryId）；响应原样流式回传，
 // 让 pi 运行时无需改动协议。计费/结算完全复用 relay，不在这里记账。
@@ -84,23 +93,29 @@ func llmChatCompletions(c *gin.Context) {
 	claims, _ := c.Get("canvas_run_claims")
 	run, ok := claims.(*canvasjob.RunClaims)
 	if !ok || run == nil {
-		response.FailDef(c, errs.Unauthorized)
+		gateway.FailDef(c, errs.Unauthorized)
 		return
 	}
-	raw, err := io.ReadAll(io.LimitReader(c.Request.Body, llmGatewayMaxBody+1))
+	maxBody := int64(middleware.MaxChatBodyBytes)
+	raw, err := io.ReadAll(io.LimitReader(c.Request.Body, maxBody+1))
 	if err != nil {
-		response.FailDef(c, errs.InvalidParam)
+		var mbe *http.MaxBytesError
+		if errors.As(err, &mbe) {
+			failChatPayloadTooLarge(c)
+			return
+		}
+		gateway.FailDef(c, errs.InvalidParam)
 		return
 	}
-	if len(raw) > llmGatewayMaxBody {
-		response.FailDef(c, errs.RequestTooLarge)
+	if int64(len(raw)) > maxBody {
+		failChatPayloadTooLarge(c)
 		return
 	}
 	var probe struct {
 		Model string `json:"model"`
 	}
 	if json.Unmarshal(raw, &probe) != nil {
-		response.FailDef(c, errs.InvalidParam)
+		gateway.FailDef(c, errs.InvalidParam)
 		return
 	}
 	entryID := strings.TrimSpace(probe.Model)
@@ -108,7 +123,7 @@ func llmChatCompletions(c *gin.Context) {
 		entryID = run.EntryID
 	}
 	if err := run.CheckScope(run.ProjectID, entryID); err != nil {
-		response.FailDef(c, errs.Forbidden)
+		gateway.FailDef(c, errs.Forbidden)
 		return
 	}
 	actorID := run.ActorID
@@ -117,16 +132,16 @@ func llmChatCompletions(c *gin.Context) {
 	}
 	resolved, err := usermodel.Resolve(c.Request.Context(), actorID, entryID)
 	if err != nil {
-		failChatErr(c, err)
+		failGatewayChatErr(c, err)
 		return
 	}
 	element := contractModel(resolved.Entry.ModelID)
 	if element == nil {
-		response.FailDefMsg(c, errs.UserAIProviderError, "模型契约不存在，请稍后重试")
+		gateway.FailDefMsg(c, errs.UserAIProviderError, "模型契约不存在，请稍后重试")
 		return
 	}
 	if inputType, unsupported := unsupportedGatewayInput(raw, chatInputCaps(element)); unsupported {
-		response.FailDefMsg(c, errs.InvalidParam, "当前模型配置不支持"+inputType+"输入")
+		gateway.FailDefMsg(c, errs.InvalidParam, "当前模型配置不支持"+inputType+"输入")
 		return
 	}
 	proxyCloudLLM(c, run.UserID, resolved.Entry.ModelID, raw)
@@ -151,22 +166,23 @@ func proxyCloudLLM(c *gin.Context, userID uint64, upstreamModel string, raw []by
 	}
 	key, err := sessionkey.Ensure(c.Request.Context(), userID)
 	if err != nil {
-		response.FailDef(c, errs.Internal)
+		gateway.FailDef(c, errs.Internal)
 		return
 	}
 	var user model.User
 	if err := db.DB.WithContext(c.Request.Context()).First(&user, userID).Error; err != nil {
-		response.FailDef(c, errs.Forbidden)
+		gateway.FailDef(c, errs.Forbidden)
 		return
 	}
 	body, err := rewriteModel(raw, upstreamModel)
 	if err != nil {
-		response.FailDef(c, errs.InvalidParam)
+		gateway.FailDef(c, errs.InvalidParam)
 		return
 	}
 	c.Request.Body = io.NopCloser(bytes.NewReader(body))
 	c.Request.ContentLength = int64(len(body))
 	c.Request.Header.Set("Content-Type", "application/json")
+	relay.SetPreloadedBody(c, body)
 	c.Set("api_key_record", key)
 	c.Set("user_record", &user)
 	c.Set("key_id", key.ID)

@@ -712,9 +712,14 @@ func invokeCanvasNoBilling(ctx context.Context, uid uint64, projectID string, ac
 }
 
 func canvasTaskComplete(v *tasks.TaskView, results []canvasmedia.Result) {
-	// 先写项目路径索引与节点输出投影，再由内核落任务终态并广播；
-	// 投影失败只告警，不改变任务终态（客户端过渡期仍按产物路径读取）。
-	registerCanvasTaskOutputs(v, results)
+	// 先写项目路径索引与节点输出投影，再由内核落任务终态并广播。
+	// 投影失败不得静默成功结算：任务按保存失败结束（走失败/退款路径），避免已扣费但产物不可用。
+	if err := registerCanvasTaskOutputs(v, results); err != nil {
+		logger.L().Warn("画布任务产物投影失败",
+			zap.String("task_id", v.ID), zap.Error(err))
+		canvasTaskFail(v, "generation_save_failed", "生成已完成但素材保存失败，请重新生成", false)
+		return
+	}
 	raw, err := json.Marshal(results)
 	if err != nil {
 		canvasTaskFail(v, "generation_save_failed", "生成结果保存失败，请稍后重试", false)
@@ -728,27 +733,26 @@ func canvasTaskComplete(v *tasks.TaskView, results []canvasmedia.Result) {
 }
 
 // registerCanvasTaskOutputs 把产物写入项目路径索引与节点输出投影（服务端只读真相）。
-func registerCanvasTaskOutputs(v *tasks.TaskView, results []canvasmedia.Result) {
+// 在途任务产物使用 allow-over 配额模式：已准入任务不因配额/未开通丢结果。
+func registerCanvasTaskOutputs(v *tasks.TaskView, results []canvasmedia.Result) error {
 	ctx := context.Background()
 	svc := blobs.NewService(db.DB)
 	for _, res := range results {
 		if res.BlobID == "" {
 			continue
 		}
-		if _, err := svc.PutPath(ctx, v.ProjectID, res.Path, "file", res.BlobID, v.CreatedBy, 0); err != nil {
-			logger.L().Warn("画布产物路径索引写入失败",
-				zap.String("task_id", v.ID), zap.String("path", res.Path), zap.Error(err))
-			continue
+		if _, err := svc.PutPathAllowOverQuota(ctx, v.ProjectID, res.Path, "file", res.BlobID, v.CreatedBy, 0); err != nil {
+			return err
 		}
 		if strings.TrimSpace(v.NodeID) == "" {
 			continue
 		}
 		port := canvasmedia.OutputPortOf(res.MimeType)
-		if _, err := svc.UpsertOutput(ctx, v.ProjectID, v.NodeID, port, res.Path, res.BlobID, res.MimeType, v.ID); err != nil {
-			logger.L().Warn("画布节点输出投影写入失败",
-				zap.String("task_id", v.ID), zap.String("node_id", v.NodeID), zap.Error(err))
+		if _, err := svc.UpsertOutputAllowOverQuota(ctx, v.ProjectID, v.NodeID, port, res.Path, res.BlobID, res.MimeType, v.ID); err != nil {
+			return err
 		}
 	}
+	return nil
 }
 
 func canvasTaskFail(v *tasks.TaskView, code, message string, retryable bool) {

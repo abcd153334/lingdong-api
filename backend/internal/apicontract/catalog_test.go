@@ -46,7 +46,8 @@ import (
 //	canvas_agents/canvas_agent：双端游客只读内置技能与智能体）
 //	Web 开放接口补齐 = 95（+usage.overview/usage.project/files.config/media.ticket/
 //	chat 6 条，均仅会话票）
-const expectedRuleCount = 95
+//	应用首页广告 = 96（+apps.ads：公开面广告配置，独立缓存策略）
+const expectedRuleCount = 96
 
 func TestRuleManifestSize(t *testing.T) {
 	if got := len(apicontract.Rules()); got != expectedRuleCount {
@@ -82,8 +83,8 @@ func TestCatalogKeysUnique(t *testing.T) {
 // 而契约测试（只比对字符串）完全看不出来。
 func TestCatalogPathsAreGinForm(t *testing.T) {
 	// 三个前缀：前两个是对外用户面，第三个是终端的公开自举面
-	// （app.profile/notices/release 三条免凭证端点不在 /api/user 下，
-	//  因为终端在用户登录之前就要拿到品牌、公告与版本）。
+	// （公开应用面各免凭证端点不在 /api/user 下，
+	//  因为终端在用户登录之前就要拿到品牌、公告、广告与版本）。
 	allowed := []string{"/api/user/", "/api/auth/", "/api/apps/"}
 	for _, e := range apicontract.Rules() {
 		ok := false
@@ -310,6 +311,7 @@ func TestPublicPolicyIsOnlyOnOpenAppEndpoints(t *testing.T) {
 		"apps.profile": false,
 		"apps.docs":    false,
 		"apps.notices": false,
+		"apps.ads":     false,
 		"apps.release":        false,
 		"apps.plugin_catalog": false,
 		"apps.asset":          false,

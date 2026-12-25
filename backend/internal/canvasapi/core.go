@@ -38,6 +38,7 @@ import (
 	"lingdong-api/internal/pkg/errs"
 	"lingdong-api/internal/pkg/logger"
 	"lingdong-api/internal/pkg/response"
+	"lingdong-api/internal/service/storageusage"
 )
 
 // maxTextBytes 是文本/JSON 单文件上限（与契约的 1MiB 请求体门一致）。
@@ -195,6 +196,19 @@ func validEncoding(enc string) bool {
 // 路径类错误统一 400 `canvas.path_invalid`：前端据此阻止操作并提示，而不是显示
 // 原始 Go 错误（那样会泄露绝对路径）。
 func fail(c *gin.Context, err error) {
+	// 存储配额/未开通：按矩阵映射并附动态 L1 文案（唯一来源 storageusage）。
+	if errors.Is(err, storageusage.ErrStorageDisabled) {
+		response.FailDefMsg(c, errs.StorageDisabled, storageusage.FormatQuotaMessage(err, 0))
+		return
+	}
+	if errors.Is(err, storageusage.ErrQuotaExceeded) {
+		response.FailDefMsg(c, errs.CanvasStorageQuota, storageusage.FormatQuotaMessage(err, 0))
+		return
+	}
+	if def, ok := errs.AsDef(err); ok {
+		response.FailDef(c, def)
+		return
+	}
 	switch {
 	case errors.Is(err, errPathInvalid):
 		response.FailDef(c, errs.CanvasPathInvalid)
@@ -315,7 +329,7 @@ func syncProjectJson(p *projectRow, ownerID uint64) error {
 	if err != nil {
 		return err
 	}
-	_, err = svc.PutPath(ctx, p.ID, "project.json", "file", blob.Sha256, ownerID, 0)
+	_, err = svc.PutPathSkipQuota(ctx, p.ID, "project.json", "file", blob.Sha256, ownerID, 0)
 	return err
 }
 

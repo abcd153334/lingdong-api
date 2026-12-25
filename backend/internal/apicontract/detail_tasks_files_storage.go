@@ -276,6 +276,7 @@ var detailTasksFilesStorage = map[string]Detail{
 		},
 		Errors: []ErrCode{
 			errCode("file_not_found", "文件不存在、已过期，或不属于当前账号"),
+			errCode("storage_file_in_use", "文件仍被素材库或对话附件引用，请从来源删除"),
 			errCode("storage_unavailable", "存储服务暂时不可用，记录已保留"),
 			errCode("storage_backend_missing", "记录所在的存储后端已不可用，请联系管理员"),
 			errCode("scope_denied", "所用凭证没有 file:write 权限"),
@@ -290,9 +291,15 @@ var detailTasksFilesStorage = map[string]Detail{
 			ret("group", TypeString, "用户当前分组"),
 			ret("quota_mb", TypeInteger, "分组容量上限（MB）").WithNote("未分配时为 0"),
 			ret("retention_days", TypeInteger, "分组有效期（天）").WithNote("未分配时为 0"),
-			ret("used_bytes", TypeInteger, "未过期文件的在存字节数"),
+			ret("state", TypeString, "配额状态机：ok / full / over / disabled"),
+			ret("used_bytes", TypeInteger, "统一口径已用字节数（长期活跃 + 项目可计费）").
+				WithNote("排除 .agent/.preview/project.json；Y.Doc 与临时区只展示不计配额"),
 			ret("remaining_bytes", TypeInteger, "剩余可用字节数").WithNote("未分配或已超限时为 0"),
-			ret("file_count", TypeInteger, "未过期文件数"),
+			ret("over_bytes", TypeInteger, "超出套餐容量的字节数").WithNote("state=over 时大于 0"),
+			ret("file_count", TypeInteger, "活跃长期文件数"),
+			ret("longterm", TypeObject, "长期存储分组：used_bytes/file_count 与按来源字节/数量、expired_pending_bytes"),
+			ret("projects", TypeObject, "云端项目占用：used_bytes/billable_bytes/internal_bytes/document_bytes/project_count/blob_count"),
+			ret("temp", TypeObject, "临时区占用（不占长期配额）：uploads/artifacts 字节与数量"),
 		},
 		Errors: []ErrCode{
 			errCode("unauthorized", "缺少或无效的凭证"),

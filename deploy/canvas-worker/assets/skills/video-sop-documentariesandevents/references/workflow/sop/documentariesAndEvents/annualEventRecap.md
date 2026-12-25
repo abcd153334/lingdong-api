@@ -74,7 +74,7 @@
 | S2–S3 | [资产设计](skill://video-methods/references/workflow/methods/assetDesign.md) 二 | 不做角色板；盘人物名单表与年度事件表；只做字卡与数据动效的样式板 |
 | S4 | [镜头设计](skill://video-methods/references/workflow/methods/shotDesign.md) 七；[提示词写法](skill://video-methods/references/workflow/methods/promptWriting.md) 二 | 补空镜只写场景、视角、光、声音，不写角色与表演——一写就假；字卡字号、位置、出现时机写成常量 |
 | S5 | [画布与交付](skill://video-methods/references/workflow/methods/canvasAndDelivery.md) 三、五 | 三机位：主机位全景、侧机位 45 度抓表情、游机走桌 |
-| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 二、九 | 现场同期声基本不可用：单独录主持人话筒线对时间轴，重要发言补录；环境声、动作声、配乐分开记 |
+| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 零、二、九 | 现场同期声基本不可用：单独录主持人话筒线对时间轴，重要发言补录；环境声、动作声、配乐分开记 |
 
 本类目用不上：故事与剧作、表演与动作、分段与装配的多条拆分。
 

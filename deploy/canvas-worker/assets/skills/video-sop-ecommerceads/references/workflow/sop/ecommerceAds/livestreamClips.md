@@ -73,7 +73,7 @@
 | S2–S3 | — | 不做资产板；只做字卡模板与封面首帧 |
 | S4 | [光与色](skill://video-methods/references/workflow/methods/lightingAndColor.md) 七；[提示词写法](skill://video-methods/references/workflow/methods/promptWriting.md) 二 | 只在补空镜时写 1–2 条；锁死与原片同一光向、同一色温，否则一眼看出是贴上去的 |
 | S5 | [画布与交付](skill://video-methods/references/workflow/methods/canvasAndDelivery.md) 三 | 主线是剪辑：切点、重构图、去口水词、补字幕 |
-| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 六、九；[脚本与口播](skill://video-methods/references/workflow/methods/scriptsAndNarration.md) 六 | 原声为主；先按原声打轴，再按字幕删冗余；保留一次停顿或口误；背景音乐压到不盖人声 |
+| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 零、六、九；[脚本与口播](skill://video-methods/references/workflow/methods/scriptsAndNarration.md) 六 | 原声为主；先按原声打轴，再按字幕删冗余；保留一次停顿或口误；背景音乐压到不盖人声 |
 
 本类目用不上：故事与剧作、资产设计、表演与动作、分段与装配。
 

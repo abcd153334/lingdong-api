@@ -8,10 +8,17 @@ import (
 
 	"lingdong-api/internal/pkg/errs"
 	"lingdong-api/internal/pkg/response"
+	"lingdong-api/internal/service/storageusage"
 	"lingdong-api/internal/service/upload"
 )
 
-// AdminUserStorage 处理 GET /api/admin/users/{id}/storage：用户长期存储用量（只读）。
+// adminUserStorageView 在保留既有顶层字段的同时附带完整用量分组（匿名嵌入会平铺字段）。
+type adminUserStorageView struct {
+	UserID uint64 `json:"user_id"`
+	storageusage.UsageSnapshot
+}
+
+// AdminUserStorage 处理 GET /api/admin/users/{id}/storage：用户存储用量（只读）。
 //
 // 与用户端 GET /api/user/storage/usage 共用 upload.LongTermUsageOf，禁止再写一套
 // SUM/COUNT；否则「用户看到的已用」与「管理台看到的已用」迟早对不上。
@@ -30,14 +37,5 @@ func AdminUserStorage(c *gin.Context) {
 		response.FailDef(c, errs.Internal)
 		return
 	}
-	response.OK(c, gin.H{
-		"user_id":         id,
-		"enabled":         usage.Enabled,
-		"group":           usage.Group,
-		"quota_mb":        usage.QuotaMB,
-		"retention_days":  usage.RetentionDays,
-		"used_bytes":      usage.UsedBytes,
-		"remaining_bytes": usage.RemainingBytes,
-		"file_count":      usage.FileCount,
-	})
+	response.OK(c, adminUserStorageView{UserID: id, UsageSnapshot: usage})
 }

@@ -226,15 +226,22 @@ func ListAdminIcons(c *gin.Context) {
 // 省掉前端自己拼 `upload:` 前缀（拼错的表现是"上传成功但保存后图标不显示"）。
 func UploadAdminIcon(c *gin.Context) {
 	uid := c.GetUint64("user_id")
-	// 上限 = 图标上限 + 表单额外开销。用 MaxBytesReader 而不是只看 fh.Size：
+	// 用途优先从 query 读取，便于在解析 multipart 前确定 MaxBytesReader 档位；
+	// 缺省回退表单 purpose（兼容既有品牌二维码上传）。
+	purposeHint, _ := iconsvc.NormalizePurpose(c.Query("purpose"))
+	maxBytes := int64(iconsvc.MaxBytes)
+	if purposeHint == iconsvc.PurposeAdBanner {
+		maxBytes = int64(iconsvc.AdBannerMaxBytes)
+	}
+	// 上限 = 用途上限 + 表单额外开销。用 MaxBytesReader 而不是只看 fh.Size：
 	// fh.Size 是解析后的声明值，而 MaxBytesReader 在读流时就截断，
-	// 否则一个伪造 Content-Length 的大文件会先把磁盘/内存吃满再被拒。
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, iconsvc.MaxBytes+uploadcfg.UploadOverhead)
+	// 否则一个伪造 Content-Length 的大文件会先把内存吃满再被拒。
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxBytes+uploadcfg.UploadOverhead)
 	fh, err := c.FormFile("file")
 	if err != nil {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
-			response.FailDefMsg(c, errs.FileTooLarge, "图标不能超过 512KB")
+			response.FailDefMsg(c, errs.FileTooLarge, iconTooLargeMessage(purposeHint))
 			return
 		}
 		response.FailDef(c, errs.FileMissing)
@@ -247,18 +254,22 @@ func UploadAdminIcon(c *gin.Context) {
 	}
 	defer f.Close()
 
-	purpose, ok := iconsvc.NormalizePurpose(c.PostForm("purpose"))
+	rawPurpose := c.PostForm("purpose")
+	if strings.TrimSpace(rawPurpose) == "" {
+		rawPurpose = c.Query("purpose")
+	}
+	purpose, ok := iconsvc.NormalizePurpose(rawPurpose)
 	if !ok {
 		response.FailDef(c, errs.InvalidParam.WithMessage("图片用途不合法"))
 		return
 	}
 	rec, err := iconsvc.SaveWithPurpose(c.Request.Context(), f, fh.Size, uid, purpose)
 	if err != nil {
-		response.FailDef(c, iconFailDefOf(err))
+		response.FailDef(c, iconFailDefOf(err, purpose))
 		return
 	}
 	audit.RecordOrWarn(db.DB, uid, audit.ActionIconUpload, "icon", rec.ID,
-		gin.H{"mime": rec.MIME, "size": rec.Size})
+		gin.H{"mime": rec.MIME, "size": rec.Size, "purpose": rec.Purpose})
 	token := brandicon.UploadToken(rec.ID)
 	response.OK(c, gin.H{
 		"id": rec.ID, "icon": token, "purpose": rec.Purpose,
@@ -272,24 +283,38 @@ func UploadAdminIcon(c *gin.Context) {
 	})
 }
 
+func iconTooLargeMessage(purpose string) string {
+	if purpose == iconsvc.PurposeAdBanner {
+		return "广告图片不能超过 5MB"
+	}
+	return "图标不能超过 512KB"
+}
+
 // iconFailDefOf 把图标域错误映射为对外错误码。
 //
 // 复用文件域的码（415/413/400/502 语义完全一致），只把**文案**换成图标口径：
 // 运营看到「不支持的文件类型」时不知道该传什么，
 // 而「图标只支持 PNG / JPEG / WebP」是可以直接照做的。
-func iconFailDefOf(err error) errs.Def {
+func iconFailDefOf(err error, purpose string) errs.Def {
+	ad := purpose == iconsvc.PurposeAdBanner
 	switch {
 	case errors.Is(err, iconsvc.ErrEmpty):
 		return errs.FileEmpty.WithMessage("请选择一个图片文件")
 	case errors.Is(err, iconsvc.ErrTooLarge):
 		// 与 MaxBytesReader 分支同一句话：同一类失败给出两个说法，
 		// 运营会以为是两个问题（一个大、一个"格式不对"）。
-		return errs.FileTooLarge.WithMessage("图标不能超过 512KB")
+		return errs.FileTooLarge.WithMessage(iconTooLargeMessage(purpose))
 	case errors.Is(err, iconsvc.ErrTypeUnsupported):
+		if ad {
+			return errs.FileTypeUnsupported.WithMessage("广告图片只支持 PNG / JPEG / WebP")
+		}
 		return errs.FileTypeUnsupported.WithMessage("图标只支持 PNG / JPEG / WebP")
 	case errors.Is(err, iconsvc.ErrEdgeTooLarge):
 		// 与 ErrTooLarge 分开说：两者的处置动作完全不同（一个去压缩/缩小，一个去裁剪），
 		// 合成「文件太大」会让人反复压体积却依然传不上去（纯色图压完还是那么像素多）。
+		if ad {
+			return errs.FileTooLarge.WithMessage("广告图片边长不能超过 4096px，请缩小后再上传")
+		}
 		return errs.FileTooLarge.WithMessage("图标边长不能超过 1024px，请缩小后再上传")
 	case errors.Is(err, iconsvc.ErrStorageNotConfigured):
 		return errs.StorageNotConfigured

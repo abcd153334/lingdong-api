@@ -836,6 +836,9 @@ func IsProtocolSurface(path string) bool {
 		return true
 	case path == "/dashboard", strings.HasPrefix(path, "/dashboard/"):
 		return true
+	case path == "/api/canvas-llm", strings.HasPrefix(path, "/api/canvas-llm/"):
+		// 执行节点对话网关是 OpenAI 兼容协议面：错误体与 panic 兜底必须是协议信封。
+		return true
 	}
 	return false
 }

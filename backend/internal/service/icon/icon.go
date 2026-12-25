@@ -58,9 +58,26 @@ const MaxListLimit = 200
 // 图片用途：图标库选择器只列 PurposeIcon；品牌二维码用 PurposeBrandQR 隔离，
 // 避免运营上传的二维码出现在模型/渠道/供应商/应用图标选择器里。
 const (
-	PurposeIcon    = "icon"
-	PurposeBrandQR = "brand_qr"
+	PurposeIcon     = "icon"
+	PurposeBrandQR  = "brand_qr"
+	PurposeAdBanner = "ad_banner"
 )
+
+// 广告图片限额（首页通栏/卡片位使用）：比图标更宽更高，但仍受内存与解码保护。
+const (
+	AdBannerMaxBytes = 5 << 20
+	AdBannerMaxEdge  = 4096
+)
+
+// MaxBytesLimit 是所有用途中的最大单图上限，供 controller 先设 MaxBytesReader 总上限。
+const MaxBytesLimit = AdBannerMaxBytes
+
+func limitsOf(purpose string) (maxBytes int64, maxEdge int) {
+	if purpose == PurposeAdBanner {
+		return AdBannerMaxBytes, AdBannerMaxEdge
+	}
+	return MaxBytes, MaxEdge
+}
 
 // NormalizePurpose 把外部传入的 purpose 归一为白名单值；非法返回 false。
 func NormalizePurpose(raw string) (string, bool) {
@@ -69,6 +86,8 @@ func NormalizePurpose(raw string) (string, bool) {
 		return PurposeIcon, true
 	case PurposeBrandQR:
 		return PurposeBrandQR, true
+	case PurposeAdBanner:
+		return PurposeAdBanner, true
 	default:
 		return "", false
 	}
@@ -112,17 +131,18 @@ func SaveWithPurpose(ctx context.Context, r io.Reader, size int64, uid uint64, p
 	if !ok {
 		purpose = PurposeIcon
 	}
+	maxBytes, maxEdge := limitsOf(purpose)
 	// 先用声明大小挡一次：超大文件不必读进内存。
-	if size > MaxBytes {
+	if size > maxBytes {
 		return nil, ErrTooLarge
 	}
-	// 按 MaxBytes+1 截断读取：既能拿到 sha256（流式 Put 之后再算就得读两遍对象），
+	// 按 maxBytes+1 截断读取：既能拿到 sha256（流式 Put 之后再算就得读两遍对象），
 	// 又能在"声明 1KB 实际 1GB"时立刻停手。
-	body, err := io.ReadAll(io.LimitReader(r, MaxBytes+1))
+	body, err := io.ReadAll(io.LimitReader(r, maxBytes+1))
 	if err != nil {
 		return nil, err
 	}
-	if int64(len(body)) > MaxBytes {
+	if int64(len(body)) > maxBytes {
 		return nil, ErrTooLarge
 	}
 	// 空文件先于类型判定：空内容的正确答复是「文件为空」，
@@ -137,14 +157,14 @@ func SaveWithPurpose(ctx context.Context, r io.Reader, size int64, uid uint64, p
 	// 尺寸校验放在去重与落存储**之前**：一个 8000×8000 的纯色图能被 sha256 去重
 	// 命中（同一张图传过），于是"先查重"会让它一路返回成功、连对象都不用写 ——
 	// 校验被彻底绕过。放在类型判定之后是因为需要知道是哪个格式才能解析尺寸。
-	if w, h, ok := upload.ImageSize(body); ok && (w > MaxEdge || h > MaxEdge) {
+	if w, h, ok := upload.ImageSize(body); ok && (w > maxEdge || h > maxEdge) {
 		return nil, ErrEdgeTooLarge
 	}
 	sum := sha256.Sum256(body)
 	sha := hex.EncodeToString(sum[:])
 
-	// 幂等：同一张图重复上传直接复用已有行（运营会重复点，也常有同一 logo 的多个副本）。
-	if row, err := bySHA(ctx, sha); err != nil {
+	// 幂等：同一用途下同一张图重复上传直接复用已有行；不同用途互不复用。
+	if row, err := bySHA(ctx, purpose, sha); err != nil {
 		return nil, err
 	} else if row != nil {
 		return row, nil
@@ -178,11 +198,11 @@ func SaveWithPurpose(ctx context.Context, r io.Reader, size int64, uid uint64, p
 		"storage_backend": rec.StorageBackend, "storage_bucket": rec.StorageBucket,
 	}).Error
 	if err != nil {
-		// 并发上传同一张图：另一路先插入了同 sha 的行（uq_icons_sha256）。
+		// 并发上传同一张图：另一路先插入了同 (purpose, sha256) 的行（uq_icons_purpose_sha256）。
 		// 判据只用 pgerr.IsUnique（项目铁律：三种错误形态都要认）。
 		if pgerr.IsUnique(err) {
 			_ = deleteVerified(ctx, ref)
-			if row, e := bySHA(ctx, sha); e == nil && row != nil {
+			if row, e := bySHA(ctx, purpose, sha); e == nil && row != nil {
 				return row, nil
 			}
 		}
@@ -263,6 +283,27 @@ func Validate(ctx context.Context, raw string) (string, error) {
 	return token, nil
 }
 
+// ValidateForPurpose 在 Validate 基础上要求上传图片的 purpose 与调用场景一致。
+// 用于广告等严格隔离用途；内置图标令牌不满足 upload: 前缀要求会被拒绝。
+func ValidateForPurpose(ctx context.Context, raw, purpose string) (string, error) {
+	token, err := brandicon.Normalize(raw)
+	if err != nil {
+		return "", err
+	}
+	id, ok := brandicon.UploadID(token)
+	if !ok {
+		return "", brandicon.ErrInvalid
+	}
+	row, err := Get(ctx, id)
+	if err != nil {
+		return "", err
+	}
+	if row.Purpose != purpose {
+		return "", ErrNotFound
+	}
+	return token, nil
+}
+
 // Get 按 id 取一行（不做存储访问）。
 func Get(ctx context.Context, id string) (*model.Icon, error) {
 	var row model.Icon
@@ -296,9 +337,9 @@ func List(ctx context.Context, limit int) ([]model.Icon, error) {
 //
 // 未命中返回 (nil, nil) 而不是错误：调用方要把"没有"与"查失败"分开处理，
 // 合成一个 error 会让正常的新上传变成 500。
-func bySHA(ctx context.Context, sha string) (*model.Icon, error) {
+func bySHA(ctx context.Context, purpose, sha string) (*model.Icon, error) {
 	var row model.Icon
-	if err := db.DB.WithContext(ctx).Where("sha256 = ?", sha).Limit(1).Find(&row).Error; err != nil {
+	if err := db.DB.WithContext(ctx).Where("purpose = ? AND sha256 = ?", purpose, sha).Limit(1).Find(&row).Error; err != nil {
 		return nil, err
 	}
 	if row.ID == "" {

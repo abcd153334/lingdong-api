@@ -112,6 +112,10 @@ import type {
   AdminAppNotice,
   AppNoticePayload,
   AppNoticeUpdatePayload,
+  AdminAppAd,
+  AdminHomeAdSlot,
+  AppAdPayload,
+  AppAdUpdatePayload,
   AdminAppRelease,
   AdminAppReleasePage,
   AppReleasePayload,
@@ -152,6 +156,9 @@ export const queryKeys = {
   adminAppNotices: (id: number, params: AdminAppNoticesParams) =>
     ["admin", "apps", id, "notices", params] as const,
   adminAppNoticesAll: (id: number) => ["admin", "apps", id, "notices"] as const,
+  adminAppAds: (id: number, params: AdminAppAdsParams) =>
+    ["admin", "apps", id, "ads", params] as const,
+  adminAppAdsAll: (id: number) => ["admin", "apps", id, "ads"] as const,
   adminAppReleases: (id: number, params: AdminAppReleasesParams) =>
     ["admin", "apps", id, "releases", params] as const,
   adminAppReleasesAll: (id: number) => ["admin", "apps", id, "releases"] as const,
@@ -2578,6 +2585,10 @@ export interface AdminAppKeysParams extends PageQuery {}
 
 export interface AdminAppNoticesParams extends PageQuery {}
 
+export interface AdminAppAdsParams extends PageQuery {
+  slot?: AdminHomeAdSlot | "";
+}
+
 export interface AdminAppReleasesParams extends PageQuery {
   status?: number;
 }
@@ -2891,6 +2902,79 @@ export function useDeleteAppNoticeMutation() {
     onSuccess: (_data, { id }) => {
       void qc.invalidateQueries({ queryKey: queryKeys.adminAppNoticesAll(id) });
       void qc.invalidateQueries({ queryKey: queryKeys.adminAppListAll });
+    },
+  });
+}
+
+/** 应用首页广告（管理台视角，含已停用）。 */
+export function useAdminAppAdsQuery(id: number, params: AdminAppAdsParams, enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.adminAppAds(id, params),
+    queryFn: () => apiClient.getPage<AdminAppAd>(`/admin/apps/${id}/ads`, { ...params }),
+    enabled: enabled && id > 0,
+    placeholderData: (previous) => previous,
+  });
+}
+
+export function useCreateAppAdMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, payload }: { id: number; payload: AppAdPayload }) =>
+      apiClient.post<AdminAppAd>(`/admin/apps/${id}/ads`, payload),
+    onSuccess: (_data, { id }) => {
+      void qc.invalidateQueries({ queryKey: queryKeys.adminAppAdsAll(id) });
+    },
+  });
+}
+
+export function useUpdateAppAdMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, aid, payload }: { id: number; aid: number; payload: AppAdUpdatePayload }) =>
+      apiClient.put<void>(`/admin/apps/${id}/ads/${aid}`, payload),
+    onSuccess: (_data, { id }) => {
+      void qc.invalidateQueries({ queryKey: queryKeys.adminAppAdsAll(id) });
+    },
+  });
+}
+
+export function useSetAppAdStatusMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, aid, enabled }: { id: number; aid: number; enabled: boolean }) =>
+      apiClient.patch<void>(`/admin/apps/${id}/ads/${aid}/status`, { enabled }),
+    onSuccess: (_data, { id }) => {
+      void qc.invalidateQueries({ queryKey: queryKeys.adminAppAdsAll(id) });
+    },
+  });
+}
+
+export function useDeleteAppAdMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, aid }: { id: number; aid: number }) =>
+      apiClient.delete<void>(`/admin/apps/${id}/ads/${aid}`),
+    onSuccess: (_data, { id }) => {
+      void qc.invalidateQueries({ queryKey: queryKeys.adminAppAdsAll(id) });
+    },
+  });
+}
+
+/** 上传广告图片：query 带 purpose 供后端在解析 multipart 前确定 5MB 限额。 */
+export function useUploadAdImageMutation() {
+  return useMutation({
+    mutationFn: (file: File) => {
+      const form = new FormData();
+      form.append("file", file);
+      form.append("purpose", "ad_banner");
+      return upload<{
+        id: string;
+        icon: string;
+        url: string;
+        mime: string;
+        size: number;
+        created_at: number;
+      }>("/admin/icons?purpose=ad_banner", form);
     },
   });
 }

@@ -3,21 +3,24 @@ package upload
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
+	"go.uber.org/zap"
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 
 	"lingdong-api/internal/db"
 	"lingdong-api/internal/model"
 	"lingdong-api/internal/pkg/groupcfg"
+	"lingdong-api/internal/pkg/logger"
 	"lingdong-api/internal/pkg/ulid"
 	"lingdong-api/internal/pkg/uploadcfg"
 	"lingdong-api/internal/service/storage"
+	"lingdong-api/internal/service/storageusage"
 )
 
 // 长期存储域错误（由 controller 映射到 errs 文件域错误码）。
@@ -26,7 +29,48 @@ var (
 	ErrLongTermStorageDisabled = errors.New("该分组未分配长期存储")
 	// ErrLongTermQuotaExceeded 表示写入后超过分组容量上限。
 	ErrLongTermQuotaExceeded = errors.New("长期存储容量已满")
+	// ErrLongTermInUse 表示长期文件仍被素材库/对话附件引用，不允许直接删除。
+	ErrLongTermInUse = errors.New("该文件正被业务使用，请从来源删除")
 )
+
+// LongTermInUseError 携带引用来源名称（素材库/对话附件），用于返回明确提示。
+type LongTermInUseError struct {
+	Source string
+}
+
+func (e *LongTermInUseError) Error() string {
+	if e.Source == "" {
+		return ErrLongTermInUse.Error()
+	}
+	return fmt.Sprintf("该文件正被%s使用，请从来源删除", e.Source)
+}
+
+// Is 让 errors.Is(err, ErrLongTermInUse) 成立。
+func (e *LongTermInUseError) Is(target error) bool { return target == ErrLongTermInUse }
+
+// mapStorageUsageErr 把存储账本错误映射为上传域既有错误类型（保留原始数字供动态文案）。
+func mapStorageUsageErr(err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, storageusage.ErrStorageDisabled) {
+		return fmt.Errorf("%w: %w", ErrLongTermStorageDisabled, err)
+	}
+	if errors.Is(err, storageusage.ErrQuotaExceeded) {
+		return fmt.Errorf("%w: %w", ErrLongTermQuotaExceeded, err)
+	}
+	return err
+}
+
+// normalizeLongTermOrigin 只接受已知来源，未知/空值一律归到 openapi。
+func normalizeLongTermOrigin(origin string) string {
+	switch origin {
+	case model.LongTermOriginMediaLibrary, model.LongTermOriginChatAttachment, model.LongTermOriginOpenAPI:
+		return origin
+	default:
+		return model.LongTermOriginOpenAPI
+	}
+}
 
 // longTermConcurrencyPrefix 是长期存储并发闸的 Redis 键前缀。
 //
@@ -47,17 +91,6 @@ type LongTermItem struct {
 	CreatedAt        time.Time `json:"created_at"`
 	ExpiresAt        time.Time `json:"expires_at"`
 	RemainingSeconds int64     `json:"remaining_seconds"`
-}
-
-// LongTermUsage 是账号维度的长期存储用量（用户端与管理台共用同一口径）。
-type LongTermUsage struct {
-	Enabled        bool   `json:"enabled"`
-	Group          string `json:"group"`
-	QuotaMB        int64  `json:"quota_mb"`
-	RetentionDays  int64  `json:"retention_days"`
-	UsedBytes      int64  `json:"used_bytes"`
-	RemainingBytes int64  `json:"remaining_bytes"`
-	FileCount      int64  `json:"file_count"`
 }
 
 // LongTermDirect 是 `/sf/` 直链取回所需的记录与内容流。
@@ -97,8 +130,7 @@ func CreateLongTerm(ctx context.Context, in CreateInput) (*model.LongTermFile, e
 	if err != nil {
 		return nil, err
 	}
-	policy, ok := groupcfg.StoragePolicy(group)
-	if !ok {
+	if _, ok := groupcfg.StoragePolicy(group); !ok {
 		return nil, ErrLongTermStorageDisabled
 	}
 
@@ -132,9 +164,12 @@ func CreateLongTerm(ctx context.Context, in CreateInput) (*model.LongTermFile, e
 	token := ulid.New()
 	key := longTermStorageKey(in.UserID, id, token, safeName)
 
-	// 非权威预检：用压缩后的实际大小尽早拒绝，避免白写对象。
-	if err := checkLongTermQuota(db.DB.WithContext(ctx), in.UserID, size, policy.StorageMB<<20); err != nil {
-		return nil, err
+	// 非权威预检：用压缩后的实际大小尽早拒绝，避免白写对象。权威校验在事务内。
+	if err := storageusage.PreflightUpload(ctx, in.UserID, size); err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrNotFound
+		}
+		return nil, mapStorageUsageErr(err)
 	}
 
 	// 版本控制桶下删除只产生删除标记：写进去就永远删不掉。写入前拦住。
@@ -154,28 +189,23 @@ func CreateLongTerm(ctx context.Context, in CreateInput) (*model.LongTermFile, e
 	rec := &model.LongTermFile{
 		ID: id, UserID: in.UserID, KeyID: in.KeyID,
 		Filename: truncateRunes(name, 255), SafeName: safeName,
-		SizeBytes: size, ContentType: mime,
+		SizeBytes: size, ContentType: mime, Origin: normalizeLongTermOrigin(in.Origin),
 		StorageBackend: ref.Backend, StorageBucket: ref.Bucket, StorageKey: ref.Key,
-		CreatedAt: now, ExpiresAt: now.Add(time.Duration(policy.RetentionDays) * 24 * time.Hour),
+		CreatedAt: now,
 	}
 
 	txErr := db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		// 锁用户行：并发上传在这里串行化，后到者能看到先到者已插入的行。
-		var u model.User
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-			Select("id", `"group"`).First(&u, in.UserID).Error; err != nil {
-			return err
-		}
+		// 事务内做权威配额校验：advisory 锁串行化同用户并发写入，并覆盖项目可计费占用。
 		// 分组可能在压缩期间被管理员改掉：以事务内读到的策略为准。
-		p, ok := groupcfg.StoragePolicy(u.Group)
-		if !ok {
-			return ErrLongTermStorageDisabled
-		}
-		if err := checkLongTermQuota(tx, in.UserID, size, p.StorageMB<<20); err != nil {
-			return err
+		p, err := storageusage.EnsureLongTermUploadTx(tx, in.UserID, size)
+		if err != nil {
+			return mapStorageUsageErr(err)
 		}
 		rec.ExpiresAt = now.Add(time.Duration(p.RetentionDays) * 24 * time.Hour)
-		return tx.Create(rec).Error
+		if err := tx.Create(rec).Error; err != nil {
+			return err
+		}
+		return storageusage.EnqueueUsageChanged(tx, in.UserID)
 	})
 	if txErr != nil {
 		if _, derr := storage.DeleteRefVerified(ctx, ref); derr != nil {
@@ -274,6 +304,17 @@ func deleteLongTerm(ctx context.Context, id string, scope Scope, allowExpired bo
 	if !allowExpired && !rec.ExpiresAt.After(time.Now()) {
 		return ErrNotFound
 	}
+	// 删除守卫：非开放接口文件仍被素材库/对话附件引用时禁止直删，必须从来源删除。
+	// 强制删除（素材/对话释放、待清理任务）由内部流程在删除 owner 行后调用，不走守卫。
+	if !allowExpired {
+		source, gerr := longTermReferencingSource(ctx, &rec)
+		if gerr != nil {
+			return gerr
+		}
+		if source != "" {
+			return &LongTermInUseError{Source: source}
+		}
+	}
 	if _, derr := storage.DeleteRefVerified(ctx, storage.Ref{
 		Backend: rec.StorageBackend, Bucket: rec.StorageBucket, Key: rec.StorageKey,
 	}); derr != nil {
@@ -282,42 +323,61 @@ func deleteLongTerm(ctx context.Context, id string, scope Scope, allowExpired bo
 		}
 		return ErrStorageUnavailable
 	}
-	return db.DB.WithContext(ctx).Delete(&model.LongTermFile{}, "id = ?", id).Error
+	return db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Delete(&model.LongTermFile{}, "id = ?", id).Error; err != nil {
+			return err
+		}
+		return storageusage.EnqueueUsageChanged(tx, rec.UserID)
+	})
 }
 
-// LongTermUsageOf 返回账号维度的长期存储用量（用户端与管理台共用）。
-func LongTermUsageOf(ctx context.Context, userID uint64) (LongTermUsage, error) {
-	group, err := longTermUserGroup(ctx, userID)
-	if err != nil {
-		return LongTermUsage{}, err
+// longTermReferencingSource 返回仍在引用该长期文件的业务来源名称（无引用/开放接口为空）。
+func longTermReferencingSource(ctx context.Context, rec *model.LongTermFile) (string, error) {
+	check := func(table string) (bool, error) {
+		var exists bool
+		err := db.DB.WithContext(ctx).Raw(
+			`SELECT EXISTS(SELECT 1 FROM `+table+` WHERE longterm_file_id = ?)`, rec.ID).Scan(&exists).Error
+		return exists, err
 	}
-	if strings.TrimSpace(group) == "" {
-		group = "default"
-	}
-	out := LongTermUsage{Group: group}
-	policy, ok := groupcfg.StoragePolicy(group)
-	if ok {
-		out.Enabled = true
-		out.QuotaMB = policy.StorageMB
-		out.RetentionDays = policy.RetentionDays
-	}
-	var row struct {
-		Used int64
-		Cnt  int64
-	}
-	if err := db.DB.WithContext(ctx).Model(&model.LongTermFile{}).
-		Select("COALESCE(SUM(size_bytes),0) AS used, COUNT(*) AS cnt").
-		Where("user_id = ? AND expires_at > ?", userID, time.Now()).
-		Scan(&row).Error; err != nil {
-		return LongTermUsage{}, err
-	}
-	out.UsedBytes = row.Used
-	out.FileCount = row.Cnt
-	if ok {
-		quotaBytes := policy.StorageMB << 20
-		if row.Used < quotaBytes {
-			out.RemainingBytes = quotaBytes - row.Used
+	switch rec.Origin {
+	case model.LongTermOriginOpenAPI:
+		return "", nil
+	case model.LongTermOriginMediaLibrary:
+		ok, err := check("canvas_media_items")
+		if err != nil || !ok {
+			return "", err
 		}
+		return "素材库", nil
+	case model.LongTermOriginChatAttachment:
+		ok, err := check("llm_chat_attachments")
+		if err != nil || !ok {
+			return "", err
+		}
+		return "对话附件", nil
+	default:
+		// 历史/异常来源：两张 owner 表都确认一遍，避免被当作开放接口文件误删。
+		if ok, err := check("canvas_media_items"); err != nil {
+			return "", err
+		} else if ok {
+			return "素材库", nil
+		}
+		if ok, err := check("llm_chat_attachments"); err != nil {
+			return "", err
+		} else if ok {
+			return "对话附件", nil
+		}
+		return "", nil
+	}
+}
+
+// LongTermUsageOf 返回账号维度的统一存储用量（用户端与管理台共用同一口径）。
+func LongTermUsageOf(ctx context.Context, userID uint64) (storageusage.UsageSnapshot, error) {
+	out, err := storageusage.Snapshot(ctx, userID)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return storageusage.UsageSnapshot{}, ErrNotFound
+		}
+		return storageusage.UsageSnapshot{}, err
 	}
 	return out, nil
 }
@@ -340,8 +400,9 @@ func PurgeExpiredLongTerm(ctx context.Context, batch int) (storage.PurgeStats, e
 			out := make([]storage.PurgeRow, 0, len(rows))
 			for i := range rows {
 				out = append(out, storage.PurgeRow{
-					ID:    rows[i].ID,
-					Bytes: rows[i].SizeBytes,
+					ID:     rows[i].ID,
+					Bytes:  rows[i].SizeBytes,
+					UserID: rows[i].UserID,
 					Ref: storage.Ref{
 						Backend: rows[i].StorageBackend,
 						Bucket:  rows[i].StorageBucket,
@@ -354,6 +415,17 @@ func PurgeExpiredLongTerm(ctx context.Context, batch int) (storage.PurgeStats, e
 		DeleteRow: func(ctx context.Context, id string) (int64, error) {
 			res := db.DB.WithContext(ctx).Delete(&model.LongTermFile{}, "id = ?", id)
 			return res.RowsAffected, res.Error
+		},
+		AfterDelete: func(ctx context.Context, row storage.PurgeRow) {
+			if row.UserID == 0 {
+				return
+			}
+			if err := db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+				return storageusage.EnqueueUsageChanged(tx, row.UserID)
+			}); err != nil {
+				logger.L().Warn("长期到期清理后入队用量事件失败",
+					zap.Uint64("user_id", row.UserID), zap.Error(err))
+			}
 		},
 		Blocked: func(ctx context.Context) (map[string]int64, error) {
 			return countBlockedLongTerm(ctx, usable)
@@ -480,23 +552,6 @@ func longTermUserGroup(ctx context.Context, userID uint64) (string, error) {
 		return "", err
 	}
 	return u.Group, nil
-}
-
-// checkLongTermQuota 统计未过期长期文件的在存容量并校验本次写入。
-func checkLongTermQuota(gdb *gorm.DB, userID uint64, incoming, quotaBytes int64) error {
-	if quotaBytes <= 0 {
-		return ErrLongTermStorageDisabled
-	}
-	var used int64
-	if err := gdb.Model(&model.LongTermFile{}).
-		Where("user_id = ? AND expires_at > ?", userID, time.Now()).
-		Select("COALESCE(SUM(size_bytes),0)").Scan(&used).Error; err != nil {
-		return err
-	}
-	if used+incoming > quotaBytes {
-		return ErrLongTermQuotaExceeded
-	}
-	return nil
 }
 
 // countBlockedLongTerm 统计到期但没进候选集的行，按原因分档。

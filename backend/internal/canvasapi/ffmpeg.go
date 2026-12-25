@@ -83,6 +83,13 @@ func ffmpegExecute(c *gin.Context) {
 	}
 	_ = json.Unmarshal(in.Operation, &operation)
 	priority := ffmpegPriority(operation.Method)
+	// 只读探测不写项目文件；导出等落文件方法在创建任务前做存储容量预检。
+	if _, query := ffmpegQueryMethods[strings.TrimSpace(operation.Method)]; !query {
+		if err := checkProjectStorageTaskGate(c.Request.Context(), p.ID); err != nil {
+			failErr(c, err)
+			return
+		}
+	}
 	request := gin.H{
 		"directory": in.Directory,
 		"requestId": in.RequestID,

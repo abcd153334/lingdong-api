@@ -66,7 +66,7 @@
 | S2–S3 | [资产设计](skill://video-methods/references/workflow/methods/assetDesign.md) 四（仅封面） | 素材按局、角色、情绪分桶，标可用、待修、废片 |
 | S4 | — | 不做逐镜生成；按音乐打点写卡点表：强拍放击杀，弱拍放走位 |
 | S5 | [画布与交付](skill://video-methods/references/workflow/methods/canvasAndDelivery.md) 三 | 粗剪 → 卡点 → 变速 → 转场 |
-| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 二；[脚本与口播](skill://video-methods/references/workflow/methods/scriptsAndNarration.md) 六 | 原声优先，配乐压到不抢戏 |
+| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 零、二；[脚本与口播](skill://video-methods/references/workflow/methods/scriptsAndNarration.md) 六 | 原声优先，配乐压到不抢戏 |
 
 本类目用不上：故事与剧作、分段与装配、表演与动作。
 

@@ -65,7 +65,7 @@
 | S2–S3 | — | 素材按角色与情绪分桶；不做资产板 |
 | S4 | [镜头设计](skill://video-methods/references/workflow/methods/shotDesign.md) 四；[提示词写法](skill://video-methods/references/workflow/methods/promptWriting.md) 二 | 只给补的转场与示意镜写提示词；按速度打点写卡点表，同时标每段时长 |
 | S5 | [画布与交付](skill://video-methods/references/workflow/methods/canvasAndDelivery.md) 三 | 粗排 → 卡点 → 变速 → 转场；弱镜直接换，不硬凑 |
-| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 三 | 音乐为主，音效点题 |
+| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 零、三 | 音乐为主，音效点题 |
 
 本类目用不上：故事与剧作、资产设计、表演与动作、分段与装配。
 

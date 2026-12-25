@@ -28,12 +28,9 @@ func validateCanvasRefs(element *modelcontract.ModelElement, in canvasMediaInput
 			return err
 		}
 		if in.Mask != nil {
-			// 透明蒙版编辑的唯一能力判据是契约 image.editMask（由模型能力配置编译）。
+			// 透明蒙版编辑的唯一能力判据是契约 image.edit（支持图片编辑即支持透明蒙版/坐标协议）。
 			if caps.Image == nil || !caps.Image.Edit {
 				return fmt.Errorf("当前模型未开启图片编辑能力，请更换模型或调整模型能力配置")
-			}
-			if caps.Image.EditMask == nil || !*caps.Image.EditMask {
-				return fmt.Errorf("当前模型不支持透明蒙版编辑，请更换模型或调整模型能力配置")
 			}
 			if len(in.Images) == 0 {
 				return fmt.Errorf("透明蒙版编辑需要提供源图")

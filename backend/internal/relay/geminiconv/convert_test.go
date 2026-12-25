@@ -2,6 +2,7 @@ package geminiconv
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -47,6 +48,27 @@ func TestToUpstreamBasic(t *testing.T) {
 	}
 	if got["seed"] != float64(7) {
 		t.Fatalf("seed 应透传: %+v", got)
+	}
+}
+
+func TestToUpstreamThinkingBudget(t *testing.T) {
+	cases := map[int64]string{0: "none", 4096: "low", 8192: "medium", 32768: "high"}
+	for budget, want := range cases {
+		body := fmt.Sprintf(
+			`{"contents":[{"role":"user","parts":[{"text":"hi"}]}],"generationConfig":{"thinkingConfig":{"thinkingBudget":%d}}}`,
+			budget,
+		)
+		out, err := Codec{Model: "m"}.ToUpstream([]byte(body))
+		if err != nil {
+			t.Fatalf("budget=%d 转换失败: %v", budget, err)
+		}
+		var got map[string]any
+		if err := json.Unmarshal(out, &got); err != nil {
+			t.Fatalf("budget=%d 输出解析失败: %v", budget, err)
+		}
+		if got["reasoning_effort"] != want {
+			t.Fatalf("budget=%d reasoning_effort=%v，期望 %q", budget, got["reasoning_effort"], want)
+		}
 	}
 }
 

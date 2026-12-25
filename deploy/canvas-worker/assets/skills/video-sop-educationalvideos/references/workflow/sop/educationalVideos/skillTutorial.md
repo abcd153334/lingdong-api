@@ -71,7 +71,7 @@
 | S2–S3 | [资产设计](skill://video-methods/references/workflow/methods/assetDesign.md) 一、三（道具）、七（变体）；[光与色](skill://video-methods/references/workflow/methods/lightingAndColor.md) 三、六 | 材料按三态做变体；台面光均匀、无硬阴影遮挡操作区 |
 | S4 | [分段与装配](skill://video-methods/references/workflow/methods/segmentationAndAssembly.md) 四、八；[镜头设计](skill://video-methods/references/workflow/methods/shotDesign.md) 二、四、七；[表演与动作](skill://video-methods/references/workflow/methods/actingAndMovement.md) 五、十 | 一步一镜，镜内按"进入 → 操作 → 停在结果"三拍写；俯拍写死"手从画面哪一侧进入、初始在哪"；俯拍给高度（"距台面 40 厘米垂直向下"）；默认机位固定 |
 | S5 | [生成与返修](skill://video-methods/references/workflow/methods/generationAndRevision.md) 一 | 先做最难那一步，能看清再补简单步 |
-| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 九；[脚本与口播](skill://video-methods/references/workflow/methods/scriptsAndNarration.md) 四、六 | 口播一步一句、每句 ≤ 20 字，句间留 0.3–0.5 秒；关键数字（温度、时长、比例）单独一屏 |
+| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 零、九；[脚本与口播](skill://video-methods/references/workflow/methods/scriptsAndNarration.md) 四、六 | 口播一步一句、每句 ≤ 20 字，句间留 0.3–0.5 秒；关键数字（温度、时长、比例）单独一屏 |
 
 本类目用不上：故事与剧作。
 

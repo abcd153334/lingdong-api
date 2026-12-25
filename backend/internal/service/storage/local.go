@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 )
 
 // ---------- 本地磁盘（none） ----------
@@ -16,7 +17,14 @@ import (
 //
 // 它**不读 storage 配置**：配置坏掉时仍要能读本地对象（For("none") 永远可构建），
 // 这也是它取代旧 Local() 回落的原因 —— 韧性没有降低，但回落路径只有一条。
-type localStore struct{ root string }
+type localStore struct {
+	root string
+	// 列举快照：一次 WalkDir 建索引，后续分页（GC 每个前缀多页）只做二分过滤，
+	// 避免每页全盘遍历导致 O(N²)。快照在 store 实例生命周期内有效（Active/ForRef 每次新建实例）。
+	listOnce    sync.Once
+	listEntries []ListedObject
+	listErr     error
+}
 
 func (s *localStore) Name() string { return "none" }
 
@@ -66,45 +74,60 @@ func (s *localStore) List(_ context.Context, prefix, marker string, limit int) (
 	if limit <= 0 {
 		limit = 500
 	}
-	var keys []string
-	err := filepath.WalkDir(s.root, func(p string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return nil
-		}
-		rel, rerr := filepath.Rel(s.root, p)
-		if rerr != nil {
-			return nil
-		}
-		key := filepath.ToSlash(rel)
-		if strings.HasPrefix(key, prefix) && key > marker {
-			keys = append(keys, key)
-		}
-		return nil
-	})
+	entries, err := s.snapshotEntries()
 	if err != nil {
-		if os.IsNotExist(err) {
-			return ListPage{}, nil
-		}
 		return ListPage{}, err
 	}
-	sort.Strings(keys)
 	page := ListPage{}
-	for _, key := range keys {
+	// entries 按 Key 递增排序：从第一个 key > marker 的位置开始过滤前缀。
+	start := sort.Search(len(entries), func(i int) bool { return entries[i].Key > marker })
+	for i := start; i < len(entries); i++ {
+		obj := entries[i]
+		if !strings.HasPrefix(obj.Key, prefix) {
+			continue
+		}
 		if len(page.Objects) >= limit {
 			page.Next = page.Objects[len(page.Objects)-1].Key
 			break
 		}
-		p, err := s.path(key)
-		if err != nil {
-			continue
-		}
-		st, err := os.Stat(p)
-		if err != nil {
-			continue
-		}
-		page.Objects = append(page.Objects, ListedObject{Key: key, Size: st.Size(), ModTime: st.ModTime()})
+		page.Objects = append(page.Objects, obj)
 	}
 	return page, nil
+}
+
+// snapshotEntries 一次性枚举并排序本地全部对象（store 实例内缓存，供分页复用）。
+func (s *localStore) snapshotEntries() ([]ListedObject, error) {
+	s.listOnce.Do(func() {
+		var out []ListedObject
+		err := filepath.WalkDir(s.root, func(p string, d os.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return nil
+			}
+			rel, rerr := filepath.Rel(s.root, p)
+			if rerr != nil {
+				return nil
+			}
+			info, ierr := d.Info()
+			if ierr != nil {
+				return nil
+			}
+			out = append(out, ListedObject{
+				Key: filepath.ToSlash(rel), Size: info.Size(), ModTime: info.ModTime(),
+			})
+			return nil
+		})
+		if err != nil {
+			if os.IsNotExist(err) {
+				s.listEntries = nil
+				return
+			}
+			s.listErr = err
+			return
+		}
+		sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
+		s.listEntries = out
+	})
+	return s.listEntries, s.listErr
 }
 
 func (s *localStore) path(key string) (string, error) {

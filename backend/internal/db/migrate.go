@@ -465,6 +465,12 @@ func RunMigrations(gdb *gorm.DB) error {
 		return fmt.Errorf("M71 帮助文档链接迁移: %w", helpErr)
 	}
 	LogAppHelpURL(helpRep)
+	// M72：按 owner 表回填 longterm_files.origin（只追加列，幂等）。
+	originRep, originErr := MigrateLongTermOrigin(gdb, false)
+	if originErr != nil {
+		return originErr
+	}
+	LogLongTermOrigin(originRep)
 	return nil
 }
 
@@ -484,6 +490,7 @@ func models() []any {
 		// 应用级后台的数据：公告与版本发布。均为硬删（版本用 status=3 撤回），
 		// 只有归属列 app_id，不需要额外的关联表。
 		&model.AppNotice{},
+		&model.AppAd{},
 		&model.AppRelease{},
 		&model.Model{},
 		// ModelCapabilityConfig 是管理员唯一的能力规则输入；ModelContract 是编译产物。

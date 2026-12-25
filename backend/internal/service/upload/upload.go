@@ -90,6 +90,8 @@ type CreateInput struct {
 	Filename string
 	Size     int64
 	Reader   io.Reader
+	// Origin 是长期文件来源分类（model.LongTermOrigin*）；空值按 openapi。
+	Origin string
 }
 
 // Create 执行上传：总闸 → 类型 → 限额 → 并发闸 → 日限/在存 → 魔数 → （压缩）→ 落存储 → 落库。

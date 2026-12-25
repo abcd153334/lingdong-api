@@ -65,7 +65,7 @@
 | S2–S3 | — | 只做封面与信息卡；实拍就是参考，不做菜品板 |
 | S4 | — | 只写字卡、包装与示意镜；实拍段不写提示词 |
 | S5 | [画布与交付](skill://video-methods/references/workflow/methods/canvasAndDelivery.md) 三 | 现场一次拍完：进门—上菜—试吃—结账，每点补一个特写 |
-| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 二、九；[脚本与口播](skill://video-methods/references/workflow/methods/scriptsAndNarration.md) 六 | 店内太吵就补录口播，保留环境声底；人均、地址、营业时间同屏 |
+| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 零、二、九；[脚本与口播](skill://video-methods/references/workflow/methods/scriptsAndNarration.md) 六 | 店内太吵就补录口播，保留环境声底；人均、地址、营业时间同屏 |
 
 本类目用不上：故事与剧作、资产设计、表演与动作、分段与装配。
 

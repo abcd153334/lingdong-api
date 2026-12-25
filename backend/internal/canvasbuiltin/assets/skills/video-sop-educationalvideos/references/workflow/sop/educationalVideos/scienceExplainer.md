@@ -72,7 +72,7 @@
 | S2–S3 | [资产设计](skill://video-methods/references/workflow/methods/assetDesign.md) 一、三（道具）；[光与色](skill://video-methods/references/workflow/methods/lightingAndColor.md) 六 | 示意图的配色属于提案，一次定死；图表样式、箭头语言、字体冻结 |
 | S4 | [镜头设计](skill://video-methods/references/workflow/methods/shotDesign.md) 一、七、八；[表演与动作](skill://video-methods/references/workflow/methods/actingAndMovement.md) 十一；[提示词写法](skill://video-methods/references/workflow/methods/promptWriting.md) 一 | 演示镜写"变化前 → 变化中 → 变化后"三拍；微观、剖面镜给死视角与距离（"距表面 5 厘米，垂直俯视"）；气泡、溶解、膨胀写材质的真实响应 |
 | S5 | [生成与返修](skill://video-methods/references/workflow/methods/generationAndRevision.md) 一 | 演示镜先出，确认看得见变化再补讲解镜 |
-| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 九；[脚本与口播](skill://video-methods/references/workflow/methods/scriptsAndNarration.md) 四、六 | 口播每秒 4–5 字；结论句单独一屏，停 ≥ 2 秒；全程字幕 |
+| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 零、九；[脚本与口播](skill://video-methods/references/workflow/methods/scriptsAndNarration.md) 四、六 | 口播每秒 4–5 字；结论句单独一屏，停 ≥ 2 秒；全程字幕 |
 
 本类目用不上：故事与剧作、表演与动作的主档与群戏。
 

@@ -10,11 +10,11 @@ import (
 	"strings"
 )
 
-// DefaultImageMaskField 是图片蒙版请求字段的通用默认值（非 Grsai 候选）。
+// DefaultImageMaskField 是图片蒙版请求字段的统一默认值。
 //
-// 唯一真相源：模型能力配置 rules.image.maskField（管理员显式非空优先）；
-// 空值时按候选适配器默认经 ResolveImageMaskField 解析，不在适配器内硬编码。
-const DefaultImageMaskField = "mask_url"
+// 唯一真相源：模型能力配置 rules.image.maskField（显式非空优先）；
+// 留空统一使用 mask，不按适配器分流。
+const DefaultImageMaskField = "mask"
 
 var imageMaskFieldRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.-]{0,63}$`)
 
@@ -46,12 +46,11 @@ type RefCount struct {
 
 type ImageRules struct {
 	Edit bool `json:"edit"`
-	// EditMask 原生透明蒙版编辑（透明=可修改）；nil = 未声明（跟随预设补齐），仅 edit=true 时有效。
-	EditMask *bool `json:"editMask,omitempty"`
-	// EditRegion 坐标区域编辑（<bbox> + prompt，如 Seedream 5.0 pro/flash）；nil = 未声明，仅 edit=true 时有效。
+	// EditRegion 坐标区域编辑（<bbox> + prompt，如 Seedream 5.0 pro/flash）；nil = 未声明，仅 edit=true 时有效；
+	// 关闭时按透明蒙版协议。
 	EditRegion *bool `json:"editRegion,omitempty"`
 	// MaskField 是上游请求体的透明蒙版字段名。
-	// 留空 = 按出站候选适配器默认解析（Grsai 为 mask，其余为 mask_url）；非空 = 管理员显式指定。
+	// 留空 = 统一使用默认值 mask；非空 = 管理员显式指定（如多米内置模型 mask_url）。
 	MaskField string `json:"maskField,omitempty"`
 	// EditShape 表示模型是否真的提供独立的 image.edit 操作（/v1/images/edits）。
 	//
@@ -177,7 +176,7 @@ func NormalizeImageMaskField(value string) string {
 	return trimmed
 }
 
-// ValidateImageMaskField 校验蒙版字段名；空值视为合法（按出站候选适配器默认解析）。
+// ValidateImageMaskField 校验蒙版字段名；空值视为合法（使用默认值 mask）。
 func ValidateImageMaskField(value string) error {
 	trimmed := strings.TrimSpace(value)
 	if trimmed == "" {
@@ -190,18 +189,6 @@ func ValidateImageMaskField(value string) error {
 		return fmt.Errorf("蒙版字段 %q 与平台保留键冲突", trimmed)
 	}
 	return nil
-}
-
-// ResolveImageMaskField 解析出站蒙版字段名：管理员显式非空值优先；
-// 留空按候选适配器协议默认（Grsai 为 mask，其余为 mask_url）。
-func ResolveImageMaskField(explicit, adapterID string) string {
-	if trimmed := strings.TrimSpace(explicit); trimmed != "" {
-		return trimmed
-	}
-	if adapterID == "grsai" {
-		return "mask"
-	}
-	return DefaultImageMaskField
 }
 
 // Rules 是一个模型的完整能力规则。

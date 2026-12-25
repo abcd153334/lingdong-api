@@ -50,7 +50,8 @@ func chatAttachmentCleanupDB(t *testing.T) *gorm.DB {
 	if err != nil {
 		t.Fatalf("打开测试 schema 失败: %v", err)
 	}
-	if err := gdb.AutoMigrate(&model.LongTermFile{}, &model.LlmChatAttachment{}); err != nil {
+	if err := gdb.AutoMigrate(&model.LongTermFile{}, &model.LlmChatAttachment{},
+		&model.CanvasMediaPendingDelete{}, &model.TaskOutbox{}); err != nil {
 		t.Fatalf("迁移测试表失败: %v", err)
 	}
 	prev := db.DB

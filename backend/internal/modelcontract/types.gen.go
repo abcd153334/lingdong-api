@@ -121,9 +121,8 @@ type CapabilitiesImage struct {
 	Aspects    []AspectElement `json:"aspects"`
 	Counts     []int64         `json:"counts"`
 	Edit       bool            `json:"edit"`
-	EditMask   *bool           `json:"editMask,omitempty"`
 	EditRegion *bool           `json:"editRegion,omitempty"`
-	// 透明蒙版在请求体中的字段名（唯一真相源）；默认 mask_url，可由管理台按模型配置。
+	// 透明蒙版在请求体中的字段名（唯一真相源）；留空按默认 mask，可由管理台按模型配置。
 	MaskField string                       `json:"maskField"`
 	Pixels    map[string]map[string]string `json:"pixels"`
 	Qualities []AspectElement              `json:"qualities,omitempty"`
@@ -138,9 +137,11 @@ type AspectElement struct {
 }
 
 type CapabilitiesLlm struct {
-	Inputs    *Inputs    `json:"inputs,omitempty"`
-	MaxOutput *int64     `json:"maxOutput,omitempty"`
-	Reasoning *Reasoning `json:"reasoning,omitempty"`
+	// 模型真实上下文窗口（token），来源 models.context_window；0/缺省=未声明，客户端保持档位上限
+	ContextWindow *int64     `json:"contextWindow,omitempty"`
+	Inputs        *Inputs    `json:"inputs,omitempty"`
+	MaxOutput     *int64     `json:"maxOutput,omitempty"`
+	Reasoning     *Reasoning `json:"reasoning,omitempty"`
 }
 
 type Inputs struct {

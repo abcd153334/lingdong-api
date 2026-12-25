@@ -179,6 +179,49 @@ func TestClaudeToOpenAIRequiresMaxTokens(t *testing.T) {
 	}
 }
 
+func TestClaudeToOpenAIThinking(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+		want string
+	}{
+		{
+			name: "enabled 预算映射",
+			body: `{"model":"m","max_tokens":20000,"thinking":{"type":"enabled","budget_tokens":8192},"messages":[{"role":"user","content":"hi"}]}`,
+			want: "medium",
+		},
+		{
+			name: "disabled 映射 none",
+			body: `{"model":"m","max_tokens":20000,"thinking":{"type":"disabled"},"messages":[{"role":"user","content":"hi"}]}`,
+			want: "none",
+		},
+	}
+	for _, c := range cases {
+		out, err := (Codec{}).ToUpstream([]byte(c.body))
+		if err != nil {
+			t.Fatalf("%s 转换失败: %v", c.name, err)
+		}
+		var got openAIRequest
+		if err := json.Unmarshal(out, &got); err != nil {
+			t.Fatalf("%s 输出解析失败: %v", c.name, err)
+		}
+		if got.ReasoningEffort != c.want {
+			t.Fatalf("%s reasoning_effort=%q，期望 %q", c.name, got.ReasoningEffort, c.want)
+		}
+	}
+	for _, body := range []string{
+		`{"model":"m","max_tokens":20000,"thinking":{"type":"enabled"},"messages":[{"role":"user","content":"hi"}]}`,
+		`{"model":"m","max_tokens":4096,"thinking":{"type":"enabled","budget_tokens":8192},"messages":[{"role":"user","content":"hi"}]}`,
+		`{"model":"m","max_tokens":20000,"thinking":{"type":"unknown"},"messages":[{"role":"user","content":"hi"}]}`,
+	} {
+		_, err := (Codec{}).ToUpstream([]byte(body))
+		ce, ok := err.(*ConvError)
+		if !ok || ce.Status != 400 {
+			t.Fatalf("非法 thinking 应 400，实际 %v", err)
+		}
+	}
+}
+
 func TestClaudeToOpenAIToolChoice(t *testing.T) {
 	cases := []struct {
 		in   string

@@ -13,6 +13,7 @@ import type { AdminAppItem } from "@/types";
 import type { PageTab } from "@/lib/pageTabs";
 import { appModuleOf } from "@/apps/registry.gen";
 import { AppEditDialog } from "./AppEditDialog";
+import { AdsTab } from "./tabs/AdsTab";
 import { BrandTab } from "./tabs/BrandTab";
 import { NoticesTab } from "./tabs/NoticesTab";
 import { OverviewTab } from "./tabs/OverviewTab";
@@ -22,13 +23,14 @@ import { ReleasesTab } from "./tabs/ReleasesTab";
 const MODULE_TAB_PREFIX = "module:";
 
 /** 左侧分区导航的静态项。 */
-type StaticAppTabKey = "overview" | "brand" | "notices" | "releases";
+type StaticAppTabKey = "overview" | "brand" | "notices" | "ads" | "releases";
 
 /** 静态分区必须是模块级常量：每次 render 新建数组会让下游 memo 失效。 */
 const APP_SECTIONS: readonly { key: StaticAppTabKey; label: string; icon: IconName }[] = [
   { key: "overview", label: "概览", icon: "home" },
   { key: "brand", label: "品牌", icon: "tag" },
   { key: "notices", label: "公告", icon: "bell" },
+  { key: "ads", label: "广告", icon: "megaphone" },
   { key: "releases", label: "版本", icon: "refresh" },
 ];
 
@@ -194,6 +196,8 @@ export function AppManageDialog({
         return <BrandTab app={app} onDirtyChange={(d) => setTabDirty("brand", d)} />;
       case "notices":
         return <NoticesTab app={app} />;
+      case "ads":
+        return <AdsTab app={app} />;
       case "releases":
         return <ReleasesTab app={app} />;
       default:

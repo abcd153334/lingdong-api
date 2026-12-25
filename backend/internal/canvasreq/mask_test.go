@@ -37,6 +37,29 @@ func TestImageMaskFieldDirectAndNotUnsupported(t *testing.T) {
 		t.Fatalf("应按配置字段直通，实际 %+v", body)
 	}
 	if _, ok := body["mask_url"]; ok {
-		t.Fatal("不得额外产生默认字段 mask_url")
+		t.Fatal("不得额外产生 mask_url 第二份键")
+	}
+}
+
+func TestImageMaskFieldEmptyDefaultsToMask(t *testing.T) {
+	model := maskTestModel("")
+	values := map[string]any{
+		"prompt": "改图",
+		"size":   "1024x1024",
+		"mask":   "https://cdn/mask.png",
+	}
+	issues := Validate(model, modelcontract.ImageGenerate, values)
+	if len(issues) != 0 {
+		t.Fatalf("默认蒙版字段 mask 应被识别：%+v", issues)
+	}
+	body, _, err := BuildBody(model, modelcontract.ImageGenerate, values)
+	if err != nil {
+		t.Fatalf("BuildBody: %v", err)
+	}
+	if body["mask"] != "https://cdn/mask.png" {
+		t.Fatalf("留空 maskField 应直通 mask，实际 %+v", body)
+	}
+	if _, ok := body["mask_url"]; ok {
+		t.Fatal("不得额外产生 mask_url 第二份键")
 	}
 }

@@ -101,6 +101,28 @@ func TestRecoverProtocolPathPanicBeforeFormat(t *testing.T) {
 	}
 }
 
+// TestRecoverCanvasLLMUsesProtocolShape 执行节点对话网关 panic 兜底也必须是 OpenAI 形状。
+func TestRecoverCanvasLLMUsesProtocolShape(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.Use(Recover())
+	r.POST("/api/canvas-llm/v1/chat/completions", func(*gin.Context) { panic("boom before format") })
+
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/canvas-llm/v1/chat/completions", nil))
+
+	if w.Code != http.StatusInternalServerError {
+		t.Fatalf("应为 500，实际 %d", w.Code)
+	}
+	body := w.Body.String()
+	if !strings.Contains(body, `"error"`) {
+		t.Fatalf("/api/canvas-llm 的 panic 应为 OpenAI 形状，实际 %s", body)
+	}
+	if strings.Contains(body, `"error_code"`) {
+		t.Fatalf("协议面不应出现控制面信封字段：%s", body)
+	}
+}
+
 // TestRecoverKeepsControlEnvelope 控制面（/api）仍必须是控制面信封。
 func TestRecoverKeepsControlEnvelope(t *testing.T) {
 	gin.SetMode(gin.TestMode)

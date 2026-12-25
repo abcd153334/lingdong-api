@@ -15,7 +15,7 @@
 1. 画面素材从哪来：手上已有漫画或插画，还是要新画？——决定工作量与一致性基线。
 2. 单集多长、多少集？——决定分格密度与产能。
 3. 动效做到哪一级：微动（呼吸、发丝）、中动（推拉 + 局部），还是接近动画？——决定成本与失败率。
-4. 配音怎么出：TTS、真人，还是先无声看节奏？——决定口型与停顿。
+4. 配音来源：已有指定配音或音色，还是先出 TTS 样音？——决定口型与停顿（静帧动态漫不走视频模型原生对白，具体稿件按声音方法确认）。
 
 答不上来落保守值：新画、60 秒、中动、TTS，说明可推翻。
 
@@ -67,7 +67,7 @@
 | S2–S3 | [资产设计](skill://video-methods/references/workflow/methods/assetDesign.md) 一至七；[结构规则/资产](skill://prompt-formats/references/workflow/methods/formatRules/assets.md) | 表情先补够再开工；分层导出时保持同一构图与光向；变体从上一状态改 |
 | S4 | [镜头设计](skill://video-methods/references/workflow/methods/shotDesign.md) 二、三；[光与色](skill://video-methods/references/workflow/methods/lightingAndColor.md) 六（二维的控制对象） | 每格写动效参数（起止缩放、位移、时长、缓动、是否循环）；局部动效镜才写视频提示词，单镜 |
 | S5 | [生成与返修](skill://video-methods/references/workflow/methods/generationAndRevision.md) | 只用于局部动效镜 |
-| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 九 | 配音先定，再排格、对口型 |
+| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 零、九 | 配音先定，再排格、对口型 |
 
 本类目用不上：分段与装配（不做连续生成）、表演与动作的运动机制。
 
@@ -81,7 +81,7 @@
 | S3 | 主角三视图、表情、3–5 张分层场景 | 已采用资产 |
 | S4 | 每格动效参数；少数局部动效镜写提示词 | 动效参数表 |
 | S5 | 按参数合成；局部动效镜生成后叠入 | 合成片 |
-| S6 | 配音、对口型、字幕、音效 | 混音版 |
+| S6 | 按声音方案补齐、对口型、字幕、音效 | 混音版 |
 | S7 | 按第八节验收 | 成片 |
 
 ## 八、验收清单

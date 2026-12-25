@@ -93,14 +93,14 @@ func forwardDuomi(t *testing.T, cfg *relay.ChannelConfig, modelID, path, body st
 	size := billing.ParseImageSize(billing.ImageDecl{
 		Size: h.Size, ImageSize: h.ImageSize, Resolution: h.Resolution, AspectRatio: h.AspectRatio,
 	})
-	// 模拟网关：按模型配置字段（缺省 mask_url）抽取蒙版并注入 RelayRequest。
-	clean, maskURL, xerr := relay.ExtractMask([]byte(body), "")
+	// 模拟网关：按内置多米模型配置字段 mask_url 抽取蒙版并注入 RelayRequest。
+	clean, maskURL, xerr := relay.ExtractMask([]byte(body), "mask_url")
 	if xerr != nil {
 		return nil, xerr
 	}
 	return DuoMi{}.Forward(context.Background(), cfg, &relay.RelayRequest{
 		Model: modelID, ModelID: modelID, Body: clean, ContentType: "application/json",
-		ImageSize: &size, MaskURL: maskURL,
+		ImageSize: &size, MaskURL: maskURL, MaskField: "mask_url",
 	}, path)
 }
 
@@ -559,7 +559,7 @@ func TestDuomiSyncImageForwardsUnmapped(t *testing.T) {
 		t.Fatalf("同步桥应成功：%v", err)
 	}
 
-	// ① 蒙版：默认字段 mask_url，出站按配置字段同名下发，绝不带出别名 mask。
+	// ① 蒙版：内置多米模型配置字段 mask_url，出站按配置字段同名下发，绝不带出别名 mask。
 	if got := submit["mask_url"]; got != maskURL {
 		t.Fatalf("mask_url 应原样下发，实际 %#v", got)
 	}

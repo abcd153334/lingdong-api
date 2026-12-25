@@ -607,6 +607,11 @@ var indexes = []struct {
 		sql:  `CREATE INDEX IF NOT EXISTS idx_app_notices_app_created ON app_notices (app_id, created_at DESC)`,
 	},
 	{
+		// 应用广告：管理台按 app 分页/筛选、公开面按 app 取启用并按 sort_order 排序。
+		name: "idx_app_ads_app_slot",
+		sql:  `CREATE INDEX IF NOT EXISTS idx_app_ads_app_slot ON app_ads (app_id, slot, enabled, sort_order, id)`,
+	},
+	{
 		// 版本号在**应用内**唯一，不是全局唯一：不同应用各自维护自己的版本序列。
 		// 含撤回状态（status=3）是刻意的 —— 重发同一个版本号应当复用那一行，
 		// 而不是先物理删掉再重建（后者会丢发布历史）。
@@ -679,17 +684,10 @@ var indexes = []struct {
 		sql:  `CREATE INDEX IF NOT EXISTS idx_redeem_codes_used_by ON redeem_codes (used_by, used_at DESC) WHERE used_by IS NOT NULL`,
 	},
 	{
-		// 图标去重：同一张图被两个管理员先后上传时只留一行。
-		//
-		// 这条索引不只是"省空间"：service/icon.Save 的**幂等判据**是它 ——
-		// 按 sha256 回查命中就直接返回已有行，插入撞 23505 则回查（并发上传同一张图）。
-		// 少了它，两次并发上传会产生两行、两个 id、两份对象，
-		// 而两行都"能用"，运营看到的是选择器里出现两张一模一样的图。
-		//
-		// 不用 required：图标重复是浪费而不是错误（不像邮箱唯一会影响登录），
-		// 为它拒绝启动代价过大。缺失时 verifyIndexes 会记 ERROR 暴露出来。
-		name: "uq_icons_sha256",
-		sql:  `CREATE UNIQUE INDEX IF NOT EXISTS uq_icons_sha256 ON icons (sha256)`,
+		// 图标按用途去重：icon / brand_qr / ad_banner 互不复用，避免跨用途污染图标库。
+		// 旧 uq_icons_sha256 已登记 obsoleteIndexes，由启动清理替换为本索引。
+		name: "uq_icons_purpose_sha256",
+		sql:  `CREATE UNIQUE INDEX IF NOT EXISTS uq_icons_purpose_sha256 ON icons (purpose, sha256)`,
 	},
 	{
 		// 门户「本月用量」：usage_daily 的主键是 (date, model, modality, user_id)，
@@ -911,6 +909,24 @@ var indexes = []struct {
 		name: "idx_project_chat_messages_attachments",
 		sql:  `CREATE INDEX IF NOT EXISTS idx_project_chat_messages_attachments ON project_chat_messages USING gin (attachments jsonb_path_ops)`,
 	},
+	// ---- 用户存储账本（longterm_files / llm_chat_attachments / outbox）----
+	{
+		// 用量快照按来源分组统计活跃长期文件；同时服务到期清理与孤儿扫描。
+		name: "idx_longterm_user_origin",
+		sql:  `CREATE INDEX IF NOT EXISTS idx_longterm_user_origin ON longterm_files (user_id, origin, expires_at)`,
+	},
+	{
+		// 对话附件 ↔ 长期文件一对一：归属关系由本索引兜底，禁止两个附件行指向同一对象。
+		name: "uq_llm_chat_attachments_longterm",
+		sql:  `CREATE UNIQUE INDEX IF NOT EXISTS uq_llm_chat_attachments_longterm ON llm_chat_attachments (longterm_file_id)`,
+	},
+	{
+		// 存储用量事件入队前按 (event_type, userId) 查未处理行去重。
+		name: "idx_task_outbox_storage_pending",
+		sql: `CREATE INDEX IF NOT EXISTS idx_task_outbox_storage_pending
+		      ON task_outbox ((payload->>'userId'))
+		      WHERE event_type = 'storage.usage.changed' AND processed_at IS NULL`,
+	},
 }
 
 // nameUniqueTargets 是「同名不允许并存」的配置表（B3 索引项）。
@@ -986,6 +1002,9 @@ var obsoleteIndexes = []string{
 	// 这里登记兜底（DROP 幂等），覆盖"表删除失败/未跑迁移但代码已新"的中间态。
 	"uq_canvas_media_tags_user_name",
 	"idx_canvas_media_tag_links_tag",
+	// 图标去重旧定义（仅 sha256）：已换为 uq_icons_purpose_sha256 (purpose, sha256)，
+	// 同名无法改定义，旧名必须删掉。
+	"uq_icons_sha256",
 }
 
 // IndexSQL 按名字取一个索引的定义 SQL（不存在时 ok=false）。

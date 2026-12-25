@@ -16,7 +16,7 @@ export interface RefCount {
 }
 
 /** 图片蒙版请求字段默认值（唯一真相源的默认，与后端 modelcap.DefaultImageMaskField 一致）。 */
-export const DEFAULT_IMAGE_MASK_FIELD = 'mask_url'
+export const DEFAULT_IMAGE_MASK_FIELD = 'mask'
 
 const IMAGE_MASK_FIELD_RE = /^[A-Za-z_][A-Za-z0-9_.-]{0,63}$/
 const IMAGE_MASK_RESERVED = new Set([
@@ -24,7 +24,7 @@ const IMAGE_MASK_RESERVED = new Set([
   'background', 'n', 'response_format', 'aspect_ratio', 'async',
 ])
 
-/** 校验蒙版字段名；返回空串表示合法（空值合法，表示出站按候选适配器默认字段）。 */
+/** 校验蒙版字段名；返回空串表示合法（空值合法，表示出站使用默认字段 mask）。 */
 export function validateImageMaskField(value: string): string {
   const trimmed = value.trim()
   if (!trimmed) return ''
@@ -39,11 +39,9 @@ export function validateImageMaskField(value: string): string {
 
 export interface ImageRules {
   edit: boolean
-  /** 原生透明蒙版编辑（透明=可修改区域）；仅 edit=true 时有效。 */
-  editMask?: boolean
-  /** 坐标区域编辑（<bbox> + prompt）；仅 edit=true 时有效。 */
+  /** 坐标区域编辑（<bbox> + prompt）；仅 edit=true 时有效；关闭时按透明蒙版协议。 */
   editRegion?: boolean
-  /** 上游请求体蒙版字段名（可选覆盖；留空由出站按候选适配器解析：Grsai 为 mask，其余为 mask_url）。 */
+  /** 上游请求体蒙版字段名（可选覆盖；留空统一使用默认 mask）。 */
   maskField?: string
   /** 是否真的提供独立 /v1/images/edits；Ark 为 false（图生图走 generations）。 */
   editShape?: boolean

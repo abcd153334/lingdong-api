@@ -2,6 +2,7 @@ package blobs
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"gorm.io/gorm"
 	gormlogger "gorm.io/gorm/logger"
 
+	"lingdong-api/internal/conf"
 	"lingdong-api/internal/model"
 	"lingdong-api/internal/pkg/errs"
 )
@@ -118,9 +120,16 @@ func blobTestDB(t *testing.T) *gorm.DB {
 		t.Fatalf("打开测试 schema 失败: %v", err)
 	}
 	if err := gdb.AutoMigrate(&model.CanvasProject{}, &model.Blob{}, &model.WorkspacePath{},
-		&model.ProjectBlob{}, &model.ProjectOutput{}, &model.ProjectChatMessage{}, &model.TaskOutbox{}); err != nil {
+		&model.ProjectBlob{}, &model.ProjectOutput{}, &model.ProjectChatMessage{}, &model.TaskOutbox{},
+		&model.User{}, &model.ProjectMember{}, &model.LongTermFile{}); err != nil {
 		t.Fatalf("迁移测试表失败: %v", err)
 	}
+	// 配额校验需要分组存储策略：默认分组给出足够容量，避免无关用例被 disabled 拦截。
+	conf.Load()
+	prevConf := conf.System().All()
+	conf.System().Set("group_discount", json.RawMessage(
+		`{"default":{"discount":1000000,"storage_mb":5120,"retention_days":180}}`))
+	t.Cleanup(func() { conf.System().Reload(prevConf) })
 	t.Cleanup(func() {
 		if sqlDB, err := gdb.DB(); err == nil {
 			_ = sqlDB.Close()

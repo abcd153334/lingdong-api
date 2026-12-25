@@ -54,7 +54,6 @@
     "modalities": {
       "image": [
         "image.edit",
-        "image.editMask",
         "image.editRegion",
         "image.maskField",
         "image.tiers",
@@ -82,6 +81,7 @@
         "llm.reasoning.target",
         "llm.reasoning.messagePrefix",
         "llm.inputs",
+        "llm.contextWindow",
         "llm.maxOutput"
       ],
       "tts": [
@@ -136,28 +136,21 @@
         "label": "图片编辑",
         "control": "switch",
         "group": "image.spec",
-        "help": "开 = 参考图走编辑端点。"
-      },
-      "image.editMask": {
-        "label": "透明蒙版编辑",
-        "control": "switch",
-        "group": "image.spec",
-        "dependsOn": "image.edit",
-        "help": "开 = 支持透明蒙版编辑（透明=可修改区域）。"
+        "help": "开 = 支持图片编辑与透明蒙版编辑（透明=可修改区域）。"
       },
       "image.editRegion": {
         "label": "坐标区域编辑",
         "control": "switch",
         "group": "image.spec",
         "dependsOn": "image.edit",
-        "help": "开 = 支持 bbox 坐标提示词编辑。"
+        "help": "开 = 支持 bbox 坐标提示词编辑；关闭时按透明蒙版协议。"
       },
       "image.maskField": {
         "label": "蒙版字段",
         "control": "text",
         "group": "image.spec",
-        "default": "mask_url",
-        "help": "上游请求体的透明蒙版字段名；留空按适配器默认（Grsai 与原生 OpenAI multipart 用 mask，其余用 mask_url），填写后统一指定。"
+        "default": "mask",
+        "help": "上游请求体的透明蒙版字段名；留空默认使用 mask，仅当上游字段名不同（如多米常用 mask_url）时填写。"
       },
       "image.tiers": {
         "label": "分辨率档",
@@ -381,6 +374,15 @@
           }
         ],
         "help": "勾模型能吃进去的附件类型。不勾 = 只能处理纯文本。"
+      },
+      "llm.contextWindow": {
+        "label": "上下文窗口",
+        "control": "number",
+        "group": "llm.io",
+        "min": 0,
+        "zeroAsEmpty": true,
+        "numeric": true,
+        "help": "模型真实上下文窗口（token）；留空=未声明，画布助手按用户档位上限运行"
       },
       "llm.maxOutput": {
         "label": "单次上限",
@@ -659,7 +661,7 @@
       "defaultLevel": "high",
       "defaultEnabled": true,
       "toggleOnly": false,
-      "tip": "适用：StepFun step-3.5-flash-2603。仅低/高两档，不可关闭。"
+      "tip": "适用：StepFun step-3.5-flash-2603、Gemini 3 Pro Preview。仅低/高两档，不可关闭。"
     },
     {
       "id": "effort-3-low-high-max-off",
@@ -724,10 +726,11 @@
       "tip": "适用：Grok 4.6 / 4.7。低/中/高/极高四档，始终推理不可关闭。"
     },
     {
-      "id": "effort-3-grok-legacy",
-      "label": "Grok 旧代际三档（可关闭）",
+      "id": "effort-3-low-medium-high-off",
+      "label": "低/中/高三档（可关闭）",
       "group": "通用推理强度（reasoning_effort）",
-      "description": "Grok 旧代际低/中/高三档，关闭时发 none",
+      "description": "顶层 reasoning_effort 低/中/高三档，可用 none 关闭",
+      "tip": "适用：Grok 4.3 / grok-4-0709 / grok-3-mini、Gemini 2.5 Flash / Flash-Lite。低/中/高三档，可用 reasoning_effort:none 关闭。",
       "levels": [
         "low",
         "medium",
@@ -748,10 +751,9 @@
         "reasoning_effort": "none"
       },
       "target": "top",
-      "defaultLevel": "low",
+      "defaultLevel": "medium",
       "defaultEnabled": true,
-      "toggleOnly": false,
-      "tip": "适用：Grok 4.3 / grok-4-0709 / grok-3-mini。低/中/高三档，可用 none 关闭。"
+      "toggleOnly": false
     },
     {
       "id": "qwen-3-8-effort",
@@ -1389,7 +1391,7 @@
       "id": "anthropic-manual",
       "label": "Claude 旧模型预算（可关闭）",
       "group": "Claude（Anthropic）",
-      "description": "Claude 4.5 及更早手动 thinking budget_tokens，可关闭",
+      "description": "Claude 4.5 及更早手动 thinking budget_tokens，可关闭（预算需小于 max_tokens）",
       "levels": [
         "low",
         "medium",
@@ -1431,7 +1433,7 @@
       "defaultLevel": "medium",
       "defaultEnabled": true,
       "toggleOnly": false,
-      "tip": "适用：Claude 4.5 及更早。手动 thinking budget_tokens，可关闭。"
+      "tip": "适用：Claude 4.5 及更早。手动 thinking budget_tokens，可关闭；需确保模型 max_tokens 大于所选预算。"
     },
     {
       "id": "gemini-effort-4",
@@ -1464,36 +1466,6 @@
       "defaultEnabled": true,
       "toggleOnly": false,
       "tip": "适用：Gemini 3.6 Flash、3.5 Flash-Lite。极简/低/中/高四档，不可关闭。"
-    },
-    {
-      "id": "gemini-effort-off",
-      "label": "Gemini 低/中/高三档（可关闭）",
-      "group": "Gemini（Google）",
-      "description": "Gemini 顶层 reasoning_effort 低/中/高，关闭时发 none",
-      "levels": [
-        "low",
-        "medium",
-        "high"
-      ],
-      "fields": {
-        "low": {
-          "reasoning_effort": "low"
-        },
-        "medium": {
-          "reasoning_effort": "medium"
-        },
-        "high": {
-          "reasoning_effort": "high"
-        }
-      },
-      "off": {
-        "reasoning_effort": "none"
-      },
-      "target": "top",
-      "defaultLevel": "medium",
-      "defaultEnabled": true,
-      "toggleOnly": false,
-      "tip": "适用：Gemini 2.5 Flash / Flash-Lite。低/中/高三档，可用 none 关闭。"
     },
     {
       "id": "openrouter-reasoning",
@@ -1727,13 +1699,13 @@
     },
     {
       "id": "gemini-2.5-flash",
-      "preset": "gemini-effort-off",
+      "preset": "effort-3-low-medium-high-off",
       "default": "medium",
       "defaultEnabled": true
     },
     {
       "id": "gemini-2.5-flash-lite",
-      "preset": "gemini-effort-off",
+      "preset": "effort-3-low-medium-high-off",
       "default": "medium",
       "defaultEnabled": true
     },
@@ -2058,19 +2030,19 @@
     },
     {
       "id": "grok-4.3",
-      "preset": "effort-3-grok-legacy",
+      "preset": "effort-3-low-medium-high-off",
       "default": "low",
       "defaultEnabled": true
     },
     {
       "id": "grok-4-0709",
-      "preset": "effort-3-grok-legacy",
+      "preset": "effort-3-low-medium-high-off",
       "default": "low",
       "defaultEnabled": true
     },
     {
       "id": "grok-3-mini",
-      "preset": "effort-3-grok-legacy",
+      "preset": "effort-3-low-medium-high-off",
       "default": "low",
       "defaultEnabled": true
     },
@@ -2164,6 +2136,18 @@
       "default": "high",
       "defaultEnabled": true,
       "note": "StepFun 网关版关闭用 reasoning_effort:none"
+    },
+    {
+      "id": "gemini-3-flash-preview",
+      "preset": "gemini-effort-4",
+      "default": "high",
+      "defaultEnabled": true
+    },
+    {
+      "id": "gemini-3-pro-preview",
+      "preset": "effort-2-low-high",
+      "default": "high",
+      "defaultEnabled": true
     }
   ],
   "templates": {

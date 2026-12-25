@@ -14,6 +14,11 @@ import (
 // pendingDeleteMaxRunes 与 worker 侧列宽一致（255）。
 const pendingDeleteMaxRunes = 240
 
+// RegisterPendingDelete 登记单个长期文件待清理（日报/聊天附件失败补偿与素材删除共用）。
+func RegisterPendingDelete(tx *gorm.DB, userID uint64, id string) error {
+	return RegisterPendingDeletes(tx, userID, []string{id})
+}
+
 // RegisterPendingDeletes 在事务内登记待清理的长期文件。
 //
 // ON CONFLICT DO NOTHING：同一文件可能被多条路径引用，重复登记不应报错。

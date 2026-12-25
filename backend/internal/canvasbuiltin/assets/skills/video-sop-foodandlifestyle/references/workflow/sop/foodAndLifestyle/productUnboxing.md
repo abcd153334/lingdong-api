@@ -74,7 +74,7 @@
 | S2–S3 | [资产设计](skill://video-methods/references/workflow/methods/assetDesign.md) 三（道具）、四；[结构规则/资产](skill://prompt-formats/references/workflow/methods/formatRules/assets.md) 五 | 补拍时产品板先做先验收；文字给精确文案或写空白 |
 | S4 | [镜头设计](skill://video-methods/references/workflow/methods/shotDesign.md) 七、八；[表演与动作](skill://video-methods/references/workflow/methods/actingAndMovement.md) 十一 | 只写补拍镜；参照物与产品同框写死相对距离；材质写可见响应，不写"高级质感" |
 | S5 | [生成与返修](skill://video-methods/references/workflow/methods/generationAndRevision.md) 一 | 补拍先出 4–5 秒材质测试镜 |
-| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 二、三 | 保留拆封声，单独补录撕、扣、按、放；配乐压到垫底 |
+| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 零、二、三 | 保留拆封声，单独补录撕、扣、按、放；配乐压到垫底 |
 
 本类目用不上：故事与剧作、表演与动作的表演部分。
 

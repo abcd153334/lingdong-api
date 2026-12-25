@@ -66,7 +66,7 @@
 | S2–S3 | [资产设计](skill://video-methods/references/workflow/methods/assetDesign.md) 一 | 只出现一次的不建资产；生成素材里的同一主体才做板 |
 | S4 | [镜头设计](skill://video-methods/references/workflow/methods/shotDesign.md) 二、四、七；[表演与动作](skill://video-methods/references/workflow/methods/actingAndMovement.md) 十；[光与色](skill://video-methods/references/workflow/methods/lightingAndColor.md) 七；[提示词写法](skill://video-methods/references/workflow/methods/promptWriting.md) 二 | 每条素材一个清楚的动作起止，方便踩点；补的镜头抄现有素材的色温、明度、质感；"每拍一动作"指内容步进，不是整画面抖动 |
 | S5 | [生成与返修](skill://video-methods/references/workflow/methods/generationAndRevision.md) 一 | 按动作补素材：一个动作三条、不同景别 |
-| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 三 | 音效钉在画面动作上，不钉在鼓上；鼓密的段落音效减半 |
+| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 零、三 | 音效钉在画面动作上，不钉在鼓上；鼓密的段落音效减半 |
 
 本类目用不上：故事与剧作、分段与装配的跨条连续。
 

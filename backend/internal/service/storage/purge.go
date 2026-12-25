@@ -38,16 +38,18 @@ type PurgeStats struct {
 
 const purgeSampleMax = 5
 
-// PurgeRow 是一条待清理记录：记录的 ID 与它的对象位置。
+// PurgeRow 是一条待清理记录：记录的 ID、归属用户与它的对象位置。
 type PurgeRow struct {
 	ID    string
 	Ref   Ref
 	Bytes int64
+	// UserID 是记录归属用户（仅长期存储填充，用于删除后推送用量失效事件）。
+	UserID uint64
 }
 
 // PurgeOps 是「清理哪张表」的差异部分；循环与统计只有一份实现。
 type PurgeOps struct {
-	// Kind 是日志与指标里的分类（upload / artifact）。
+	// Kind 是日志与指标里的分类（upload / artifact / longterm）。
 	Kind string
 	// Pick 取一批到期且可尝试的行（必须按 expires_at 升序，避免老行被饿死）。
 	Pick func(ctx context.Context, batch int) ([]PurgeRow, error)
@@ -55,6 +57,8 @@ type PurgeOps struct {
 	DeleteRow func(ctx context.Context, id string) (int64, error)
 	// Blocked 统计「到期但后端不可构建/位置缺失」的行数，按原因分档。
 	Blocked func(ctx context.Context) (map[string]int64, error)
+	// AfterDelete 在记录真正删除后调用（可选；如长期存储删除后入队用量变更事件）。
+	AfterDelete func(ctx context.Context, row PurgeRow)
 }
 
 // PurgeExpired 执行一轮到期清理：对象复核删除 → 记录删除。
@@ -89,6 +93,9 @@ func PurgeExpired(ctx context.Context, batch int, ops PurgeOps) (PurgeStats, err
 			if n, derr := ops.DeleteRow(ctx, row.ID); derr == nil && n > 0 {
 				st.Gone++
 				st.Deleted++
+				if ops.AfterDelete != nil {
+					ops.AfterDelete(ctx, row)
+				}
 				metrics.Inc(metrics.NameStoragePurgeTotal, "kind", st.Kind, "result", "gone")
 				continue
 			}
@@ -126,6 +133,9 @@ func PurgeExpired(ctx context.Context, batch int, ops PurgeOps) (PurgeStats, err
 			st.Gone++
 			st.Deleted++
 			st.Bytes += row.Bytes
+			if ops.AfterDelete != nil {
+				ops.AfterDelete(ctx, row)
+			}
 			metrics.Inc(metrics.NameStoragePurgeTotal, "kind", st.Kind, "result", "gone")
 		}
 	}

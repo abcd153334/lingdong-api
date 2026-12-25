@@ -3007,6 +3007,46 @@ export interface AdminAppNotice {
   created_at: string;
 }
 
+export type AdminHomeAdSlot = "home_top_banner" | "home_create_cards";
+export type AdminHomeAdPlatform = "all" | "web" | "desktop";
+export type AdminHomeAdLinkType = "none" | "external" | "internal";
+export type AdminHomeAdOpenMode = "new" | "same";
+
+export interface AdminAppAd {
+  id: number;
+  slot: AdminHomeAdSlot;
+  title: string;
+  image_icon: string;
+  /** 管理台预览用同源相对地址 */
+  image_url: string;
+  image_width: number;
+  image_height: number;
+  link_type: AdminHomeAdLinkType;
+  link_url: string;
+  open_mode: AdminHomeAdOpenMode;
+  platforms: AdminHomeAdPlatform;
+  sort_order: number;
+  enabled: boolean;
+  created_at: string;
+}
+
+export interface AppAdPayload {
+  slot: AdminHomeAdSlot;
+  title: string;
+  image_icon: string;
+  image_width: number;
+  image_height: number;
+  link_type: AdminHomeAdLinkType;
+  link_url: string;
+  open_mode: AdminHomeAdOpenMode;
+  platforms: AdminHomeAdPlatform;
+  sort_order: number;
+  /** 只在创建时生效；上下架走 PATCH /ads/:aid/status。 */
+  enabled: boolean;
+}
+
+export type AppAdUpdatePayload = Omit<AppAdPayload, "enabled">;
+
 export interface AppNoticePayload {
   title: string;
   content: string;

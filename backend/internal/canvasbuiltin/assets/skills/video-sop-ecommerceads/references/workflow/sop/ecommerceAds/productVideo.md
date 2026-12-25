@@ -68,7 +68,7 @@
 | S2–S3 | [资产设计](skill://video-methods/references/workflow/methods/assetDesign.md) 三（道具）、四（道具板）、六；[结构规则/资产](skill://prompt-formats/references/workflow/methods/formatRules/assets.md) 五；[光与色](skill://video-methods/references/workflow/methods/lightingAndColor.md) 一 | 产品板先做先验收，文字给精确文案或写空白；场景参考的暖光不能当产品本色 |
 | S4 | [镜头设计](skill://video-methods/references/workflow/methods/shotDesign.md) 二、七、八；[表演与动作](skill://video-methods/references/workflow/methods/actingAndMovement.md) 十一；[提示词写法](skill://video-methods/references/workflow/methods/promptWriting.md) 一 | 产品镜优先平视 + 中长焦，避免广角拉歪比例；参照物与产品的相对位置写死；材质逐项写可见响应（拉丝有方向、磨砂透光看不清内部），不写"高级质感" |
 | S5 | [生成与返修](skill://video-methods/references/workflow/methods/generationAndRevision.md) 一 | 先出 3–5 秒材质测试镜，确认材质与颜色再批量 |
-| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 二；[脚本与口播](skill://video-methods/references/workflow/methods/scriptsAndNarration.md) 六 | 字幕只标规格、卖点关键词、活动信息；补底噪，不完全无声 |
+| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 零、二；[脚本与口播](skill://video-methods/references/workflow/methods/scriptsAndNarration.md) 六 | 字幕只标规格、卖点关键词、活动信息；补底噪，不完全无声 |
 
 本类目用不上：故事与剧作、表演与动作的表演部分。
 

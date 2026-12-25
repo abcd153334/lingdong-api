@@ -51,14 +51,14 @@ func mountPublic(r *gin.Engine, api *gin.RouterGroup) {
 	r.GET("/api/icons/u/:id", controller.UploadIconAsset)
 	r.HEAD("/api/icons/u/:id", controller.UploadIconAsset)
 
-	// 应用公开面（品牌 / 公告 / 版本）：终端在用户登录**之前**就要展示品牌与
+	// 应用公开面（品牌 / 文档 / 公告 / 广告 / 版本）：终端在用户登录**之前**就要展示品牌与
 	// "检查更新"，纯 API 节点也必须提供。
 	//
 	// 为什么挂在 /api 组**之外**：组上的 RateLimit 是 60rpm/IP，而 NAT 后的终端
 	// 集群会在开机高峰同时打进来 —— 与上面 /api/icons、/v1/media 是同一个理由。
-	// 三条各挂独立桶：RateLimitN 的键里含 bucket 名，同名会共享计数。
+	// 每条各挂独立桶：RateLimitN 的键里含 bucket 名，同名会共享计数。
 	//
-	// 缓存时长按资源定（品牌 60s / 公告 30s / 版本 300s），这也正是它们没有合成
+	// 缓存时长按资源定（品牌/文档 60s / 公告 30s / 广告 30s / 版本 300s），这也正是它们没有合成
 	// 一条聚合接口的原因：合起来就只能取最严的那个（no-store）。
 	//
 	// Audit 是组级中间件，移出 /api 后必须显式挂，否则这几条请求没有 request_id。
@@ -81,13 +81,14 @@ func mountPublic(r *gin.Engine, api *gin.RouterGroup) {
 		{"/:slug/profile", "apps.profile", controller.AppProfilePublic},
 		{"/:slug/docs", "apps.docs", controller.AppDocsPublic},
 		{"/:slug/notices", "apps.notices", controller.AppNoticesPublic},
+		{"/:slug/ads", "apps.ads", controller.AppAdsPublic},
 		{"/:slug/release", "apps.release", controller.AppReleasePublic},
 	} {
 		pubApp.GET(p.path, middleware.RateLimitPublic(p.key), p.h)
 		pubApp.HEAD(p.path, middleware.RateLimitPublic(p.key), p.h)
 	}
 	// 应用包的公开面：模块自己声明路由与限流桶。
-	// 放在核心三条公开面之后，静态段优先，不会互相抢占。
+	// 放在核心公开面之后，静态段优先，不会互相抢占。
 	for _, m := range appregistry.Modules() {
 		m.RegisterPublic(pubApp)
 	}

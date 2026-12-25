@@ -58,7 +58,7 @@ func ParseSubmit(body []byte) (*SubmitRequest, error) {
 			MaxImages json.RawMessage `json:"max_images"`
 		} `json:"layer_decomposition_options"`
 		Background string `json:"background"`
-		// 蒙版：平台正式名 mask_url，mask 是上游/官方 SDK 惯性写法。
+		// 蒙版：默认名 mask，mask_url 是兼容别名；实际出站字段由模型能力配置 maskField 决定。
 		// 两者只用于提交前公网校验，不改变出站字段与计费。
 		MaskURL string `json:"mask_url"`
 		Mask    string `json:"mask"`

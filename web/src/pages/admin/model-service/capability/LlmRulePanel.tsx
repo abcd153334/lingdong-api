@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 
 import { Checkbox } from '@/components/common/Checkbox'
 import { Field } from '@/components/common/Field'
@@ -9,6 +9,7 @@ import { Textarea } from '@/components/common/Textarea'
 
 import type { ModelFieldsResponse } from '../contract/api'
 import { CapSection } from './CapSection'
+import { ReasoningPresetPicker } from './ReasoningPresetPicker'
 import type { CapabilityRules, LlmRules, ReasoningRules } from './rules'
 
 export function LlmRulePanel({
@@ -67,30 +68,20 @@ export function LlmRulePanel({
       .filter(level => !reasoningLevels.some(([value]) => value === level))
       .map(level => [level, level] as [string, string]),
   ]
-  const unknownPreset =
-    reasoning?.preset && reasoning.preset !== 'none' && !presets.some(preset => preset.id === reasoning.preset)
-      ? reasoning.preset
-      : ''
   const selectedPreset = presets.find(preset => preset.id === reasoning?.preset)
+  const reasoningFieldId = useId()
 
   return (
     <>
       <CapSection icon="brain" title="思考">
         <div className="form-grid">
-          <Field label="思考适配" span>
-            <Select
+          <Field label="思考适配" span htmlFor={reasoningFieldId}>
+            <ReasoningPresetPicker
+              id={reasoningFieldId}
               value={reasoning?.preset ?? ''}
-              items={[
-                ...(unknownPreset
-                  ? [[unknownPreset, '未匹配（需重新选择）'] as [string, string]]
-                  : []),
-                ['none', '不声明思考'],
-                ...presets
-                  .filter(preset => preset.id !== 'none')
-                  .map(preset => [preset.id, `${preset.label}（${preset.group}）`] as [string, string]),
-              ]}
+              presets={presets}
               disabled={disabled}
-              onChange={e => applyPreset(e.target.value)}
+              onChange={applyPreset}
             />
             {selectedPreset?.tip ? <div className="cap-empty">{selectedPreset.tip}</div> : null}
           </Field>

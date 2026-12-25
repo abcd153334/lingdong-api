@@ -43,6 +43,9 @@ const (
 	canvasJSONBodyLimit = 32 << 20
 	// MaxRelayBodyBytes 是 /v1/* JSON 形态请求体的内层上限（relay.readRequest 执行）。
 	MaxRelayBodyBytes = 16 << 20
+	// MaxChatBodyBytes 是对话补全类请求（/api/canvas-llm 与 relay chat/messages）的请求体上限。
+	// 1M 上下文 + 多模态历史可超过数 MiB，必须与执行节点网关、relay 内层共用同一数值。
+	MaxChatBodyBytes = 64 << 20
 )
 
 // uploadPrefixes 是大体积网关入口的路径前缀。
@@ -133,6 +136,13 @@ func bodyLimitFor(path string) int64 {
 	// 用户数据写入：两条凭证面各一条精确路径（Cookie 面 / Bearer 面）。
 	if path == "/api/canvas/user-data" || path == "/api/canvas-desktop/user-data" {
 		return userDataBodyLimit
+	}
+	if path == "/api/canvas-llm" || strings.HasPrefix(path, "/api/canvas-llm/") {
+		return MaxChatBodyBytes
+	}
+	// 对话补全协议面与执行节点网关共用同一档上限，覆盖 relay 内层校验之外的入口防护。
+	if path == "/v1/chat/completions" || path == "/v1/messages" {
+		return MaxChatBodyBytes
 	}
 	if cap, ok := canvasBodyLimit(path); ok {
 		return cap

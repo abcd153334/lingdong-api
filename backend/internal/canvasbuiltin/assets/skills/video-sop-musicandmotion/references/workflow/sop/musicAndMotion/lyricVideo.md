@@ -70,7 +70,7 @@
 | S2–S3 | [资产设计](skill://video-methods/references/workflow/methods/assetDesign.md) 一；[光与色](skill://video-methods/references/workflow/methods/lightingAndColor.md) 五、六 | 视觉符号只立一个；做主歌版与副歌版两张定版帧，确认字重与对比度 |
 | S4 | [光与色](skill://video-methods/references/workflow/methods/lightingAndColor.md) 四；[提示词写法](skill://video-methods/references/workflow/methods/promptWriting.md) 二、四 | 只给背景素材写提示词；背景只要一层质感，不生成"画面感"；光只做一层，别让高光吃掉字；背景描述做成常量，跨段不漂 |
 | S5 | [画布与交付](skill://video-methods/references/workflow/methods/canvasAndDelivery.md) 三 | 先搭 27 秒切片验证节奏，再铺整首；所有入场挂同一条主时间轴 |
-| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 六 | 音频用母带，不再处理；字幕与画面同时间码 |
+| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 零、六 | 音频用母带，不再处理；字幕与画面同时间码 |
 
 本类目用不上：故事与剧作、资产设计的角色部分、表演与动作。
 

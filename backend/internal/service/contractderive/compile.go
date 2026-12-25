@@ -24,10 +24,11 @@ func Compile(m model.Model, rules modelcap.Rules, extraRaw []byte, facts []Bindi
 	}
 	template, _ := modelfield.Template(string(capability))
 	issues := validateRules(capability, rules)
+	issues = append(issues, validateReasoningBudget(rules, m)...)
 
 	features := rulesFeatures(capability, rules)
 	operations := rulesOperations(capability, rules)
-	caps := contractCapabilities(capability, rules, features, facts)
+	caps := contractCapabilities(capability, rules, features)
 	params := rulesParams(capability, rules, template, m)
 	params = append(params, extraParams(extraRaw)...)
 	params = append(params, specParams(capability, facts, params)...)
@@ -165,29 +166,7 @@ func rulesOperations(capability modelcontract.ModelCapability, rules modelcap.Ru
  * capabilities
  * ------------------------------------------------------------------ */
 
-// contractMaskField 计算模型契约展示的蒙版字段（恒非空，满足 schema）：
-// 显式规则优先；否则当启用绑定的适配器唯一时取该适配器默认，混合或空 facts 取通用默认。
-// 上游真实出站仍按候选 cand.AdapterID 逐个解析（见 relay_dispatch），此处仅作契约默认值。
-func contractMaskField(explicit string, facts []BindingFacts) string {
-	if strings.TrimSpace(explicit) != "" {
-		return strings.TrimSpace(explicit)
-	}
-	common := ""
-	for _, f := range facts {
-		aid := strings.TrimSpace(f.AdapterID)
-		if aid == "" {
-			continue
-		}
-		if common == "" {
-			common = aid
-		} else if common != aid {
-			return modelcap.DefaultImageMaskField
-		}
-	}
-	return modelcap.ResolveImageMaskField("", common)
-}
-
-func contractCapabilities(capability modelcontract.ModelCapability, rules modelcap.Rules, features []modelcontract.Feature, facts []BindingFacts) modelcontract.Capabilities {
+func contractCapabilities(capability modelcontract.ModelCapability, rules modelcap.Rules, features []modelcontract.Feature) modelcontract.Capabilities {
 	caps := modelcontract.Capabilities{Features: features}
 	if rules.ReferenceImages != nil {
 		ref := &modelcontract.ReferenceImages{Max: rules.ReferenceImages.Max}
@@ -208,20 +187,15 @@ func contractCapabilities(capability modelcontract.ModelCapability, rules modelc
 		if rules.Image != nil {
 			v := rules.Image.Async
 			caps.Async = &v
-			var editMask, editRegion *bool
-			if rules.Image.EditMask != nil {
-				v := rules.Image.Edit && *rules.Image.EditMask
-				editMask = &v
-			}
+			var editRegion *bool
 			if rules.Image.EditRegion != nil {
 				v := rules.Image.Edit && *rules.Image.EditRegion
 				editRegion = &v
 			}
 			caps.Image = &modelcontract.CapabilitiesImage{
 				Edit:       rules.Image.Edit,
-				EditMask:   editMask,
 				EditRegion: editRegion,
-				MaskField:  contractMaskField(rules.Image.MaskField, facts),
+				MaskField:  modelcap.NormalizeImageMaskField(rules.Image.MaskField),
 				Tiers:      optionsOf(rules.Image.Tiers),
 				Aspects:    optionsOf(rules.Image.Aspects),
 				Pixels:     rules.Image.Pixels,

@@ -164,7 +164,9 @@ func main() {
 		log.Fatal("初始化数据库失败", zap.Error(err))
 	}
 	// 对话思考参数的服务端翻译：平台参数在网关剥离，按模型预设注入上游字段。
-	relay.SetReasoningInjector(contractderive.InjectReasoning)
+	relay.SetReasoningInjector(func(modelID string, body []byte, preserveClient bool) ([]byte, error) {
+		return contractderive.InjectReasoningWithMode(modelID, body, preserveClient)
+	})
 	// 日界自检：门户「今日/本月」由 LD_TZ 决定，而依赖 CURRENT_DATE 的旧查询走
 	// 数据库会话时区。两者偏移不一致时每天 00:00–08:00 的调用会归错日，且没有任何报错。
 	stats.CheckSessionTimezone(context.Background())

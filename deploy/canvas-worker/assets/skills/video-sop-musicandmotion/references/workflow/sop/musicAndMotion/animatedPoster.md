@@ -68,7 +68,7 @@
 | S2–S3 | [资产设计](skill://video-methods/references/workflow/methods/assetDesign.md) 一、四（道具板的文字规则） | 主视觉当资产：跨比例不改；先做定格帧，静帧单独成立才允许动 |
 | S4 | [光与色](skill://video-methods/references/workflow/methods/lightingAndColor.md) 四、五；[提示词写法](skill://video-methods/references/workflow/methods/promptWriting.md) 二 | 只给背景元素写提示词；光只做一层，别让高光吃掉字；各比例共用同一段背景描述 |
 | S5 | [画布与交付](skill://video-methods/references/workflow/methods/canvasAndDelivery.md) 三 | 先出竖版母版，再派生其他比例 |
-| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 三 | 音效对帧 |
+| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 零、三 | 音效对帧 |
 
 本类目用不上：故事与剧作、表演与动作、分段与装配。
 

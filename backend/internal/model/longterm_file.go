@@ -2,6 +2,17 @@ package model
 
 import "time"
 
+// 长期文件来源分类（longterm_files.origin，不可变）。
+//
+// 归属关系仍由各自的 owner 表表达（素材库 canvas_media_items、对话附件
+// llm_chat_attachments），origin 只回答「这个文件属于哪类业务」，用于用量分组、
+// 孤儿判定与删除守卫，不承担归属关系（不存 owner_id，避免第二真相）。
+const (
+	LongTermOriginOpenAPI        = "openapi"
+	LongTermOriginMediaLibrary   = "media_library"
+	LongTermOriginChatAttachment = "chat_attachment"
+)
+
 // LongTermFile 对应 longterm_files 表：按用户组分配容量与有效期的长期存储。
 //
 // 与 uploads（临时上传）刻意分表：
@@ -27,6 +38,8 @@ type LongTermFile struct {
 	StorageBackend string `gorm:"size:16;not null;default:''"`
 	StorageBucket  string `gorm:"size:128;not null;default:''"`
 	StorageKey     string `gorm:"size:512"`
+	// Origin 是来源分类（见 LongTermOrigin* 常量）；历史行由 M72 回填。
+	Origin string `gorm:"size:24;not null;default:'openapi'"`
 
 	CreatedAt time.Time `gorm:"type:timestamptz"`
 	// ExpiresAt 非空：长期存储的保留期固定为 1–3650 天，到期由 LongTermPurgeJob 清理。

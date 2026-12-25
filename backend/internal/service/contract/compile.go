@@ -99,6 +99,32 @@ func modelElement(m model.Model, capability modelcontract.ModelCapability, p Pay
 		v := int64(proj.MaxOutputTokens)
 		limits.MaxOutputTokens = &v
 	}
+	// LLM 能力块补齐模型事实：窗口只认 models.context_window（>0），输出上限统一为
+	// rules.LLM.MaxOutput ?? limits.MaxOutputTokens（缺失则两者都保持未声明）。
+	if capability == modelcontract.ModelCapabilityLlm {
+		var eff *int64
+		if p.Capabilities.Llm != nil && p.Capabilities.Llm.MaxOutput != nil {
+			eff = p.Capabilities.Llm.MaxOutput
+		} else if limits.MaxOutputTokens != nil {
+			eff = limits.MaxOutputTokens
+		}
+		if proj.ContextWindow > 0 || eff != nil || p.Capabilities.Llm != nil {
+			var llm modelcontract.CapabilitiesLlm
+			if p.Capabilities.Llm != nil {
+				llm = *p.Capabilities.Llm
+			}
+			if proj.ContextWindow > 0 {
+				cw := int64(proj.ContextWindow)
+				llm.ContextWindow = &cw
+			}
+			if eff != nil {
+				v := *eff
+				llm.MaxOutput = &v
+				limits.MaxOutputTokens = &v
+			}
+			caps.Llm = &llm
+		}
+	}
 
 	return modelcontract.ModelElement{
 		Model:        m.ID,

@@ -66,9 +66,9 @@
 |---|---|---|
 | S1 | [故事与剧作](skill://video-methods/references/workflow/methods/storyDevelopment.md) 四、五、九 | 写一句"人物功能"（"负责带路，却不肯交出钥匙"）+ 五段节拍表 + 3 句台词；不写生平年表 |
 | S2–S3 | [资产设计](skill://video-methods/references/workflow/methods/assetDesign.md) 三至七 | 主角板过十次测试与哭笑说话打电话四项压力；变体从上一状态改 |
-| S4 | [分段与装配](skill://video-methods/references/workflow/methods/segmentationAndAssembly.md) 二至十；[表演与动作](skill://video-methods/references/workflow/methods/actingAndMovement.md) 一至七、十；[镜头设计](skill://video-methods/references/workflow/methods/shotDesign.md) 二、六、七；[声音](skill://video-methods/references/workflow/methods/sound.md) 四 | 写一份表演主档，每场改写进当下；表情写成动作与时间片（"先看手，再抬眼"），不写形容词；技能在打斗中露一次、收尾再露一次 |
+| S4 | [分段与装配](skill://video-methods/references/workflow/methods/segmentationAndAssembly.md) 二至十；[表演与动作](skill://video-methods/references/workflow/methods/actingAndMovement.md) 一至七、十；[镜头设计](skill://video-methods/references/workflow/methods/shotDesign.md) 二、六、七；[声音](skill://video-methods/references/workflow/methods/sound.md) 零、四 | 写一份表演主档，每场改写进当下；表情写成动作与时间片（"先看手，再抬眼"），不写形容词；技能在打斗中露一次、收尾再露一次 |
 | S5 | [分段与装配](skill://video-methods/references/workflow/methods/segmentationAndAssembly.md) 九；[生成与返修](skill://video-methods/references/workflow/methods/generationAndRevision.md) | 先跑"脸"再跑"动作"；跨条锁发型、识别物、服装 |
-| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 九 | 声线先定；配音先于口型 |
+| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 零、九 | 声线先定；外部配音时配音先于口型 |
 
 本类目用不上：脚本与口播。
 

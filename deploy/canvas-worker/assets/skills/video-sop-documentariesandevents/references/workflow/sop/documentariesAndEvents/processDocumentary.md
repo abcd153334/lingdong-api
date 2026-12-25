@@ -70,7 +70,7 @@
 | S2–S3 | [资产设计](skill://video-methods/references/workflow/methods/assetDesign.md) 一、七；[结构规则/资产](skill://prompt-formats/references/workflow/methods/formatRules/assets.md) 五、六 | 前后状态用变体写法，参考指向基础图 |
 | S4 | [分段与装配](skill://video-methods/references/workflow/methods/segmentationAndAssembly.md) 七；[镜头设计](skill://video-methods/references/workflow/methods/shotDesign.md) 七；[表演与动作](skill://video-methods/references/workflow/methods/actingAndMovement.md) 十、十一 | 只写补拍镜；一条一个微事件；物理块写材质怎么响应工具；切法用插入切与匹配切（同位置跨时间） |
 | S5 | [画布与交付](skill://video-methods/references/workflow/methods/canvasAndDelivery.md) 三 | 双轨：固定机位全程延时 + 手持特写抓关键动作 |
-| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 二、三 | 工具声、材料声逐段贴；切割、拧紧、贴合、落位单独补录；音乐不盖现场声 |
+| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 零、二、三 | 工具声、材料声逐段贴；切割、拧紧、贴合、落位单独补录；音乐不盖现场声 |
 
 本类目用不上：故事与剧作、表演与动作的表演部分。
 

@@ -69,7 +69,7 @@
 | S2–S3 | [资产设计](skill://video-methods/references/workflow/methods/assetDesign.md) 一、二、四；[光与色](skill://video-methods/references/workflow/methods/lightingAndColor.md) 七 | 只给需要生成的空镜场景做板；办公室与车间是两种光，不硬统一调色 |
 | S4 | [镜头设计](skill://video-methods/references/workflow/methods/shotDesign.md) 一、二；[分段与装配](skill://video-methods/references/workflow/methods/segmentationAndAssembly.md) 二 | 只为空镜、转场写提示词；空镜拍工位上的东西（图纸、样品、便签），不拍抽象的手 |
 | S5 | [画布与交付](skill://video-methods/references/workflow/methods/canvasAndDelivery.md) 三 | 实拍为主线 |
-| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 九；[脚本与口播](skill://video-methods/references/workflow/methods/scriptsAndNarration.md) 六 | 员工原声优先、保留停顿与口音，音乐压低；字幕承担承诺与路径 |
+| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 零、九；[脚本与口播](skill://video-methods/references/workflow/methods/scriptsAndNarration.md) 六 | 员工原声优先、保留停顿与口音，音乐压低；字幕承担承诺与路径 |
 
 本类目用不上：故事与剧作、表演与动作。
 

@@ -67,6 +67,7 @@ func mountCanvas(r *gin.Engine, admin *gin.RouterGroup) {
 	// 与用户面分开：令牌把 uid/pid/run/entry 钉死，越权面比 Cookie 更窄。
 	llm := r.Group("/api/canvas-llm",
 		middleware.Audit(),
+		middleware.IngressFormat(),
 		canvasapi.CanvasRunTokenAuth(),
 		middleware.RateLimitN(600, "canvas_llm"),
 	)

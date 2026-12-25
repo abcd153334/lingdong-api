@@ -67,7 +67,7 @@
 | S2–S3 | [资产设计](skill://video-methods/references/workflow/methods/assetDesign.md) 一、三（场景、道具）、四 | 只为情景再现做地点与关键物件板；人物不做板，做板就往"演"的方向滑 |
 | S4 | [镜头设计](skill://video-methods/references/workflow/methods/shotDesign.md) 一、五、七；[光与色](skill://video-methods/references/workflow/methods/lightingAndColor.md) 三；[提示词写法](skill://video-methods/references/workflow/methods/promptWriting.md) 一 | 情景再现只写空间、开场状态、视角、动作、光、声音；角色与表演写得越细越像摆拍；不写"要真实"这类不产生画面的话 |
 | S5 | [画布与交付](skill://video-methods/references/workflow/methods/canvasAndDelivery.md) 三 | 主体是实拍；生成只补拍不到的过去 |
-| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 二、九 | 原声不配音；方言全字幕加注；环境底噪单独留一条 |
+| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 零、二、九 | 原声不配音；方言全字幕加注；环境底噪单独留一条 |
 
 本类目用不上：故事与剧作的改编与漫剧部分、表演与动作。
 

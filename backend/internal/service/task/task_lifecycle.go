@@ -342,7 +342,7 @@ func Retry(ctx context.Context, taskID uint64, scope Scope) (*RetryReport, error
 		}
 		submitReq := &relay.TaskSubmitRequest{
 			UpstreamModel: cand.UpstreamModel, ModelID: t.Model, Body: body, Kind: kind,
-			MaskURL: maskURL, MaskField: modelcap.ResolveImageMaskField(explicitMaskField, cand.AdapterID),
+			MaskURL: maskURL, MaskField: modelcap.NormalizeImageMaskField(explicitMaskField),
 			// 时长必须与首次提交同口径地显式告知适配器：原文里的 seconds 是客户端写的，
 			// 而「用户没写秒数」的两种分支（智能时长 -1 / 不下发）原文里根本没有。
 			AutoDuration: p.SecondsAuto && allowsAuto,

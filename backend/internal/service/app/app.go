@@ -43,6 +43,8 @@ func DefOr(err error, fallback errs.Def) errs.Def {
 		return errs.AppNotFound
 	case errors.Is(err, ErrNoticeNotFound):
 		return errs.AppNoticeNotFound
+	case errors.Is(err, ErrAdNotFound):
+		return errs.AppAdNotFound
 	case errors.Is(err, ErrReleaseNotFound):
 		return errs.AppReleaseNotFound
 	case errors.Is(err, ErrVersionExists):
@@ -55,6 +57,10 @@ func DefOr(err error, fallback errs.Def) errs.Def {
 	var docErr *BrandDocInputError
 	if errors.As(err, &docErr) {
 		return errs.InvalidParam.WithMessage(docErr.Message)
+	}
+	var adErr *AdInputError
+	if errors.As(err, &adErr) {
+		return errs.InvalidParam.WithMessage(adErr.Message)
 	}
 	return fallback
 }

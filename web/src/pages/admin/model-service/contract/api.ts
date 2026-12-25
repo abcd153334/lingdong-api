@@ -51,6 +51,21 @@ export interface ModelFieldMeta {
   stack?: boolean
 }
 
+export interface ReasoningPreset {
+  id: string
+  label: string
+  group: string
+  description: string
+  tip?: string
+  levels?: string[]
+  fields?: Record<string, Record<string, unknown>>
+  off?: Record<string, unknown> | null
+  target?: 'top' | 'extraBody'
+  defaultLevel?: string
+  defaultEnabled?: boolean
+  toggleOnly?: boolean
+}
+
 export interface ModelFieldsResponse {
   version: number
   capabilities?: {
@@ -59,20 +74,7 @@ export interface ModelFieldsResponse {
     fields: Record<string, ModelFieldMeta>
   }
   templates?: Record<string, unknown>
-  reasoningPresets?: Array<{
-    id: string
-    label: string
-    group: string
-    description: string
-    tip?: string
-    levels?: string[]
-    fields?: Record<string, Record<string, unknown>>
-    off?: Record<string, unknown> | null
-    target?: 'top' | 'extraBody'
-    defaultLevel?: string
-    defaultEnabled?: boolean
-    toggleOnly?: boolean
-  }>
+  reasoningPresets?: ReasoningPreset[]
 }
 
 export const adminCapabilityApi = {

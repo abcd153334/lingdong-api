@@ -291,6 +291,41 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* 应用广告筛选与图片预览 */
+.ad-filter-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ad-thumb {
+  width: 72px;
+  height: 36px;
+  object-fit: cover;
+  border-radius: var(--r-sm);
+  flex-shrink: 0;
+}
+.ad-upload-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.ad-upload-preview {
+  max-width: 240px;
+  max-height: 90px;
+  object-fit: contain;
+  border-radius: var(--r-sm);
+}
+.ad-platform-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.ad-platform-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
 /* ---------- 应用概览（名片 + 运行态 + 两栏） ----------
    「在线」页签并入概览后（2026-11-20），这一段是概览页的全部版式：
    名片 → 四格指标 → （趋势图 | 运行态）→ 维护 → 应用状态。 */

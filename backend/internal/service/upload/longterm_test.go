@@ -10,6 +10,7 @@ import (
 	"image/png"
 	"io"
 	"math/rand"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -200,6 +201,71 @@ func TestLongTermDeleteUsageAndOwnership(t *testing.T) {
 	}
 	if usage.UsedBytes != 0 || usage.FileCount != 0 {
 		t.Fatalf("删除后用量未归零: %+v", usage)
+	}
+}
+
+// TestLongTermDeleteGuardByOrigin 守：非开放接口来源被 owner 表引用时禁止直删，
+// 开放接口文件允许直删；owner 已删的遗留孤儿允许删除；强制删除（内部流程）不受守卫限制。
+func TestLongTermDeleteGuardByOrigin(t *testing.T) {
+	gdb := withTestDB(t)
+	withTestStorage(t)
+	snapshotSystem(t)
+	withLongTermConfig(t, 10, 30)
+	uid, _ := seedUserAndKey(t, gdb)
+	ctx := context.Background()
+	now := time.Now().UTC()
+
+	create := func(origin string) *model.LongTermFile {
+		rec, err := CreateLongTerm(ctx, CreateInput{
+			UserID: uid, Filename: "g.txt", Size: 4, Reader: strings.NewReader("guard"), Origin: origin,
+		})
+		if err != nil {
+			t.Fatalf("造 %s 长期文件失败: %v", origin, err)
+		}
+		return rec
+	}
+
+	mediaRec := create(model.LongTermOriginMediaLibrary)
+	if err := gdb.Create(&model.CanvasMediaItem{
+		ID: "MI_GUARD", UserID: uid, Type: "file", Name: "g", LongTermFileID: mediaRec.ID,
+		Origin: "upload", CreatedAt: now, UpdatedAt: now,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	err := DeleteLongTerm(ctx, mediaRec.ID, Scope{UserID: uid})
+	if !errors.Is(err, ErrLongTermInUse) {
+		t.Fatalf("被素材引用的长期文件应拒绝直删，实际 %v", err)
+	}
+	var inUse *LongTermInUseError
+	if !errors.As(err, &inUse) || inUse.Source != "素材库" {
+		t.Fatalf("来源提示应为素材库，实际 %#v", err)
+	}
+	if err := gdb.Where("id = ?", "MI_GUARD").Delete(&model.CanvasMediaItem{}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := DeleteLongTerm(ctx, mediaRec.ID, Scope{UserID: uid}); err != nil {
+		t.Fatalf("owner 已删的遗留孤儿应允许删除: %v", err)
+	}
+
+	chatRec := create(model.LongTermOriginChatAttachment)
+	if err := gdb.Create(&model.LlmChatAttachment{
+		ID: "lca_guard", UserID: uid, Name: "g", Kind: "file", Mime: "text/plain", Size: 4,
+		LongtermFileID: chatRec.ID, CreatedAt: now, ExpiresAt: now.Add(time.Hour),
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	err = DeleteLongTerm(ctx, chatRec.ID, Scope{UserID: uid})
+	if !errors.As(err, &inUse) || inUse.Source != "对话附件" {
+		t.Fatalf("被对话附件引用的长期文件应拒绝直删并提示来源，实际 %v", err)
+	}
+	// 强制删除（素材/对话内部流程）不走守卫。
+	if err := DeleteLongTermForce(ctx, chatRec.ID, Scope{UserID: uid}); err != nil {
+		t.Fatalf("强制删除应允许: %v", err)
+	}
+
+	openRec := create(model.LongTermOriginOpenAPI)
+	if err := DeleteLongTerm(ctx, openRec.ID, Scope{UserID: uid}); err != nil {
+		t.Fatalf("开放接口文件应允许直删: %v", err)
 	}
 }
 

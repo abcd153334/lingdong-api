@@ -63,7 +63,7 @@
 | S2–S3 | [资产设计](skill://video-methods/references/workflow/methods/assetDesign.md) 一、二 | 反复出镜的人与地点才建档；空镜按清单补 |
 | S4 | [镜头设计](skill://video-methods/references/workflow/methods/shotDesign.md) 一、七；[光与色](skill://video-methods/references/workflow/methods/lightingAndColor.md) 七 | 只写空镜与转场；与当天实拍同一调色 |
 | S5 | [画布与交付](skill://video-methods/references/workflow/methods/canvasAndDelivery.md) 三 | 先粗剪事件顺序，再补空镜 |
-| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 二 | 同期声优先，配乐只垫底；转折段留白 |
+| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 零、二 | 同期声优先，配乐只垫底；转折段留白 |
 
 本类目用不上：表演与动作、分段与装配的多条拆分。
 

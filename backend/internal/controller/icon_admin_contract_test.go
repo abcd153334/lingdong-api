@@ -61,7 +61,7 @@ func withIconAdminEnv(t *testing.T) {
 		t.Fatalf("建表失败: %v", err)
 	}
 	// 与生产同一条唯一索引：没有它，"同内容二次上传返回同一个 id"就只是内存行为。
-	if err := gdb.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS uq_icons_sha256 ON icons (sha256)`).Error; err != nil {
+	if err := gdb.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS uq_icons_purpose_sha256 ON icons (purpose, sha256)`).Error; err != nil {
 		t.Fatalf("建去重索引失败: %v", err)
 	}
 
@@ -136,6 +136,11 @@ func pngHeader(w, h uint32) []byte {
 
 func uploadRequest(t *testing.T, body []byte, filename string) *http.Request {
 	t.Helper()
+	return uploadRequestTo(t, "/api/admin/icons", body, filename)
+}
+
+func uploadRequestTo(t *testing.T, target string, body []byte, filename string) *http.Request {
+	t.Helper()
 	buf := &bytes.Buffer{}
 	mw := multipart.NewWriter(buf)
 	fw, err := mw.CreateFormFile("file", filename)
@@ -148,7 +153,7 @@ func uploadRequest(t *testing.T, body []byte, filename string) *http.Request {
 	if err := mw.Close(); err != nil {
 		t.Fatalf("关闭 multipart 失败: %v", err)
 	}
-	req := httptest.NewRequest(http.MethodPost, "/api/admin/icons", buf)
+	req := httptest.NewRequest(http.MethodPost, target, buf)
 	req.Header.Set("Content-Type", mw.FormDataContentType())
 	return req
 }

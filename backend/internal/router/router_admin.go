@@ -85,6 +85,12 @@ func mountAdmin(api *gin.RouterGroup) *gin.RouterGroup {
 	admin.PATCH("/apps/:id/notices/:nid/status", controller.AdminAppNoticeStatus)
 	admin.DELETE("/apps/:id/notices/:nid", controller.AdminAppNoticeDelete)
 
+	admin.GET("/apps/:id/ads", controller.AdminAppAdList)
+	admin.POST("/apps/:id/ads", controller.AdminAppAdCreate)
+	admin.PUT("/apps/:id/ads/:aid", controller.AdminAppAdUpdate)
+	admin.PATCH("/apps/:id/ads/:aid/status", controller.AdminAppAdStatus)
+	admin.DELETE("/apps/:id/ads/:aid", controller.AdminAppAdDelete)
+
 	admin.GET("/apps/:id/releases", controller.AdminAppReleaseList)
 	admin.POST("/apps/:id/releases", controller.AdminAppReleaseCreate)
 	admin.PUT("/apps/:id/releases/:rid", controller.AdminAppReleaseUpdate)

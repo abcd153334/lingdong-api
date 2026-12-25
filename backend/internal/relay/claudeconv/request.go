@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"strings"
+
+	"lingdong-api/internal/relay/conv"
 )
 
 // maxStopSequences 是上游对 stop 序列数量的上限。
@@ -31,6 +33,12 @@ type claudeRequest struct {
 	Metadata    *struct {
 		UserID string `json:"user_id"`
 	} `json:"metadata"`
+	Thinking *claudeThinking `json:"thinking"`
+}
+
+type claudeThinking struct {
+	Type         string `json:"type"`
+	BudgetTokens *int64 `json:"budget_tokens"`
 }
 
 type claudeMessage struct {
@@ -84,6 +92,7 @@ type openAIRequest struct {
 	ToolChoice        json.RawMessage `json:"tool_choice,omitempty"`
 	User              string          `json:"user,omitempty"`
 	ParallelToolCalls *bool           `json:"parallel_tool_calls,omitempty"`
+	ReasoningEffort   string          `json:"reasoning_effort,omitempty"`
 }
 
 type openAIMessage struct {
@@ -150,6 +159,25 @@ func (Codec) ToUpstream(body []byte) ([]byte, error) {
 		Temperature: req.Temperature,
 		TopP:        req.TopP,
 		Stop:        clipStop(req.StopSeqs),
+	}
+	if req.Thinking != nil {
+		switch strings.TrimSpace(req.Thinking.Type) {
+		case "enabled":
+			if req.Thinking.BudgetTokens == nil || *req.Thinking.BudgetTokens <= 0 {
+				return nil, badRequest("messages_thinking_budget_invalid",
+					"thinking.budget_tokens 必须是正整数")
+			}
+			if *req.Thinking.BudgetTokens >= *req.MaxTokens {
+				return nil, badRequest("messages_thinking_budget_invalid",
+					"thinking.budget_tokens 必须小于 max_tokens")
+			}
+			out.ReasoningEffort = conv.ReasoningEffortOfBudget(*req.Thinking.BudgetTokens)
+		case "disabled":
+			out.ReasoningEffort = "none"
+		default:
+			return nil, badRequest("messages_thinking_type_invalid",
+				"thinking.type 只支持 enabled / disabled")
+		}
 	}
 	if req.Metadata != nil {
 		out.User = clipUserID(req.Metadata.UserID)

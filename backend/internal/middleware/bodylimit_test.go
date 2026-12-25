@@ -248,6 +248,22 @@ func TestBodyLimitCanvasTiers(t *testing.T) {
 		}
 	}
 
+	// 2.2) 执行节点对话网关与 relay chat 同源上限（64MiB）：4MiB 多模态历史必须放行，
+	// 不能落回默认 1MiB 门（旧缺陷：大对话被截断后返回控制面 413，SDK 显示空响应）。
+	for _, path := range []string{
+		"/api/canvas-llm/v1/chat/completions",
+		"/v1/chat/completions",
+		"/v1/messages",
+	} {
+		if got := bodyLimitFor(path); got != MaxChatBodyBytes {
+			t.Fatalf("%s 的请求体上限应为 MaxChatBodyBytes=%d，实际 %d", path, MaxChatBodyBytes, got)
+		}
+		body := make([]byte, 4<<20)
+		if _, err := readThroughBodyLimit(t, path, "application/json", body); err != nil {
+			t.Fatalf("%s 的 4 MiB JSON 应放行：%v", path, err)
+		}
+	}
+
 	// 3) 画布其余 JSON 端点仍是 1 MiB：2 MiB 必须被拦。
 	for _, path := range []string{
 		"/api/canvas/projects/p1/workspace/text",

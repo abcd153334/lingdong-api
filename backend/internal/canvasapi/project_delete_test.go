@@ -67,6 +67,9 @@ func projectDeleteDB(t *testing.T) *gorm.DB {
 		&model.ProjectBlob{},
 		&model.ProjectOutput{},
 		&model.TaskOutbox{},
+		&model.CanvasRunEvent{},
+		&model.CanvasTaskMessage{},
+		&model.CanvasTaskCall{},
 	); err != nil {
 		t.Fatalf("迁移测试表失败: %v", err)
 	}
@@ -116,11 +119,32 @@ func TestRemoveProjectCascadeHardDeletesEverything(t *testing.T) {
 	}).Error; err != nil {
 		t.Fatalf("建项目 blob 归属失败: %v", err)
 	}
+	if err := gdb.Create(&model.ProjectMember{
+		ProjectID: pid, UserID: uid, Role: model.ProjectRoleOwner, JoinedAt: now, UpdatedAt: now,
+	}).Error; err != nil {
+		t.Fatalf("建项目成员失败: %v", err)
+	}
 	if err := gdb.Create(&model.CanvasTask{
 		ID: "01TASKDELETE000000000001", ProjectID: pid, CreatedBy: uid, PayerUserID: uid,
 		Kind: model.CanvasTaskKindFFmpeg, Status: model.CanvasTaskStatusQueued, CreatedAt: now,
 	}).Error; err != nil {
 		t.Fatalf("建任务失败: %v", err)
+	}
+	if err := gdb.Create(&model.CanvasTaskMessage{
+		TaskID: "01TASKDELETE000000000001", Kind: "steer", CreatedAt: now, ExpiresAt: now.Add(time.Hour),
+	}).Error; err != nil {
+		t.Fatalf("建任务消息失败: %v", err)
+	}
+	if err := gdb.Create(&model.CanvasTaskCall{
+		TaskID: "01TASKDELETE000000000001", Kind: "question", CallID: "del-call-1", CreatedAt: now, ExpiresAt: now.Add(time.Hour),
+	}).Error; err != nil {
+		t.Fatalf("建任务回调失败: %v", err)
+	}
+	if err := gdb.Create(&model.CanvasRunEvent{
+		RunID: "run-delete-1", Seq: 1, ProjectID: pid, Kind: "agent", Payload: model.JSON([]byte("{}")),
+		CreatedAt: now,
+	}).Error; err != nil {
+		t.Fatalf("建运行事件失败: %v", err)
 	}
 	if err := gdb.Create(&model.CanvasCall{
 		UserID: uid, ProjectID: pid, Op: "session.list", Status: model.CanvasCallPending,
@@ -138,6 +162,19 @@ func TestRemoveProjectCascadeHardDeletesEverything(t *testing.T) {
 	assertRowCount(t, gdb, &model.ProjectBlob{}, "project_id = ?", pid, 0)
 	assertRowCount(t, gdb, &model.CanvasTask{}, "project_id = ?", pid, 0)
 	assertRowCount(t, gdb, &model.CanvasCall{}, "project_id = ?", pid, 0)
+	assertRowCount(t, gdb, &model.CanvasTaskMessage{}, "task_id = ?", "01TASKDELETE000000000001", 0)
+	assertRowCount(t, gdb, &model.CanvasTaskCall{}, "task_id = ?", "01TASKDELETE000000000001", 0)
+	assertRowCount(t, gdb, &model.CanvasRunEvent{}, "project_id = ?", pid, 0)
+	assertRowCount(t, gdb, &model.ProjectMember{}, "project_id = ?", pid, 0)
+	// owner 的存储用量失效事件必须入队，且 project_id 为空（不能被项目孤儿清理误删）。
+	var outbox model.TaskOutbox
+	if err := gdb.Where("event_type = ? AND payload->>'userId' = ?", "storage.usage.changed", "7001").
+		First(&outbox).Error; err != nil {
+		t.Fatalf("删除项目应入队 owner 用量事件: %v", err)
+	}
+	if outbox.ProjectID != "" {
+		t.Fatalf("用量事件 project_id 应为空，实际 %q", outbox.ProjectID)
+	}
 
 	// 幂等：再次删除不报错、不复活任何数据。
 	if _, err := removeProjectCascade(context.Background(), pid); err != nil {
@@ -152,7 +189,7 @@ func TestRemoveProjectCascadeClaimsOnlyUnreferencedBlobs(t *testing.T) {
 	const p1 = "01TESTPROJECTCLAIM00001"
 	const p2 = "01TESTPROJECTCLAIM00002"
 	now := time.Now()
-	old := now.Add(-2 * time.Hour)
+	old := now.Add(-48 * time.Hour)
 	for _, p := range []string{p1, p2} {
 		if err := gdb.Create(&model.CanvasProject{
 			ID: p, Name: p, Status: model.CanvasProjectStatusEnabled,
@@ -199,8 +236,8 @@ func TestRemoveProjectCascadeClaimsOnlyUnreferencedBlobs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("删除项目失败: %v", err)
 	}
-	if res.DeletedFiles != 1 || res.PendingDeletes != 1 || res.FreedBytes != 0 {
-		t.Fatalf("删除结果不符: %+v", res)
+	if res.DeletedFiles != 1 || res.PendingDeletes != 1 || res.FreedBytes != 10 {
+		t.Fatalf("删除结果不符（freedBytes 应为登记回收的真实字节）: %+v", res)
 	}
 	var uniq model.Blob
 	if err := gdb.Where("sha256 = ?", unique).First(&uniq).Error; err != nil {

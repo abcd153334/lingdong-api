@@ -5,7 +5,13 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/gin-gonic/gin"
+	"go.uber.org/zap"
+
 	"lingdong-api/internal/pkg/errs"
+	"lingdong-api/internal/pkg/logger"
+	"lingdong-api/internal/pkg/response"
+	"lingdong-api/internal/service/storageusage"
 	"lingdong-api/internal/service/upload"
 )
 
@@ -15,7 +21,9 @@ func uploadErrDef(err error) errs.Def {
 	case errors.Is(err, upload.ErrLongTermQuotaExceeded):
 		return errs.CanvasStorageQuota
 	case errors.Is(err, upload.ErrLongTermStorageDisabled):
-		return errs.CanvasStorageQuota
+		return errs.StorageDisabled
+	case errors.Is(err, upload.ErrLongTermInUse):
+		return errs.StorageFileInUse
 	case errors.Is(err, upload.ErrTypeUnsupported):
 		return errs.CanvasFileTypeUnsupported
 	case errors.Is(err, upload.ErrTooLarge):
@@ -42,6 +50,26 @@ func uploadErrDef(err error) errs.Def {
 		return errs.FileEmpty
 	default:
 		return errs.Internal
+	}
+}
+
+// failUploadErrCanvas 输出上传域错误：配额/来源占用用动态文案，其余沿用 Def。
+func failUploadErrCanvas(c *gin.Context, err error) {
+	def := uploadErrDef(err)
+	switch {
+	case errors.Is(err, upload.ErrLongTermQuotaExceeded):
+		response.FailDefMsg(c, def, storageusage.FormatQuotaMessage(err, 0))
+	case errors.Is(err, upload.ErrLongTermInUse):
+		msg := def.Message
+		if err != nil && err.Error() != "" {
+			msg = err.Error()
+		}
+		response.FailDefMsg(c, def, msg)
+	default:
+		if err != nil && def.Code == errs.CodeInternal {
+			logger.L().Error("素材库上传失败（未映射错误）", zap.Error(err))
+		}
+		response.FailDef(c, def)
 	}
 }
 

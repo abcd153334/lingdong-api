@@ -100,6 +100,8 @@ const (
 	CodeAppMaintenance = "app_maintenance"
 	// CodeAppNoticeNotFound 表示该应用下没有这条公告（或不属于该应用）。
 	CodeAppNoticeNotFound = "app_notice_not_found"
+	// CodeAppAdNotFound 表示该应用下没有这条广告（或不属于该应用）。
+	CodeAppAdNotFound = "app_ad_not_found"
 	// CodeAppReleaseNotFound 表示该应用下没有这个版本。
 	CodeAppReleaseNotFound = "app_release_not_found"
 	// CodeAppReleaseVersionExists 表示同一应用内版本号已被占用。
@@ -262,6 +264,10 @@ const (
 	CodeStorageDisabled = "storage_disabled"
 	// CodeStorageQuotaExceeded 表示写入后超过该分组的长期存储容量上限。
 	CodeStorageQuotaExceeded = "storage_quota_exceeded"
+	// CodeStorageFileInUse 表示长期文件仍被素材库/对话附件引用，禁止直接删除。
+	CodeStorageFileInUse = "storage_file_in_use"
+	// CodeCanvasProjectFileLimit 表示项目工作区路径数量达到上限（与容量配额区分）。
+	CodeCanvasProjectFileLimit = "canvas_project_file_limit_exceeded"
 
 	// 计费域
 	CodeModelNotFound     = "model_not_found"
@@ -556,7 +562,7 @@ var (
 	B64NotSupportedAsync = Def{CodeB64NotSupportedAsync, 400,
 		"异步出图不支持 response_format=b64_json：产物只能通过 /v1/tasks/{id}/artifacts 取回"}
 	InlineImageNotSupported = Def{CodeInlineImageNotSupported, 400,
-		"image / mask_url 不支持 data: 内联，请先用 /v1/files 上传后改用公网直链"}
+		"image / 蒙版不支持 data: 内联，请先用 /v1/files 上传后改用公网直链"}
 	InstrumentalLyricsConflict = Def{CodeInstrumentalLyricsConflict, 400,
 		"instrumental=true（纯音乐）与 lyrics 互斥，请二选一"}
 	PromptTooLong = Def{CodePromptTooLong, 400, "歌词 prompt 过长（最多 2000 字符）"}
@@ -600,6 +606,7 @@ var (
 	AppSlugExists           = Def{CodeAppSlugExists, 409, "应用标识已被占用"}
 	AppMaintenance          = Def{CodeAppMaintenance, 503, "该应用正在维护中，请稍后重试"}
 	AppNoticeNotFound       = Def{CodeAppNoticeNotFound, 404, "公告不存在"}
+	AppAdNotFound           = Def{CodeAppAdNotFound, 404, "广告不存在"}
 	AppReleaseNotFound      = Def{CodeAppReleaseNotFound, 404, "版本不存在"}
 	AppReleaseVersionExists = Def{CodeAppReleaseVersionExists, 409, "该版本号已存在"}
 	AppReleaseStateInvalid  = Def{CodeAppReleaseStateInvalid, 409, "当前版本状态下不允许该操作"}
@@ -629,7 +636,7 @@ var (
 	FileTooLarge        = Def{CodeFileTooLarge, 413, "文件超过单文件上限"}
 	FileTypeUnsupported = Def{CodeFileTypeUnsupported, 415, "不支持的文件类型"}
 	FileDailyLimit      = Def{CodeFileDailyLimit, 429, "今日上传次数已达上限"}
-	FileStorageFull     = Def{CodeFileStorageFull, 429, "在存容量已达上限"}
+	FileStorageFull     = Def{CodeFileStorageFull, 429, "临时文件空间已达上限"}
 	FileConcurrency     = Def{CodeFileConcurrency, 429, "并发上传数已达上限"}
 	FileNotFound        = Def{CodeFileNotFound, 404, "文件不存在"}
 	FileExpired         = Def{CodeFileExpired, 410, "文件已过期"}
@@ -646,10 +653,13 @@ var (
 	StorageNotConfigured = Def{CodeStorageNotConfigured, 503, "文件存储暂不可用，请稍后重试"}
 
 	// StorageDisabled 是长期存储的分配闸：该分组没有容量，换凭证也不行。
-	StorageDisabled = Def{CodeStorageDisabled, 403, "长期存储暂不可用"}
+	StorageDisabled = Def{CodeStorageDisabled, 403, "当前套餐未开通云端存储"}
 	// StorageQuotaExceeded 与 FileStorageFull 同为 429：容量是“当前写不进去”，
-	// 客户端应提示用户删除旧文件而不是重试同一个请求。
+	// 客户端应提示用户删除旧文件而不是重试同一个请求。具体动态文案由
+	// storageusage.FormatQuotaMessage 在入口处生成。
 	StorageQuotaExceeded = Def{CodeStorageQuotaExceeded, 429, "长期存储容量已满"}
+	// StorageFileInUse：长期文件仍被素材库/对话附件引用，必须从来源删除。
+	StorageFileInUse = Def{CodeStorageFileInUse, 409, "该文件正被业务使用，请从来源删除"}
 
 	ModelNotFound     = Def{CodeModelNotFound, 404, "模型不存在"}
 	ChannelNameExists = Def{CodeChannelNameExists, 409, "渠道名已存在，请换一个名称"}
@@ -851,15 +861,17 @@ var (
 	CanvasFileTooLarge        = Def{CodeCanvasFileTooLarge, 413, "文件超过画布单文件上限"}
 	CanvasFileTypeUnsupported = Def{CodeCanvasFileTypeUnsupported, 415, "不支持的文件类型"}
 	CanvasStorageQuota        = Def{CodeCanvasStorageQuota, 409, "长期存储容量不足"}
-	CanvasAssetExpired        = Def{CodeCanvasAssetExpired, 410, "素材已过期"}
-	CanvasTaskNotFound        = Def{CodeCanvasTaskNotFound, 404, "任务不存在或已结束"}
-	CanvasTaskConflict        = Def{CodeCanvasTaskConflict, 409, "该节点已有其他设备或批次的生成任务"}
-	CanvasTaskFenced          = Def{CodeCanvasTaskFenced, 409, "任务已中断，请重新生成"}
-	CanvasTaskCanceled        = Def{CodeCanvasTaskCanceled, 409, "任务已被取消"}
-	CanvasTaskInvalid         = Def{CodeCanvasTaskInvalid, 400, "任务参数或状态不合法"}
-	CanvasWorkerUnavailable   = Def{CodeCanvasWorkerUnavailable, 503, "画布生成服务暂不可用"}
-	CanvasProjectDisabled     = Def{CodeCanvasProjectDisabled, 403, "画布项目已被停用，请联系客服"}
-	CanvasFfmpegBusy          = Def{CodeCanvasFfmpegBusy, 429, "视频处理任务过多，请稍后重试"}
+	// CanvasProjectFileLimit 与容量配额分开：路径数上限不是容量问题，清理文件即可恢复。
+	CanvasProjectFileLimit  = Def{CodeCanvasProjectFileLimit, 409, "项目文件数量已达上限，请清理不需要的文件后重试"}
+	CanvasAssetExpired      = Def{CodeCanvasAssetExpired, 410, "素材已过期"}
+	CanvasTaskNotFound      = Def{CodeCanvasTaskNotFound, 404, "任务不存在或已结束"}
+	CanvasTaskConflict      = Def{CodeCanvasTaskConflict, 409, "该节点已有其他设备或批次的生成任务"}
+	CanvasTaskFenced        = Def{CodeCanvasTaskFenced, 409, "任务已中断，请重新生成"}
+	CanvasTaskCanceled      = Def{CodeCanvasTaskCanceled, 409, "任务已被取消"}
+	CanvasTaskInvalid       = Def{CodeCanvasTaskInvalid, 400, "任务参数或状态不合法"}
+	CanvasWorkerUnavailable = Def{CodeCanvasWorkerUnavailable, 503, "画布生成服务暂不可用"}
+	CanvasProjectDisabled   = Def{CodeCanvasProjectDisabled, 403, "画布项目已被停用，请联系客服"}
+	CanvasFfmpegBusy        = Def{CodeCanvasFfmpegBusy, 429, "视频处理任务过多，请稍后重试"}
 	// 团队/邀请/聊天域。
 	CanvasMemberNotFound           = Def{CodeCanvasMemberNotFound, 404, "项目成员不存在"}
 	CanvasInvitationInvalid        = Def{CodeCanvasInvitationInvalid, 400, "邀请无效或已不可用"}
@@ -937,6 +949,7 @@ var registry = map[string]Def{
 	AppSlugExists.Code:           AppSlugExists,
 	AppMaintenance.Code:          AppMaintenance,
 	AppNoticeNotFound.Code:       AppNoticeNotFound,
+	AppAdNotFound.Code:           AppAdNotFound,
 	AppReleaseNotFound.Code:      AppReleaseNotFound,
 	AppReleaseVersionExists.Code: AppReleaseVersionExists,
 	AppReleaseStateInvalid.Code:  AppReleaseStateInvalid,
@@ -961,6 +974,8 @@ var registry = map[string]Def{
 	StorageNotConfigured.Code:           StorageNotConfigured,
 	StorageDisabled.Code:                StorageDisabled,
 	StorageQuotaExceeded.Code:           StorageQuotaExceeded,
+	StorageFileInUse.Code:               StorageFileInUse,
+	CanvasProjectFileLimit.Code:         CanvasProjectFileLimit,
 	CanvasProjectNotFound.Code:          CanvasProjectNotFound,
 	CanvasPathInvalid.Code:              CanvasPathInvalid,
 	CanvasFfmpegBusy.Code:               CanvasFfmpegBusy,

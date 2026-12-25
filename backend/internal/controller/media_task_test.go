@@ -75,6 +75,7 @@ func TestImageAsyncRejectsInlineImage(t *testing.T) {
 	cases := []string{
 		`{"model":"gpt-image-2","prompt":"a","image":"data:image/png;base64,AAA"}`,
 		`{"model":"gpt-image-2","prompt":"a","image":["https://cdn/a.png","data:image/png;base64,AAA"]}`,
+		`{"model":"gpt-image-2","prompt":"a","mask":"data:image/png;base64,AAA"}`,
 		`{"model":"gpt-image-2","prompt":"a","mask_url":"data:image/png;base64,AAA"}`,
 	}
 	for _, body := range cases {

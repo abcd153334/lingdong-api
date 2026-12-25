@@ -179,7 +179,7 @@ func TestDuomiGPTImageForwardsN(t *testing.T) {
 	}
 }
 
-// TestDuomiGPTImageMaskURLPassthrough 未配置时默认字段为 mask_url：入站别名不得带出第二个键。
+// TestDuomiGPTImageMaskURLPassthrough 内置多米模型配置字段为 mask_url：入站别名不得带出第二个键。
 func TestDuomiGPTImageMaskURLPassthrough(t *testing.T) {
 	srv, rec := startDuomi(t, func(w http.ResponseWriter, _ *http.Request) {
 		duomiJSON(w, 200, `{"id":"t2"}`)

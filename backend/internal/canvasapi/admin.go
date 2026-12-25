@@ -16,6 +16,7 @@ import (
 	"lingdong-api/internal/pkg/response"
 	appsvc "lingdong-api/internal/service/app"
 	"lingdong-api/internal/service/audit"
+	"lingdong-api/internal/service/storageusage"
 )
 
 // requireAdminApp 校验路径里的应用存在；不存在统一回 app_not_found。
@@ -227,14 +228,13 @@ func adminProjectStats(c *gin.Context) {
 	}
 	_ = db.DB.Model(&projectRow{}).
 		Where("app_id = ? AND status = ?", appID, model.CanvasProjectStatusDisabled).Count(&disabled).Error
-	// 存储占用实时汇总（路径索引关联不可变 blob 的大小）。
-	var storage int64
-	_ = db.DB.Model(&model.WorkspacePath{}).
-		Joins("JOIN blobs b ON b.sha256 = workspace_paths.blob_id").
-		Joins("JOIN canvas_projects cp ON cp.id = workspace_paths.project_id").
-		Where("cp.app_id = ?", appID).
-		Select("COALESCE(SUM(b.size),0)").Scan(&storage).Error
-	response.OK(c, gin.H{"projects": total, "disabled": disabled, "storage_bytes": storage})
+	// 存储占用实时汇总：与用户配额共用同一去重口径（storageusage），避免重复计数。
+	agg, err := storageusage.AppBytes(c.Request.Context(), appID)
+	if err != nil {
+		response.FailDef(c, errs.Internal)
+		return
+	}
+	response.OK(c, gin.H{"projects": total, "disabled": disabled, "storage_bytes": agg.UsedBytes})
 }
 
 func loadAdminProject(appID uint64, projectID string) (*projectRow, error) {
@@ -253,17 +253,16 @@ func loadAdminProject(appID uint64, projectID string) (*projectRow, error) {
 	return &row, nil
 }
 
-// projectStorageBytes 汇总单个项目的存储占用（路径索引关联 blob 大小）。
+// projectStorageBytes 汇总单个项目的存储占用（与用户配额同一去重口径：storageusage）。
 func projectStorageBytes(projectID string) int64 {
-	var size int64
-	_ = db.DB.Model(&model.WorkspacePath{}).
-		Joins("JOIN blobs b ON b.sha256 = workspace_paths.blob_id").
-		Where("workspace_paths.project_id = ?", projectID).
-		Select("COALESCE(SUM(b.size),0)").Scan(&size).Error
-	return size
+	pb, err := storageusage.ProjectBytesTx(db.DB, projectID)
+	if err != nil {
+		return 0
+	}
+	return pb.UsedBytes
 }
 
-// storageBytesOf 批量汇总（避免列表页 N+1）。
+// storageBytesOf 批量汇总（避免列表页 N+1；同一去重 SQL 由 storageusage 提供）。
 func storageBytesOf(rows []projectRow) map[string]int64 {
 	out := map[string]int64{}
 	if len(rows) == 0 {
@@ -273,19 +272,12 @@ func storageBytesOf(rows []projectRow) map[string]int64 {
 	for _, row := range rows {
 		ids = append(ids, row.ID)
 	}
-	type agg struct {
-		ProjectID string
-		Total     int64
+	agg, err := storageusage.ProjectBytesByIDs(db.DB, ids)
+	if err != nil {
+		return out
 	}
-	var results []agg
-	_ = db.DB.Model(&model.WorkspacePath{}).
-		Select("workspace_paths.project_id AS project_id, COALESCE(SUM(b.size),0) AS total").
-		Joins("JOIN blobs b ON b.sha256 = workspace_paths.blob_id").
-		Where("workspace_paths.project_id IN ?", ids).
-		Group("workspace_paths.project_id").
-		Scan(&results).Error
-	for _, item := range results {
-		out[item.ProjectID] = item.Total
+	for id, pb := range agg {
+		out[id] = pb.UsedBytes
 	}
 	return out
 }

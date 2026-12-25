@@ -197,7 +197,7 @@ func dispatch(c *gin.Context, kind endpointKind, sess *billing.Session, candidat
 			continue
 		}
 		maskURL := ""
-		candidateMaskField := modelcap.ResolveImageMaskField(explicitMaskField, cand.AdapterID)
+		candidateMaskField := modelcap.NormalizeImageMaskField(explicitMaskField)
 		if isImageKind(kind) {
 			cleanBody, extracted, maskErr := ExtractMask(attemptBody, candidateMaskField)
 			if maskErr != nil {

@@ -2,6 +2,7 @@ package reconcile
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"strconv"
 	"strings"
@@ -12,9 +13,34 @@ import (
 	"gorm.io/gorm"
 	gormlogger "gorm.io/gorm/logger"
 
+	"lingdong-api/internal/conf"
 	"lingdong-api/internal/db"
 	"lingdong-api/internal/model"
+	"lingdong-api/internal/pkg/affcfg"
 )
+
+// setReconcileAffJSON 注入运行时返利配置并在用例结束后恢复原值，避免同进程用例互相污染。
+func setReconcileAffJSON(t *testing.T, raw []byte) {
+	t.Helper()
+	prev, hadPrev := conf.System().Get("aff")
+	conf.System().Set("aff", json.RawMessage(raw))
+	t.Cleanup(func() {
+		if hadPrev {
+			conf.System().Set("aff", prev)
+		} else {
+			conf.System().Set("aff", nil)
+		}
+	})
+}
+
+func setReconcileAffSettings(t *testing.T, s affcfg.Settings) {
+	t.Helper()
+	raw, err := json.Marshal(s)
+	if err != nil {
+		t.Fatalf("序列化返利配置失败: %v", err)
+	}
+	setReconcileAffJSON(t, raw)
+}
 
 const recTestSchema = "ld_test_reconcile"
 
@@ -203,6 +229,7 @@ func TestRunDetectPendingOrphan(t *testing.T) {
 // 打上标记就转人工，完全没调作废，是最直接的资损面。
 func TestRunDetectAffiliateLeak(t *testing.T) {
 	gdb := withReconcileDB(t)
+	setReconcileAffSettings(t, affcfg.Defaults())
 	now := time.Now()
 	done := now
 	mk := func(orderID uint64, refund string, row model.AffiliateReward) {
@@ -242,15 +269,24 @@ func TestRunDetectAffiliateLeak(t *testing.T) {
 		AvailableAt: now.Add(-time.Hour),
 	})
 
-	// 5) 已入账却没有返利行 → 补发缺口（不是 leak，走 missing）
+	// 5) 已入账且被邀请人绑定了有效邀请人、未达笔数上限，却没有返利行 → 真补发缺口。
+	// 独立建一对新邀请/被邀请用户（不复用 7001-7004 的占位 user_id=11），避免占用返利名额或缺邀请人。
+	inviter := model.User{Username: "rec-af-inviter", PasswordHash: "x"}
+	if err := gdb.Create(&inviter).Error; err != nil {
+		t.Fatalf("建邀请人失败: %v", err)
+	}
+	invitee := model.User{Username: "rec-af-invitee", PasswordHash: "x", InviterID: &inviter.ID}
+	if err := gdb.Create(&invitee).Error; err != nil {
+		t.Fatalf("建被邀请人失败: %v", err)
+	}
 	if err := gdb.Create(&model.Order{
-		ID: 7005, UserID: 11, OutTradeNo: "T7005", AmountCent: 100_00,
+		ID: 7005, UserID: invitee.ID, OutTradeNo: "T7005", AmountCent: 100_00,
 		Credited: 100_000_000, Currency: "CNY", Status: model.OrderPaid,
 	}).Error; err != nil {
 		t.Fatalf("建订单 7005 失败: %v", err)
 	}
 	if err := gdb.Create(&model.Transaction{
-		UserID: 11, Type: model.TxnRecharge, Amount: 100_000_000,
+		UserID: invitee.ID, Type: model.TxnRecharge, Amount: 100_000_000,
 		RefType: "order", RefID: "7005",
 	}).Error; err != nil {
 		t.Fatalf("建充值流水失败: %v", err)
@@ -285,6 +321,122 @@ func TestRunDetectAffiliateLeak(t *testing.T) {
 	}
 	if !sawLeak || !sawMissing {
 		t.Fatalf("两类成因都应出现在样本里: %+v", rep.Affiliate.Samples)
+	}
+}
+
+// 正常不发的订单（无邀请人/自邀请/满 MaxRewards/0 元/未入账/已退款/软删）与关闭/降级配置
+// 都不得计入 missing_rows，否则会污染 worker 资金差异 fundDiff；只有真漏发才计 1。
+func TestRunAffiliateMissingSkipsLegitimateNonRewards(t *testing.T) {
+	gdb := withReconcileDB(t)
+	setReconcileAffSettings(t, affcfg.Defaults())
+	ctx := context.Background()
+	now := time.Now()
+
+	inv := model.User{Username: "rec-ms-inv", PasswordHash: "x"}
+	if err := gdb.Create(&inv).Error; err != nil {
+		t.Fatalf("建邀请人失败: %v", err)
+	}
+	mkUser := func(name string, inviterID *uint64) model.User {
+		u := model.User{Username: name, PasswordHash: "x", InviterID: inviterID}
+		if err := gdb.Create(&u).Error; err != nil {
+			t.Fatalf("建用户 %s 失败: %v", name, err)
+		}
+		return u
+	}
+	mkOrder := func(id uint64, userID uint64, amountCent int64, status, refund string, withTxn bool) {
+		o := model.Order{ID: id, UserID: userID, OutTradeNo: "MS" + strconv.FormatUint(id, 10),
+			AmountCent: amountCent, Credited: amountCent * 10_000, Currency: "CNY", Status: status}
+		if refund != "" {
+			o.RefundStatus = refund
+			o.RefundDoneAt = &now
+		}
+		if err := gdb.Create(&o).Error; err != nil {
+			t.Fatalf("建订单 %d 失败: %v", id, err)
+		}
+		if withTxn {
+			if err := gdb.Create(&model.Transaction{UserID: userID, Type: model.TxnRecharge,
+				Amount: amountCent * 10_000, RefType: "order", RefID: strconv.FormatUint(id, 10)}).Error; err != nil {
+				t.Fatalf("建订单 %d 充值流水失败: %v", id, err)
+			}
+		}
+	}
+
+	uNoInv := mkUser("rec-ms-noinv", nil)
+	mkOrder(7101, uNoInv.ID, 10_000, model.OrderPaid, "", true)
+
+	uSelf := mkUser("rec-ms-self", nil)
+	if err := gdb.Model(&model.User{}).Where("id = ?", uSelf.ID).Update("inviter_id", uSelf.ID).Error; err != nil {
+		t.Fatalf("设自邀请失败: %v", err)
+	}
+	mkOrder(7102, uSelf.ID, 10_000, model.OrderPaid, "", true)
+
+	uMaxed := mkUser("rec-ms-maxed", &inv.ID)
+	for _, oid := range []uint64{7201, 7202, 7203} {
+		if err := gdb.Create(&model.AffiliateReward{OrderID: oid, InviteeID: uMaxed.ID,
+			BeneficiaryID: inv.ID, Role: model.AffRoleInviter, Amount: 1_000_000,
+			BaseAmount: 100_000_000, Rate: 100_000, AvailableAt: now.Add(time.Hour)}).Error; err != nil {
+			t.Fatalf("造历史返利行失败: %v", err)
+		}
+	}
+	mkOrder(7103, uMaxed.ID, 10_000, model.OrderPaid, "", true) // 第 4 笔正常不再发
+
+	uFree := mkUser("rec-ms-free", &inv.ID)
+	mkOrder(7104, uFree.ID, 0, model.OrderPaid, "", true)                                // 0 元单不发
+	mkOrder(7105, uFree.ID, 10_000, model.OrderPaid, "", false)                          // 无 recharge 流水未入账
+	mkOrder(7106, uFree.ID, 10_000, model.OrderRefunded, model.RefundStateSuccess, true) // 已退款
+	mkOrder(7107, uFree.ID, 10_000, model.OrderPaid, "", true)
+	if err := gdb.Delete(&model.Order{}, 7107).Error; err != nil {
+		t.Fatalf("软删订单失败: %v", err)
+	}
+
+	// 唯一真漏发：绑定有效邀请人、未达笔数上限、已入账未退款却无返利行。
+	mkOrder(7199, uFree.ID, 20_000, model.OrderPaid, "", true)
+
+	rep, err := Run(ctx)
+	if err != nil {
+		t.Fatalf("对账失败: %v", err)
+	}
+	if rep.Affiliate.MissingRows != 1 {
+		t.Fatalf("只有 1 笔真漏发应计 MissingRows=1，实际 %+v", rep.Affiliate)
+	}
+	missCount := 0
+	for _, s := range rep.Affiliate.Samples {
+		if s.Issue == "missing_reward" {
+			missCount++
+			if s.OrderID != 7199 {
+				t.Fatalf("缺发样本应为订单 7199，实际 %+v", s)
+			}
+		}
+	}
+	if missCount != 1 {
+		t.Fatalf("缺发样本应为 1 条，实际 %d（%+v）", missCount, rep.Affiliate.Samples)
+	}
+
+	// 返利开关关闭：正常不发，不计缺口、无缺口样本。
+	off := affcfg.Defaults()
+	off.Enabled = false
+	setReconcileAffSettings(t, off)
+	repOff, err := Run(ctx)
+	if err != nil {
+		t.Fatalf("关闭返利后对账失败: %v", err)
+	}
+	if repOff.Affiliate.MissingRows != 0 {
+		t.Fatalf("返利关闭时 MissingRows 必须为 0，实际 %+v", repOff.Affiliate)
+	}
+	for _, s := range repOff.Affiliate.Samples {
+		if s.Issue == "missing_reward" {
+			t.Fatalf("返利关闭时不应有 missing_reward 样本: %+v", s)
+		}
+	}
+
+	// 配置降级（脏 JSON）：不补发也不报缺口。
+	setReconcileAffJSON(t, []byte("{not-json"))
+	repDeg, err := Run(ctx)
+	if err != nil {
+		t.Fatalf("配置降级时对账失败: %v", err)
+	}
+	if repDeg.Affiliate.MissingRows != 0 {
+		t.Fatalf("配置降级时 MissingRows 必须为 0，实际 %+v", repDeg.Affiliate)
 	}
 }
 

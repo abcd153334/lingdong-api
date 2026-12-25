@@ -335,6 +335,11 @@ func previzRun(c *gin.Context) {
 		response.FailDefMsg(c, errs.RequestTooLarge, "白模预演入参超过执行上下文上限，请精简系统提示词或工具定义")
 		return
 	}
+	// 预演会向项目写入运行文件：创建任务前做存储容量预检。
+	if err := checkProjectStorageTaskGate(c.Request.Context(), p.ID); err != nil {
+		failErr(c, err)
+		return
+	}
 	if _, _, err := taskService().CreateTask(c.Request.Context(), uid, p, acc.Role, tasks.CreateTaskInput{
 		NodeID: in.NodeID, Kind: model.CanvasTaskKindPrevizRun, Params: params,
 	}); err != nil {

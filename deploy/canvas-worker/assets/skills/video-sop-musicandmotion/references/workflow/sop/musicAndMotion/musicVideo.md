@@ -66,9 +66,9 @@
 |---|---|---|
 | S1 | [故事与剧作](skill://video-methods/references/workflow/methods/storyDevelopment.md) 二、五（叙事线有冲突时） | 按歌曲段落切内容，不按剧情切；每段标时间码、情绪值、归表演线还是叙事线 |
 | S2–S3 | [资产设计](skill://video-methods/references/workflow/methods/assetDesign.md) 一至七 | 歌手板（一套服装一块）+ 符号板先做；换装按段落定服装表 |
-| S4 | [分段与装配](skill://video-methods/references/workflow/methods/segmentationAndAssembly.md) 二、七、九；[声音](skill://video-methods/references/workflow/methods/sound.md) 一、六；[表演与动作](skill://video-methods/references/workflow/methods/actingAndMovement.md) 六；[结构规则/minimax_h3](skill://prompt-formats/references/workflow/methods/formatRules/minimaxH3.md) 六 | 一镜一句词；口型镜单独成镜；镜头里只写这一镜要唱的那句，不把整首歌塞进提示词；没有人声的镜写"嘴唇全程闭合" |
+| S4 | [分段与装配](skill://video-methods/references/workflow/methods/segmentationAndAssembly.md) 二、七、九；[声音](skill://video-methods/references/workflow/methods/sound.md) 零、一、六；[表演与动作](skill://video-methods/references/workflow/methods/actingAndMovement.md) 六；[结构规则/minimax_h3](skill://prompt-formats/references/workflow/methods/formatRules/minimaxH3.md) 六 | 一镜一句词；口型镜单独成镜；镜头里只写这一镜要唱的那句，不把整首歌塞进提示词；没有人声的镜写"嘴唇全程闭合" |
 | S5 | [生成与返修](skill://video-methods/references/workflow/methods/generationAndRevision.md)；[声音](skill://video-methods/references/workflow/methods/sound.md) 一 | 模型唱不好：先录好歌轨，口型镜关掉生成音频，嘴型按歌轨写，后期铺轨 |
-| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 六、九 | 严格按歌对位，宁可画面短一点不拖过乐句 |
+| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 零、六、九 | 严格按歌对位，宁可画面短一点不拖过乐句 |
 
 用 Seedance 还是 MiniMax H3：口型镜多、要音画同步，优先 H3；长镜头、空间与光要求高，用 Seedance。一条片只用一套格式。
 

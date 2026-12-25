@@ -66,7 +66,7 @@
 | S2–S3 | [资产设计](skill://video-methods/references/workflow/methods/assetDesign.md) 一、四、七；[光与色](skill://video-methods/references/workflow/methods/lightingAndColor.md) 一 | "脏"是资产状态，不是调色；不要靠压暗画面假装脏 |
 | S4 | [分段与装配](skill://video-methods/references/workflow/methods/segmentationAndAssembly.md) 七；[镜头设计](skill://video-methods/references/workflow/methods/shotDesign.md) 二；[提示词写法](skill://video-methods/references/workflow/methods/promptWriting.md) 二 | 前 3 秒按 0.5 秒切片写切点；爆点镜用近景特写；多个开头变体共用同一组参考图与同一组常量，只换内容，否则测不出开头的差异 |
 | S5 | [生成与返修](skill://video-methods/references/workflow/methods/generationAndRevision.md) 一 | 先出 3 个开头的 4 秒版本横向比，选一个再补主体 |
-| S6 | [脚本与口播](skill://video-methods/references/workflow/methods/scriptsAndNarration.md) 六；[声音](skill://video-methods/references/workflow/methods/sound.md) 九 | 字幕字号按小屏可读；配音每秒不超过 5 字 |
+| S6 | [脚本与口播](skill://video-methods/references/workflow/methods/scriptsAndNarration.md) 六；[声音](skill://video-methods/references/workflow/methods/sound.md) 零、九 | 字幕字号按小屏可读；配音每秒不超过 5 字 |
 
 本类目用不上：故事与剧作、表演与动作的主档与群戏。
 

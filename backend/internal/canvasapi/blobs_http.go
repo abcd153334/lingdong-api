@@ -16,6 +16,7 @@ import (
 	"lingdong-api/internal/pkg/errs"
 	"lingdong-api/internal/pkg/response"
 	"lingdong-api/internal/pkg/safecontent"
+	"lingdong-api/internal/service/storageusage"
 )
 
 func blobService() *blobs.Service { return blobs.NewService(db.DB) }
@@ -50,6 +51,11 @@ func uploadProjectBlob(c *gin.Context) {
 	}
 	ownerID, err := acl.OwnerUserID(db.DB, acc.Project.ID)
 	if err != nil {
+		failErr(c, err)
+		return
+	}
+	// 写对象前只读预检：未开通/已满/本次超限直接拒绝，避免白写对象。
+	if err := storageusage.PreflightProjectUpload(c.Request.Context(), ownerID, size); err != nil {
 		failErr(c, err)
 		return
 	}

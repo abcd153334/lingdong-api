@@ -20,7 +20,36 @@ import (
 	"lingdong-api/internal/pkg/errs"
 	"lingdong-api/internal/pkg/response"
 	"lingdong-api/internal/pkg/ulid"
+	"lingdong-api/internal/service/storageusage"
 )
+
+// projectOwnerIDTx 读取项目 owner（project_members 为唯一真相）；无 owner 返回 0。
+func projectOwnerIDTx(tx *gorm.DB, projectID string) (uint64, error) {
+	var ids []uint64
+	if err := tx.Raw(`SELECT user_id FROM project_members
+		WHERE project_id = ? AND role = 'owner' LIMIT 1`, projectID).Scan(&ids).Error; err != nil {
+		return 0, err
+	}
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	return ids[0], nil
+}
+
+// attachmentsPresent 判断消息附件 JSON 是否非空（空数组/空对象/空白均视为无附件）。
+func attachmentsPresent(raw model.JSON) bool {
+	trimmed := strings.TrimSpace(string(raw))
+	return trimmed != "" && trimmed != "[]" && trimmed != "null" && trimmed != "{}"
+}
+
+// notifyUsageChanged 在事务内入队项目 owner 的用量失效事件（无 owner / 出错静默跳过）。
+func notifyUsageChanged(tx *gorm.DB, projectID string) error {
+	ownerID, err := projectOwnerIDTx(tx, projectID)
+	if err != nil || ownerID == 0 {
+		return err
+	}
+	return storageusage.EnqueueUsageChanged(tx, ownerID)
+}
 
 const (
 	projectChatMaxBodyRunes   = 4000
@@ -71,6 +100,14 @@ func validateChatAttachments(tx *gorm.DB, projectID string, attachments []protoc
 	}
 	if len(projectIDs) == 0 {
 		return errs.CanvasProjectNotFound
+	}
+	// 锁序：项目行（已锁）→ 用户配额 advisory → blob 行，与路径写入保持一致。
+	if ownerID, oerr := projectOwnerIDTx(tx, projectID); oerr != nil {
+		return oerr
+	} else if ownerID > 0 {
+		if err := storageusage.AdvisoryLockTx(tx, ownerID); err != nil {
+			return err
+		}
 	}
 	ids := make([]string, 0, len(attachments))
 	seen := map[string]struct{}{}
@@ -373,6 +410,28 @@ func sendChatMessage(c *gin.Context) {
 		if err := tx.Create(msg).Error; err != nil {
 			return err
 		}
+		// 新增 live ref（聊天附件）：写后权威校验并刷新 blob 最近使用时间。
+		if len(req.Attachments) > 0 {
+			blobIDs := make([]string, 0, len(req.Attachments))
+			for _, a := range req.Attachments {
+				blobIDs = append(blobIDs, a.BlobID)
+			}
+			if err := tx.Exec(`UPDATE blobs SET last_used_at = now() WHERE sha256 IN ? AND deleting_at IS NULL`, blobIDs).Error; err != nil {
+				return err
+			}
+			ownerID, oerr := projectOwnerIDTx(tx, pid)
+			if oerr != nil {
+				return oerr
+			}
+			if ownerID > 0 {
+				if qerr := storageusage.EnsureWithinQuotaTx(tx, ownerID); qerr != nil {
+					return qerr
+				}
+				if err := storageusage.EnqueueUsageChanged(tx, ownerID); err != nil {
+					return err
+				}
+			}
+		}
 		view = loadChatMessageView(tx, msg)
 		if _, err := events.Enqueue(tx, pid, "", events.EventChatMessage, map[string]any{
 			"message": view,
@@ -512,6 +571,7 @@ func deleteChatMessage(c *gin.Context) {
 			now := time.Now()
 			emptyBody := model.JSON([]byte("{}"))
 			emptyArr := model.JSON([]byte("[]"))
+			hadAttachments := attachmentsPresent(msg.Attachments)
 			if err := tx.Model(&model.ProjectChatMessage{}).
 				Where("id = ? AND project_id = ?", msgID, pid).
 				Updates(map[string]any{
@@ -533,6 +593,11 @@ func deleteChatMessage(c *gin.Context) {
 				"message": view,
 			}); err != nil {
 				return err
+			}
+			if hadAttachments {
+				if err := notifyUsageChanged(tx, pid); err != nil {
+					return err
+				}
 			}
 		} else {
 			view = loadChatMessageView(tx, &msg)
@@ -578,6 +643,7 @@ func recallChatMessage(c *gin.Context) {
 		now := time.Now()
 		emptyBody := model.JSON([]byte("{}"))
 		emptyArr := model.JSON([]byte("[]"))
+		hadAttachments := attachmentsPresent(msg.Attachments)
 		if err := tx.Model(&model.ProjectChatMessage{}).
 			Where("id = ? AND project_id = ?", msgID, pid).
 			Updates(map[string]any{
@@ -595,10 +661,15 @@ func recallChatMessage(c *gin.Context) {
 		msg.Mentions = emptyArr
 		msg.ReplyTo = nil
 		view = loadChatMessageView(tx, &msg)
-		_, err := events.Enqueue(tx, pid, "", events.EventChatMessageUpdated, map[string]any{
+		if _, err := events.Enqueue(tx, pid, "", events.EventChatMessageUpdated, map[string]any{
 			"message": view,
-		})
-		return err
+		}); err != nil {
+			return err
+		}
+		if hadAttachments {
+			return notifyUsageChanged(tx, pid)
+		}
+		return nil
 	})
 	if err != nil {
 		failErr(c, err)

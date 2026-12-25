@@ -46,6 +46,7 @@ func blobJobTestDB(t *testing.T) *gorm.DB {
 		&model.CanvasProject{}, &model.Blob{}, &model.WorkspacePath{},
 		&model.ProjectOutput{}, &model.ProjectChatMessage{}, &model.ProjectBlob{},
 		&model.LongTermFile{}, &model.LlmChatAttachment{},
+		&model.CanvasMediaItem{}, &model.CanvasMediaPendingDelete{},
 	); err != nil {
 		t.Fatalf("迁移测试表失败: %v", err)
 	}
@@ -81,7 +82,7 @@ func TestStorageGCTableOfKeyIncludesAppDefaultMedia(t *testing.T) {
 	cases := map[string]string{
 		"app-default/packages/20261222/01j8zq7w6y5x4v3t2s1r0q9p8n.zip": "app_default_media",
 		"app-default/icons/20261222/01j8zq7w6y5x4v3t2s1r0q9p8n.png":    "app_default_media",
-		"blobs/" + strings.Repeat("a", 64):                             "",
+		"blobs/" + strings.Repeat("a", 64):                             "blobs",
 	}
 	for key, want := range cases {
 		if got := tableOfKey(key); got != want {
@@ -118,7 +119,7 @@ func TestLlmChatAttachmentCleanupJob(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	job := NewLlmChatAttachmentCleanupJob()
+	job := NewLongTermIntegrityJob()
 	if err := job.Run(ctx); err != nil {
 		t.Fatalf("附件元数据清理失败: %v", err)
 	}

@@ -39,19 +39,25 @@ func (*StorageGCJob) Interval() time.Duration { return storageGCInterval }
 //   - LD_STORAGE_GC=dry|enforce（未设置 = 不跑）
 //   - LD_STORAGE_GC_SELFTEST=1（额外扫描 _selftest/ 前缀，供真机验证兜底清理）
 func (j *StorageGCJob) Run(ctx context.Context) error {
-	mode := strings.ToLower(strings.TrimSpace(os.Getenv("LD_STORAGE_GC")))
-	if mode == "" {
-		return nil
-	}
 	ref, err := storage.ActiveRef()
 	if err != nil {
 		return err
 	}
-	if ref.Bucket == "" {
-		// 本地后端没有「桶」概念，也没有列举 API 的必要（磁盘水位由容量体检负责）。
-		return nil
+	localMode := ref.Bucket == "" && ref.Backend == "none"
+	mode := strings.ToLower(strings.TrimSpace(os.Getenv("LD_STORAGE_GC")))
+	if localMode {
+		// 本地后端没有版本化/跨租户共享风险，且磁盘孤儿直接占用宿主机空间：
+		// 默认 enforce（仍受受管前缀、严格形状、48h 年龄三重保护），不新增环境开关。
+		mode = "enforce"
+	} else {
+		if mode == "" {
+			return nil
+		}
+		if ref.Bucket == "" {
+			return nil
+		}
 	}
-	prefixes := []string{"files/", "artifacts/", "icons/", "longterm/", "works/", "app-default/"}
+	prefixes := []string{"files/", "artifacts/", "icons/", "longterm/", "works/", "app-default/", "blobs/"}
 	if os.Getenv("LD_STORAGE_GC_SELFTEST") == "1" {
 		prefixes = append(prefixes, "_selftest/")
 	}
@@ -84,7 +90,7 @@ func (j *StorageGCJob) LastCount() int { return int(j.last.Load()) }
 //
 // 三张表各自承接一类前缀：uploads ← files/、files ← artifacts/、icons ← icons/。
 // 用一张表查全部 key 会把「对象在 icons、行在 uploads」这种错配漏掉。
-func tableKeysExist(ctx context.Context, bucket string, keys []string) (map[string]bool, error) {
+func tableKeysExist(ctx context.Context, backend, bucket string, keys []string) (map[string]bool, error) {
 	out := make(map[string]bool, len(keys))
 	byTable := map[string][]string{}
 	for _, k := range keys {
@@ -93,10 +99,14 @@ func tableKeysExist(ctx context.Context, bucket string, keys []string) (map[stri
 		}
 	}
 	for table, ks := range byTable {
+		backendCol, bucketCol := storageColsOf(table)
 		var found []string
 		q := db.DB.WithContext(ctx).Table(table).Where("storage_key IN ?", ks)
+		if backend != "" {
+			q = q.Where(backendCol+" = ?", backend)
+		}
 		if bucket != "" {
-			q = q.Where("storage_bucket = ?", bucket)
+			q = q.Where(bucketCol+" = ?", bucket)
 		}
 		if err := q.Pluck("storage_key", &found).Error; err != nil {
 			return nil, err
@@ -106,6 +116,14 @@ func tableKeysExist(ctx context.Context, bucket string, keys []string) (map[stri
 		}
 	}
 	return out, nil
+}
+
+// storageColsOf 返回各表的后端/桶列名（blobs 表列名与其它表不同：backend/bucket）。
+func storageColsOf(table string) (backendCol, bucketCol string) {
+	if table == "blobs" {
+		return "backend", "bucket"
+	}
+	return "storage_backend", "storage_bucket"
 }
 
 // tableOfKey 把对象 key 映射到承接它的表；不受管的前缀返回空串。
@@ -123,6 +141,8 @@ func tableOfKey(key string) string {
 		return "app_default_work_assets"
 	case strings.HasPrefix(key, "app-default/"):
 		return "app_default_media"
+	case strings.HasPrefix(key, "blobs/"):
+		return "blobs"
 	}
 	return ""
 }

@@ -15,9 +15,8 @@
 1. 一集多长、总共多少集？——决定条数与制作量。
 2. 主角现在什么处境、最怕失去什么？——决定开场钩子立不立得住。
 3. 对手拿什么压着他、第一集结束想让人爽还是悬着？——决定首集冲突走向。
-4. 配音怎么出：模型原生音频，还是外部 TTS 或真人？——决定口型镜的写法。
 
-问两次还是"都行"，落保守值：90 秒、60 集、原生音频，说明可推翻；主角处境与冲突方向问不出来，给两版具体的让他挑。
+问两次还是"都行"，落保守值：90 秒、60 集，说明可推翻；主角处境与冲突方向问不出来，给两版具体的让他挑。声音路线不在开工时预设，S4 按声音方法查模型能力与已有素材后定。
 
 ## 三、规格
 
@@ -67,9 +66,9 @@
 |---|---|---|
 | S1 | [故事与剧作](skill://video-methods/references/workflow/methods/storyDevelopment.md) 一、二或三（想法读二，小说读三）、四、五、六、八、十一、十二；[结构规则/剧本](skill://prompt-formats/references/workflow/methods/formatRules/script.md) | 按变化单元与付费卡点切集，一集只解决一件事；集尾按 六 的追问与六种钩型轮换；单集 ≤ 3 场 |
 | S2–S3 | [资产设计](skill://video-methods/references/workflow/methods/assetDesign.md) 一至六 | 立资产三条件严格执行，单集新出场的人不进资产；主角、对手、主场景三张板先过十次测试 |
-| S4 | [分段与装配](skill://video-methods/references/workflow/methods/segmentationAndAssembly.md) 二、四、七、八；[镜头设计](skill://video-methods/references/workflow/methods/shotDesign.md) 二、六；[表演与动作](skill://video-methods/references/workflow/methods/actingAndMovement.md)；[声音](skill://video-methods/references/workflow/methods/sound.md) 五 | 一条装 3–5 镜、每镜 4–8 秒；一句台词一镜方便改口型；默认中近景与特写，主体在画面中间六成宽度内 |
+| S4 | [分段与装配](skill://video-methods/references/workflow/methods/segmentationAndAssembly.md) 二、四、七、八；[镜头设计](skill://video-methods/references/workflow/methods/shotDesign.md) 二、六；[表演与动作](skill://video-methods/references/workflow/methods/actingAndMovement.md)；[声音](skill://video-methods/references/workflow/methods/sound.md) 零、五 | 一条装 3–5 镜、每镜 4–8 秒；一句台词一镜方便改口型；默认中近景与特写，主体在画面中间六成宽度内 |
 | S5 | [分段与装配](skill://video-methods/references/workflow/methods/segmentationAndAssembly.md) 九；[生成与返修](skill://video-methods/references/workflow/methods/generationAndRevision.md) | 先跑通第 1 集全流程再批量；集末镜单独一条，方便重跑 |
-| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 九；[脚本与口播](skill://video-methods/references/workflow/methods/scriptsAndNarration.md) 六 | 配音先于口型；冲击点给音效；字幕避开画面底部与右侧边缘 |
+| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 零、九；[脚本与口播](skill://video-methods/references/workflow/methods/scriptsAndNarration.md) 六 | 外部配音时配音先于口型；冲击点给音效；字幕避开画面底部与右侧边缘 |
 
 本类目用不上：脚本与口播的证据链、版本矩阵。
 
@@ -83,7 +82,7 @@
 | S3 | 主角、对手、主场景三张板先做，测试通过再开工 | 已采用资产 |
 | S4 | 一集按条数切，集末镜单独一条 | 每集提示词 |
 | S5 | 第 1 集全流程跑通再批量；跨条按方法论重写光向、服装、伤势 | 已采用片段 |
-| S6 | 配音、音效、字幕 | 混音版 |
+| S6 | 按声音方案补齐、音效、字幕 | 混音版 |
 | S7 | 按第八节逐集验收 | 成片 |
 
 ## 八、验收清单

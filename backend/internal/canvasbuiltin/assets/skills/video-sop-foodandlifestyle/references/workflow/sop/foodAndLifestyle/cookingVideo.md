@@ -65,7 +65,7 @@
 | S2–S3 | [资产设计](skill://video-methods/references/workflow/methods/assetDesign.md) 一、七；[结构规则/资产](skill://prompt-formats/references/workflow/methods/formatRules/assets.md) 五、六 | 生熟两态用变体写法，不新建两件 |
 | S4 | [镜头设计](skill://video-methods/references/workflow/methods/shotDesign.md) 二、七；[表演与动作](skill://video-methods/references/workflow/methods/actingAndMovement.md) 十一；[光与色](skill://video-methods/references/workflow/methods/lightingAndColor.md) 一、六 | 只写补拍镜；液体、热汽、油花写逐材质行为；食物单独定白平衡，冷调环境不当食物本色 |
 | S5 | [画布与交付](skill://video-methods/references/workflow/methods/canvasAndDelivery.md) 三 | 双轨：固定机位拍全过程 + 手持补特写，每步至少一个特写 |
-| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 二、三 | 下锅、翻炒、收汁、装盘的声音逐段贴；配乐只做底 |
+| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 零、二、三 | 下锅、翻炒、收汁、装盘的声音逐段贴；配乐只做底 |
 
 本类目用不上：故事与剧作、表演与动作的表演部分。
 

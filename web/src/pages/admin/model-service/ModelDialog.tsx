@@ -593,7 +593,7 @@ export function ModelDialog({
           <Field
             label="上下文窗口（Token）"
             htmlFor="mf-ctxwin"
-            tip="模型真实支持的窗口。留空跟随全局；填小了接到助手会被上游 400"
+            tip="模型真实支持的上下文窗口，画布助手与接入助手共用。留空时画布助手按用户档位上限运行；填小了会被上游 400"
           >
             <input
               id="mf-ctxwin"

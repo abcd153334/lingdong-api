@@ -14,13 +14,24 @@ import (
 	"go.uber.org/zap"
 
 	"lingdong-api/internal/apicontract"
+	"lingdong-api/internal/apidoc"
 	"lingdong-api/internal/conf"
 	"lingdong-api/internal/db"
+	"lingdong-api/internal/gateway"
 	"lingdong-api/internal/pkg/errs"
 	"lingdong-api/internal/pkg/logger"
 	"lingdong-api/internal/pkg/metrics"
 	"lingdong-api/internal/pkg/response"
 )
+
+// failRateLimit 按请求面选择错误信封：协议面必须保持 OpenAI/Claude 形状，控制面保持平台信封。
+func failRateLimit(c *gin.Context, def errs.Def) {
+	if c.Request != nil && apidoc.IsProtocolSurface(c.Request.URL.Path) {
+		gateway.FailDef(c, def)
+		return
+	}
+	response.FailDef(c, def)
+}
 
 // RateLimit 是基于 Redis 固定窗口的限流占位；Redis 不可用时降级跳过。
 func RateLimit() gin.HandlerFunc {
@@ -50,7 +61,7 @@ func RateLimit() gin.HandlerFunc {
 			db.RDB.Expire(c.Request.Context(), key, time.Minute)
 		}
 		if int(n) > limit {
-			response.FailDef(c, errs.RateLimited)
+			failRateLimit(c, errs.RateLimited)
 			return
 		}
 		c.Next()
@@ -119,7 +130,7 @@ func rateLimitWith(limit int, bucket string, strict bool) gin.HandlerFunc {
 
 		if !db.RedisReady() {
 			if strict && !localRateAllow(localKey, limit) {
-				response.FailDef(c, errs.RateLimited)
+				failRateLimit(c, errs.RateLimited)
 				return
 			}
 			// 写面在 Redis 不可用时**拒绝**：fail-open 对读是降级，对写是
@@ -141,7 +152,7 @@ func rateLimitWith(limit int, bucket string, strict bool) gin.HandlerFunc {
 		if err != nil {
 			// 与「Redis 没起来」同口径：中途出错时写面同样必须拒绝。
 			if strict && !localRateAllow(localKey, limit) {
-				response.FailDef(c, errs.RateLimited)
+				failRateLimit(c, errs.RateLimited)
 				return
 			}
 			if rateLimitFailClosed(c, "redis_error", true) {
@@ -155,7 +166,7 @@ func rateLimitWith(limit int, bucket string, strict bool) gin.HandlerFunc {
 			db.RDB.Expire(c.Request.Context(), key, time.Minute)
 		}
 		if int(n) > limit {
-			response.FailDef(c, errs.RateLimited)
+			failRateLimit(c, errs.RateLimited)
 			return
 		}
 		c.Next()
@@ -237,7 +248,7 @@ func rateLimitFailClosed(c *gin.Context, reason string, requireUser bool) bool {
 		return false
 	}
 	noteDegraded(reason + "_write_closed")
-	response.FailDef(c, errs.RateLimitUnavailable)
+	failRateLimit(c, errs.RateLimitUnavailable)
 	return true
 }
 

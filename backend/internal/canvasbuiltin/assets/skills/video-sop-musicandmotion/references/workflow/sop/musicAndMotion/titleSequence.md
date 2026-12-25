@@ -73,7 +73,7 @@
 | S2–S3 | [资产设计](skill://video-methods/references/workflow/methods/assetDesign.md) 一 | 不做角色与场景板；做模板工程与三档时长的动效样式 |
 | S4 | [光与色](skill://video-methods/references/workflow/methods/lightingAndColor.md) 四、五、六；[表演与动作](skill://video-methods/references/workflow/methods/actingAndMovement.md) 十一；[提示词写法](skill://video-methods/references/workflow/methods/promptWriting.md) 二 | 材质片只写画风、光照、材质的物理行为；品牌色写成占比；材质片描述做成常量，跨片复用 |
 | S5 | [生成与返修](skill://video-methods/references/workflow/methods/generationAndRevision.md) 一 | 先做横版主版，做到能停住再派生其他比例 |
-| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 三 | 声音标识对帧，误差 ≤ 1 帧 |
+| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 零、三 | 声音标识对帧，误差 ≤ 1 帧 |
 
 画风文字在流程第二步冻结；同一个品牌只冻结一次，跨片复用。
 

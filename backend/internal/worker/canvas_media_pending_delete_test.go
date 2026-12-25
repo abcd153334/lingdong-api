@@ -14,7 +14,7 @@ func TestCanvasMediaPendingDeleteJobMeta(t *testing.T) {
 	if job.Name() != "canvas_media_pending_delete" {
 		t.Fatalf("Name=%q", job.Name())
 	}
-	if job.Interval() != time.Hour {
+	if job.Interval() != 10*time.Minute {
 		t.Fatalf("Interval=%v", job.Interval())
 	}
 	if job.LastCount() != 0 {
@@ -40,6 +40,14 @@ func TestCanvasMediaPendingDeleteJob(t *testing.T) {
 		LongTermFileID: goneID, UserID: 1, CreatedAt: now,
 	}).Error; err != nil {
 		t.Fatalf("造登记失败: %v", err)
+	}
+	// 泛化队列：指向同一已删长期文件的对话附件行也必须一并回收。
+	goneAtt := &model.LlmChatAttachment{
+		ID: "lca_gone", UserID: 1, Name: "a", Kind: "image", Mime: "image/png", Size: 1,
+		LongtermFileID: goneID, CreatedAt: now, ExpiresAt: now.Add(time.Hour),
+	}
+	if err := gdb.Create(goneAtt).Error; err != nil {
+		t.Fatalf("造聊天附件失败: %v", err)
 	}
 
 	// B：长期文件行还在，但后端已从配置里消失 → 删除必然失败，登记必须保留。
@@ -69,6 +77,9 @@ func TestCanvasMediaPendingDeleteJob(t *testing.T) {
 	}
 	if err := gdb.Model(&model.CanvasMediaItem{}).Where("id = ?", goneItem.ID).Count(&n).Error; err != nil || n != 0 {
 		t.Fatalf("指向已删长期文件的素材行应被回收：n=%d err=%v", n, err)
+	}
+	if err := gdb.Model(&model.LlmChatAttachment{}).Where("id = ?", goneAtt.ID).Count(&n).Error; err != nil || n != 0 {
+		t.Fatalf("指向已删长期文件的对话附件行应被回收：n=%d err=%v", n, err)
 	}
 
 	var stuck model.CanvasMediaPendingDelete

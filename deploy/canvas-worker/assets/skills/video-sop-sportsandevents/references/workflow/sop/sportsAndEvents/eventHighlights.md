@@ -64,7 +64,7 @@
 | S2–S3 | — | 不做角色板；只做比分条、数据条、封面首帧 |
 | S4 | [镜头设计](skill://video-methods/references/workflow/methods/shotDesign.md) 四；[提示词写法](skill://video-methods/references/workflow/methods/promptWriting.md) 二 | 只写补镜（转场、空镜、数据条底），一条一句交付目标 |
 | S5 | [画布与交付](skill://video-methods/references/workflow/methods/canvasAndDelivery.md) 三 | 先剪回合，再补镜；补镜插在回合之间，不插在动作内部 |
-| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 二、六 | 现场声铺底、解说抬峰值、音乐让路；比分与球员名逐字校 |
+| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 零、二、六 | 现场声铺底、解说抬峰值、音乐让路；比分与球员名逐字校 |
 
 本类目用不上：故事与剧作、资产设计、表演与动作、分段与装配。
 

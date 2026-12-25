@@ -72,7 +72,7 @@
 | S2–S3 | — | 正确版与错误版同机位同场地准备；不做生成资产板 |
 | S4 | [镜头设计](skill://video-methods/references/workflow/methods/shotDesign.md) 二、六 | 机位开工前定死，全身入画、关节不裁；只给示意与空镜写提示词 |
 | S5 | [画布与交付](skill://video-methods/references/workflow/methods/canvasAndDelivery.md) 三 | 先拍最难那一步，能看清再补简单步 |
-| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 九；[脚本与口播](skill://video-methods/references/workflow/methods/scriptsAndNarration.md) 四、六 | 字幕写动作指令，角度、次数、时长、组数单独一屏 |
+| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 零、九；[脚本与口播](skill://video-methods/references/workflow/methods/scriptsAndNarration.md) 四、六 | 字幕写动作指令，角度、次数、时长、组数单独一屏 |
 
 本类目用不上：故事与剧作、资产设计、表演与动作、分段与装配。
 

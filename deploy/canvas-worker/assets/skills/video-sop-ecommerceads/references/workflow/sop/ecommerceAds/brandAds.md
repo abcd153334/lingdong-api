@@ -71,7 +71,7 @@
 | S2–S3 | [资产设计](skill://video-methods/references/workflow/methods/assetDesign.md) 三至七；[光与色](skill://video-methods/references/workflow/methods/lightingAndColor.md) 一、五 | 有 VI 时标准色进画风文字作硬约束；产品板用产品照语言 |
 | S4 | [镜头设计](skill://video-methods/references/workflow/methods/shotDesign.md)；[光与色](skill://video-methods/references/workflow/methods/lightingAndColor.md) 四、五；[表演与动作](skill://video-methods/references/workflow/methods/actingAndMovement.md)；[提示词写法](skill://video-methods/references/workflow/methods/promptWriting.md) 二 | 品牌色、辅色写成占比句（"六成品牌红、三成暖灰、一成白"），不写"以品牌色为主"；质感一半来自光的动机与材质响应，逐镜写清 |
 | S5 | [生成与返修](skill://video-methods/references/workflow/methods/generationAndRevision.md) 一、三 | 先出钩子与产品主镜两组测试镜定调，中间段后补 |
-| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 二、六、九 | 声音标识与口播品名先做；音乐不抢口播；定版静音也成立 |
+| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 零、二、六、九 | 声音标识与口播品名先做；音乐不抢口播；定版静音也成立 |
 
 画风在流程第二步已冻结；品牌片尤其不能换画风文字——换画风等于换品牌。要和竞品拉开，就在定画风时至少让三个维度取非行业默认值。
 

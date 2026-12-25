@@ -70,7 +70,7 @@
 | S2–S3 | [资产设计](skill://video-methods/references/workflow/methods/assetDesign.md) 三（道具）、四；[光与色](skill://video-methods/references/workflow/methods/lightingAndColor.md) 一 | 产品本色不动，只调环境光 |
 | S4 | [镜头设计](skill://video-methods/references/workflow/methods/shotDesign.md) 一；[表演与动作](skill://video-methods/references/workflow/methods/actingAndMovement.md) 十一；[提示词写法](skill://video-methods/references/workflow/methods/promptWriting.md) 一 | 一镜一个信息；时间轴 2–3 个微事件（手伸过去、拿起来、放回）就够；材质写具体（布料垂坠、纸盒厚度、液体黏度）；手持感来自运镜 |
 | S5 | [生成与返修](skill://video-methods/references/workflow/methods/generationAndRevision.md) 一 | 先出 10 秒预览看第一屏与节奏 |
-| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 九；[脚本与口播](skill://video-methods/references/workflow/methods/scriptsAndNarration.md) 六 | 口播像人话：短句、留停顿；字幕逐字对齐 |
+| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 零、九；[脚本与口播](skill://video-methods/references/workflow/methods/scriptsAndNarration.md) 六 | 口播像人话：短句、留停顿；字幕逐字对齐 |
 
 本类目用不上：故事与剧作、分段与装配的多条拆分。
 

@@ -16,6 +16,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"lingdong-api/internal/model"
+	"lingdong-api/internal/modelcap"
 	"lingdong-api/internal/pkg/siteurl"
 	"lingdong-api/internal/pkg/uploadcfg"
 	"lingdong-api/internal/service/storage"
@@ -221,9 +222,9 @@ func (m *multipartMaterializer) materialize(ctx context.Context, c *gin.Context)
 		}
 		switch name {
 		case "mask", "mask_url":
-			// 蒙版文件字段：入站兼容 mask / mask_url；这里统一落成中间键 mask_url，
+			// 蒙版文件字段：入站兼容 mask / mask_url；这里统一落成默认中间键，
 			// 紧随其后的 ExtractMask 会按模型能力配置 maskField 重新落位，最终出站字段唯一。
-			out["mask_url"] = url
+			out[modelcap.DefaultImageMaskField] = url
 		case "image", "image[]":
 			imageURLs = append(imageURLs, url)
 		default:

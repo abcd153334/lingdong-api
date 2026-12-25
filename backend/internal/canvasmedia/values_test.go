@@ -186,7 +186,7 @@ func TestImageValuesMaskFieldAndEditDefaults(t *testing.T) {
 		t.Fatalf("应按模型配置 maskField 落位：%+v", values)
 	}
 	if _, ok := values["mask_url"]; ok {
-		t.Fatalf("不得写入默认 mask_url 第二份键：%+v", values)
+		t.Fatalf("不得写入 mask_url 第二份键：%+v", values)
 	}
 	if _, ok := values["size"]; ok {
 		t.Fatalf("编辑请求不应回填契约默认 size：%+v", values)
@@ -195,6 +195,19 @@ func TestImageValuesMaskFieldAndEditDefaults(t *testing.T) {
 		t.Fatalf("编辑请求不应回填契约默认 aspect_ratio：%+v", values)
 	}
 }
+func TestImageValuesDefaultMaskField(t *testing.T) {
+	values, err := ImageValues(imageModel(), ImageRequest{Prompt: "改图", MaskURL: "https://cdn/mask.png"})
+	if err != nil {
+		t.Fatalf("ImageValues: %v", err)
+	}
+	if values["mask"] != "https://cdn/mask.png" {
+		t.Fatalf("契约 maskField 留空应落位 mask：%+v", values)
+	}
+	if _, ok := values["mask_url"]; ok {
+		t.Fatalf("不得写入 mask_url：%+v", values)
+	}
+}
+
 func TestWithDefaultsOmitsUnsetValues(t *testing.T) {
 	model := modelcontract.ModelElement{
 		Model: "img-1",

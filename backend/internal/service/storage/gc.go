@@ -31,7 +31,8 @@ type GCOptions struct {
 	Limit  int
 	DryRun bool
 	// Exists 回答「这批 key 里哪些在库里有对应行」（由调用方注入，避免 storage 反向依赖 db）。
-	Exists func(ctx context.Context, bucket string, keys []string) (map[string]bool, error)
+	// backend 用于按记录写入时的后端过滤，避免跨后端同 key 误判（本地后端 bucket 为空）。
+	Exists func(ctx context.Context, backend, bucket string, keys []string) (map[string]bool, error)
 }
 
 // GCBucketReport 是单个桶的对账结果。
@@ -67,6 +68,8 @@ var (
 	gcShapeWorks = regexp.MustCompile(`^works/[0-9A-Za-z]{26}/(cover|video|project)/[0-9A-Za-z]{26}\.[a-z0-9]{2,8}$`)
 	// 应用插件包/图标：app-default/(packages|icons)/<YYYYMMDD>/<26位小写id>.<ext>。
 	gcShapeAppDefaultMedia = regexp.MustCompile(`^app-default/(packages|icons)/\d{8}/[0-9a-z]{26}\.[a-z0-9]{2,8}$`)
+	// 画布不可变 blob：blobs/<64位小写 sha256>。
+	gcShapeBlobs = regexp.MustCompile(`^blobs/[0-9a-f]{64}$`)
 )
 
 // gcShapeOK 判定 key 是否属于受管形状。
@@ -84,6 +87,8 @@ func gcShapeOK(key string) bool {
 		return gcShapeWorks.MatchString(key)
 	case strings.HasPrefix(key, "app-default/"):
 		return gcShapeAppDefaultMedia.MatchString(key)
+	case strings.HasPrefix(key, "blobs/"):
+		return gcShapeBlobs.MatchString(key)
 	}
 	return false
 }
@@ -156,7 +161,7 @@ func RunStorageGC(ctx context.Context, opts GCOptions) (GCReport, error) {
 						continue
 					}
 					keys := []string{obj.Key}
-					exists, xerr := opts.Exists(ctx, target.Bucket, keys)
+					exists, xerr := opts.Exists(ctx, target.Backend, target.Bucket, keys)
 					if xerr != nil {
 						rep.Error = "查库失败: " + xerr.Error()
 						break

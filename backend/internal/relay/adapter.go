@@ -128,7 +128,7 @@ type RelayRequest struct {
 
 	// MaskURL 是网关按模型配置抽取出的蒙版公网直链（已从 Body 剥离全部蒙版入参键）。
 	MaskURL string
-	// MaskField 是模型能力配置的蒙版出站字段名（唯一真相源，缺省 mask_url）。
+	// MaskField 是模型能力配置的蒙版出站字段名（唯一真相源，留空默认 mask）。
 	MaskField string
 }
 

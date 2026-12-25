@@ -18,9 +18,11 @@ import (
 
 	"lingdong-api/internal/collab/blobs"
 	"lingdong-api/internal/model"
+	"lingdong-api/internal/pkg/errs"
 	"lingdong-api/internal/pkg/logger"
 	"lingdong-api/internal/pkg/mediaurl"
 	"lingdong-api/internal/pkg/ssrf"
+	"lingdong-api/internal/service/storageusage"
 )
 
 // MaxArtifactBytes 是**传输保护上限**；类型/大小上限以 uploads 配置（uploadcfg）为唯一真相。
@@ -120,21 +122,6 @@ func OutputPortOf(mime string) string {
 	return MediaTypeOf(mime)
 }
 
-// RegisterBlob 把产物字节写入不可变 blob（sha256 内容寻址），返回 blob 标识。
-//
-// 写失败只告警并返回空标识，不改变产物入库结果（调用方按 BlobID 空值跳过投影）。
-func RegisterBlob(ctx context.Context, db *gorm.DB, ownerID uint64, data []byte, mime string) string {
-	if len(data) == 0 || int64(len(data)) > MaxArtifactBytes {
-		return ""
-	}
-	blob, err := blobs.NewService(db).Put(ctx, ownerID, bytes.NewReader(data), int64(len(data)), mime, "canvas-task")
-	if err != nil {
-		logger.L().Warn("画布产物写入不可变 blob 失败", zap.String("mime", mime), zap.Error(err))
-		return ""
-	}
-	return blob.Sha256
-}
-
 // ensureCanvasTaskAllowed = 项目存在 + 统一任务未被取消。
 func ensureCanvasTaskAllowed(ctx context.Context, db *gorm.DB, projectID, taskID string) error {
 	if err := ensureProjectAlive(ctx, db, projectID); err != nil {
@@ -207,6 +194,13 @@ func IsTransientArtifactError(err error) bool {
 	if errors.Is(err, errProjectGone) || errors.Is(err, ErrTooLarge) {
 		return false
 	}
+	// 配额/未开通与参数类确定性错误不重试（重试不会改变结果）。
+	if errors.Is(err, storageusage.ErrQuotaExceeded) || errors.Is(err, storageusage.ErrStorageDisabled) {
+		return false
+	}
+	if _, ok := errs.AsDef(err); ok {
+		return false
+	}
 	var httpErr *artifactHTTPError
 	if errors.As(err, &httpErr) {
 		return httpErr.status >= 500 || httpErr.status == http.StatusRequestTimeout || httpErr.status == http.StatusTooManyRequests
@@ -259,7 +253,8 @@ func StoreAtReader(
 	if err != nil {
 		return Result{}, "", err
 	}
-	if _, err := svc.PutPath(ctx, projectID, clean, "file", blob.Sha256, userID, 0); err != nil {
+	// 执行节点在途产物走 allow-over：已准入任务不因配额/未开通丢结果，写后用量可暂时超额。
+	if _, err := svc.PutPathAllowOverQuota(ctx, projectID, clean, "file", blob.Sha256, userID, 0); err != nil {
 		return Result{}, "", err
 	}
 	return Result{Path: clean, MimeType: mime, MediaType: MediaTypeOf(mime), BlobID: blob.Sha256}, blob.Sha256, nil

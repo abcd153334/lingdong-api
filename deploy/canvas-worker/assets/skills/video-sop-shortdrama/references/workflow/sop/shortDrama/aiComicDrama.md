@@ -16,9 +16,8 @@
 1. 画风走哪条：日漫、国漫，还是三渲二？——决定资产路线（画风本身在流程第二步用一段文字锁定；要写实仿真人，换 `portraitDrama.md`）。
 2. 单集多长、多少集？——决定条数与制作量。
 3. 故事里的那条核心规则是什么、用一次要付什么代价？——决定首集立不立得住。
-4. 配音怎么出：模型原生音频，还是外部 TTS 或真人？——决定口型镜的写法。
 
-答不上来落保守值：90 秒、先做 12 集试水、原生音频（画风在流程第二步定，不在这里落），说明可推翻；核心规则问不出来，给两条不同机制让他挑。
+答不上来落保守值：90 秒、先做 12 集试水（画风在流程第二步定，不在这里落），说明可推翻；核心规则问不出来，给两条不同机制让他挑。声音路线不在开工时预设，S4 按声音方法查模型能力与已有素材后定。
 
 ## 三、规格
 
@@ -67,9 +66,9 @@
 |---|---|---|
 | S1 | [故事与剧作](skill://video-methods/references/workflow/methods/storyDevelopment.md) 一、二或三（想法读二，小说读三）、四、八、十、十一、十二；[结构规则/剧本](skill://prompt-formats/references/workflow/methods/formatRules/script.md) | 先把规则写成一句可执行的话，再按一卡/二卡排集纲；首集按 十 的"四件事"写；每集只改规则的一处 |
 | S2–S3 | [资产设计](skill://video-methods/references/workflow/methods/assetDesign.md) 一至七 | 角色按配色可分性筛，场景按复用次数筛；四张板（主角、对手、主场景、规则道具）先过测试 |
-| S4 | [分段与装配](skill://video-methods/references/workflow/methods/segmentationAndAssembly.md) 二至十；[镜头设计](skill://video-methods/references/workflow/methods/shotDesign.md)；[表演与动作](skill://video-methods/references/workflow/methods/actingAndMovement.md) 十、十一；[光与色](skill://video-methods/references/workflow/methods/lightingAndColor.md) 四；[声音](skill://video-methods/references/workflow/methods/sound.md) 五 | 一条装 3–5 镜；对白镜、打斗镜、空镜分开写；打斗写接触五段与打击感 |
+| S4 | [分段与装配](skill://video-methods/references/workflow/methods/segmentationAndAssembly.md) 二至十；[镜头设计](skill://video-methods/references/workflow/methods/shotDesign.md)；[表演与动作](skill://video-methods/references/workflow/methods/actingAndMovement.md) 十、十一；[光与色](skill://video-methods/references/workflow/methods/lightingAndColor.md) 四；[声音](skill://video-methods/references/workflow/methods/sound.md) 零、五 | 一条装 3–5 镜；对白镜、打斗镜、空镜分开写；打斗写接触五段与打击感 |
 | S5 | [分段与装配](skill://video-methods/references/workflow/methods/segmentationAndAssembly.md) 九；[生成与返修](skill://video-methods/references/workflow/methods/generationAndRevision.md) | 先做第 1 集整集；失败先改词 |
-| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 九 | 外部配音时配音先于口型；规则触发点给音效 |
+| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 零、九 | 外部配音时配音先于口型；规则触发点给音效 |
 
 本类目用不上：脚本与口播。
 
@@ -83,7 +82,7 @@
 | S3 | 四张核心板先做并测试 | 已采用资产 |
 | S4 | 先出整集分镜（逐镜秒数，每镜 4–8 秒），核总长，再归条写逐条提示词；对白镜单独成条，不先定条数再平均切；归条后回资产表，把单集人物的“待分条后定”按实际条数改掉 | 整集分镜 + 每集提示词 |
 | S5 | 第 1 集整集跑通再批量 | 已采用片段 |
-| S6 | 配音、音效、字幕 | 混音版 |
+| S6 | 按声音方案补齐、音效、字幕 | 混音版 |
 | S7 | 按第八节验收 | 成片 + 资产列表、剧集列表、提示词与片段 |
 
 ## 八、验收清单
@@ -114,7 +113,7 @@
 示例只演示用法，不是模板，项目内容按实际写。
 
 - 需求："想做个国风漫剧，女主有个特殊能力，但用了要付代价。"
-- 落值：国漫、90 秒、先做 12 集试水、原生音频；单次上限按 15 秒算 → 一集 6 条。
+- 落值：国漫、90 秒、先做 12 集试水；单次上限按 15 秒算 → 一集 6 条。
 - 规则卡：摸到一件物件，能听见它上一个主人最后说的一句话；代价是每听一次，忘掉自己的一段记忆；边界留到 40 集以后再揭。
 
 | 时间 | 段落 | 画面与声音 |

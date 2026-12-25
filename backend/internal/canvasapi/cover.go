@@ -137,7 +137,7 @@ func setProjectCover(c *gin.Context) {
 			}
 		}
 	}
-	view, putErr := svc.PutPath(c.Request.Context(), p.ID, targetRel, "file", src.BlobID, uid, 0)
+	view, putErr := svc.PutPathSkipQuota(c.Request.Context(), p.ID, targetRel, "file", src.BlobID, uid, 0)
 	if putErr != nil {
 		failErr(c, putErr)
 		return

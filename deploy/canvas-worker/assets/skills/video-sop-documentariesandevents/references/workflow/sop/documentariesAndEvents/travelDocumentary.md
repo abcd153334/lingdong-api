@@ -69,7 +69,7 @@
 | S2–S3 | [资产设计](skill://video-methods/references/workflow/methods/assetDesign.md) 二 | 按地点归类素材，标出"有人""有空镜""有意外"；缺人的段落单独标；不做人物板 |
 | S4 | [镜头设计](skill://video-methods/references/workflow/methods/shotDesign.md) 二、七；[光与色](skill://video-methods/references/workflow/methods/lightingAndColor.md) 七 | 补空镜只写场景、空间、视角、光、声音；一条一个镜头；一趟旅行一种调色，不每城一个滤镜 |
 | S5 | [画布与交付](skill://video-methods/references/workflow/methods/canvasAndDelivery.md) 三 | 主体是剪辑：先按天粗排，再压到目标时长；音乐先定，切点跟着音乐走 |
-| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 二 | 现场声留一条底；音乐只在中段与结尾起来 |
+| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 零、二 | 现场声留一条底；音乐只在中段与结尾起来 |
 
 本类目用不上：表演与动作、分段与装配的多条拆分。
 

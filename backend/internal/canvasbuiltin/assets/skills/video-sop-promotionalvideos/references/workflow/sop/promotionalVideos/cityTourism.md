@@ -68,7 +68,7 @@
 | S2–S3 | [资产设计](skill://video-methods/references/workflow/methods/assetDesign.md) 一、二、三（场景）、四（地点板）；[光与色](skill://video-methods/references/workflow/methods/lightingAndColor.md) 七 | 只给要生成的转场与氛围场景做板；定主视觉色 |
 | S4 | [镜头设计](skill://video-methods/references/workflow/methods/shotDesign.md) 一、二、四；[分段与装配](skill://video-methods/references/workflow/methods/segmentationAndAssembly.md) 二 | 只为转场、氛围、示意写提示词；运镜写清起止，避免随机环绕 |
 | S5 | [画布与交付](skill://video-methods/references/workflow/methods/canvasAndDelivery.md) 三 | 实拍为主线 |
-| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 二、六、九 | 方言、叫卖、锅气、脚步是内容，比配乐更可信；同期声、环境声、音乐三层分开 |
+| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 零、二、六、九 | 方言、叫卖、锅气、脚步是内容，比配乐更可信；同期声、环境声、音乐三层分开 |
 
 本类目用不上：故事与剧作、表演与动作。
 

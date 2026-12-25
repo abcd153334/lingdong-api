@@ -127,6 +127,122 @@ func TestCompileImageContract(t *testing.T) {
 	}
 }
 
+func llmPayload() Payload {
+	return Payload{
+		Capability:   modelcontract.ModelCapabilityLlm,
+		Capabilities: modelcontract.Capabilities{Features: []modelcontract.Feature{}},
+		Params:       []modelcontract.ParamElement{},
+		Operations:   []modelcontract.OperationElement{{Shape: modelcontract.ChatCompletions}},
+	}
+}
+
+func llmModel() model.Model {
+	return model.Model{ID: "deepseek-flash", DisplayName: "DeepSeek Flash", Modality: "chat"}
+}
+
+func llmProjection() Projection {
+	inputPrice, outputPrice := int64(1000), int64(2000)
+	return Projection{
+		Display: modelcontract.Display{Name: "DeepSeek Flash"},
+		Billing: modelcontract.Billing{
+			Currency: modelcontract.Cny, Scale: 1000000, Source: "remote",
+			Llm: &modelcontract.BillingLlm{
+				InputPerMillionMicros: &inputPrice, OutputPerMillionMicros: &outputPrice,
+			},
+		},
+	}
+}
+
+// TestCompileLlmInjectsModelContextWindowAndNormalizesMaxOutput 守住：
+// 模型窗口与输出上限由 models 行/规则唯一注入到 capabilities.llm 与 limits 两处，且二者一致。
+func TestCompileLlmInjectsModelContextWindowAndNormalizesMaxOutput(t *testing.T) {
+	t.Run("规则覆盖输出上限时两处一致", func(t *testing.T) {
+		rulesOutput := int64(131072)
+		payload := llmPayload()
+		payload.Capabilities.Llm = &modelcontract.CapabilitiesLlm{MaxOutput: &rulesOutput}
+		m := llmModel()
+		m.ContextWindow = 200000
+		m.MaxOutputTokens = 65536
+		proj := llmProjection()
+		proj.ContextWindow = m.ContextWindow
+		proj.MaxOutputTokens = m.MaxOutputTokens
+
+		element, issues := CompileModel(m, payload, proj)
+		if len(issues) != 0 {
+			t.Fatalf("编译不应有体检问题: %+v", issues)
+		}
+		if element.Capabilities.Llm == nil ||
+			element.Capabilities.Llm.ContextWindow == nil ||
+			*element.Capabilities.Llm.ContextWindow != 200000 {
+			t.Fatalf("contextWindow 注入错误: %+v", element.Capabilities.Llm)
+		}
+		if element.Capabilities.Llm.MaxOutput == nil || *element.Capabilities.Llm.MaxOutput != rulesOutput {
+			t.Fatalf("capabilities.llm.maxOutput 应为规则值: %+v", element.Capabilities.Llm.MaxOutput)
+		}
+		if element.Limits.MaxOutputTokens == nil || *element.Limits.MaxOutputTokens != rulesOutput {
+			t.Fatalf("limits.maxOutputTokens 应跟随规则值: %+v", element.Limits.MaxOutputTokens)
+		}
+	})
+
+	t.Run("仅模型行时输出上限落入能力块", func(t *testing.T) {
+		m := llmModel()
+		m.ContextWindow = 256000
+		m.MaxOutputTokens = 65536
+		proj := llmProjection()
+		proj.ContextWindow = m.ContextWindow
+		proj.MaxOutputTokens = m.MaxOutputTokens
+
+		element, issues := CompileModel(m, llmPayload(), proj)
+		if len(issues) != 0 {
+			t.Fatalf("编译不应有体检问题: %+v", issues)
+		}
+		if element.Capabilities.Llm == nil ||
+			element.Capabilities.Llm.ContextWindow == nil ||
+			*element.Capabilities.Llm.ContextWindow != 256000 {
+			t.Fatalf("contextWindow 注入错误: %+v", element.Capabilities.Llm)
+		}
+		if element.Capabilities.Llm.MaxOutput == nil || *element.Capabilities.Llm.MaxOutput != 65536 {
+			t.Fatalf("capabilities.llm.maxOutput 应来自模型行: %+v", element.Capabilities.Llm.MaxOutput)
+		}
+		if element.Limits.MaxOutputTokens == nil || *element.Limits.MaxOutputTokens != 65536 {
+			t.Fatalf("limits.maxOutputTokens 应与能力块一致: %+v", element.Limits.MaxOutputTokens)
+		}
+	})
+
+	t.Run("未声明窗口与输出时不产出空 llm 块", func(t *testing.T) {
+		element, issues := CompileModel(llmModel(), llmPayload(), llmProjection())
+		if len(issues) != 0 {
+			t.Fatalf("编译不应有体检问题: %+v", issues)
+		}
+		if element.Capabilities.Llm != nil {
+			t.Fatalf("无窗口/输出且无原有能力块时不应创建 llm: %+v", element.Capabilities.Llm)
+		}
+		if element.Limits.MaxOutputTokens != nil {
+			t.Fatalf("未声明输出时 limits 应保持 nil: %+v", element.Limits.MaxOutputTokens)
+		}
+	})
+
+	t.Run("原有思考块且未声明窗口时不臆造窗口", func(t *testing.T) {
+		payload := llmPayload()
+		payload.Capabilities.Llm = &modelcontract.CapabilitiesLlm{
+			Reasoning: &modelcontract.Reasoning{
+				Levels:  []modelcontract.ReasoningLevel{modelcontract.Low},
+				Default: modelcontract.Low,
+			},
+		}
+		element, issues := CompileModel(llmModel(), payload, llmProjection())
+		if len(issues) != 0 {
+			t.Fatalf("编译不应有体检问题: %+v", issues)
+		}
+		if element.Capabilities.Llm == nil || element.Capabilities.Llm.Reasoning == nil {
+			t.Fatalf("原有思考块必须保留: %+v", element.Capabilities.Llm)
+		}
+		if element.Capabilities.Llm.ContextWindow != nil || element.Capabilities.Llm.MaxOutput != nil {
+			t.Fatalf("未声明窗口/输出时不应臆造字段: %+v", element.Capabilities.Llm)
+		}
+	})
+}
+
 func TestCanonicalHashIsStableAndExcludesGeneratedAt(t *testing.T) {
 	element, _ := CompileModel(imageModel(), imagePayload(), imageProjection())
 	c := modelcontract.ModelContract{

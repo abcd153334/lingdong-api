@@ -6,6 +6,7 @@ package events
 
 import (
 	"encoding/json"
+	"strconv"
 	"time"
 
 	"gorm.io/gorm"
@@ -26,7 +27,34 @@ const (
 	EventChatRead            = "chat.read"
 	EventTaskChanged         = "task.changed"
 	EventProjectionChanged   = "projection.changed"
+	// EventStorageUsageChanged 是用户级存储用量失效通知：客户端收到后重取权威用量，
+	// 不消费事件载荷里的数值（避免乱序与第二真相）。
+	EventStorageUsageChanged = "storage.usage.changed"
 )
+
+// EnqueueStorageUsageChanged 入队一条用户存储用量失效事件（project_id 为空：
+// 它属于用户而非项目，不能被项目级孤儿清理删除）。
+//
+// 同一用户已有未处理事件时不重复插入（配合部分索引 idx_task_outbox_storage_pending），
+// 高频写入只保留一条待分发通知，由分发器合并为一次推送。
+func EnqueueStorageUsageChanged(tx *gorm.DB, userID uint64) error {
+	if tx == nil || userID == 0 {
+		return nil
+	}
+	uid := strconv.FormatUint(userID, 10)
+	var pending int64
+	if err := tx.Model(&model.TaskOutbox{}).
+		Where("event_type = ? AND processed_at IS NULL AND payload->>'userId' = ?",
+			EventStorageUsageChanged, uid).
+		Count(&pending).Error; err != nil {
+		return err
+	}
+	if pending > 0 {
+		return nil
+	}
+	_, err := Enqueue(tx, "", "", EventStorageUsageChanged, map[string]any{"userId": uid})
+	return err
+}
 
 // ClaimBatch 认领一批待分发 outbox（FOR UPDATE SKIP LOCKED）。
 //

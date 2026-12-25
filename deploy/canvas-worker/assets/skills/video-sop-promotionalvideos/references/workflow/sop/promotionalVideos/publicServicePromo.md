@@ -63,9 +63,9 @@
 |---|---|---|
 | S1 | [脚本与口播](skill://video-methods/references/workflow/methods/scriptsAndNarration.md) 一、二、三、八；[故事与剧作](skill://video-methods/references/workflow/methods/storyDevelopment.md) 五；[结构规则/剧本](skill://prompt-formats/references/workflow/methods/formatRules/script.md) | 先写一句主张（"别把头盔挂在车把上"），再写 3 个能证明它的画面，选一个；演绎段按一场戏写，只写看得见的 |
 | S2–S3 | [资产设计](skill://video-methods/references/workflow/methods/assetDesign.md) 一至六 | 主角做两个状态的变体；场景板要有使用痕迹 |
-| S4 | [分段与装配](skill://video-methods/references/workflow/methods/segmentationAndAssembly.md) 二、四；[镜头设计](skill://video-methods/references/workflow/methods/shotDesign.md) 一、二；[表演与动作](skill://video-methods/references/workflow/methods/actingAndMovement.md)；[光与色](skill://video-methods/references/workflow/methods/lightingAndColor.md) 四；[声音](skill://video-methods/references/workflow/methods/sound.md) 二 | 一条装 2–4 镜，一镜只承担一个信息；写清灰尘、雨渍、旧漆、磨损——可信度来自这些；底噪写具体 |
+| S4 | [分段与装配](skill://video-methods/references/workflow/methods/segmentationAndAssembly.md) 二、四；[镜头设计](skill://video-methods/references/workflow/methods/shotDesign.md) 一、二；[表演与动作](skill://video-methods/references/workflow/methods/actingAndMovement.md)；[光与色](skill://video-methods/references/workflow/methods/lightingAndColor.md) 四；[声音](skill://video-methods/references/workflow/methods/sound.md) 零、二 | 一条装 2–4 镜，一镜只承担一个信息；写清灰尘、雨渍、旧漆、磨损——可信度来自这些；底噪写具体 |
 | S5 | [生成与返修](skill://video-methods/references/workflow/methods/generationAndRevision.md) | 落版单独一条，方便换机构、热线、二维码而不重剪全片 |
-| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 六、九；[脚本与口播](skill://video-methods/references/workflow/methods/scriptsAndNarration.md) 六 | 音乐只写"进、出"两个点；公共屏版做无解说版 |
+| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 零、六、九；[脚本与口播](skill://video-methods/references/workflow/methods/scriptsAndNarration.md) 六 | 音乐只写"进、出"两个点；公共屏版做无解说版 |
 
 本类目用不上：故事与剧作的连载与漫剧部分。
 

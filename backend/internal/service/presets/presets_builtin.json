@@ -1,7 +1,7 @@
 [
   {
     "marker_key": "builtin_presets.duomiapi",
-    "version": 8,
+    "version": 9,
     "vendor": {
       "id": "duomi",
       "name": "多米API",
@@ -353,7 +353,6 @@
         "binding_priority": 1,
         "capability": {
           "edit": true,
-          "edit_mask": false,
           "aspects": [
             "1:1",
             "16:9",
@@ -400,7 +399,6 @@
         "binding_priority": 1,
         "capability": {
           "edit": true,
-          "edit_mask": false,
           "aspects": [
             "1:1",
             "16:9",
@@ -447,7 +445,6 @@
         "binding_priority": 1,
         "capability": {
           "edit": true,
-          "edit_mask": false,
           "aspects": [
             "1:1",
             "16:9",
@@ -496,7 +493,6 @@
         "binding_priority": 1,
         "capability": {
           "edit": true,
-"edit_mask": true,
           "aspects": [
             "1:1",
             "16:9",
@@ -511,7 +507,8 @@
             "9:21"
           ],
           "ref_images_max": 10,
-          "async": true
+          "async": true,
+          "mask_field": "mask_url"
         }
       },
       {
@@ -551,7 +548,6 @@
         "binding_priority": 1,
         "capability": {
           "edit": true,
-"edit_mask": true,
           "aspects": [
             "1:1",
             "16:9",
@@ -572,7 +568,8 @@
             "medium",
             "high"
           ],
-          "async": true
+          "async": true,
+          "mask_field": "mask_url"
         }
       },
       {
@@ -606,7 +603,6 @@
         "binding_priority": 1,
         "capability": {
           "edit": true,
-"edit_mask": true,
           "aspects": [
             "1:1",
             "16:9",
@@ -627,7 +623,8 @@
             "medium",
             "high"
           ],
-          "async": true
+          "async": true,
+          "mask_field": "mask_url"
         }
       },
       {
@@ -661,7 +658,6 @@
         "binding_priority": 1,
         "capability": {
           "edit": true,
-"edit_mask": true,
           "aspects": [
             "1:1",
             "16:9",
@@ -682,7 +678,8 @@
             "medium",
             "high"
           ],
-          "async": true
+          "async": true,
+          "mask_field": "mask_url"
         }
       },
       {
@@ -716,7 +713,6 @@
         "binding_priority": 1,
         "capability": {
           "edit": true,
-"edit_mask": true,
           "aspects": [
             "1:1",
             "16:9",
@@ -737,7 +733,8 @@
             "medium",
             "high"
           ],
-          "async": true
+          "async": true,
+          "mask_field": "mask_url"
         }
       },
       {
@@ -1277,7 +1274,7 @@
           "chat/completions"
         ],
         "caps": [],
-        "context_window": 0,
+        "context_window": 1000000,
         "max_output_tokens": 0,
         "binding_weight": 10,
         "binding_priority": 1
@@ -1300,7 +1297,7 @@
           "chat/completions"
         ],
         "caps": [],
-        "context_window": 0,
+        "context_window": 1000000,
         "max_output_tokens": 0,
         "binding_weight": 10,
         "binding_priority": 1
@@ -1782,7 +1779,6 @@
         "binding_priority": 1,
         "capability": {
           "edit": true,
-"edit_mask": true,
           "aspects": [
             "1:1",
             "16:9",
@@ -1835,7 +1831,6 @@
         "binding_priority": 1,
         "capability": {
           "edit": true,
-"edit_mask": true,
           "aspects": [
             "1:1",
             "16:9",
@@ -1891,7 +1886,6 @@
         "binding_priority": 1,
         "capability": {
           "edit": true,
-"edit_mask": true,
           "aspects": [
             "1:1",
             "16:9",
@@ -1947,7 +1941,6 @@
         "binding_priority": 1,
         "capability": {
           "edit": true,
-"edit_mask": true,
           "aspects": [
             "1:1",
             "16:9",
@@ -1997,7 +1990,6 @@
         "binding_priority": 1,
         "capability": {
           "edit": true,
-"edit_mask": true,
           "aspects": [
             "1:1",
             "16:9",
@@ -2053,7 +2045,6 @@
         "binding_priority": 1,
         "capability": {
           "edit": true,
-"edit_mask": true,
           "aspects": [
             "1:1",
             "16:9",
@@ -2109,7 +2100,6 @@
         "binding_priority": 1,
         "capability": {
           "edit": true,
-          "edit_mask": false,
           "aspects": [
             "1:1",
             "16:9",
@@ -2133,4 +2123,3 @@
     ]
   }
 ]
-

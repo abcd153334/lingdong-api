@@ -109,10 +109,9 @@ export interface CapabilitiesImage {
     aspects:     AspectElement[];
     counts:      number[];
     edit:        boolean;
-    editMask?:   boolean;
     editRegion?: boolean;
     /**
-     * 透明蒙版在请求体中的字段名（唯一真相源）；默认 mask_url，可由管理台按模型配置。
+     * 透明蒙版在请求体中的字段名（唯一真相源）；留空按默认 mask，可由管理台按模型配置。
      */
     maskField:  string;
     pixels:     { [key: string]: { [key: string]: string } };
@@ -128,9 +127,13 @@ export interface AspectElement {
 }
 
 export interface CapabilitiesLlm {
-    inputs?:    Inputs;
-    maxOutput?: number;
-    reasoning?: Reasoning;
+    /**
+     * 模型真实上下文窗口（token），来源 models.context_window；0/缺省=未声明，客户端保持档位上限
+     */
+    contextWindow?: number;
+    inputs?:        Inputs;
+    maxOutput?:     number;
+    reasoning?:     Reasoning;
 }
 
 export interface Inputs {

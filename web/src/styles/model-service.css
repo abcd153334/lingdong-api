@@ -1216,6 +1216,135 @@
   }
 }
 
+/* ── 能力配置：思考预设选择器（分组下拉 + 悬停 Tips，对齐桌面端） ── */
+.cap-rp {
+  width: 100%;
+  min-width: 0;
+}
+.cap-rp__trigger {
+  justify-content: space-between;
+  gap: 8px;
+}
+.cap-rp__trigger-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cap-rp__pop {
+  width: min(380px, calc(100vw - 16px));
+  min-width: 260px;
+}
+.cap-rp__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  font-size: var(--fs-sm);
+  color: var(--t3);
+}
+.cap-rp__sub {
+  font-size: 11.5px;
+  color: var(--t3);
+}
+.cap-rp__list {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 4px 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.cap-rp__group {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 6px 12px 4px;
+  background: var(--card);
+  font-size: 11.5px;
+  color: var(--t3);
+  letter-spacing: 0.02em;
+}
+.cap-rp__opt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 12px;
+  color: var(--t2);
+  font-size: var(--fs-md);
+  cursor: pointer;
+}
+.cap-rp__opt.is-active {
+  background: var(--bg-2);
+  color: var(--t1);
+}
+.cap-rp__opt.is-on {
+  color: var(--primary);
+}
+.cap-rp__opt-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cap-rp__opt-side {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+.cap-rp__check {
+  color: var(--primary);
+}
+.cap-rp__info {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  border: 1px solid var(--border-h);
+  border-radius: 50%;
+  font-size: 10px;
+  line-height: 1;
+  color: var(--t3);
+}
+.cap-rp__opt:hover .cap-rp__info,
+.cap-rp__opt.is-active .cap-rp__info {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+.cap-rp__foot {
+  padding: 7px 12px;
+  border-top: 1px solid var(--border);
+  font-size: 11.5px;
+  color: var(--t3);
+}
+.cap-rp__tip {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--card);
+  box-shadow: var(--sh-md);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  color: var(--t2);
+  pointer-events: none;
+  z-index: 1200;
+}
+.cap-rp__tip-title {
+  font-weight: 600;
+  color: var(--t1);
+}
+.cap-rp__tip-text {
+  white-space: normal;
+}
+
 /* 适配器规格 JSON 编辑器：等宽字体 + 保留换行，横向滚动而不是把长行折断。 */
 .ms-spec-code {
   font-family: var(--mono);

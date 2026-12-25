@@ -187,7 +187,7 @@ func grsaiImageURLs(body *grsaiBody) ([]string, error) {
 
 // grsaiMaskOf 返回本次出站的蒙版直链与字段名（留空跟随 Grsai 默认 mask，非空按显式配置）。
 func grsaiMaskOf(body *grsaiBody) (mask string, field string, err error) {
-	field = modelcap.ResolveImageMaskField(body.maskField, "grsai")
+	field = modelcap.NormalizeImageMaskField(body.maskField)
 	raw := strings.TrimSpace(body.maskURL)
 	if raw == "" {
 		return "", field, nil

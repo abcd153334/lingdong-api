@@ -239,8 +239,12 @@ func releaseUserChatAttachments(ctx context.Context, uid uint64, ids []string) {
 	}
 	for _, att := range rows {
 		if err := upload.DeleteLongTermForce(ctx, att.LongtermFileID, upload.Scope{UserID: uid}); err != nil && !errors.Is(err, upload.ErrNotFound) {
-			logger.L().Warn("释放在线聊天附件：删除长期文件失败，保留待到期清理",
+			logger.L().Warn("释放在线聊天附件：删除长期文件失败，已登记待清理",
 				zap.String("attachment_id", att.ID), zap.String("longterm_file_id", att.LongtermFileID), zap.Error(err))
+			if perr := upload.RegisterPendingDelete(db.DB.WithContext(ctx), uid, att.LongtermFileID); perr != nil {
+				logger.L().Warn("释放在线聊天附件：登记待清理失败",
+					zap.String("attachment_id", att.ID), zap.Error(perr))
+			}
 			continue
 		}
 		if err := db.DB.WithContext(ctx).Where("id = ? AND user_id = ?", att.ID, uid).
@@ -303,9 +307,10 @@ func userChatAttachmentUpload(c *gin.Context) {
 	}
 	rec, err := upload.CreateLongTerm(c.Request.Context(), upload.CreateInput{
 		UserID: uid, Filename: file.Filename, Size: file.Size, Reader: handle,
+		Origin: model.LongTermOriginChatAttachment,
 	})
 	if err != nil {
-		fail(c, err)
+		failUploadErrCanvas(c, err)
 		return
 	}
 	name := rec.Filename
@@ -328,8 +333,12 @@ func userChatAttachmentUpload(c *gin.Context) {
 		// 行创建失败必须补偿刚写入的长期文件，否则多出一个无人引用的长期对象。
 		cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		if derr := upload.DeleteLongTermForce(cleanupCtx, rec.ID, upload.Scope{UserID: uid}); derr != nil && !errors.Is(derr, upload.ErrNotFound) {
-			logger.L().Warn("聊天附件行创建失败后的补偿删除失败，等待长期清理",
+			logger.L().Warn("聊天附件行创建失败后的补偿删除失败，已登记待清理",
 				zap.String("longterm_file_id", rec.ID), zap.Error(derr))
+			if perr := upload.RegisterPendingDelete(db.DB.WithContext(cleanupCtx), uid, rec.ID); perr != nil {
+				logger.L().Warn("聊天附件补偿删除登记待清理失败",
+					zap.String("longterm_file_id", rec.ID), zap.Error(perr))
+			}
 		}
 		cancel()
 		fail(c, err)

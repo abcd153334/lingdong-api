@@ -72,7 +72,7 @@
 | S2–S3 | [资产设计](skill://video-methods/references/workflow/methods/assetDesign.md) 一 | 只做角标与主题字（矢量，按屏比例排安全区）；不做角色板 |
 | S4 | [镜头设计](skill://video-methods/references/workflow/methods/shotDesign.md) 三；[分段与装配](skill://video-methods/references/workflow/methods/segmentationAndAssembly.md) 二；[提示词写法](skill://video-methods/references/workflow/methods/promptWriting.md) 二 | 生成模型的画幅上限通常到 21:9：32:9、6:1 屏先生成 21:9 再左右补画，或整段走实拍与图形，不按 16:9 中心构图裁后拉伸；标识位置与字号写成常量；数字与标语不交给模型生成 |
 | S5 | [画布与交付](skill://video-methods/references/workflow/methods/canvasAndDelivery.md) 三、五 | 实拍与图形分开做，后期交替；四件套 + 音轨一次交齐 |
-| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 九 | 音量按现场扩声校，不按耳机校 |
+| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 零、九 | 音量按现场扩声校，不按耳机校 |
 
 本类目用不上：故事与剧作、表演与动作。
 

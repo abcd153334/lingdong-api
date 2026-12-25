@@ -64,7 +64,7 @@
 | S2–S3 | — | 盘"会变的东西"：赛程、排名、伤情、入口，逐项标核对日期；对阵卡、赛程图、落版做成可替换图层 |
 | S4 | [镜头设计](skill://video-methods/references/workflow/methods/shotDesign.md) 四；[提示词写法](skill://video-methods/references/workflow/methods/promptWriting.md) 二 | 只写补镜，一条一句交付目标 |
 | S5 | [画布与交付](skill://video-methods/references/workflow/methods/canvasAndDelivery.md) 三 | 先搭骨架再填片段；片段不够就减看点，不拉长 |
-| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 三；[脚本与口播](skill://video-methods/references/workflow/methods/scriptsAndNarration.md) 六 | 音效用来分段，不每个剪接都换一个；字幕卡一张一个概念 |
+| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 零、三；[脚本与口播](skill://video-methods/references/workflow/methods/scriptsAndNarration.md) 六 | 音效用来分段，不每个剪接都换一个；字幕卡一张一个概念 |
 
 本类目用不上：资产设计、表演与动作、分段与装配。
 

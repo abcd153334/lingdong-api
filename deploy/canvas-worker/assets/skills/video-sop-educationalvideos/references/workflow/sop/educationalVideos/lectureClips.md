@@ -66,7 +66,7 @@
 | S2–S3 | [资产设计](skill://video-methods/references/workflow/methods/assetDesign.md) 一；[光与色](skill://video-methods/references/workflow/methods/lightingAndColor.md) 六 | 示意图配色一次定死，跨镜不漂 |
 | S4 | [镜头设计](skill://video-methods/references/workflow/methods/shotDesign.md) 七；[提示词写法](skill://video-methods/references/workflow/methods/promptWriting.md) 一 | 只给补拍示意图与演示动画写；示意镜给死视角与距离（"垂直俯视，距桌面 40 厘米"），按"出现 → 标注 → 停留"三拍写 |
 | S5 | [画布与交付](skill://video-methods/references/workflow/methods/canvasAndDelivery.md) 三 | 先章节化，再切片；全批一次导出，参数统一 |
-| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 九；[脚本与口播](skill://video-methods/references/workflow/methods/scriptsAndNarration.md) 六 | 去口癖与长停顿；全批响度统一 |
+| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 零、九；[脚本与口播](skill://video-methods/references/workflow/methods/scriptsAndNarration.md) 六 | 去口癖与长停顿；全批响度统一 |
 
 本类目用不上：故事与剧作、表演与动作、分段与装配。
 

@@ -1,4 +1,4 @@
-﻿package contract
+package contract
 
 import (
 	"strings"
@@ -18,6 +18,8 @@ type Projection struct {
 	Display         modelcontract.Display
 	Billing         modelcontract.Billing
 	MaxOutputTokens int
+	// ContextWindow 是 models.context_window 的模型真实窗口（>0 才有效；0 = 未声明）。
+	ContextWindow int
 }
 
 // Project 从 models 行投影 display / billing。
@@ -29,6 +31,7 @@ func Project(m model.Model, pm *pricing.PublicModel) Projection {
 		Display:         projectDisplay(m, pm),
 		Billing:         projectBilling(m),
 		MaxOutputTokens: m.MaxOutputTokens,
+		ContextWindow:   m.ContextWindow,
 	}
 	return out
 }

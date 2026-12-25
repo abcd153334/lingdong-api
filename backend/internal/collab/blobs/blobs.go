@@ -25,6 +25,7 @@ import (
 	"lingdong-api/internal/pkg/errs"
 	"lingdong-api/internal/pkg/ulid"
 	"lingdong-api/internal/service/storage"
+	"lingdong-api/internal/service/storageusage"
 )
 
 const (
@@ -113,7 +114,81 @@ func (s *Service) linkProjectBlobCheckedTx(tx *gorm.DB, projectID, blobID string
 	if err := lockBlobForRefTx(tx, blobID); err != nil {
 		return err
 	}
-	return linkProjectBlobTx(tx, projectID, blobID)
+	if err := linkProjectBlobTx(tx, projectID, blobID); err != nil {
+		return err
+	}
+	return touchBlobLastUsedTx(tx, blobID)
+}
+
+// quotaMode 控制路径/输出写入时的配额行为。
+type quotaMode int
+
+const (
+	// quotaEnforce：默认，写后权威校验并可能回滚（客户端写入）。
+	quotaEnforce quotaMode = iota
+	// quotaAllowOver：在途任务产物豁免（已准入任务不因配额丢结果，写后用量可暂时超额）。
+	quotaAllowOver
+	// quotaSkip：服务端投影/内部路径，不参与配额与用量事件。
+	quotaSkip
+)
+
+// projectOwnerTx 读取项目 owner（project_members 为唯一真相；项目已先锁）。
+func projectOwnerTx(tx *gorm.DB, projectID string) (uint64, error) {
+	var ids []uint64
+	if err := tx.Raw(`SELECT user_id FROM project_members
+		WHERE project_id = ? AND role = 'owner' LIMIT 1`, projectID).Scan(&ids).Error; err != nil {
+		return 0, err
+	}
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	return ids[0], nil
+}
+
+// touchBlobLastUsedTx 在真实引用建立点刷新 blob 最近使用时间，修复「上传→引用落盘」的回收租约窗口。
+func touchBlobLastUsedTx(tx *gorm.DB, blobID string) error {
+	if blobID == "" {
+		return nil
+	}
+	return tx.Exec(`UPDATE blobs SET last_used_at = now() WHERE sha256 = ? AND deleting_at IS NULL`, blobID).Error
+}
+
+// isQuotaExemptPath 判断路径是否不占用户文件配额（内部运行时 + 服务端物化投影）。
+func isQuotaExemptPath(raw string) bool {
+	if IsInternalPath(raw) {
+		return true
+	}
+	return strings.EqualFold(strings.TrimPrefix(strings.TrimSpace(strings.ReplaceAll(raw, "\\", "/")), "/"), "project.json")
+}
+
+// isBillableProjectPath 与存储账本 SQL 的路径判定保持一致（空路径/非法路径按可计费处理）。
+func isBillableProjectPath(raw string) bool {
+	if strings.TrimSpace(raw) == "" {
+		return true
+	}
+	p := raw
+	if clean, err := NormalizeProjectPath(raw); err == nil {
+		p = clean
+	}
+	lower := strings.ToLower(p)
+	if strings.HasPrefix(lower, ".agent/") || strings.HasPrefix(lower, ".preview/") || lower == "project.json" {
+		return false
+	}
+	return true
+}
+
+// joinQuotaErr 把存储账本错误包装为画布可识别的错误（保留数值供动态文案使用）。
+func joinQuotaErr(err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, storageusage.ErrStorageDisabled) {
+		return errors.Join(errs.StorageDisabled, err)
+	}
+	if errors.Is(err, storageusage.ErrQuotaExceeded) {
+		return errors.Join(errs.CanvasStorageQuota, err)
+	}
+	return err
 }
 
 // Put 流式计算 sha256 并写入不可变 blob；同 hash 已在存且活跃时刷新 last_used_at 并返回（幂等）。
@@ -427,7 +502,7 @@ func blobHashOf(blobID string) string {
 
 // putPath 是 PutPath / PutPathWithExpectedHash 的统一实现。
 // expectedVersion > 0 按版本 CAS；expectedVersion < 0 要求路径不存在（原子创建）；expectedHash 非空按 blob 前 32 位 CAS（worker ifMatch）。
-func (s *Service) putPath(ctx context.Context, projectID, rawPath, kind, blobID string, actorID uint64, expectedVersion int64, expectedHash string) (*PathView, error) {
+func (s *Service) putPath(ctx context.Context, projectID, rawPath, kind, blobID string, actorID uint64, expectedVersion int64, expectedHash string, mode quotaMode) (*PathView, error) {
 	p, err := NormalizeProjectPath(rawPath)
 	if err != nil {
 		return nil, err
@@ -444,9 +519,33 @@ func (s *Service) putPath(ctx context.Context, projectID, rawPath, kind, blobID 
 		Version: 1, UpdatedBy: actorID, UpdatedAt: now,
 	}
 	internal := IsInternalPath(p)
+	quotaExempt := isQuotaExemptPath(p)
 	err = s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		// 统一锁序：项目行（FOR KEY SHARE）→ blob 行（FOR SHARE，拒绝墓碑）。
-		if err := s.linkProjectBlobCheckedTx(tx, projectID, blobID); err != nil {
+		// 统一锁序：项目行（FOR KEY SHARE）→ 用户配额 advisory 锁 → blob 行（FOR SHARE）。
+		if err := lockProjectForRefTx(tx, projectID); err != nil {
+			return err
+		}
+		ownerID := uint64(0)
+		if !quotaExempt && mode == quotaEnforce {
+			if oid, oerr := projectOwnerTx(tx, projectID); oerr != nil {
+				return oerr
+			} else {
+				ownerID = oid
+			}
+			if ownerID > 0 {
+				if err := storageusage.AdvisoryLockTx(tx, ownerID); err != nil {
+					return err
+				}
+			}
+		}
+		if err := lockBlobForRefTx(tx, blobID); err != nil {
+			return err
+		}
+		if err := linkProjectBlobTx(tx, projectID, blobID); err != nil {
+			return err
+		}
+		// 真实引用建立点刷新最近使用时间（含同内容短路路径）。
+		if err := touchBlobLastUsedTx(tx, blobID); err != nil {
 			return err
 		}
 		var existing model.WorkspacePath
@@ -459,7 +558,7 @@ func (s *Service) putPath(ctx context.Context, projectID, rawPath, kind, blobID 
 			if expectedHash != "" && blobHashOf(existing.BlobID) != expectedHash {
 				return errs.CanvasRevisionConflict
 			}
-			// 无变化写短路：同 kind + 同 blob 不递增版本、不发事件。
+			// 无变化写短路：同 kind + 同 blob 不递增版本、不触发配额/事件。
 			if existing.Kind == kind && existing.BlobID == blobID {
 				row.Version = existing.Version
 				row.UpdatedAt = existing.UpdatedAt
@@ -484,7 +583,7 @@ func (s *Service) putPath(ctx context.Context, projectID, rawPath, kind, blobID 
 				return err
 			}
 			if count >= MaxProjectPaths {
-				return errs.CanvasStorageQuota
+				return errs.CanvasProjectFileLimit
 			}
 			if err := tx.Create(&row).Error; err != nil {
 				return err
@@ -496,14 +595,27 @@ func (s *Service) putPath(ctx context.Context, projectID, rawPath, kind, blobID 
 		if internal {
 			return nil
 		}
+		// 写后权威配额校验：在持有用户 advisory 锁时重算净额，自动覆盖同路径替换旧 blob 的释放。
+		if !quotaExempt && mode == quotaEnforce && ownerID > 0 {
+			if qerr := storageusage.EnsureWithinQuotaTx(tx, ownerID); qerr != nil {
+				return joinQuotaErr(qerr)
+			}
+		}
 		if err := bumpProjectRevisionTx(tx, projectID); err != nil {
 			return err
 		}
-		_, err = events.Enqueue(tx, projectID, "", events.EventProjectionChanged, map[string]any{
+		if _, err := events.Enqueue(tx, projectID, "", events.EventProjectionChanged, map[string]any{
 			"event": "path_updated", "path": p, "category": PathCategoryOf(p),
 			"blobId": blobID, "version": row.Version,
-		})
-		return err
+		}); err != nil {
+			return err
+		}
+		if !quotaExempt && mode != quotaSkip && ownerID > 0 {
+			if err := storageusage.EnqueueUsageChanged(tx, ownerID); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, err
@@ -525,12 +637,27 @@ func (s *Service) putPath(ctx context.Context, projectID, rawPath, kind, blobID 
 // expectedVersion > 0 时做乐观并发：与当前 version 不一致返回 CanvasRevisionConflict，
 // 供文本类文件复用 v1 的 CAS 语义（画布 JSON/正文已由 Y.Doc 承担，不再走这里）。
 func (s *Service) PutPath(ctx context.Context, projectID, rawPath, kind, blobID string, actorID uint64, expectedVersion int64) (*PathView, error) {
-	return s.putPath(ctx, projectID, rawPath, kind, blobID, actorID, expectedVersion, "")
+	return s.putPath(ctx, projectID, rawPath, kind, blobID, actorID, expectedVersion, "", quotaEnforce)
 }
 
 // PutPathWithExpectedHash 按 blob hash 做原子 CAS（worker 会话同步 ifMatch）。
 func (s *Service) PutPathWithExpectedHash(ctx context.Context, projectID, rawPath, kind, blobID string, actorID uint64, expectedHash string) (*PathView, error) {
-	return s.putPath(ctx, projectID, rawPath, kind, blobID, actorID, 0, strings.TrimSpace(expectedHash))
+	return s.putPath(ctx, projectID, rawPath, kind, blobID, actorID, 0, strings.TrimSpace(expectedHash), quotaEnforce)
+}
+
+// PutPathAllowOverQuota 与 PutPath 同一实现，但跳过写后配额拒绝（仅用于在途任务产物入库）。
+func (s *Service) PutPathAllowOverQuota(ctx context.Context, projectID, rawPath, kind, blobID string, actorID uint64, expectedVersion int64) (*PathView, error) {
+	return s.putPath(ctx, projectID, rawPath, kind, blobID, actorID, expectedVersion, "", quotaAllowOver)
+}
+
+// PutPathAllowOverQuotaWithExpectedHash 是在途任务产物的 CAS 写入（allow-over 配额模式）。
+func (s *Service) PutPathAllowOverQuotaWithExpectedHash(ctx context.Context, projectID, rawPath, kind, blobID string, actorID uint64, expectedHash string) (*PathView, error) {
+	return s.putPath(ctx, projectID, rawPath, kind, blobID, actorID, 0, strings.TrimSpace(expectedHash), quotaAllowOver)
+}
+
+// PutPathSkipQuota 写入服务端投影类路径（project.json / thumbs 封面）：跳过配额与用量事件。
+func (s *Service) PutPathSkipQuota(ctx context.Context, projectID, rawPath, kind, blobID string, actorID uint64, expectedVersion int64) (*PathView, error) {
+	return s.putPath(ctx, projectID, rawPath, kind, blobID, actorID, expectedVersion, "", quotaSkip)
 }
 
 // DeletePath 删除路径索引（幂等）；真正删除时递增 revision 并入队投影事件。
@@ -577,10 +704,17 @@ func (s *Service) deletePath(ctx context.Context, projectID, rawPath, expectedHa
 		if err := bumpProjectRevisionTx(tx, projectID); err != nil {
 			return err
 		}
-		_, err := events.Enqueue(tx, projectID, "", events.EventProjectionChanged, map[string]any{
+		if _, err := events.Enqueue(tx, projectID, "", events.EventProjectionChanged, map[string]any{
 			"event": "path_deleted", "path": p, "category": PathCategoryOf(p),
-		})
-		return err
+		}); err != nil {
+			return err
+		}
+		if !isQuotaExemptPath(p) {
+			if ownerID, oerr := projectOwnerTx(tx, projectID); oerr == nil && ownerID > 0 {
+				return storageusage.EnqueueUsageChanged(tx, ownerID)
+			}
+		}
+		return nil
 	})
 }
 
@@ -633,13 +767,46 @@ type OutputView struct {
 
 // UpsertOutput 由服务端投影器写入节点输出（客户端只读）。
 func (s *Service) UpsertOutput(ctx context.Context, projectID, nodeID, port, path, blobID, mime, sourceTaskID string) (*OutputView, error) {
+	return s.upsertOutput(ctx, projectID, nodeID, port, path, blobID, mime, sourceTaskID, quotaEnforce)
+}
+
+// UpsertOutputAllowOverQuota 是在途任务产物写入（allow-over 配额模式）。
+func (s *Service) UpsertOutputAllowOverQuota(ctx context.Context, projectID, nodeID, port, path, blobID, mime, sourceTaskID string) (*OutputView, error) {
+	return s.upsertOutput(ctx, projectID, nodeID, port, path, blobID, mime, sourceTaskID, quotaAllowOver)
+}
+
+func (s *Service) upsertOutput(ctx context.Context, projectID, nodeID, port, path, blobID, mime, sourceTaskID string, mode quotaMode) (*OutputView, error) {
 	if strings.TrimSpace(nodeID) == "" || strings.TrimSpace(port) == "" || len(blobID) != 64 || !isHex(blobID) {
 		return nil, errs.InvalidParam.WithMessage("输出投影参数不合法")
 	}
 	now := time.Now()
 	var version int64 = 1
+	billable := isBillableProjectPath(path)
 	err := s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := s.linkProjectBlobCheckedTx(tx, projectID, blobID); err != nil {
+		// 统一锁序：项目行 → 用户配额 advisory 锁 → blob 行。
+		if err := lockProjectForRefTx(tx, projectID); err != nil {
+			return err
+		}
+		ownerID := uint64(0)
+		if billable && mode == quotaEnforce {
+			oid, oerr := projectOwnerTx(tx, projectID)
+			if oerr != nil {
+				return oerr
+			}
+			ownerID = oid
+			if ownerID > 0 {
+				if err := storageusage.AdvisoryLockTx(tx, ownerID); err != nil {
+					return err
+				}
+			}
+		}
+		if err := lockBlobForRefTx(tx, blobID); err != nil {
+			return err
+		}
+		if err := linkProjectBlobTx(tx, projectID, blobID); err != nil {
+			return err
+		}
+		if err := touchBlobLastUsedTx(tx, blobID); err != nil {
 			return err
 		}
 		var existing model.ProjectOutput
@@ -670,13 +837,25 @@ func (s *Service) UpsertOutput(ctx context.Context, projectID, nodeID, port, pat
 			Mime: mime, SourceTaskID: sourceTaskID, Version: version,
 			AppliedAt: now.UTC().Format(time.RFC3339),
 		}
+		if billable && mode == quotaEnforce && ownerID > 0 {
+			if qerr := storageusage.EnsureWithinQuotaTx(tx, ownerID); qerr != nil {
+				return joinQuotaErr(qerr)
+			}
+		}
 		if err := bumpProjectRevisionTx(tx, projectID); err != nil {
 			return err
 		}
-		_, err = events.Enqueue(tx, projectID, sourceTaskID, events.EventProjectionChanged, map[string]any{
+		if _, err := events.Enqueue(tx, projectID, sourceTaskID, events.EventProjectionChanged, map[string]any{
 			"event": "output_updated", "output": view,
-		})
-		return err
+		}); err != nil {
+			return err
+		}
+		if billable && mode != quotaSkip && ownerID > 0 {
+			if err := storageusage.EnqueueUsageChanged(tx, ownerID); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, err

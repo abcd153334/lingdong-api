@@ -39,6 +39,7 @@ import {
   List,
   LogOut,
   Medal,
+  Megaphone,
   Menu,
   MessageSquarePlus,
   Mic,
@@ -156,6 +157,7 @@ export const ICON_MAP = {
   /* 应用管理左分区导航：品牌 / 模块 */
   tag: Tag,
   globe: Globe,
+  megaphone: Megaphone,
   /* 模型能力表单分区：与语义一一对应，避免各面板拿近似图标硬凑 */
   image: ImageIcon,
   video: Video,

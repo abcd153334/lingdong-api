@@ -8,25 +8,60 @@ import (
 	"lingdong-api/internal/modelcap"
 )
 
-// InjectReasoning 把“调用方思考参数”翻译成上游字段。
+// InjectReasoning 把“调用方思考参数”翻译成上游字段（平台 OpenAI 兼容对话默认模式）。
+func InjectReasoning(modelID string, raw []byte) ([]byte, error) {
+	return InjectReasoningWithMode(modelID, raw, false)
+}
+
+// InjectReasoningWithMode 是注入唯一实现：
+//   - preserveClient=true 用于原生协议入站（/v1/messages、Gemini）：模型未配置思考规则时
+//     保留 codec 转换后的客户端 reasoning_effort，不强行剥离；
+//   - 规则读取失败时仍返回已剥离平台参数的报文，避免平台字段泄漏上游。
 //
 // 规则来自 model_capabilities.rules.llm.reasoning（管理员配置）：
 //   - 永远剥离 reasoning_enabled / reasoning_effort；
-//   - 关闭 → fields["off"]；
+//   - 关闭（enabled=false 或 effort=none）→ fields["off"]；
 //   - 开启 → 最近档位的 fields；
 //   - target=extraBody 时合并进 extra_body；
 //   - messagePrefix 写到最后一条 user 消息最前面。
-func InjectReasoning(modelID string, raw []byte) ([]byte, error) {
+func InjectReasoningWithMode(modelID string, raw []byte, preserveClient bool) ([]byte, error) {
 	rules, _, err := LoadRules(db.DB, modelID)
 	if err != nil {
-		return raw, err
+		return stripPlatformReasoning(raw), err
 	}
+	return injectReasoningBody(raw, rules.LLM, preserveClient), nil
+}
+
+// injectReasoningBody 是注入纯函数（便于单测）：无模型规则且 preserveClient 时保留客户端 reasoning_effort。
+func injectReasoningBody(raw []byte, llm *modelcap.LlmRules, preserveClient bool) []byte {
 	var body map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &body); err != nil {
-		return raw, nil
+		return raw
 	}
-	applyReasoning(body, rules.LLM)
-	return json.Marshal(body)
+	if preserveClient && (llm == nil || llm.Reasoning == nil) {
+		return raw
+	}
+	applyReasoning(body, llm)
+	out, err := json.Marshal(body)
+	if err != nil {
+		return raw
+	}
+	return out
+}
+
+// stripPlatformReasoning 只删除平台内部思考参数，保留其余请求体；非法 JSON 原样返回。
+func stripPlatformReasoning(raw []byte) []byte {
+	var body map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &body); err != nil {
+		return raw
+	}
+	delete(body, "reasoning_enabled")
+	delete(body, "reasoning_effort")
+	out, err := json.Marshal(body)
+	if err != nil {
+		return raw
+	}
+	return out
 }
 
 func applyReasoning(body map[string]json.RawMessage, llm *modelcap.LlmRules) {
@@ -53,6 +88,14 @@ func applyReasoning(body map[string]json.RawMessage, llm *modelcap.LlmRules) {
 		var s string
 		if json.Unmarshal(v, &s) == nil && s != "" {
 			effort = s
+		}
+	}
+	if strings.EqualFold(strings.TrimSpace(effort), "none") {
+		if reasoning.AllowOff && hasOff {
+			enabled = false
+		} else {
+			enabled = true
+			effort = reasoning.Default
 		}
 	}
 	delete(body, "reasoning_enabled")

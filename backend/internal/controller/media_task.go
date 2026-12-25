@@ -221,6 +221,7 @@ func imageSubmitTask(c *gin.Context, raw []byte) {
 	var probe struct {
 		ResponseFormat string          `json:"response_format"`
 		Image          json.RawMessage `json:"image"`
+		Mask           string          `json:"mask"`
 		MaskURL        string          `json:"mask_url"`
 		N              json.RawMessage `json:"n"`
 	}
@@ -234,7 +235,10 @@ func imageSubmitTask(c *gin.Context, raw []byte) {
 		return
 	}
 	// data: 内联：与视频链路同口径（内联体不落库，重试时素材静默丢失）。
-	if duomiHasInlineImage(probe.Image) || strings.HasPrefix(strings.ToLower(strings.TrimSpace(probe.MaskURL)), "data:") {
+	// 蒙版默认字段 mask，兼容名 mask_url 一并前置拦截。
+	if duomiHasInlineImage(probe.Image) ||
+		strings.HasPrefix(strings.ToLower(strings.TrimSpace(probe.Mask)), "data:") ||
+		strings.HasPrefix(strings.ToLower(strings.TrimSpace(probe.MaskURL)), "data:") {
 		gateway.FailDef(c, errs.InlineImageNotSupported)
 		return
 	}

@@ -98,13 +98,85 @@ func videoParams(params []modelcontract.ParamElement, rules modelcap.Rules) []mo
 	return params
 }
 
-func llmParams(params []modelcontract.ParamElement, rules modelcap.Rules, m model.Model) []modelcontract.ParamElement {
-	maxOutput := int64(0)
+func effectiveLlmMaxOutput(rules modelcap.Rules, m model.Model) int64 {
 	if rules.LLM != nil && rules.LLM.MaxOutput != nil {
-		maxOutput = *rules.LLM.MaxOutput
-	} else if m.MaxOutputTokens > 0 {
-		maxOutput = int64(m.MaxOutputTokens)
+		return *rules.LLM.MaxOutput
 	}
+	if m.MaxOutputTokens > 0 {
+		return int64(m.MaxOutputTokens)
+	}
+	return 0
+}
+
+// validateReasoningBudget 校验注入字段里的 budget_tokens（如 Anthropic 手动预算）：
+// 必须是正整数；模型最大输出已知时必须严格小于 max_tokens，避免上游 400。
+func validateReasoningBudget(rules modelcap.Rules, m model.Model) []contract.Issue {
+	if rules.LLM == nil || rules.LLM.Reasoning == nil {
+		return nil
+	}
+	maxOutput := effectiveLlmMaxOutput(rules, m)
+	var issues []contract.Issue
+	for level, patch := range rules.LLM.Reasoning.Fields {
+		for _, budget := range budgetTokensOf(patch) {
+			path := fmt.Sprintf("rules.llm.reasoning.fields.%s.budget_tokens", level)
+			if budget <= 0 {
+				issues = append(issues, contract.Issue{
+					Path: path, Code: "invalid", Message: "thinking.budget_tokens 必须是正整数",
+				})
+				continue
+			}
+			if maxOutput > 0 && budget >= maxOutput {
+				issues = append(issues, contract.Issue{
+					Path: path, Code: "invalid", Message: "thinking.budget_tokens 必须小于模型最大输出 max_tokens",
+				})
+			}
+		}
+	}
+	return issues
+}
+
+func budgetTokensOf(value any) []int64 {
+	var out []int64
+	var walk func(any)
+	walk = func(v any) {
+		switch node := v.(type) {
+		case map[string]any:
+			for key, item := range node {
+				if key == "budget_tokens" {
+					if n, ok := numberToInt64(item); ok {
+						out = append(out, n)
+					} else {
+						out = append(out, 0)
+					}
+				}
+				walk(item)
+			}
+		case []any:
+			for _, item := range node {
+				walk(item)
+			}
+		}
+	}
+	walk(value)
+	return out
+}
+
+func numberToInt64(value any) (int64, bool) {
+	switch v := value.(type) {
+	case int:
+		return int64(v), true
+	case int64:
+		return v, true
+	case float64:
+		n := int64(v)
+		return n, float64(n) == v
+	default:
+		return 0, false
+	}
+}
+
+func llmParams(params []modelcontract.ParamElement, rules modelcap.Rules, m model.Model) []modelcontract.ParamElement {
+	maxOutput := effectiveLlmMaxOutput(rules, m)
 	if maxOutput > 0 {
 		params = setDefault(params, "max_tokens", maxOutput)
 	}

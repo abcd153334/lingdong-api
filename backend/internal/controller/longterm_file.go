@@ -58,7 +58,7 @@ func LongTermFileUpload(c *gin.Context) {
 		if errors.Is(err, upload.ErrConcurrency) {
 			c.Header("Retry-After", "1")
 		}
-		response.FailDef(c, uploadFailDefOf(err))
+		failUploadErr(c, err)
 		return
 	}
 	response.OK(c, upload.LongTermView(rec, keyName, siteBase(c)))
@@ -117,7 +117,7 @@ func LongTermFileDelete(c *gin.Context) {
 		scope.KeyID = &kid
 	}
 	if err := upload.DeleteLongTerm(c.Request.Context(), strings.TrimSpace(c.Param("id")), scope); err != nil {
-		response.FailDef(c, uploadFailDefOf(err))
+		failUploadErr(c, err)
 		return
 	}
 	c.Status(http.StatusNoContent)

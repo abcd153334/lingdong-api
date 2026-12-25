@@ -43,15 +43,13 @@ func Jobs() []Job {
 		// 统一任务内核：派发排队任务与回收过期租约。
 		NewCanvasTaskDispatchJob(),
 		NewCanvasTaskReapJob(),
-		// 素材库级联回收：长期文件已被 LongTermPurgeJob 删掉后，清掉只剩空壳的素材行。
-		NewCanvasMediaOrphanJob(),
-		// 素材库硬删兜底：素材行已删但对象/长期文件行未清掉的，反复真删到确认消失。
+		// 长期文件完整性对账：清理空壳素材/附件行，并把无 owner 的长期文件登记待清理。
+		NewLongTermIntegrityJob(),
+		// 长期文件待清理队列：owner 行已删但对象/长期文件行未清掉的，反复真删到确认消失。
 		NewCanvasMediaPendingDeleteJob(),
 		// 画布项目残留兜底：项目已删除但执行面行/媒体映射/磁盘目录仍在的，按项目收敛清理。
 		NewCanvasProjectOrphanJob(),
 		// 画布 blob 生命周期：无引用 blob 墓碑化、确认删除对象后清行、桶无主对象对账。
 		NewCanvasBlobGCJob(),
-		// 顶部 LLM 对话附件：清理到期/长期文件已不存在的附件元数据行。
-		NewLlmChatAttachmentCleanupJob(),
 	}
 }

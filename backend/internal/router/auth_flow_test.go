@@ -64,7 +64,7 @@ func authFlowDB(t *testing.T) *gorm.DB {
 		&model.App{},
 		// 公告/版本表：公开面（/api/apps/{slug}/notices|release）要真查这两张表。
 		// 不迁的话缺表 → 500，用例会把它读成"接口坏了"，而实际只是脚手架没建表。
-		&model.AppNotice{}, &model.AppRelease{},
+		&model.AppNotice{}, &model.AppAd{}, &model.AppRelease{},
 		// 订单表：托管密钥的**作用域隔离**要靠订单的 app_id 才能验证 ——
 		// 不迁它，那条用例只能靠读代码"相信"过滤生效。
 		&model.Order{},

@@ -1577,13 +1577,27 @@ function redactAgentSecrets(text2, secrets = []) {
     value = value.replace(pattern, replacement);
   return value.replace(CONTROL_CHARS, " ").trim();
 }
+function isExhaustedOverflowError(message) {
+  const value = String(message ?? "");
+  return /after one compact-and-retry attempt|Context overflow recovery failed|Truncated response recovery failed/i.test(value);
+}
+function isCompactionNoopError(message) {
+  const value = String(message ?? "");
+  return /already compacted|nothing to compact/i.test(value);
+}
 function agentIssueLabel(raw2) {
   const value = String(raw2 ?? "");
-  if (/context overflow|prompt is too long|request_too_large|exceeds .*context|maximum context|context[_ ]length|exceeds the maximum|too many tokens|token limit exceeded|上下文压缩失败/i.test(value)) {
+  if (isExhaustedOverflowError(value))
+    return "\u4E0A\u4E0B\u6587\u5DF2\u8D85\u51FA\u6A21\u578B\u53EF\u7528\u7A97\u53E3";
+  if (/context overflow|prompt is too long|exceeds .*context|maximum context|context[_ ]length|exceeds the maximum|too many tokens|token limit exceeded/i.test(value)) {
     return "\u4E0A\u4E0B\u6587\u6216\u8BF7\u6C42\u8D85\u51FA\u9650\u5236";
   }
   if (/4(?:00|13)\s*(?:status code)?\s*\(no body\)/i.test(value))
     return "\u6A21\u578B\u62D2\u7EDD\u8BF7\u6C42\uFF08400/413 \u7A7A\u54CD\u5E94\uFF09";
+  if (/请求内容过大|payload[_ ]too[_ ]large|request[_ ]too[_ ]large|request entity too large/i.test(value))
+    return "\u8BF7\u6C42\u5185\u5BB9\u8FC7\u5927";
+  if (/上下文压缩失败|compaction failed|auto-compaction failed|summarization failed/i.test(value))
+    return "\u4E0A\u4E0B\u6587\u538B\u7F29\u5931\u8D25";
   if (/429|rate.?limit|too many requests|限流/i.test(value))
     return "\u6A21\u578B\u88AB\u9650\u6D41";
   if (/401|403|unauthorized|forbidden|api.?key|鉴权/i.test(value))
@@ -1670,10 +1684,14 @@ function mergeAgentIssues(existing, incoming) {
   }
   return [...map2.values()];
 }
-function friendlyCompactionErrorText(message) {
+function friendlyCompactionErrorText(message, effectiveWindow) {
+  if (isExhaustedOverflowError(message)) {
+    const windowText = typeof effectiveWindow === "number" && effectiveWindow > 0 ? `\uFF08\u6A21\u578B\u53EF\u7528\u7A97\u53E3 ${effectiveWindow} tokens\uFF09` : "";
+    return `\u4E0A\u4E0B\u6587\u5DF2\u8D85\u51FA\u6A21\u578B\u53EF\u7528\u7A97\u53E3${windowText}\uFF0C\u81EA\u52A8\u538B\u7F29\u91CD\u8BD5\u540E\u4ECD\u672A\u6062\u590D\uFF1B\u8BF7\u7CBE\u7B80\u672C\u8F6E\u5185\u5BB9\u3001\u538B\u7F29\u4F1A\u8BDD\u6216\u5207\u6362\u5230\u7A97\u53E3\u66F4\u5927\u7684\u6A21\u578B\u540E\u91CD\u8BD5`;
+  }
   if (/already compacted/i.test(message))
     return "\u5F53\u524D\u4F1A\u8BDD\u5DF2\u662F\u6700\u65B0\u538B\u7F29\u72B6\u6001\uFF0C\u6682\u65E0\u53EF\u538B\u7F29\u5185\u5BB9";
-  if (/nothing to compact/i.test(message))
+  if (isCompactionNoopError(message))
     return "\u4F1A\u8BDD\u8F83\u77ED\uFF0C\u6682\u4E0D\u9700\u8981\u538B\u7F29";
   return message;
 }
@@ -2542,6 +2560,7 @@ var AI_SEED_MODELS = [
       "kind": "llm",
       "mode": "sync",
       "llm": {
+        "contextWindow": 1e6,
         "maxOutput": 131072,
         "reasoning": {
           "levels": [
@@ -2605,6 +2624,7 @@ var AI_SEED_MODELS = [
       "kind": "llm",
       "mode": "sync",
       "llm": {
+        "contextWindow": 1e6,
         "maxOutput": 131072,
         "inputs": {
           "image": true,
@@ -2672,6 +2692,7 @@ var AI_SEED_MODELS = [
       "kind": "llm",
       "mode": "sync",
       "llm": {
+        "contextWindow": 1e6,
         "maxOutput": 131072,
         "inputs": {
           "image": true,
@@ -2739,6 +2760,7 @@ var AI_SEED_MODELS = [
       "kind": "llm",
       "mode": "sync",
       "llm": {
+        "contextWindow": 2e5,
         "maxOutput": 131072,
         "reasoning": {
           "levels": [
@@ -2787,6 +2809,7 @@ var AI_SEED_MODELS = [
       "kind": "llm",
       "mode": "sync",
       "llm": {
+        "contextWindow": 2e5,
         "maxOutput": 131072,
         "reasoning": {
           "levels": [
@@ -2840,6 +2863,7 @@ var AI_SEED_MODELS = [
       "kind": "llm",
       "mode": "sync",
       "llm": {
+        "contextWindow": 2e5,
         "maxOutput": 131072,
         "reasoning": {
           "levels": [
@@ -2893,6 +2917,7 @@ var AI_SEED_MODELS = [
       "kind": "llm",
       "mode": "sync",
       "llm": {
+        "contextWindow": 2e5,
         "maxOutput": 131072,
         "reasoning": {
           "levels": [
@@ -2946,6 +2971,7 @@ var AI_SEED_MODELS = [
       "kind": "llm",
       "mode": "sync",
       "llm": {
+        "contextWindow": 1e6,
         "maxOutput": 131072,
         "reasoning": {
           "levels": [
@@ -3007,6 +3033,7 @@ var AI_SEED_MODELS = [
       "kind": "llm",
       "mode": "sync",
       "llm": {
+        "contextWindow": 1e6,
         "maxOutput": 393216,
         "inputs": {
           "image": true
@@ -3071,6 +3098,7 @@ var AI_SEED_MODELS = [
       "kind": "llm",
       "mode": "sync",
       "llm": {
+        "contextWindow": 1e6,
         "maxOutput": 393216,
         "reasoning": {
           "levels": [
@@ -3132,6 +3160,7 @@ var AI_SEED_MODELS = [
       "kind": "llm",
       "mode": "sync",
       "llm": {
+        "contextWindow": 1e6,
         "maxOutput": 393216,
         "inputs": {
           "image": true
@@ -3196,6 +3225,7 @@ var AI_SEED_MODELS = [
       "kind": "llm",
       "mode": "sync",
       "llm": {
+        "contextWindow": 1e6,
         "maxOutput": 131072,
         "inputs": {
           "image": true,
@@ -3260,6 +3290,7 @@ var AI_SEED_MODELS = [
       "kind": "llm",
       "mode": "sync",
       "llm": {
+        "contextWindow": 1e6,
         "maxOutput": 131072,
         "inputs": {
           "image": true,
@@ -3324,6 +3355,7 @@ var AI_SEED_MODELS = [
       "kind": "llm",
       "mode": "sync",
       "llm": {
+        "contextWindow": 1e6,
         "maxOutput": 65536,
         "inputs": {
           "image": true,
@@ -3377,6 +3409,7 @@ var AI_SEED_MODELS = [
       "kind": "llm",
       "mode": "sync",
       "llm": {
+        "contextWindow": 1e6,
         "reasoning": {
           "levels": [
             "medium"
@@ -3424,6 +3457,7 @@ var AI_SEED_MODELS = [
       "kind": "llm",
       "mode": "sync",
       "llm": {
+        "contextWindow": 1e6,
         "reasoning": {
           "levels": [
             "medium"
@@ -3471,6 +3505,7 @@ var AI_SEED_MODELS = [
       "kind": "llm",
       "mode": "sync",
       "llm": {
+        "contextWindow": 1e6,
         "reasoning": {
           "levels": [
             "medium"
@@ -3515,6 +3550,7 @@ var AI_SEED_MODELS = [
       "kind": "llm",
       "mode": "sync",
       "llm": {
+        "contextWindow": 1e6,
         "maxOutput": 393216,
         "reasoning": {
           "levels": [
@@ -3570,6 +3606,7 @@ var AI_SEED_MODELS = [
       "kind": "llm",
       "mode": "sync",
       "llm": {
+        "contextWindow": 1e6,
         "maxOutput": 393216,
         "reasoning": {
           "levels": [
@@ -3712,8 +3749,7 @@ var AI_SEED_MODELS = [
             "21:9": "3840x1648",
             "9:21": "1648x3840"
           }
-        },
-        "editMask": false
+        }
       },
       "referenceImages": {
         "max": 10
@@ -3802,8 +3838,7 @@ var AI_SEED_MODELS = [
             "21:9": "1456x624",
             "9:21": "624x1456"
           }
-        },
-        "editMask": false
+        }
       },
       "referenceImages": {
         "max": 10
@@ -3924,8 +3959,7 @@ var AI_SEED_MODELS = [
             "21:9": "3840x1648",
             "9:21": "1648x3840"
           }
-        },
-        "editMask": false
+        }
       },
       "referenceImages": {
         "max": 10
@@ -3960,7 +3994,6 @@ var AI_SEED_MODELS = [
       "mode": "submit_poll",
       "image": {
         "edit": true,
-        "editMask": true,
         "maskField": "mask_url",
         "aspects": [
           {
@@ -4083,7 +4116,6 @@ var AI_SEED_MODELS = [
       "mode": "submit_poll",
       "image": {
         "edit": true,
-        "editMask": true,
         "maskField": "mask_url",
         "aspects": [
           {
@@ -4572,7 +4604,6 @@ var AI_SEED_MODELS = [
       "mode": "submit_poll",
       "image": {
         "edit": true,
-        "editMask": true,
         "maskField": "mask_url",
         "aspects": [
           {
@@ -4695,7 +4726,6 @@ var AI_SEED_MODELS = [
       "mode": "submit_poll",
       "image": {
         "edit": true,
-        "editMask": true,
         "maskField": "mask_url",
         "aspects": [
           {
@@ -4818,7 +4848,6 @@ var AI_SEED_MODELS = [
       "mode": "submit_poll",
       "image": {
         "edit": true,
-        "editMask": true,
         "maskField": "mask_url",
         "aspects": [
           {
@@ -5027,8 +5056,7 @@ var AI_SEED_MODELS = [
             "21:9": "3840x1648",
             "9:21": "1648x3840"
           }
-        },
-        "editMask": false
+        }
       },
       "referenceImages": {
         "max": 10
@@ -5829,8 +5857,6 @@ var AI_SEED_MODELS = [
       "mode": "sync",
       "image": {
         "edit": true,
-        "editMask": true,
-        "maskField": "mask",
         "aspects": [
           {
             "value": "1:1"
@@ -6038,8 +6064,7 @@ var AI_SEED_MODELS = [
             "21:9": "3840x1648",
             "9:21": "1648x3840"
           }
-        },
-        "editMask": false
+        }
       },
       "referenceImages": {
         "max": 10
@@ -6084,8 +6109,6 @@ var AI_SEED_MODELS = [
       "mode": "sync",
       "image": {
         "edit": true,
-        "editMask": true,
-        "maskField": "mask",
         "aspects": [
           {
             "value": "1:1"
@@ -6207,8 +6230,6 @@ var AI_SEED_MODELS = [
       "mode": "sync",
       "image": {
         "edit": true,
-        "editMask": true,
-        "maskField": "mask",
         "aspects": [
           {
             "value": "1:1"
@@ -6330,8 +6351,6 @@ var AI_SEED_MODELS = [
       "mode": "sync",
       "image": {
         "edit": true,
-        "editMask": true,
-        "maskField": "mask",
         "aspects": [
           {
             "value": "1:1"
@@ -6453,8 +6472,6 @@ var AI_SEED_MODELS = [
       "mode": "sync",
       "image": {
         "edit": true,
-        "editMask": true,
-        "maskField": "mask",
         "aspects": [
           {
             "value": "1:1"
@@ -6576,8 +6593,6 @@ var AI_SEED_MODELS = [
       "mode": "sync",
       "image": {
         "edit": true,
-        "editMask": true,
-        "maskField": "mask",
         "aspects": [
           {
             "value": "1:1"
@@ -6699,8 +6714,6 @@ var AI_SEED_MODELS = [
       "mode": "sync",
       "image": {
         "edit": true,
-        "editMask": true,
-        "maskField": "mask",
         "aspects": [
           {
             "value": "1:1"
@@ -7404,6 +7417,7 @@ var AI_SEED_MODELS = [
       "kind": "llm",
       "mode": "sync",
       "llm": {
+        "contextWindow": 256e3,
         "maxOutput": 262144,
         "inputs": {
           "image": true,
@@ -7476,6 +7490,7 @@ var AI_SEED_MODELS = [
       "kind": "llm",
       "mode": "sync",
       "llm": {
+        "contextWindow": 1e6,
         "inputs": {
           "image": true,
           "video": true
@@ -7548,6 +7563,7 @@ var AI_SEED_MODELS = [
       "kind": "llm",
       "mode": "sync",
       "llm": {
+        "contextWindow": 256e3,
         "inputs": {
           "image": true,
           "video": true
@@ -7619,6 +7635,7 @@ var AI_SEED_MODELS = [
       "kind": "llm",
       "mode": "sync",
       "llm": {
+        "contextWindow": 1e6,
         "maxOutput": 262144,
         "inputs": {
           "image": true,
@@ -9346,7 +9363,6 @@ var model_field_catalog_default = {
     modalities: {
       image: [
         "image.edit",
-        "image.editMask",
         "image.editRegion",
         "image.maskField",
         "image.tiers",
@@ -9374,6 +9390,7 @@ var model_field_catalog_default = {
         "llm.reasoning.target",
         "llm.reasoning.messagePrefix",
         "llm.inputs",
+        "llm.contextWindow",
         "llm.maxOutput"
       ],
       tts: [
@@ -9428,28 +9445,21 @@ var model_field_catalog_default = {
         label: "\u56FE\u7247\u7F16\u8F91",
         control: "switch",
         group: "image.spec",
-        help: "\u5F00 = \u53C2\u8003\u56FE\u8D70\u7F16\u8F91\u7AEF\u70B9\u3002"
-      },
-      "image.editMask": {
-        label: "\u900F\u660E\u8499\u7248\u7F16\u8F91",
-        control: "switch",
-        group: "image.spec",
-        dependsOn: "image.edit",
-        help: "\u5F00 = \u652F\u6301\u900F\u660E\u8499\u7248\u7F16\u8F91\uFF08\u900F\u660E=\u53EF\u4FEE\u6539\u533A\u57DF\uFF09\u3002"
+        help: "\u5F00 = \u652F\u6301\u56FE\u7247\u7F16\u8F91\u4E0E\u900F\u660E\u8499\u7248\u7F16\u8F91\uFF08\u900F\u660E=\u53EF\u4FEE\u6539\u533A\u57DF\uFF09\u3002"
       },
       "image.editRegion": {
         label: "\u5750\u6807\u533A\u57DF\u7F16\u8F91",
         control: "switch",
         group: "image.spec",
         dependsOn: "image.edit",
-        help: "\u5F00 = \u652F\u6301 bbox \u5750\u6807\u63D0\u793A\u8BCD\u7F16\u8F91\u3002"
+        help: "\u5F00 = \u652F\u6301 bbox \u5750\u6807\u63D0\u793A\u8BCD\u7F16\u8F91\uFF1B\u5173\u95ED\u65F6\u6309\u900F\u660E\u8499\u7248\u534F\u8BAE\u3002"
       },
       "image.maskField": {
         label: "\u8499\u7248\u5B57\u6BB5",
         control: "text",
         group: "image.spec",
-        default: "mask_url",
-        help: "\u4E0A\u6E38\u8BF7\u6C42\u4F53\u7684\u900F\u660E\u8499\u7248\u5B57\u6BB5\u540D\uFF1B\u7559\u7A7A\u6309\u9002\u914D\u5668\u9ED8\u8BA4\uFF08Grsai \u4E0E\u539F\u751F OpenAI multipart \u7528 mask\uFF0C\u5176\u4F59\u7528 mask_url\uFF09\uFF0C\u586B\u5199\u540E\u7EDF\u4E00\u6307\u5B9A\u3002"
+        default: "mask",
+        help: "\u4E0A\u6E38\u8BF7\u6C42\u4F53\u7684\u900F\u660E\u8499\u7248\u5B57\u6BB5\u540D\uFF1B\u7559\u7A7A\u9ED8\u8BA4\u4F7F\u7528 mask\uFF0C\u4EC5\u5F53\u4E0A\u6E38\u5B57\u6BB5\u540D\u4E0D\u540C\uFF08\u5982\u591A\u7C73\u5E38\u7528 mask_url\uFF09\u65F6\u586B\u5199\u3002"
       },
       "image.tiers": {
         label: "\u5206\u8FA8\u7387\u6863",
@@ -9673,6 +9683,15 @@ var model_field_catalog_default = {
           }
         ],
         help: "\u52FE\u6A21\u578B\u80FD\u5403\u8FDB\u53BB\u7684\u9644\u4EF6\u7C7B\u578B\u3002\u4E0D\u52FE = \u53EA\u80FD\u5904\u7406\u7EAF\u6587\u672C\u3002"
+      },
+      "llm.contextWindow": {
+        label: "\u4E0A\u4E0B\u6587\u7A97\u53E3",
+        control: "number",
+        group: "llm.io",
+        min: 0,
+        zeroAsEmpty: true,
+        numeric: true,
+        help: "\u6A21\u578B\u771F\u5B9E\u4E0A\u4E0B\u6587\u7A97\u53E3\uFF08token\uFF09\uFF1B\u7559\u7A7A=\u672A\u58F0\u660E\uFF0C\u753B\u5E03\u52A9\u624B\u6309\u7528\u6237\u6863\u4F4D\u4E0A\u9650\u8FD0\u884C"
       },
       "llm.maxOutput": {
         label: "\u5355\u6B21\u4E0A\u9650",
@@ -9951,7 +9970,7 @@ var model_field_catalog_default = {
       defaultLevel: "high",
       defaultEnabled: true,
       toggleOnly: false,
-      tip: "\u9002\u7528\uFF1AStepFun step-3.5-flash-2603\u3002\u4EC5\u4F4E/\u9AD8\u4E24\u6863\uFF0C\u4E0D\u53EF\u5173\u95ED\u3002"
+      tip: "\u9002\u7528\uFF1AStepFun step-3.5-flash-2603\u3001Gemini 3 Pro Preview\u3002\u4EC5\u4F4E/\u9AD8\u4E24\u6863\uFF0C\u4E0D\u53EF\u5173\u95ED\u3002"
     },
     {
       id: "effort-3-low-high-max-off",
@@ -10016,10 +10035,11 @@ var model_field_catalog_default = {
       tip: "\u9002\u7528\uFF1AGrok 4.6 / 4.7\u3002\u4F4E/\u4E2D/\u9AD8/\u6781\u9AD8\u56DB\u6863\uFF0C\u59CB\u7EC8\u63A8\u7406\u4E0D\u53EF\u5173\u95ED\u3002"
     },
     {
-      id: "effort-3-grok-legacy",
-      label: "Grok \u65E7\u4EE3\u9645\u4E09\u6863\uFF08\u53EF\u5173\u95ED\uFF09",
+      id: "effort-3-low-medium-high-off",
+      label: "\u4F4E/\u4E2D/\u9AD8\u4E09\u6863\uFF08\u53EF\u5173\u95ED\uFF09",
       group: "\u901A\u7528\u63A8\u7406\u5F3A\u5EA6\uFF08reasoning_effort\uFF09",
-      description: "Grok \u65E7\u4EE3\u9645\u4F4E/\u4E2D/\u9AD8\u4E09\u6863\uFF0C\u5173\u95ED\u65F6\u53D1 none",
+      description: "\u9876\u5C42 reasoning_effort \u4F4E/\u4E2D/\u9AD8\u4E09\u6863\uFF0C\u53EF\u7528 none \u5173\u95ED",
+      tip: "\u9002\u7528\uFF1AGrok 4.3 / grok-4-0709 / grok-3-mini\u3001Gemini 2.5 Flash / Flash-Lite\u3002\u4F4E/\u4E2D/\u9AD8\u4E09\u6863\uFF0C\u53EF\u7528 reasoning_effort:none \u5173\u95ED\u3002",
       levels: [
         "low",
         "medium",
@@ -10040,10 +10060,9 @@ var model_field_catalog_default = {
         reasoning_effort: "none"
       },
       target: "top",
-      defaultLevel: "low",
+      defaultLevel: "medium",
       defaultEnabled: true,
-      toggleOnly: false,
-      tip: "\u9002\u7528\uFF1AGrok 4.3 / grok-4-0709 / grok-3-mini\u3002\u4F4E/\u4E2D/\u9AD8\u4E09\u6863\uFF0C\u53EF\u7528 none \u5173\u95ED\u3002"
+      toggleOnly: false
     },
     {
       id: "qwen-3-8-effort",
@@ -10681,7 +10700,7 @@ var model_field_catalog_default = {
       id: "anthropic-manual",
       label: "Claude \u65E7\u6A21\u578B\u9884\u7B97\uFF08\u53EF\u5173\u95ED\uFF09",
       group: "Claude\uFF08Anthropic\uFF09",
-      description: "Claude 4.5 \u53CA\u66F4\u65E9\u624B\u52A8 thinking budget_tokens\uFF0C\u53EF\u5173\u95ED",
+      description: "Claude 4.5 \u53CA\u66F4\u65E9\u624B\u52A8 thinking budget_tokens\uFF0C\u53EF\u5173\u95ED\uFF08\u9884\u7B97\u9700\u5C0F\u4E8E max_tokens\uFF09",
       levels: [
         "low",
         "medium",
@@ -10723,7 +10742,7 @@ var model_field_catalog_default = {
       defaultLevel: "medium",
       defaultEnabled: true,
       toggleOnly: false,
-      tip: "\u9002\u7528\uFF1AClaude 4.5 \u53CA\u66F4\u65E9\u3002\u624B\u52A8 thinking budget_tokens\uFF0C\u53EF\u5173\u95ED\u3002"
+      tip: "\u9002\u7528\uFF1AClaude 4.5 \u53CA\u66F4\u65E9\u3002\u624B\u52A8 thinking budget_tokens\uFF0C\u53EF\u5173\u95ED\uFF1B\u9700\u786E\u4FDD\u6A21\u578B max_tokens \u5927\u4E8E\u6240\u9009\u9884\u7B97\u3002"
     },
     {
       id: "gemini-effort-4",
@@ -10756,36 +10775,6 @@ var model_field_catalog_default = {
       defaultEnabled: true,
       toggleOnly: false,
       tip: "\u9002\u7528\uFF1AGemini 3.6 Flash\u30013.5 Flash-Lite\u3002\u6781\u7B80/\u4F4E/\u4E2D/\u9AD8\u56DB\u6863\uFF0C\u4E0D\u53EF\u5173\u95ED\u3002"
-    },
-    {
-      id: "gemini-effort-off",
-      label: "Gemini \u4F4E/\u4E2D/\u9AD8\u4E09\u6863\uFF08\u53EF\u5173\u95ED\uFF09",
-      group: "Gemini\uFF08Google\uFF09",
-      description: "Gemini \u9876\u5C42 reasoning_effort \u4F4E/\u4E2D/\u9AD8\uFF0C\u5173\u95ED\u65F6\u53D1 none",
-      levels: [
-        "low",
-        "medium",
-        "high"
-      ],
-      fields: {
-        low: {
-          reasoning_effort: "low"
-        },
-        medium: {
-          reasoning_effort: "medium"
-        },
-        high: {
-          reasoning_effort: "high"
-        }
-      },
-      off: {
-        reasoning_effort: "none"
-      },
-      target: "top",
-      defaultLevel: "medium",
-      defaultEnabled: true,
-      toggleOnly: false,
-      tip: "\u9002\u7528\uFF1AGemini 2.5 Flash / Flash-Lite\u3002\u4F4E/\u4E2D/\u9AD8\u4E09\u6863\uFF0C\u53EF\u7528 none \u5173\u95ED\u3002"
     },
     {
       id: "openrouter-reasoning",
@@ -11019,13 +11008,13 @@ var model_field_catalog_default = {
     },
     {
       id: "gemini-2.5-flash",
-      preset: "gemini-effort-off",
+      preset: "effort-3-low-medium-high-off",
       default: "medium",
       defaultEnabled: true
     },
     {
       id: "gemini-2.5-flash-lite",
-      preset: "gemini-effort-off",
+      preset: "effort-3-low-medium-high-off",
       default: "medium",
       defaultEnabled: true
     },
@@ -11350,19 +11339,19 @@ var model_field_catalog_default = {
     },
     {
       id: "grok-4.3",
-      preset: "effort-3-grok-legacy",
+      preset: "effort-3-low-medium-high-off",
       default: "low",
       defaultEnabled: true
     },
     {
       id: "grok-4-0709",
-      preset: "effort-3-grok-legacy",
+      preset: "effort-3-low-medium-high-off",
       default: "low",
       defaultEnabled: true
     },
     {
       id: "grok-3-mini",
-      preset: "effort-3-grok-legacy",
+      preset: "effort-3-low-medium-high-off",
       default: "low",
       defaultEnabled: true
     },
@@ -11456,6 +11445,18 @@ var model_field_catalog_default = {
       default: "high",
       defaultEnabled: true,
       note: "StepFun \u7F51\u5173\u7248\u5173\u95ED\u7528 reasoning_effort:none"
+    },
+    {
+      id: "gemini-3-flash-preview",
+      preset: "gemini-effort-4",
+      default: "high",
+      defaultEnabled: true
+    },
+    {
+      id: "gemini-3-pro-preview",
+      preset: "effort-2-low-high",
+      default: "high",
+      defaultEnabled: true
     }
   ],
   templates: {
@@ -12084,7 +12085,8 @@ function stripLegacyBudget(fields) {
 }
 function resolveLlmReasoningPlan(caps, params) {
   const reasoning = caps?.llm?.reasoning;
-  const level = params.reasoning_enabled ? params.reasoning_effort : "off";
+  const wantsOff = !params.reasoning_enabled || params.reasoning_effort === "none";
+  const level = wantsOff ? "off" : params.reasoning_effort;
   if (!reasoning || !reasoning.levels.length) {
     return { level, resolvedLevel: level, configurable: false, target: "top", fields: {} };
   }
@@ -12113,21 +12115,27 @@ function resolveAgentContextWindow(settings) {
   const configured = settings?.canvas?.agentContextWindow;
   return isAgentContextWindow(configured) ? configured : DEFAULT_AGENT_CONTEXT_WINDOW;
 }
+var DEFAULT_AGENT_MAX_OUTPUT_TOKENS = 8192;
 function positiveInt(value) {
   return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.floor(value) : void 0;
 }
-function clampContextWindow(configured, entry) {
+function resolveAgentModelLimits(configured, entry) {
   const modelWindow = positiveInt(entry?.capabilities?.llm?.contextWindow);
   const effective = modelWindow ? Math.min(configured, modelWindow) : configured;
+  const budget = resolveCompactionBudget(effective);
+  const maxInputTokens = Math.max(1, effective - budget.reserveTokens);
+  const declaredOutput = positiveInt(entry?.capabilities?.llm?.maxOutput) ?? DEFAULT_AGENT_MAX_OUTPUT_TOKENS;
+  const maxOutputTokens = Math.max(1, Math.min(declaredOutput, maxInputTokens));
   return {
     configured,
     ...modelWindow ? { modelWindow } : {},
     effective,
-    clamped: effective < configured
+    clamped: effective < configured,
+    reserveTokens: budget.reserveTokens,
+    keepRecentTokens: budget.keepRecentTokens,
+    maxInputTokens,
+    maxOutputTokens
   };
-}
-function resolveEffectiveContextWindow(entry, settings) {
-  return clampContextWindow(resolveAgentContextWindow(settings), entry);
 }
 function resolveCompactionBudget(effective) {
   const window = Math.max(1024, Math.floor(effective));
@@ -12141,6 +12149,135 @@ function resolveCompactionBudget(effective) {
     keepRecentTokens = Math.max(256, Math.floor(keepRecentTokens * scale));
   }
   return { reserveTokens, keepRecentTokens };
+}
+
+// packages/canvas-agent/dist/context-estimate.js
+var CJK_CHARS = /[\u2E80-\u9FFF\uAC00-\uD7AF\uF900-\uFAFF\uFF00-\uFFEF]/g;
+var NON_TEXT_PART_TOKENS = 1200;
+var MAX_TOKENS_FIELDS = ["max_tokens", "max_completion_tokens", "max_output_tokens"];
+function estimateTextTokens(text2) {
+  if (!text2)
+    return 0;
+  const chars = text2.length + 3 * (text2.match(CJK_CHARS)?.length ?? 0);
+  return Math.ceil(chars / 4);
+}
+function estimatePromptTokens(text2, images = [], extraParts = 0) {
+  return estimateTextTokens(text2) + (images.length + Math.max(0, extraParts)) * NON_TEXT_PART_TOKENS;
+}
+function estObjectTokens(value) {
+  if (value === void 0 || value === null)
+    return 0;
+  try {
+    return estimateTextTokens(JSON.stringify(value));
+  } catch {
+    return 0;
+  }
+}
+function estimateContentTokens(content) {
+  if (typeof content === "string")
+    return estimateTextTokens(content);
+  if (!Array.isArray(content))
+    return 0;
+  let tokens = 0;
+  for (const part of content) {
+    if (!part || typeof part !== "object")
+      continue;
+    const record2 = part;
+    if (record2.type === "text" && typeof record2.text === "string") {
+      tokens += estimateTextTokens(record2.text);
+      continue;
+    }
+    if (record2.type === "thinking" && typeof record2.thinking === "string") {
+      tokens += estimateTextTokens(record2.thinking);
+      continue;
+    }
+    if (record2.type === "toolCall" || record2.type === "tool_use") {
+      if (typeof record2.name === "string")
+        tokens += estimateTextTokens(record2.name);
+      tokens += estObjectTokens(record2.arguments);
+      continue;
+    }
+    tokens += NON_TEXT_PART_TOKENS;
+  }
+  return tokens;
+}
+function estimateMessageTokens(message) {
+  if (!message || typeof message !== "object")
+    return 0;
+  const record2 = message;
+  let tokens = estimateContentTokens(record2.content);
+  if (typeof record2.reasoning_content === "string")
+    tokens += estimateTextTokens(record2.reasoning_content);
+  if (typeof record2.name === "string")
+    tokens += estimateTextTokens(record2.name);
+  if (typeof record2.tool_call_id === "string")
+    tokens += estimateTextTokens(record2.tool_call_id);
+  if (Array.isArray(record2.tool_calls))
+    tokens += estObjectTokens(record2.tool_calls);
+  return tokens;
+}
+function estimateToolsTokens(tools) {
+  if (!Array.isArray(tools) || tools.length === 0)
+    return 0;
+  const rows = tools.map((tool3) => {
+    if (!tool3 || typeof tool3 !== "object")
+      return tool3;
+    const record2 = tool3;
+    const fn = record2.function && typeof record2.function === "object" ? record2.function : record2;
+    return {
+      name: fn.name,
+      description: fn.description,
+      parameters: fn.parameters ?? fn.input_schema,
+      type: record2.type
+    };
+  });
+  return estObjectTokens(rows);
+}
+function estimatePayloadInputTokens(payload) {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload))
+    return 0;
+  const body = payload;
+  let tokens = 0;
+  if (Array.isArray(body.messages)) {
+    for (const message of body.messages)
+      tokens += estimateMessageTokens(message);
+  }
+  tokens += estimateToolsTokens(body.tools);
+  return tokens;
+}
+function estimateAgentContextTokens(state) {
+  let tokens = typeof state.systemPrompt === "string" ? estimateTextTokens(state.systemPrompt) : 0;
+  tokens += estimateToolsTokens(state.tools);
+  if (Array.isArray(state.messages)) {
+    for (const message of state.messages)
+      tokens += estimateMessageTokens(message);
+  }
+  return tokens;
+}
+function estimateFixedContextOverheadTokens(state) {
+  let tokens = typeof state.systemPrompt === "string" ? estimateTextTokens(state.systemPrompt) : 0;
+  tokens += estimateToolsTokens(state.tools);
+  return tokens;
+}
+function resolveCompactionTokensAfter(state, estimatedAfter) {
+  return Math.max(0, Math.floor(estimatedAfter)) + estimateFixedContextOverheadTokens(state);
+}
+function clampPayloadMaxTokens(payload, limits) {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload))
+    return payload;
+  const body = payload;
+  const available2 = limits.maxInputTokens - estimatePayloadInputTokens(payload);
+  const safe = Math.max(1, Math.min(available2, limits.maxOutputTokens));
+  let changed = false;
+  const next = { ...body };
+  for (const field of MAX_TOKENS_FIELDS) {
+    const value = body[field];
+    if (typeof value === "number" && value > safe) {
+      next[field] = safe;
+      changed = true;
+    }
+  }
+  return changed ? next : payload;
 }
 
 // packages/canvas-agent/dist/model.js
@@ -12163,9 +12300,13 @@ async function createAgentModel(deps, entry, thinkingLevel, target) {
   const providerId = entry.id.startsWith("cloud:") ? "lingdong-cloud" : `lingdong-${entry.vendorId}`;
   const modelId = entry.modelId || entry.id;
   const configuredWindow = target ? target.contextWindow : resolveAgentContextWindow(settings);
-  const contextWindow = clampContextWindow(configuredWindow, entry).effective;
-  const compaction = resolveCompactionBudget(contextWindow);
-  const maxTokens = Math.max(1024, Math.min(entry.capabilities.llm?.maxOutput ?? 16384, contextWindow - compaction.reserveTokens));
+  const limits = resolveAgentModelLimits(configuredWindow, entry);
+  const contextWindow = limits.effective;
+  const compaction = {
+    reserveTokens: limits.reserveTokens,
+    keepRecentTokens: limits.keepRecentTokens
+  };
+  const maxTokens = limits.maxOutputTokens;
   let baseUrl;
   let apiKey;
   let api;
@@ -12215,7 +12356,17 @@ async function createAgentModel(deps, entry, thinkingLevel, target) {
       input: inputModalities(entry.capabilities),
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
       contextWindow,
-      maxTokens
+      maxTokens,
+      // 云模型/本机代理的 baseUrl 不是厂商域名，必须显式声明平台网关契约，禁止 SDK 回落 OpenAI 一方默认字段。
+      ...api === "openai-completions" ? {
+        compat: {
+          maxTokensField: "max_tokens",
+          supportsStore: false,
+          supportsDeveloperRole: false,
+          supportsStrictMode: false,
+          supportsUsageInStreaming: true
+        }
+      } : {}
     }]
   });
   await runtime.setRuntimeApiKey(providerId, apiKey);
@@ -12223,6 +12374,7 @@ async function createAgentModel(deps, entry, thinkingLevel, target) {
   if (!model)
     throw new Error("\u6A21\u578B\u8FD0\u884C\u65F6\u521D\u59CB\u5316\u5931\u8D25");
   let pendingParts = [];
+  const guardPayload = (payload) => clampPayloadMaxTokens(payload, limits);
   return {
     entry,
     ...vendor ? { vendor } : {},
@@ -12232,12 +12384,14 @@ async function createAgentModel(deps, entry, thinkingLevel, target) {
     modelId,
     ...thinkingLevel ? { thinkingLevel } : {},
     contextWindow,
+    limits,
     compaction,
     estimatedContext: false,
     applyPayload: (payload) => {
-      const next = applyReasoningPlan(payload, reasoning);
-      return applyPendingParts(next, pendingParts);
+      const next = applyPendingParts(applyReasoningPlan(payload, reasoning), pendingParts);
+      return guardPayload(next);
     },
+    guardPayload,
     // 本轮附件在整个 agent 循环（含工具多轮）内持续生效，只在轮次结束/压缩/取消时由运行时显式清空。
     setPayloadParts: (parts) => {
       pendingParts = parts;
@@ -12299,6 +12453,91 @@ function applyReasoningPlan(payload, plan) {
     }
   }
   return body;
+}
+
+// packages/canvas-agent/dist/runtime/context-preflight.js
+function usageTotal(usage) {
+  if (!usage || typeof usage !== "object")
+    return 0;
+  const record2 = usage;
+  const num2 = (key) => typeof record2[key] === "number" ? record2[key] : 0;
+  return Math.max(num2("totalTokens"), num2("input") + num2("output") + num2("cacheRead") + num2("cacheWrite"));
+}
+function hasProviderAssistantUsage(messages) {
+  if (!Array.isArray(messages))
+    return false;
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index];
+    if (!message || message.role !== "assistant")
+      continue;
+    if (message.stopReason === "error" || message.stopReason === "aborted")
+      continue;
+    if (usageTotal(message.usage) > 0)
+      return true;
+  }
+  return false;
+}
+function estimateCurrentContextTokens(session) {
+  const usage = session.getContextUsage();
+  const state = session.agent.state;
+  if (typeof usage?.tokens === "number" && hasProviderAssistantUsage(state.messages)) {
+    return usage.tokens;
+  }
+  return estimateAgentContextTokens(state);
+}
+async function runContextPreflight(input2) {
+  const { session } = input2;
+  const current3 = estimateCurrentContextTokens(session);
+  const promptTokens = estimatePromptTokens(input2.text, input2.images ?? [], input2.extraParts?.length ?? 0);
+  if (current3 + promptTokens <= input2.maxInputTokens) {
+    return { ok: true, compacted: false, estimatedContext: current3 };
+  }
+  let compacted = false;
+  let compactionError;
+  try {
+    await session.compact("\u4FDD\u7559\u5173\u952E\u51B3\u7B56\u3001\u6587\u4EF6\u6539\u52A8\u4E0E\u5DE5\u5177\u7ED3\u679C");
+    compacted = true;
+  } catch (error62) {
+    const raw2 = error62 instanceof Error ? error62.message : String(error62);
+    if (!isCompactionNoopError(raw2))
+      compactionError = raw2;
+  }
+  const after = estimateAgentContextTokens(session.agent.state);
+  if (after + promptTokens <= input2.maxInputTokens) {
+    if (compactionError)
+      console.warn("[canvas-agent] \u53D1\u9001\u524D\u538B\u7F29\u5931\u8D25\u4F46\u5F53\u524D\u4ECD\u53EF\u653E\u884C", compactionError);
+    return { ok: true, compacted, estimatedContext: after };
+  }
+  const counts = `\u5F53\u524D\u4E0A\u4E0B\u6587\u7EA6 ${after} tokens + \u672C\u8F6E\u8F93\u5165\u7EA6 ${promptTokens} tokens\uFF0C\u8D85\u8FC7\u53EF\u7528\u7A97\u53E3 ${input2.maxInputTokens} tokens\uFF08\u6709\u6548\u7A97\u53E3 ${input2.effectiveWindow}\uFF0C\u5DF2\u4E3A\u8F93\u51FA\u9884\u7559 ${input2.reserveTokens}\uFF09`;
+  const suggestion = "\u8BF7\u7CBE\u7B80\u672C\u8F6E\u6D88\u606F\u6216\u9644\u4EF6\uFF0C\u6216\u5207\u6362\u5230\u66F4\u5927\u4E0A\u4E0B\u6587\u7A97\u53E3\u7684\u6A21\u578B\u3002";
+  if (compactionError) {
+    const message2 = `\u81EA\u52A8\u538B\u7F29\u4E0A\u4E0B\u6587\u5931\u8D25\uFF1A${friendlyCompactionErrorText(compactionError, input2.effectiveWindow)}\uFF1B${counts}\u3002${suggestion}`;
+    return {
+      ok: false,
+      compacted,
+      issue: createAgentIssue({
+        ...input2.issueId ? { id: input2.issueId } : {},
+        source: "compaction",
+        message: message2,
+        detail: compactionError,
+        fatal: true,
+        recoverable: false
+      })
+    };
+  }
+  const message = compacted ? `\u538B\u7F29\u540E\u4E0A\u4E0B\u6587\u4ECD\u8D85\u8FC7\u53EF\u7528\u7A97\u53E3\uFF1A${counts}\u3002${suggestion}` : `${counts}\uFF0C\u5386\u53F2\u5DF2\u65E0\u53EF\u538B\u7F29\u5185\u5BB9\u3002${suggestion}`;
+  return {
+    ok: false,
+    compacted,
+    issue: createAgentIssue({
+      ...input2.issueId ? { id: input2.issueId } : {},
+      source: "runtime",
+      message,
+      detail: message,
+      fatal: true,
+      recoverable: false
+    })
+  };
 }
 
 // packages/shared/dist/ai/attachment-capability.js
@@ -33039,7 +33278,7 @@ function contractParamsForAiEntry(model, capability) {
       const reasoning = model.capabilities.llm?.reasoning;
       if (reasoning && reasoning.levels.length > 0) {
         base.reasoning_enabled = defaults.reasoning_enabled !== void 0 ? defaults.reasoning_enabled === true : true;
-        base.reasoning_effort = isValidLlmReasoningEffort(defaults.reasoning_effort) ? defaults.reasoning_effort : reasoning.default ?? "medium";
+        base.reasoning_effort = isValidLlmReasoningEffort(defaults.reasoning_effort) && defaults.reasoning_effort !== "none" && reasoning.levels.includes(defaults.reasoning_effort) ? defaults.reasoning_effort : reasoning.default ?? "medium";
       }
       break;
     }
@@ -33077,6 +33316,9 @@ function contractToAiEntry(model) {
   const billing = billingOf(model.billing);
   const tags = tagsOf(model.display);
   const capabilities = contractCapabilities(model);
+  if (!capabilities.llm?.maxOutput && typeof model.limits?.maxOutputTokens === "number" && model.limits.maxOutputTokens > 0) {
+    capabilities.llm = { ...capabilities.llm, maxOutput: model.limits.maxOutputTokens };
+  }
   const reasoning = capabilities.llm?.reasoning;
   if (reasoning?.levels.length) {
     const fields = contractReasoningFields(model, reasoning);
@@ -33448,6 +33690,7 @@ function isUsable(entry) {
 function toNodeAiModel(settings, entry) {
   const levels = agentThinkingLevels(reasoningControlLevels(entry.capabilities));
   const contextWindow = entry.capabilities.llm?.contextWindow;
+  const maxOutputTokens = entry.capabilities.llm?.maxOutput;
   return {
     entryId: entry.id,
     providerId: entry.id.startsWith("cloud:") ? "cloud" : entry.vendorId,
@@ -33459,7 +33702,8 @@ function toNodeAiModel(settings, entry) {
     inputs: llmInputKinds(entry.capabilities),
     ...levels.length ? { reasoningLevels: levels } : {},
     ...reasoningOffAllowed(entry.capabilities) ? { reasoningAllowOff: true } : {},
-    ...contextWindow ? { contextWindow } : {}
+    ...contextWindow ? { contextWindow } : {},
+    ...typeof maxOutputTokens === "number" && maxOutputTokens > 0 ? { maxOutputTokens } : {}
   };
 }
 function contractModelOf(models, entry) {
@@ -33499,7 +33743,6 @@ function toNodeMediaModel(settings, entry, contractModel) {
         modes.push("edit");
       return modes;
     })() : void 0,
-    ...typeof image?.editMask === "boolean" ? { editMask: image.editMask } : {},
     ...typeof image?.editRegion === "boolean" ? { editRegion: image.editRegion } : {},
     ...imageRatios?.length ? { imageRatios } : {},
     ...imageSizes?.length ? { imageSizes } : {},
@@ -36539,18 +36782,10 @@ import { readFile as readFile5, readdir as readdir4, mkdir as mkdir4, rm as rm4,
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 
 // packages/canvas-agent/dist/runtime/model-error.js
-import { isContextOverflow } from "@earendil-works/pi-ai/utils/overflow";
 function assistantFailureReason(message) {
   if (message.stopReason !== "error")
     return null;
   return message.errorMessage?.trim() || "\u6A21\u578B\u8C03\u7528\u5931\u8D25";
-}
-function isAssistantContextOverflow(message, contextWindow) {
-  try {
-    return isContextOverflow(message, contextWindow);
-  } catch {
-    return false;
-  }
 }
 function modelIssueFromMessage(message, options = {}) {
   const raw2 = assistantFailureReason(message);
@@ -37303,9 +37538,7 @@ function conversationOf(cwd, file2, manager, run2) {
       } else if (rawFailure) {
         modelIssue = createAgentIssue({ id: `model:${entry.id}`, source: "model", raw: rawFailure, attempt: 1, recoverable: true }) ?? void 0;
       } else if (replyTo && pendingFailure.has(replyTo)) {
-        pending = pendingFailure.get(replyTo);
         pendingFailure.delete(replyTo);
-        modelIssue = modelIssueOf(replyTo, pending, false) ?? void 0;
       }
       const item = {
         id: entry.id,
@@ -37335,6 +37568,8 @@ function conversationOf(cwd, file2, manager, run2) {
       continue;
     const issue2 = sanitizeStoredIssue(data2.issue);
     if (!issue2)
+      continue;
+    if (issue2.source === "compaction" && issue2.recoverable && !issue2.fatal)
       continue;
     const targetUser = typeof data2.replyTo === "string" && data2.replyTo ? data2.replyTo : void 0;
     if (targetUser) {
@@ -37535,26 +37770,30 @@ function assertSessionFile(file2) {
 }
 
 // packages/canvas-agent/dist/runtime/event-map.js
-function mapSessionEvent(event, send, activeRun, state, onCompactionError, emitStats) {
+function mapSessionEvent(event, send, activeRun, state, onCompactionError, emitStats, options = {}) {
   if (event.type === "queue_update") {
     send({ type: "queue", ...queueOf(activeRun) });
     return;
   }
   if (event.type === "compaction_start" || event.type === "compaction_end") {
     const result = event.type === "compaction_end" ? event.result : void 0;
-    const reason = event.reason === "manual" && state.compactionOrigin ? state.compactionOrigin : event.reason;
+    const rawReason = event.reason === "manual" && state.compactionOrigin ? state.compactionOrigin : event.reason;
+    const reason = rawReason === "threshold" || rawReason === "overflow" ? rawReason : "manual";
+    const errorMessage = typeof event.errorMessage === "string" ? event.errorMessage : "";
+    const skipped = errorMessage && isCompactionNoopError(errorMessage) ? /already compacted/i.test(errorMessage) ? "already_compacted" : "nothing_to_compact" : void 0;
+    const after = typeof result?.estimatedTokensAfter === "number" ? options.resolveCompactionTokensAfter?.(result.estimatedTokensAfter) ?? result.estimatedTokensAfter : void 0;
     send({
       type: "compaction",
       active: event.type === "compaction_start",
-      ...reason === "manual" || reason === "threshold" || reason === "overflow" ? { reason } : {},
+      reason,
+      ...skipped ? { skipped } : {},
       ...typeof result?.tokensBefore === "number" ? { tokensBefore: result.tokensBefore } : {},
-      ...typeof result?.estimatedTokensAfter === "number" ? { tokensAfter: result.estimatedTokensAfter } : {}
+      ...typeof after === "number" ? { tokensAfter: after } : {}
     });
     if (event.type === "compaction_end") {
-      if (typeof event.errorMessage === "string" && event.errorMessage) {
-        onCompactionError(event.errorMessage);
+      if (errorMessage && !skipped) {
+        onCompactionError(reason, errorMessage);
       }
-      const after = result?.estimatedTokensAfter;
       queueMicrotask(() => emitStats(typeof after === "number" ? { tokens: after } : void 0));
     }
     return;
@@ -37648,9 +37887,13 @@ function mapSessionEvent(event, send, activeRun, state, onCompactionError, emitS
       ...event.message.stopReason === "error" ? { attempt: (state.modelAttempt ?? 0) + 1 } : {}
     });
     if (issue2) {
-      if (event.message.stopReason === "error")
+      if (event.message.stopReason === "error") {
         state.modelAttempt = issue2.attempt;
-      send({ type: "issue", issue: issue2 });
+        state.modelIssueId = issue2.id;
+      }
+      options.onModelIssue?.(issue2);
+    } else if (event.message.stopReason !== "error") {
+      state.modelAttempt = 0;
     }
     event.message.content.forEach((part, index) => {
       const blockId = `${state.messageIndex}:${index}`;
@@ -37663,12 +37906,6 @@ function mapSessionEvent(event, send, activeRun, state, onCompactionError, emitS
     });
     queueMicrotask(emitStats);
   }
-}
-var ESTIMATED_IMAGE_TOKENS = 1600;
-var CJK_CHARS = /[\u2E80-\u9FFF\uAC00-\uD7AF\uF900-\uFAFF\uFF00-\uFFEF]/g;
-function estimatePromptTokens(text2, images = []) {
-  const chars = text2.length + 3 * (text2.match(CJK_CHARS)?.length ?? 0);
-  return Math.ceil(chars / 4) + images.length * ESTIMATED_IMAGE_TOKENS;
 }
 function isMessage(value) {
   return !!value && typeof value === "object" && Array.isArray(value.content);
@@ -37687,8 +37924,11 @@ function applyAgentSessionHooks(session, modelConfig, planActive, planInstructio
   session.agent.onPayload = async (payload, model) => modelConfig.applyPayload(await baseOnPayload?.(payload, model) ?? payload);
   const baseStream = session.agent.streamFunction;
   session.agent.streamFunction = async (model, context, options) => {
-    const nextContext = planActive() ? { ...context, systemPrompt: [context.systemPrompt, planInstructions].filter(Boolean).join("\n\n") } : context;
-    return baseStream(model, nextContext, options);
+    const isInternal = !options?.onPayload;
+    const nextContext = !isInternal && planActive() ? { ...context, systemPrompt: [context.systemPrompt, planInstructions].filter(Boolean).join("\n\n") } : context;
+    const guardOnPayload = async (payload) => modelConfig.guardPayload(payload);
+    const nextOptions = isInternal ? { ...options, onPayload: guardOnPayload } : options;
+    return baseStream(model, nextContext, nextOptions);
   };
 }
 
@@ -37916,7 +38156,7 @@ async function runSubAgentTask(input2) {
     session = created.session;
     if (aborted2 || input2.signal.aborted)
       stop();
-    applyAgentSessionHooks(session, { applyPayload: input2.applyPayload }, input2.planActive, input2.planInstructions);
+    applyAgentSessionHooks(session, { applyPayload: input2.applyPayload, guardPayload: input2.guardPayload }, input2.planActive, input2.planInstructions);
     input2.sendChildEvent(file2, childRunId, { type: "session", file: file2, runId: childRunId });
     const childRun = {
       runId: childRunId,
@@ -37934,8 +38174,6 @@ async function runSubAgentTask(input2) {
     const turnIssueId = (source) => `${source}:${announcedUserId ?? childRunId}`;
     let announcedUserId;
     const sendChild = (event) => {
-      if (event.type === "issue" && event.issue.source === "model")
-        lastModelIssue = event.issue;
       input2.sendChildEvent(file2, childRunId, event);
     };
     childRun.send = sendChild;
@@ -37962,14 +38200,19 @@ async function runSubAgentTask(input2) {
             lastModelIssue = void 0;
         }
       }
-      mapSessionEvent(event, childRun.send, childRun, state, (raw2) => {
+      mapSessionEvent(event, childRun.send, childRun, state, (_reason, raw2) => {
         if (!raw2 || !raw2.trim())
           return;
-        const issue2 = createAgentIssue({ id: turnIssueId("compaction"), source: "compaction", raw: `\u4E0A\u4E0B\u6587\u538B\u7F29\u5931\u8D25\uFF1A${raw2}`, recoverable: true });
-        lastCompactionIssue = issue2;
-        sendChild({ type: "issue", issue: issue2 });
+        lastCompactionIssue = createAgentIssue({
+          id: turnIssueId("compaction"),
+          source: "compaction",
+          raw: `\u4E0A\u4E0B\u6587\u538B\u7F29\u5931\u8D25\uFF1A${raw2}`,
+          recoverable: true
+        });
       }, () => {
-      });
+      }, { onModelIssue: (issue2) => {
+        lastModelIssue = issue2;
+      } });
     });
     try {
       if (!aborted2) {
@@ -38027,52 +38270,6 @@ ${input2.task}`, { expandPromptTemplates: false });
     input2.signal.removeEventListener("abort", onAbort);
     dispose();
   }
-}
-
-// packages/canvas-agent/dist/runtime/compaction-recovery.js
-async function recoverFromCompaction(session, reason) {
-  try {
-    await session.compact("\u4FDD\u7559\u5173\u952E\u51B3\u7B56\u3001\u6587\u4EF6\u6539\u52A8\u4E0E\u5DE5\u5177\u7ED3\u679C");
-  } catch (error62) {
-    const message = error62 instanceof Error ? error62.message : String(error62);
-    if (!/already compacted|nothing to compact/i.test(message)) {
-      console.warn("[canvas-agent] \u4E0A\u4E0B\u6587\u538B\u7F29\u6062\u590D\u5931\u8D25", reason, message);
-      return { ok: false, message };
-    }
-    const messages = session.agent.state.messages;
-    let start = messages.length - 1;
-    while (start > 0 && messages[start]?.role !== "user" && messages[start]?.role !== "toolResult")
-      start--;
-    const trimmed = messages.slice(start);
-    while (trimmed.length > 0 && trimmed[trimmed.length - 1]?.role === "assistant")
-      trimmed.pop();
-    const tail2 = trimmed[trimmed.length - 1];
-    if (!tail2 || tail2.role !== "user" && tail2.role !== "toolResult") {
-      return { ok: false, message: "\u6CA1\u6709\u53EF\u7EE7\u7EED\u7684\u4E0A\u4E0B\u6587" };
-    }
-    session.agent.state.messages = trimmed;
-  }
-  const tail = session.agent.state.messages[session.agent.state.messages.length - 1];
-  if (tail?.role === "assistant") {
-    if (tail.stopReason !== "error" && tail.stopReason !== "length") {
-      return { ok: false, message: "\u6CA1\u6709\u53EF\u7EE7\u7EED\u7684\u4E0A\u4E0B\u6587" };
-    }
-    session.agent.state.messages = session.agent.state.messages.slice(0, -1);
-  }
-  try {
-    await session.agent.continue();
-  } catch (error62) {
-    console.warn("[canvas-agent] \u4E0A\u4E0B\u6587\u6062\u590D\u7EE7\u7EED\u5931\u8D25", reason, error62);
-    return { ok: false, message: error62 instanceof Error ? error62.message : String(error62) };
-  }
-  const after = session.agent.state.messages;
-  const lastAssistant = [...after].reverse().find((message) => message.role === "assistant");
-  if (!lastAssistant)
-    return { ok: false, message: "\u6A21\u578B\u672A\u8FD4\u56DE\u7ED3\u679C" };
-  if (lastAssistant.stopReason === "error") {
-    return { ok: false, message: lastAssistant.errorMessage?.trim() || "\u6A21\u578B\u8C03\u7528\u5931\u8D25" };
-  }
-  return { ok: true };
 }
 
 // packages/canvas-agent/dist/runtime/index.js
@@ -39038,8 +39235,6 @@ var CanvasAgentRuntime = class {
     const recordedIssueSnapshots = /* @__PURE__ */ new Map();
     let terminalSent = false;
     let lastModelIssue;
-    let lastCompactionIssue;
-    let lastCompactionRaw;
     const subUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 };
     let activeSession;
     let lastStats;
@@ -39274,6 +39469,7 @@ var CanvasAgentRuntime = class {
             signal: controller.signal,
             model: { modelRuntime: modelConfig.runtime, model: modelConfig.model },
             applyPayload: (payload) => modelConfig.applyPayload(payload),
+            guardPayload: (payload) => modelConfig.guardPayload(payload),
             compaction: modelConfig.compaction,
             planActive: () => readPlanMode(manager),
             planInstructions: PLAN_INSTRUCTIONS,
@@ -39403,8 +39599,8 @@ var CanvasAgentRuntime = class {
       }
       send({ type: "plan", plan: { active: readPlanMode(manager) } });
       send({ type: "goal", goal: readAgentGoal(goalHost) });
-      let compactionError;
-      let preflightTokens = 0;
+      let compactionFailures = [];
+      let preflightCompacting = false;
       const settleContextUsage = (tokens, estimated) => {
         const window = Math.max(1, modelConfig.contextWindow);
         lastContextUsage = {
@@ -39453,9 +39649,8 @@ var CanvasAgentRuntime = class {
           const result2 = event.result;
           if (typeof result2?.summary === "string" && result2.summary.trim())
             compactionSummary = result2.summary.trim();
-          if (typeof result2?.estimatedTokensAfter === "number" && Number.isFinite(result2.estimatedTokensAfter) && result2.estimatedTokensAfter >= 0) {
-            settleContextUsage(result2.estimatedTokensAfter, true);
-          }
+          if (!event.errorMessage)
+            compactionFailures = [];
         }
         if (event.type === "message_end") {
           const message = event.message;
@@ -39476,28 +39671,23 @@ var CanvasAgentRuntime = class {
             explicitMemorySave = true;
         }
         mapSessionEvent(event, (mapped) => {
-          if (mapped.type === "issue" && mapped.issue.source === "model")
-            lastModelIssue = mapped.issue;
           if (mapped.type === "tool" && mapped.tool.name === "exit_plan_mode" && mapped.tool.status !== "running") {
             activeRun.planReviewPending = false;
           }
           send(mapped);
-        }, activeRun, messageState, (raw2) => {
-          if (!raw2 || !raw2.trim())
+        }, activeRun, messageState, (reason, raw2) => {
+          if (!raw2?.trim())
             return;
-          compactionError = raw2;
-          lastCompactionRaw = raw2;
-          if (compactMatch)
+          if (preflightCompacting || compactMatch)
             return;
-          const issue2 = createAgentIssue({
-            id: turnIssueId("compaction"),
-            source: "compaction",
-            raw: `\u4E0A\u4E0B\u6587\u538B\u7F29\u5931\u8D25\uFF1A${raw2}`,
-            recoverable: true
-          });
-          lastCompactionIssue = issue2;
-          sendIssueProgress(issue2);
-        }, emitStats);
+          compactionFailures.push({ reason, message: raw2 });
+          console.warn("[canvas-agent] \u81EA\u52A8\u4E0A\u4E0B\u6587\u538B\u7F29\u5931\u8D25", reason, raw2);
+        }, emitStats, {
+          onModelIssue: (issue2) => {
+            lastModelIssue = issue2;
+          },
+          resolveCompactionTokensAfter: (raw2) => resolveCompactionTokensAfter(session.agent.state, raw2)
+        });
       });
       let sentUserId = lastEntry4(manager.getBranch(), (item) => item.type === "message" && item.message.role === "user")?.id;
       let initialPromptPending = !hiddenResume;
@@ -39542,17 +39732,24 @@ var CanvasAgentRuntime = class {
       });
       const snapshotBranch = manager.getBranch();
       const runStartEntryId = snapshotBranch[snapshotBranch.length - 1]?.id;
+      let manualCompactionSkipped = false;
       if (compactMatch) {
-        await session.compact(compactMatch[1]?.trim() || void 0);
-        if (compactionError) {
-          throw new RunIssueError(createAgentIssue({
-            id: turnIssueId("compaction"),
-            source: "compaction",
-            message: friendlyCompactionErrorText(compactionError),
-            detail: compactionError,
-            fatal: true,
-            recoverable: false
-          }));
+        try {
+          await session.compact(compactMatch[1]?.trim() || void 0);
+        } catch (error62) {
+          const raw2 = error62 instanceof Error ? error62.message : String(error62);
+          if (isCompactionNoopError(raw2)) {
+            manualCompactionSkipped = true;
+          } else {
+            throw new RunIssueError(createAgentIssue({
+              id: turnIssueId("compaction"),
+              source: "compaction",
+              message: friendlyCompactionErrorText(raw2, modelConfig.limits.effective),
+              detail: raw2,
+              fatal: true,
+              recoverable: false
+            }));
+          }
         }
       } else {
         let text2 = "";
@@ -39576,33 +39773,27 @@ var CanvasAgentRuntime = class {
           if (!text2.trim())
             throw new Error("\u8BF7\u8F93\u5165\u6D88\u606F");
           modelConfig.setPayloadParts(built.extraParts);
-          const budget = modelConfig.compaction;
-          const usageBefore = session.getContextUsage();
-          preflightTokens = (usageBefore?.tokens ?? 0) + estimatePromptTokens(text2, images);
-          if (preflightTokens > modelConfig.contextWindow - budget.reserveTokens) {
-            let compacted;
-            messageState.compactionOrigin = "threshold";
-            try {
-              compacted = await session.compact("\u4FDD\u7559\u5173\u952E\u51B3\u7B56\u3001\u6587\u4EF6\u6539\u52A8\u4E0E\u5DE5\u5177\u7ED3\u679C");
-            } catch (error62) {
-              console.warn("[canvas-agent] \u53D1\u9001\u524D\u538B\u7F29\u5931\u8D25\uFF0C\u7EE7\u7EED\u6309\u539F\u8BF7\u6C42\u5C1D\u8BD5", error62);
-              const raw2 = error62 instanceof Error ? error62.message : String(error62);
-              const issue2 = lastCompactionRaw === raw2 && lastCompactionIssue ? lastCompactionIssue : createAgentIssue({ id: turnIssueId("compaction"), source: "compaction", raw: `\u4E0A\u4E0B\u6587\u538B\u7F29\u5931\u8D25\uFF1A${raw2}`, recoverable: true });
-              if (issue2 !== lastCompactionIssue)
-                sendIssueProgress(issue2);
-              else
-                recordSupplemental(issue2);
-            } finally {
-              messageState.compactionOrigin = void 0;
-            }
-            compactionError = void 0;
-            lastCompactionRaw = void 0;
-            lastCompactionIssue = void 0;
-            const tokensAfter = compacted?.estimatedTokensAfter ?? preflightTokens;
-            if (tokensAfter + estimatePromptTokens(text2, images) > modelConfig.contextWindow - budget.reserveTokens) {
-              modelConfig.setPayloadParts([]);
-              throw new Error("\u4E0A\u4E0B\u6587\u8D85\u51FA\u6A21\u578B\u7A97\u53E3\uFF0C\u8BF7\u538B\u7F29\u4F1A\u8BDD\u6216\u51CF\u5C11\u9644\u4EF6\u540E\u91CD\u8BD5");
-            }
+          messageState.compactionOrigin = "threshold";
+          preflightCompacting = true;
+          let preflight;
+          try {
+            preflight = await runContextPreflight({
+              session,
+              maxInputTokens: modelConfig.limits.maxInputTokens,
+              effectiveWindow: modelConfig.limits.effective,
+              reserveTokens: modelConfig.limits.reserveTokens,
+              text: text2,
+              images,
+              extraParts: built.extraParts,
+              issueId: turnIssueId("compaction")
+            });
+          } finally {
+            preflightCompacting = false;
+            messageState.compactionOrigin = void 0;
+          }
+          if (!preflight.ok) {
+            modelConfig.setPayloadParts([]);
+            throw new RunIssueError(preflight.issue);
           }
         } else {
           modelConfig.setPayloadParts([]);
@@ -39610,16 +39801,17 @@ var CanvasAgentRuntime = class {
         const goalStopReason = () => {
           if (controller.signal.aborted)
             return "\u5DF2\u624B\u52A8\u505C\u6B62";
-          if (compactionError)
-            return friendlyCompactionErrorText(compactionError);
+          const exhausted = compactionFailures.find((failure2) => isExhaustedOverflowError(failure2.message));
+          if (exhausted)
+            return friendlyCompactionErrorText(exhausted.message, modelConfig.limits.effective);
           if (lastModelIssue)
             return lastModelIssue.message;
           if (goalHost.goalRound?.handlingFollowUp)
             return "\u68C0\u6D4B\u5230\u7528\u6237\u63D2\u8BDD\uFF0C\u76EE\u6807\u5DF2\u6682\u505C\uFF1B\u786E\u8BA4\u540E\u53EF\u6062\u590D";
           if (readPlanMode(manager))
             return "\u8BA1\u5212\u6A21\u5F0F\u5DF2\u5F00\u542F\uFF0C\u76EE\u6807\u81EA\u52A8\u7EED\u8F6E\u5DF2\u6682\u505C";
-          const lastAssistant = [...session.agent.state.messages].reverse().find((message) => message.role === "assistant");
-          if (lastAssistant?.stopReason === "length")
+          const lastAssistant2 = [...session.agent.state.messages].reverse().find((message) => message.role === "assistant");
+          if (lastAssistant2?.stopReason === "length")
             return "\u6A21\u578B\u56DE\u590D\u56E0\u957F\u5EA6\u9650\u5236\u88AB\u622A\u65AD\uFF0C\u672A\u80FD\u5B8C\u6574\u751F\u6210\u56DE\u7B54\u3002";
           return void 0;
         };
@@ -39656,61 +39848,58 @@ var CanvasAgentRuntime = class {
           await runNormalPrompt();
         }
       }
-      if (compactionError && !compactMatch) {
-        const issue2 = lastCompactionIssue ?? createAgentIssue({
-          id: turnIssueId("compaction"),
-          source: "compaction",
-          raw: `\u4E0A\u4E0B\u6587\u538B\u7F29\u5931\u8D25\uFF1A${compactionError}`,
-          recoverable: true
-        });
-        const lastAssistant = [...session.agent.state.messages].reverse().find((message) => message.role === "assistant");
-        const overflowSource = lastAssistant?.stopReason === "error" ? lastAssistant : { stopReason: "error", errorMessage: compactionError };
-        if (isAssistantContextOverflow(overflowSource, modelConfig.contextWindow)) {
-          messageState.compactionOrigin = "overflow";
-          const recovered = await recoverFromCompaction(session, compactionError).finally(() => {
-            messageState.compactionOrigin = void 0;
-          });
-          if (recovered.ok) {
-            const after = [...session.agent.state.messages].reverse().find((message) => message.role === "assistant");
-            if (after?.stopReason === "error") {
-              lastModelIssue = lastModelIssue ?? modelIssueFromMessage(after, { id: turnIssueId("model"), attempt: messageState.modelAttempt || 1 }) ?? createAgentIssue({ id: turnIssueId("model"), source: "model", raw: "\u6A21\u578B\u8C03\u7528\u5931\u8D25", recoverable: true });
-            } else {
-              lastModelIssue = void 0;
-            }
-          } else if (!lastModelIssue) {
-            const failure2 = createAgentIssue({
-              id: turnIssueId("compaction"),
-              source: "compaction",
-              raw: `\u4E0A\u4E0B\u6587\u538B\u7F29\u6062\u590D\u5931\u8D25\uFF1A${recovered.message}`,
-              recoverable: true,
-              fatal: true
-            });
-            throw new RunIssueError(failure2);
-          }
-        } else {
-          throw new RunIssueError(updateAgentIssue(issue2, { fatal: true, recoverable: false }));
+      const lastAssistant = [...session.agent.state.messages].reverse().find((message) => message.role === "assistant");
+      const exhaustedCompaction = compactionFailures.find((failure2) => isExhaustedOverflowError(failure2.message));
+      const failedTurn = lastAssistant?.stopReason === "error" || !lastAssistant && Boolean(exhaustedCompaction);
+      if (failedTurn) {
+        if (exhaustedCompaction) {
+          throw new RunIssueError(createAgentIssue({
+            id: turnIssueId("compaction"),
+            source: "compaction",
+            message: friendlyCompactionErrorText(exhaustedCompaction.message, modelConfig.limits.effective),
+            detail: exhaustedCompaction.message,
+            fatal: true,
+            recoverable: false
+          }));
         }
+        const fallback = lastAssistant ? modelIssueFromMessage(lastAssistant, {
+          id: turnIssueId("model"),
+          attempt: messageState.modelAttempt ?? 1,
+          fatal: true,
+          recoverable: false
+        }) : void 0;
+        const issue2 = lastModelIssue ?? fallback ?? createAgentIssue({
+          id: turnIssueId("model"),
+          source: "model",
+          raw: lastAssistant?.errorMessage?.trim() || "\u6A21\u578B\u8C03\u7528\u5931\u8D25",
+          fatal: true,
+          recoverable: false
+        });
+        throw new RunIssueError(updateAgentIssue(issue2, { fatal: true, recoverable: false }));
       }
-      if (lastModelIssue) {
-        throw new RunIssueError(updateAgentIssue(lastModelIssue, { fatal: true, recoverable: false }));
+      if (compactionFailures.length) {
+        console.warn("[canvas-agent] \u81EA\u52A8\u538B\u7F29\u672A\u5B8C\u6210\u4F46\u672C\u8F6E\u5DF2\u6210\u529F", compactionFailures.map((failure2) => `${failure2.reason}:${failure2.message}`).join(" | "));
+        compactionFailures = [];
       }
       emitStats();
       finishGoalRun(goalHost, goalStopReasonPending);
       persistUsage();
       send({ type: "done" });
-      await this.captureMemoryAfterRun({
-        manager,
-        autoCapture: settings?.canvas?.agentMemoryAutoCapture !== false,
-        projectName,
-        prompt: input2.prompt,
-        memoryEnabled,
-        compactCommand: Boolean(compactMatch),
-        explicitSave: explicitMemorySave,
-        ...compactionSummary ? { compactionSummary } : {},
-        ...runStartEntryId ? { runStartEntryId } : {},
-        modelConfig,
-        signal: controller.signal
-      });
+      if (!manualCompactionSkipped) {
+        await this.captureMemoryAfterRun({
+          manager,
+          autoCapture: settings?.canvas?.agentMemoryAutoCapture !== false,
+          projectName,
+          prompt: input2.prompt,
+          memoryEnabled,
+          compactCommand: Boolean(compactMatch),
+          explicitSave: explicitMemorySave,
+          ...compactionSummary ? { compactionSummary } : {},
+          ...runStartEntryId ? { runStartEntryId } : {},
+          modelConfig,
+          signal: controller.signal
+        });
+      }
     } catch (error62) {
       const aborted2 = controller.signal.aborted;
       if (aborted2) {
@@ -39725,13 +39914,7 @@ var CanvasAgentRuntime = class {
         issue2 = error62.issue;
       } else {
         const raw2 = error62 instanceof Error ? error62.message : String(error62);
-        if (compactMatch && lastCompactionRaw === raw2 && lastCompactionIssue) {
-          issue2 = updateAgentIssue(lastCompactionIssue, {
-            message: friendlyCompactionErrorText(raw2),
-            fatal: true,
-            recoverable: false
-          });
-        } else if (compactMatch) {
+        if (compactMatch) {
           issue2 = createAgentIssue({
             id: turnIssueId("compaction"),
             source: "compaction",
@@ -41753,12 +41936,12 @@ async function runAgentJob(ctx) {
   await loadServerDefaults(config2);
   const entry = buildAgentEntry(context);
   const baseUrl = agentGatewayBaseUrl(config2.apiBase);
-  const contextInfo = resolveEffectiveContextWindow(
-    entry,
-    settings
+  const contextInfo = resolveAgentModelLimits(
+    resolveAgentContextWindow(settings),
+    entry
   );
   log2(
-    `\u4E0A\u4E0B\u6587\u7A97\u53E3\uFF1A\u914D\u7F6E=${resolveAgentContextWindow(settings)} \u6A21\u578B=${contextInfo.modelWindow ?? "\u672A\u58F0\u660E"} \u751F\u6548=${contextInfo.effective}${contextInfo.clamped ? "\uFF08\u5DF2\u6309\u6A21\u578B\u4E0B\u8C03\uFF09" : ""}`
+    `\u4E0A\u4E0B\u6587\u7A97\u53E3\uFF1A\u914D\u7F6E=${contextInfo.configured} \u6A21\u578B=${contextInfo.modelWindow ?? "\u672A\u58F0\u660E\uFF08\u6309\u6863\u4F4D\u4E0A\u9650\uFF09"} \u751F\u6548=${contextInfo.effective}${contextInfo.clamped ? "\uFF08\u5DF2\u6309\u6A21\u578B\u4E0B\u8C03\uFF09" : ""} \u8F93\u51FA\u4E0A\u9650=${contextInfo.maxOutputTokens}`
   );
   const projectDefault = context.projectSettings?.assistant?.modelEntryId;
   log2(
@@ -50716,6 +50899,9 @@ var HOST_TOOL_ALLOW = /* @__PURE__ */ new Set([
   "skillOperator",
   "memory"
 ]);
+function previzSettingsOptions(compaction) {
+  return { compaction: { enabled: true, ...compaction } };
+}
 var PrevizAgentService = class {
   deps;
   activeByNode = /* @__PURE__ */ new Map();
@@ -50938,7 +51124,7 @@ ${custom2}` : ""
         ...hostTools,
         ...kilnTools
       ];
-      const settingsManager = SettingsManager3.inMemory();
+      const settingsManager = SettingsManager3.inMemory(previzSettingsOptions(modelConfig.compaction));
       const loader = new DefaultResourceLoader3({
         cwd: projectRoot,
         agentDir: join17(projectRoot, ".agent"),
@@ -50976,8 +51162,7 @@ ${custom2}` : ""
         stopSession();
       else
         active.controller.signal.addEventListener("abort", stopSession, { once: true });
-      const baseOnPayload = session.agent.onPayload;
-      session.agent.onPayload = async (payload, model) => modelConfig.applyPayload(await baseOnPayload?.(payload, model) ?? payload);
+      applyAgentSessionHooks(session, modelConfig, () => false, "");
       const startedAt = Date.now();
       let lastActivityAt = startedAt;
       const unsubscribe = session.subscribe((event) => {

@@ -17,12 +17,14 @@ import (
 
 	"lingdong-api/internal/collab/acl"
 	"lingdong-api/internal/db"
+	"lingdong-api/internal/gateway"
 	"lingdong-api/internal/model"
 	"lingdong-api/internal/pkg/errs"
 	"lingdong-api/internal/pkg/response"
 	"lingdong-api/internal/pkg/ulid"
 	"lingdong-api/internal/relay"
 	"lingdong-api/internal/service/sessionkey"
+	"lingdong-api/internal/service/storageusage"
 	"lingdong-api/internal/usermodel"
 )
 
@@ -781,20 +783,42 @@ func chatLogModelOf(entry usermodel.ModelEntry) string {
 	return strings.TrimSpace(entry.ID)
 }
 
-// failChatErr 把执行期错误映射为对外错误码。
-//
-// 自定义模型（BYOK）已清退：不再有密钥/适配器类错误，只保留模型未找到与取消。
-func failChatErr(c *gin.Context, err error) {
+// chatErrOutcome 是执行期错误 → 对外错误码的唯一映射（控制面与执行节点协议面共用）。
+func chatErrOutcome(err error) (errs.Def, string) {
 	switch {
+	case errors.Is(err, storageusage.ErrStorageDisabled):
+		return errs.StorageDisabled, storageusage.FormatQuotaMessage(err, 0)
+	case errors.Is(err, storageusage.ErrQuotaExceeded):
+		return errs.CanvasStorageQuota, storageusage.FormatQuotaMessage(err, 0)
 	case errors.Is(err, errs.CustomModelRetired):
-		response.FailDef(c, errs.CustomModelRetired)
+		return errs.CustomModelRetired, ""
 	case errors.Is(err, usermodel.ErrModelNotFound), errors.Is(err, usermodel.ErrVendorNotFound):
-		response.FailDef(c, errs.NotFound)
+		return errs.NotFound, ""
 	case errors.Is(err, errAgentEntryUnusable), errors.Is(err, errAgentEntryNoVision):
-		response.FailDefMsg(c, errs.CanvasAgentModelMissing, err.Error())
+		return errs.CanvasAgentModelMissing, err.Error()
 	case errors.Is(err, context.Canceled):
-		response.FailDef(c, errs.InvalidParam)
+		return errs.InvalidParam, ""
 	default:
-		response.FailDefMsg(c, errs.UserAIProviderError, err.Error())
+		return errs.UserAIProviderError, err.Error()
 	}
+}
+
+// failChatErr 把执行期错误映射为控制面对外错误码（平台信封）。
+func failChatErr(c *gin.Context, err error) {
+	def, msg := chatErrOutcome(err)
+	if msg != "" {
+		response.FailDefMsg(c, def, msg)
+		return
+	}
+	response.FailDef(c, def)
+}
+
+// failGatewayChatErr 与 failChatErr 同映射，但用于协议面 /api/canvas-llm（必须 OpenAI/协议错误体）。
+func failGatewayChatErr(c *gin.Context, err error) {
+	def, msg := chatErrOutcome(err)
+	if msg != "" {
+		gateway.FailDefMsg(c, def, msg)
+		return
+	}
+	gateway.FailDef(c, def)
 }

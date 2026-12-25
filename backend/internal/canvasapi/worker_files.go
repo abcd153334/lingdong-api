@@ -179,7 +179,14 @@ func workerWriteFile(c *gin.Context) {
 		blobID = blob.Sha256
 	}
 	// ifMatch 校验与写入在 PutPathWithExpectedHash 事务内原子完成，避免检查/写入之间被并发覆盖。
-	view, pathErr := svc.PutPathWithExpectedHash(ctx, p.ID, rel, "file", blobID, ownerID, ifMatch)
+	// .agent/** 内部运行时豁免配额；其它 worker 写入属在途任务产物，走 allow-over 不因配额中断。
+	var view *blobs.PathView
+	var pathErr error
+	if blobs.IsInternalPath(rel) {
+		view, pathErr = svc.PutPathWithExpectedHash(ctx, p.ID, rel, "file", blobID, ownerID, ifMatch)
+	} else {
+		view, pathErr = svc.PutPathAllowOverQuotaWithExpectedHash(ctx, p.ID, rel, "file", blobID, ownerID, ifMatch)
+	}
 	if pathErr != nil {
 		if errors.Is(pathErr, errs.CanvasRevisionConflict) {
 			current := ""
@@ -278,7 +285,8 @@ func workerIngest(c *gin.Context) {
 			response.FailDefMsg(c, errs.CanvasFileTooLarge, "文件超过该类型的存储上限（视频默认 200MB，文本默认 5MB，可在管理台调整）")
 			return
 		}
-		response.FailDefMsg(c, errs.Internal, storeErr.Error())
+		// 统一错误映射：不透传内部错误原文作为用户可见 L1。
+		failErr(c, storeErr)
 		return
 	}
 	response.OK(c, gin.H{

@@ -7,7 +7,13 @@ import { SwitchRow } from '@/components/common/SwitchRow'
 import { CapSection } from './CapSection'
 import { fillPresetPixels } from './imagePresets'
 import { OptionChips } from './OptionChips'
-import { enabledValues, ensureImageRules, validateImageMaskField, type CapabilityRules } from './rules'
+import {
+  DEFAULT_IMAGE_MASK_FIELD,
+  enabledValues,
+  ensureImageRules,
+  validateImageMaskField,
+  type CapabilityRules,
+} from './rules'
 
 export function ImageRulePanel({
   rules,
@@ -206,36 +212,12 @@ export function ImageRulePanel({
       </CapSection>
 
       <CapSection icon="sliders" title="行为">
-        <div className="form-grid">
-          <Field
-            label="蒙版字段"
-            hint={maskFieldError}
-            hintWarn={Boolean(maskFieldError)}
-          >
-            <Input
-              value={image.maskField}
-              placeholder="留空按渠道默认"
-              disabled={disabled}
-              onChange={(e) => patch({ maskField: e.target.value })}
-              onBlur={() => {
-                const trimmed = image.maskField.trim()
-                patch({ maskField: trimmed })
-              }}
-            />
-          </Field>
-        </div>
         <div className="cap-switch-grid">
           <SwitchRow
             label="支持图片编辑"
             checked={image.edit}
-            onChange={(on) => patch(on ? { edit: true } : { edit: false, editMask: false, editRegion: false })}
+            onChange={(on) => patch(on ? { edit: true } : { edit: false, editRegion: false })}
             disabled={disabled}
-          />
-          <SwitchRow
-            label="原生蒙版编辑（透明=可修改）"
-            checked={image.edit === true && image.editMask === true}
-            onChange={(on) => patch({ editMask: on })}
-            disabled={disabled || !image.edit}
           />
           <SwitchRow
             label="坐标区域编辑（bbox）"
@@ -285,6 +267,27 @@ export function ImageRulePanel({
             onChange={(on) => patch({ native: on })}
             disabled={disabled}
           />
+        </div>
+      </CapSection>
+
+      <CapSection icon="layers" title="蒙版字段">
+        <div className="form-grid">
+          <Field
+            label="蒙版字段"
+            hint={maskFieldError}
+            hintWarn={Boolean(maskFieldError)}
+          >
+            <Input
+              value={image.maskField}
+              placeholder={`留空默认 ${DEFAULT_IMAGE_MASK_FIELD}`}
+              disabled={disabled}
+              onChange={(e) => patch({ maskField: e.target.value })}
+              onBlur={() => {
+                const trimmed = image.maskField.trim()
+                patch({ maskField: trimmed })
+              }}
+            />
+          </Field>
         </div>
       </CapSection>
     </>

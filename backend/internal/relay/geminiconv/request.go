@@ -255,26 +255,10 @@ func (c Codec) ToUpstream(body []byte) ([]byte, error) {
 		out.ResponseFormat = rf
 		if tc := g.ThinkingConfig; tc != nil && tc.ThinkingBudget != nil {
 			// 离散化到 reasoning_effort：上游只认这几档，精度必然丢失 —— 文档写明。
-			out.ReasoningEffort = reasoningEffortOf(*tc.ThinkingBudget)
+			out.ReasoningEffort = conv.ReasoningEffortOfBudget(*tc.ThinkingBudget)
 		}
 	}
 	return json.Marshal(out)
-}
-
-// reasoningEffortOf 把 Gemini 的 thinkingBudget（token 数）离散成 OpenAI 的四档。
-//
-// 阈值与 new-api 一致（0 / 4K / 16K），这样"同一份请求换网关"的结果可预期。
-func reasoningEffortOf(budget int64) string {
-	switch {
-	case budget <= 0:
-		return "minimal"
-	case budget <= 4096:
-		return "low"
-	case budget <= 16384:
-		return "medium"
-	default:
-		return "high"
-	}
 }
 
 // responseFormatOf 把 responseMimeType/Schema 折成 OpenAI 的 response_format。

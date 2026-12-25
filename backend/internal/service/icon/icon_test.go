@@ -55,9 +55,9 @@ func withIconEnv(t *testing.T) *gorm.DB {
 	if err := gdb.AutoMigrate(&model.Icon{}); err != nil {
 		t.Fatalf("建表失败: %v", err)
 	}
-	// 与生产同一条唯一索引（db/indexes.go 的 uq_icons_sha256）：
+	// 与生产同一条唯一索引（db/indexes.go 的 uq_icons_purpose_sha256）：
 	// 少了它，用例里的"幂等/并发"就只是内存行为，测不到真正兜底的那条路径。
-	if err := gdb.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS uq_icons_sha256 ON icons (sha256)`).Error; err != nil {
+	if err := gdb.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS uq_icons_purpose_sha256 ON icons (purpose, sha256)`).Error; err != nil {
 		t.Fatalf("建去重索引失败: %v", err)
 	}
 
@@ -324,5 +324,81 @@ func TestValidateChecksUploadExistence(t *testing.T) {
 	tok := brandicon.UploadToken(row.ID)
 	if v, err := Validate(ctx, tok); err != nil || v != tok {
 		t.Fatalf("已存在的上传图标应通过，得到 (%q, %v)", v, err)
+	}
+}
+
+func savePurpose(t *testing.T, body []byte, purpose string) (*model.Icon, error) {
+	t.Helper()
+	return SaveWithPurpose(context.Background(), bytes.NewReader(body), int64(len(body)), 7, purpose)
+}
+
+// TestAdBannerPurposeLimitsAndDedupe 守广告图片与图标的隔离：
+// 广告图允许 512KB~5MB、边长 1024~4096；同内容不同用途各存一行，互不复用。
+func TestAdBannerPurposeLimitsAndDedupe(t *testing.T) {
+	withIconEnv(t)
+	ctx := context.Background()
+
+	// 普通图标超 512KB 仍拒绝；广告用途放行。
+	big := fakePNG(11, MaxBytes+1)
+	if _, err := savePurpose(t, big, PurposeIcon); !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("图标超 512KB 应 ErrTooLarge，实际 %v", err)
+	}
+	if _, err := savePurpose(t, big, PurposeAdBanner); err != nil {
+		t.Fatalf("广告图 512KB+1 应放行，实际 %v", err)
+	}
+	// 广告图自身 5MB 上限。
+	if _, err := savePurpose(t, fakePNG(12, AdBannerMaxBytes+1), PurposeAdBanner); !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("广告图超 5MB 应 ErrTooLarge，实际 %v", err)
+	}
+	// 边长：1024~4096 广告图放行、图标拒绝；超 4096 广告图也拒。
+	if _, err := savePurpose(t, fakePNGCanvas(2048, 2048, 64), PurposeAdBanner); err != nil {
+		t.Fatalf("广告图 2048×2048 应放行，实际 %v", err)
+	}
+	if _, err := save(t, fakePNGCanvas(2048, 2048, 64)); !errors.Is(err, ErrEdgeTooLarge) {
+		t.Fatalf("图标 2048×2048 应 ErrEdgeTooLarge，实际 %v", err)
+	}
+	if _, err := savePurpose(t, fakePNGCanvas(4097, 64, 64), PurposeAdBanner); !errors.Is(err, ErrEdgeTooLarge) {
+		t.Fatalf("广告图 4097px 应 ErrEdgeTooLarge，实际 %v", err)
+	}
+	// 4096 边界放行。
+	if _, err := savePurpose(t, fakePNGCanvas(AdBannerMaxEdge, 64, 64), PurposeAdBanner); err != nil {
+		t.Fatalf("广告图 4096px 应放行，实际 %v", err)
+	}
+
+	// 同内容跨用途各存一行；同用途重复上传复用同一行。
+	body := fakePNG(13, 2048)
+	iconRow, err := savePurpose(t, body, PurposeIcon)
+	if err != nil {
+		t.Fatalf("存图标失败: %v", err)
+	}
+	adRow, err := savePurpose(t, body, PurposeAdBanner)
+	if err != nil {
+		t.Fatalf("存广告图失败: %v", err)
+	}
+	if iconRow.ID == adRow.ID || iconRow.SHA256 != adRow.SHA256 {
+		t.Fatalf("同内容跨用途应各存一行: icon=%s ad=%s", iconRow.ID, adRow.ID)
+	}
+	if adRow.Purpose != PurposeAdBanner || iconRow.Purpose != PurposeIcon {
+		t.Fatalf("purpose 落库不符: icon=%q ad=%q", iconRow.Purpose, adRow.Purpose)
+	}
+	again, err := savePurpose(t, body, PurposeAdBanner)
+	if err != nil || again.ID != adRow.ID {
+		t.Fatalf("同用途重复上传应复用: got=%v err=%v", again, err)
+	}
+
+	// ValidateForPurpose：广告只能引用 ad_banner 用途的图；图标/内置令牌一律拒绝。
+	adTok := brandicon.UploadToken(adRow.ID)
+	if v, err := ValidateForPurpose(ctx, adTok, PurposeAdBanner); err != nil || v != adTok {
+		t.Fatalf("ad_banner 图片应校验通过，得到 (%q, %v)", v, err)
+	}
+	iconTok := brandicon.UploadToken(iconRow.ID)
+	if _, err := ValidateForPurpose(ctx, iconTok, PurposeAdBanner); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("icon 用途图片不得用于广告，实际 %v", err)
+	}
+	if _, err := ValidateForPurpose(ctx, "builtin:openai-gpt", PurposeAdBanner); !errors.Is(err, brandicon.ErrInvalid) {
+		t.Fatalf("内置图标不得用于广告，实际 %v", err)
+	}
+	if _, err := ValidateForPurpose(ctx, "upload:01j9z3k4m5n6p7q8r9s0t1v2w9", PurposeAdBanner); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("不存在的上传 id 应 ErrNotFound，实际 %v", err)
 	}
 }

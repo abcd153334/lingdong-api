@@ -13,7 +13,6 @@ import (
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 
 	"lingdong-api/internal/db"
 	"lingdong-api/internal/model"
@@ -90,12 +89,13 @@ func mediaLibraryUpload(c *gin.Context) {
 		Filename: fh.Filename,
 		Size:     fh.Size,
 		Reader:   f,
+		Origin:   model.LongTermOriginMediaLibrary,
 	})
 	if createErr != nil {
 		if errors.Is(createErr, upload.ErrConcurrency) {
 			c.Header("Retry-After", "1")
 		}
-		response.FailDef(c, uploadErrDef(createErr))
+		failUploadErrCanvas(c, createErr)
 		return
 	}
 
@@ -114,15 +114,13 @@ func mediaLibraryUpload(c *gin.Context) {
 	if err := db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		return tx.Create(&row).Error
 	}); err != nil {
+		logger.L().Warn("素材库上传落素材行失败", zap.Error(err))
 		// 素材行建不出来就不能留孤儿对象：立刻回滚长期文件；回滚失败登记待清理，由 worker 真删。
 		if derr := upload.DeleteLongTermForce(ctx, rec.ID, upload.Scope{UserID: uid}); derr != nil &&
 			!errors.Is(derr, upload.ErrNotFound) {
 			logger.L().Error("素材库上传回滚长期文件失败（已登记待清理）",
 				zap.String("longterm_file_id", rec.ID), zap.Error(derr))
-			if perr := db.DB.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).
-				Create(&model.CanvasMediaPendingDelete{
-					LongTermFileID: rec.ID, UserID: uid, CreatedAt: time.Now().UTC(),
-				}).Error; perr != nil {
+			if perr := upload.RegisterPendingDelete(db.DB.WithContext(ctx), uid, rec.ID); perr != nil {
 				logger.L().Error("素材库上传回滚登记待清理失败",
 					zap.String("longterm_file_id", rec.ID), zap.Error(perr))
 			}
@@ -292,10 +290,7 @@ func mediaRemoveOne(ctx context.Context, uid uint64, id string) mediaOpResultWir
 
 // registerPendingDelete 登记待清理（幂等，重复登记不报错）。
 func registerPendingDelete(ctx context.Context, uid uint64, longTermFileID string) error {
-	return db.DB.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).
-		Create(&model.CanvasMediaPendingDelete{
-			LongTermFileID: longTermFileID, UserID: uid, CreatedAt: time.Now().UTC(),
-		}).Error
+	return upload.RegisterPendingDelete(db.DB.WithContext(ctx), uid, longTermFileID)
 }
 
 // finishMediaRemove 在存储确认删净后删素材行与待清理登记（同一事务）。

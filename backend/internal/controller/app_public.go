@@ -1,13 +1,15 @@
 package controller
 
-// 应用公开面：终端在用户登录**之前**就要展示品牌、公告与"检查更新"，
+// 应用公开面：终端在用户登录**之前**就要展示品牌、公告、首页广告与"检查更新"，
 // 此时没有任何凭证。这是唯一免凭证的应用信息面，返回体是白名单
 // （见 service/app/public.go）。
 //
-// 为什么是三条端点而不是一条聚合 —— 判据是「变更频率 × 鉴权等级 × 缓存策略」：
+// 为什么是多个独立端点而不是一条聚合 —— 判据是「变更频率 × 鉴权等级 × 缓存策略」：
 //   - 品牌 + 维护态：同出 apps 一行、同属人工运营动作、同一缓存档，且冷启动
 //     时两样都要 → 合在 profile 是正确聚合，不是妥协；
+//   - 文档：正文可能几十 KB，与 profile 缓存档相同但体量独立 → 单独一条；
 //   - 公告：最易变、体积最大（最坏约 40KB）、判据是精确时间窗 → 单独一条；
+//   - 首页广告：与公告同属易变运营位（图片地址 + 跳转配置）→ 单独一条；
 //   - 版本：几乎不变、检查更新是独立场景（1 次/天） → 单独一条。
 //
 // 具体的缓存秒数与限流额度**不写在这里**：它们是契约里的 PublicPolicy，
@@ -33,7 +35,7 @@ import (
 	appsvc "lingdong-api/internal/service/app"
 )
 
-// 三条端点的客户端缓存时长来自契约（apicontract 的 PublicPolicy），
+// 公开端点的客户端缓存时长来自契约（apicontract 的 PublicPolicy），
 // 不在这里另写常量：文档里的 "max-age=60" 由同一份声明生成，
 // 改数值不需要再记得同步三处。
 
@@ -88,6 +90,22 @@ func AppNoticesPublic(c *gin.Context) {
 	respondCached(c, data, apicontract.MustPublicPolicy("apps.notices").MaxAge)
 }
 
+// AppAdsPublic 处理 GET /api/apps/:slug/ads：只返回已启用广告，按平台由客户端过滤。
+func AppAdsPublic(c *gin.Context) {
+	a, ok := publicAppOf(c)
+	if !ok {
+		return
+	}
+	data, err := appsvc.AdsOf(c.Request.Context(), db.DB, a.ID, func(token string) string {
+		return publicIconURL(c, token)
+	})
+	if err != nil {
+		response.FailDef(c, errs.Internal)
+		return
+	}
+	respondCached(c, data, apicontract.MustPublicPolicy("apps.ads").MaxAge)
+}
+
 // AppReleasePublic 处理 GET /api/apps/{slug}/release。
 func AppReleasePublic(c *gin.Context) {
 	a, ok := publicAppOf(c)
@@ -102,7 +120,7 @@ func AppReleasePublic(c *gin.Context) {
 	respondCached(c, data, apicontract.MustPublicPolicy("apps.release").MaxAge)
 }
 
-// publicAppOf 是三条端点的唯一入口：slug 格式校验 + 行快照查表。
+// publicAppOf 是公开应用面各端点的唯一入口：slug 格式校验 + 行快照查表。
 //
 // 停用（status=2）**不**拦这里：停用的语义是"拒绝新签发，已有密钥仍可用"
 // （model/app.go），若公开面回 404，终端就会出现"能对话、界面显示应用不存在"。
@@ -126,7 +144,7 @@ func publicAppOf(c *gin.Context) (*model.App, bool) {
 	return a, true
 }
 
-// respondCached 是三条端点的唯一出口：编码 → 弱 ETag → 304 或写字节。
+// respondCached 是公开应用面各端点的唯一出口：编码 → 弱 ETag → 304 或写字节。
 //
 // 为什么弱 ETag：响应会经过全局 gzip（带 Vary: Accept-Encoding），同一 ETag
 // 对应两种传输表示，强验证器不成立。理由见 writeETag 的注释。

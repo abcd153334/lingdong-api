@@ -81,8 +81,8 @@ func Submit(ctx context.Context, in SubmitInput) (*model.Task, error) {
 			return nil, ErrReferenceInvalid
 		}
 	}
-	// 蒙版：按模型原始规则的显式字段抽取别名（未配置时兼容 mask_url/mask），
-	// 出站具体键名在候选循环内按 cand.AdapterID 解析；落库原文保留在 tasks.submit_body。
+	// 蒙版：按模型原始规则的显式字段抽取别名（未配置时默认 mask），
+	// 出站具体键名同样由模型能力配置 maskField 解析；落库原文保留在 tasks.submit_body。
 	explicitMaskField := contract.ExplicitImageMaskField(db.DB, in.Req.Model)
 	maskBody, maskURL, maskErr := relay.ExtractMask(in.Req.Body, explicitMaskField)
 	if maskErr != nil {
@@ -227,7 +227,7 @@ func Submit(ctx context.Context, in SubmitInput) (*model.Task, error) {
 		submitReq := &relay.TaskSubmitRequest{
 			UpstreamModel: cand.UpstreamModel, ModelID: in.Req.Model,
 			Body: maskBody, Kind: in.Req.Params.Kind,
-			MaskURL: in.Req.MaskURL, MaskField: modelcap.ResolveImageMaskField(explicitMaskField, cand.AdapterID),
+			MaskURL: in.Req.MaskURL, MaskField: modelcap.NormalizeImageMaskField(explicitMaskField),
 			// 时长由平台显式告知适配器（不让它从 body 猜：body 里可能同时有
 			// seconds 与 duration，猜哪一个是不可判定的）。三种状态：
 			//   - 用户写了秒数 → 下发该秒数；
@@ -555,7 +555,7 @@ func appendUsageAnomaly(ctx context.Context, usageID uint64, flag string) {
 	}
 }
 
-// validateMaskURL 校验图像蒙版地址（mask_url，兼容别名 mask）。
+// validateMaskURL 校验图像蒙版地址（默认字段 mask，兼容别名 mask_url）。
 //
 // 蒙版由上游抓取，与参考图是同一类 SSRF 面：只接受公网 http(s) 直链，
 // 并在 DNS 解析后再判一次，防止 rebinding。空值表示未使用蒙版。

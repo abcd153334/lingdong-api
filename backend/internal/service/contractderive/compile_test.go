@@ -2,6 +2,7 @@ package contractderive
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"lingdong-api/internal/model"
@@ -223,6 +224,84 @@ func TestValidateLlmReasoningMissingFields(t *testing.T) {
 	_, issues := Compile(model.Model{ID: "missing-fields", Modality: "chat"}, rules, nil, nil)
 	if len(issues) < 2 {
 		t.Fatalf("缺字段应报 issue，实际 %+v", issues)
+	}
+}
+
+func TestApplyReasoningNoneMeansOffWhenAllowed(t *testing.T) {
+	llm := &modelcap.LlmRules{Reasoning: &modelcap.Reasoning{
+		Levels: []string{"high", "max"}, Default: "high", DefaultEnabled: true, AllowOff: true,
+		Fields: map[string]map[string]any{
+			"high": {"reasoning_effort": "high"},
+			"max":  {"reasoning_effort": "max"},
+			"off":  {"reasoning_effort": "none"},
+		},
+	}}
+	body := map[string]json.RawMessage{
+		"reasoning_enabled": json.RawMessage(`true`),
+		"reasoning_effort":  json.RawMessage(`"none"`),
+	}
+	applyReasoning(body, llm)
+	var effort string
+	_ = json.Unmarshal(body["reasoning_effort"], &effort)
+	if effort != "none" {
+		t.Fatalf("effort=none 应按关闭处理，实际 %q", effort)
+	}
+}
+
+func TestApplyReasoningNoneForcedUsesDefault(t *testing.T) {
+	llm := &modelcap.LlmRules{Reasoning: &modelcap.Reasoning{
+		Levels: []string{"low", "high"}, Default: "high", DefaultEnabled: true, AllowOff: false,
+		Fields: map[string]map[string]any{
+			"low":  {"reasoning_effort": "low"},
+			"high": {"reasoning_effort": "high"},
+		},
+	}}
+	body := map[string]json.RawMessage{"reasoning_effort": json.RawMessage(`"none"`)}
+	applyReasoning(body, llm)
+	var effort string
+	_ = json.Unmarshal(body["reasoning_effort"], &effort)
+	if effort != "high" {
+		t.Fatalf("不可关闭模型 effort=none 应回落默认档 high，实际 %q", effort)
+	}
+}
+
+func TestInjectReasoningBodyPreserveClient(t *testing.T) {
+	raw := []byte(`{"model":"m","reasoning_effort":"low","reasoning_enabled":true}`)
+	kept := injectReasoningBody(raw, nil, true)
+	if string(kept) != string(raw) {
+		t.Fatalf("无规则且 preserveClient 时应保留客户端参数，实际 %s", kept)
+	}
+	stripped := injectReasoningBody(raw, nil, false)
+	if strings.Contains(string(stripped), "reasoning_enabled") || strings.Contains(string(stripped), "reasoning_effort") {
+		t.Fatalf("平台模式必须剥离思考参数，实际 %s", stripped)
+	}
+	if !strings.Contains(string(stripped), `"model":"m"`) {
+		t.Fatalf("其余字段应保留，实际 %s", stripped)
+	}
+	off := stripPlatformReasoning([]byte(`{"model":"m","reasoning_enabled":true,"reasoning_effort":"none"}`))
+	if strings.Contains(string(off), "reasoning_enabled") || strings.Contains(string(off), "reasoning_effort") {
+		t.Fatalf("stripPlatformReasoning 应剥离平台参数，实际 %s", off)
+	}
+}
+
+func TestValidateReasoningBudget(t *testing.T) {
+	rules := modelcap.Rules{
+		Kind: "llm",
+		LLM: &modelcap.LlmRules{Reasoning: &modelcap.Reasoning{
+			Levels: []string{"high"}, Default: "high", DefaultEnabled: true, AllowOff: true,
+			Fields: map[string]map[string]any{
+				"high": {"thinking": map[string]any{"type": "enabled", "budget_tokens": float64(8192)}},
+				"off":  {"thinking": map[string]any{"type": "disabled"}},
+			},
+		}},
+	}
+	_, issues := Compile(model.Model{ID: "claude-old", Modality: "chat", MaxOutputTokens: 4096}, rules, nil, nil)
+	if len(issues) == 0 {
+		t.Fatal("budget_tokens >= max_tokens 应报 issue")
+	}
+	_, okIssues := Compile(model.Model{ID: "claude-old", Modality: "chat", MaxOutputTokens: 16384}, rules, nil, nil)
+	if len(okIssues) != 0 {
+		t.Fatalf("budget_tokens < max_tokens 不应报 issue：%+v", okIssues)
 	}
 }
 

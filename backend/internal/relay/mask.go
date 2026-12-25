@@ -10,7 +10,7 @@ import (
 
 // ExtractMask 从请求体中抽取蒙版地址，并剥离全部蒙版入参键。
 //
-// 入参兼容三种键：模型配置的 maskField（优先）、历史名 mask_url、兼容别名 mask。
+// 入参兼容三种键：模型配置的 maskField（优先，留空默认 mask）、兼容名 mask_url、兼容别名 mask。
 // 多个键同时给出不同值时返回 CallerParamError，不静默择一。
 // 非 JSON 对象或没有蒙版键时原样返回 body。
 func ExtractMask(body []byte, maskField string) (clean []byte, maskURL string, err error) {

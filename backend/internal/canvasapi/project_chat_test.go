@@ -81,7 +81,7 @@ func TestValidateChatAttachmentsRequiresProjectOwnership(t *testing.T) {
 			_ = sqlDB.Close()
 		}
 	})
-	if err := gdb.AutoMigrate(&model.CanvasProject{}, &model.Blob{}, &model.ProjectBlob{}); err != nil {
+	if err := gdb.AutoMigrate(&model.CanvasProject{}, &model.Blob{}, &model.ProjectBlob{}, &model.ProjectMember{}); err != nil {
 		t.Fatalf("迁移测试表失败: %v", err)
 	}
 	sha := strings.Repeat("a", 64)

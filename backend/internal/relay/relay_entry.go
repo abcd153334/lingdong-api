@@ -30,6 +30,41 @@ func relayRequest(c *gin.Context, kind endpointKind) {
 	relayRequestIn(c, kind, nil)
 }
 
+const relayPreloadedBodyKey = "relay_preloaded_body"
+
+// SetPreloadedBody 让进程内调用方（/api/canvas-llm 网关）把已读取/改写后的请求体直接交给 relay，
+// 避免 64MiB 对话请求被二次 ReadAll 拷贝；仍按端点上限校验长度。
+func SetPreloadedBody(c *gin.Context, body []byte) {
+	c.Set(relayPreloadedBodyKey, body)
+}
+
+// relayBodyLimitFor 是 relay 读体的唯一上限选择：对话补全与执行节点网关同用 MaxChatBodyBytes。
+func relayBodyLimitFor(kind endpointKind, contentType string) int64 {
+	if acceptsMultipartInput(kind, contentType) {
+		// multipart 端点的整包上限同样来自上传配置（不再有第二个常量）。
+		return middleware.UploadBodyCap()
+	}
+	switch kind {
+	case kindChat, kindMessages:
+		return middleware.MaxChatBodyBytes
+	default:
+		return middleware.MaxRelayBodyBytes
+	}
+}
+
+func readRelayBody(c *gin.Context, kind endpointKind, contentType string) (body []byte, tooLarge bool, err error) {
+	limit := relayBodyLimitFor(kind, contentType)
+	if raw, ok := c.Get(relayPreloadedBodyKey); ok {
+		if preloaded, ok := raw.([]byte); ok {
+			if int64(len(preloaded)) > limit {
+				return nil, true, nil
+			}
+			return preloaded, false, nil
+		}
+	}
+	return readRequest(c.Request.Body, limit)
+}
+
 // relayRequestIn 在统一流程前面加了「入站线格式解码」。
 //
 // codec 为 nil 时与改造前**逐字节一致**（OpenAI 入站直接透传）；
@@ -58,12 +93,7 @@ func relayRequestFlow(c *gin.Context, kind endpointKind, codec ingressCodec, noB
 
 	spec := specOf(kind)
 	contentType := c.Request.Header.Get("Content-Type")
-	limit := int64(middleware.MaxRelayBodyBytes)
-	if acceptsMultipartInput(kind, contentType) {
-		// multipart 端点的整包上限同样来自上传配置（不再有第二个常量）。
-		limit = middleware.UploadBodyCap()
-	}
-	body, tooLarge, err := readRequest(c.Request.Body, limit)
+	body, tooLarge, err := readRelayBody(c, kind, contentType)
 	if err != nil {
 		// 中间件（middleware.BodyLimit）先套了一层 MaxBytesReader：它超限时
 		// io.ReadAll 返回 *http.MaxBytesError，**必须翻译成 413**。
@@ -442,8 +472,10 @@ func relayRequestFlow(c *gin.Context, kind endpointKind, codec ingressCodec, noB
 
 	// 对话端点的思考参数是“调用方可见、上游不可见”：在这里剥离并按模型预设注入。
 	// 放在冻结/选路之后、派发之前：它不影响计费，也不能改变渠道选择。
-	if kind == kindChat && json.Valid(wireBody) {
-		wireBody = applyReasoningInjection(head.Model, wireBody)
+	// kindMessages/kindGeminiGenerate 经 codec 转成内部 Chat 报文，同样需要应用模型规则；
+	// 它们无模型规则时保留客户端原生 reasoning_effort（preserveClient=true）。
+	if (kind == kindChat || kind == kindMessages || kind == kindGeminiGenerate) && json.Valid(wireBody) {
+		wireBody = applyReasoningInjection(head.Model, wireBody, kind != kindChat)
 	}
 	dispatch(c, kind, sess, candidates, wireBody, contentType, specUsage, head.Stream.Bool() && !noBilling,
 		promptCompletionEst{Prompt: promptEst, Completion: completionEst}, billingModeOf(item), head.Model, codec,

@@ -1,21 +1,14 @@
 package canvasapi
 
 import (
-	"bytes"
 	"context"
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"image"
-	"image/jpeg"
-	_ "image/png"
 	"io"
 	"path"
 	"strings"
 	"unicode/utf8"
-
-	"github.com/disintegration/imaging"
-	_ "golang.org/x/image/webp"
 
 	"lingdong-api/internal/canvasmedia"
 	"lingdong-api/internal/db"
@@ -24,11 +17,7 @@ import (
 	"lingdong-api/internal/modelcontract"
 	"lingdong-api/internal/pkg/uploadcfg"
 	"lingdong-api/internal/service/sessionkey"
-)
-
-const (
-	chatImageMaxEdge = 2048
-	chatImageTarget  = 1 << 20
+	"lingdong-api/internal/service/upload"
 )
 
 // ChatInputPart 是「来源中立」的待构体引用：来源解析只负责给字节/文本，
@@ -112,7 +101,11 @@ func buildChatContent(ctx context.Context, caps ChatInputCaps, parts []ChatInput
 			}
 			switch part.Kind {
 			case "image":
-				data, mime = prepareChatImage(data, mime)
+				imgData, imgMime, imgErr := upload.NormalizeLLMImage(ctx, data, mime)
+				if imgErr != nil {
+					return nil, imgErr
+				}
+				data, mime = imgData, imgMime
 				out = append(out, map[string]any{
 					"type": "image_url",
 					"image_url": map[string]any{
@@ -167,44 +160,6 @@ func readPart(ctx context.Context, part ChatInputPart) ([]byte, string, error) {
 		mime = "application/octet-stream"
 	}
 	return data, mime, nil
-}
-
-// prepareChatImage 与桌面 `prepareLlmImage` 同口径：最长边 2048、目标 ≤1MiB、JPEG q85。
-func prepareChatImage(data []byte, mime string) ([]byte, string) {
-	if !strings.HasPrefix(strings.ToLower(mime), "image/") {
-		return data, mime
-	}
-	img, _, err := image.Decode(bytes.NewReader(data))
-	if err != nil {
-		return data, mime
-	}
-	bounds := img.Bounds()
-	w, h := bounds.Dx(), bounds.Dy()
-	longest := w
-	if h > longest {
-		longest = h
-	}
-	if longest <= chatImageMaxEdge && len(data) <= chatImageTarget {
-		return data, mime
-	}
-	if longest > chatImageMaxEdge {
-		scale := float64(chatImageMaxEdge) / float64(longest)
-		w = maxInt(1, int(float64(w)*scale))
-		h = maxInt(1, int(float64(h)*scale))
-		img = imaging.Resize(img, w, h, imaging.Lanczos)
-	}
-	var buf bytes.Buffer
-	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: 85}); err != nil || buf.Len() == 0 {
-		return data, mime
-	}
-	return buf.Bytes(), "image/jpeg"
-}
-
-func maxInt(a, b int) int {
-	if a > b {
-		return a
-	}
-	return b
 }
 
 func audioFormatOf(mime string) string {

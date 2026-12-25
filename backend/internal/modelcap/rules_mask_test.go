@@ -3,10 +3,13 @@ package modelcap
 import "testing"
 
 func TestImageMaskFieldDefaultAndValidation(t *testing.T) {
-	if got := NormalizeImageMaskField(""); got != DefaultImageMaskField {
-		t.Fatalf("单字段归一空值应回落通用默认值，实际 %q", got)
+	if DefaultImageMaskField != "mask" {
+		t.Fatalf("默认蒙版字段应为 mask，实际 %q", DefaultImageMaskField)
 	}
-	if got := NormalizeImageMaskField("  mask  "); got != "mask" {
+	if got := NormalizeImageMaskField(""); got != DefaultImageMaskField {
+		t.Fatalf("单字段归一空值应回落默认值，实际 %q", got)
+	}
+	if got := NormalizeImageMaskField("  mask_url  "); got != "mask_url" {
 		t.Fatalf("空白应裁剪，实际 %q", got)
 	}
 	for _, ok := range []string{"", "mask", "mask_url", "mask_image", "mask.v2"} {
@@ -21,24 +24,19 @@ func TestImageMaskFieldDefaultAndValidation(t *testing.T) {
 	}
 }
 
-func TestResolveImageMaskField(t *testing.T) {
+func TestNormalizeImageMaskField(t *testing.T) {
 	cases := []struct {
 		explicit string
-		adapter  string
 		want     string
 	}{
-		{"", "grsai", "mask"},
-		{"  ", "grsai", "mask"},
-		{"", "duomiapi", "mask_url"},
-		{"", "openai", "mask_url"},
-		{"", "volcengine-ark", "mask_url"},
-		{"", "", "mask_url"},
-		{" mask_url ", "grsai", "mask_url"},
-		{"mask_image", "duomiapi", "mask_image"},
+		{"", "mask"},
+		{"  ", "mask"},
+		{" mask_url ", "mask_url"},
+		{"mask_image", "mask_image"},
 	}
 	for _, tc := range cases {
-		if got := ResolveImageMaskField(tc.explicit, tc.adapter); got != tc.want {
-			t.Fatalf("ResolveImageMaskField(%q, %q) = %q, want %q", tc.explicit, tc.adapter, got, tc.want)
+		if got := NormalizeImageMaskField(tc.explicit); got != tc.want {
+			t.Fatalf("NormalizeImageMaskField(%q) = %q, want %q", tc.explicit, got, tc.want)
 		}
 	}
 }

@@ -838,3 +838,62 @@ func TestArkImageSeedsPrices(t *testing.T) {
 		t.Fatalf("5.0 pro 应为首张免费、第 2 张起 0.02：free=%v price=%v", p.Spec.RefImageFree, p.Spec.RefImagePrice)
 	}
 }
+
+func TestDeepSeekContextWindowBackfillsBlankOnly(t *testing.T) {
+	gdb := withPresetDB(t)
+	enablePresets(t)
+	if err := Seed(gdb); err != nil {
+		t.Fatalf("首次 Seed 失败: %v", err)
+	}
+
+	var expectedWindow int
+	for _, g := range presetGroups() {
+		if g.MarkerKey != deepSeekPresetMarkerKey {
+			continue
+		}
+		for _, p := range g.Models {
+			if p.ID == "deepseek-flash" {
+				expectedWindow = p.ContextWindow
+			}
+		}
+	}
+	if expectedWindow <= 0 {
+		t.Fatalf("deepseek 预设未声明 deepseek-flash context_window")
+	}
+
+	var otherPresetID string
+	for _, g := range presetGroups() {
+		if g.MarkerKey == deepSeekPresetMarkerKey {
+			continue
+		}
+		if len(g.Models) > 0 {
+			otherPresetID = g.Models[0].ID
+			break
+		}
+	}
+	// 模拟存量升级现场：deepseek-flash 仍为旧值 0；deepseek-v4-pro 是运营手改的非零值；
+	// 另一组模型保持 0 不应被本次收敛顺带修改。
+	gdb.Model(&model.Model{}).Where("id = ?", "deepseek-flash").Update("context_window", 0)
+	gdb.Model(&model.Model{}).Where("id = ?", "deepseek-v4-pro").Update("context_window", 65536)
+	gdb.Model(&model.Model{}).Where("id = ?", otherPresetID).Update("context_window", 0)
+
+	if err := Seed(gdb); err != nil {
+		t.Fatalf("二次 Seed 失败: %v", err)
+	}
+	getWindow := func(id string) int {
+		var m model.Model
+		if err := gdb.First(&m, "id = ?", id).Error; err != nil {
+			t.Fatalf("读取模型 %s 失败: %v", id, err)
+		}
+		return m.ContextWindow
+	}
+	if got := getWindow("deepseek-flash"); got != expectedWindow {
+		t.Fatalf("deepseek-flash 空值窗口应补为 %d，实际 %d", expectedWindow, got)
+	}
+	if got := getWindow("deepseek-v4-pro"); got != 65536 {
+		t.Fatalf("运营已设 context_window 不应被覆盖，期望 65536，实际 %d", got)
+	}
+	if got := getWindow(otherPresetID); got != 0 {
+		t.Fatalf("其它预设组 context_window 不应受影响，期望 0，实际 %d", got)
+	}
+}

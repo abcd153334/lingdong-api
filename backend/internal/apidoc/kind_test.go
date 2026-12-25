@@ -5,6 +5,24 @@ import (
 	"testing"
 )
 
+func TestIsProtocolSurfaceIncludesCanvasLLM(t *testing.T) {
+	for _, path := range []string{
+		"/api/canvas-llm",
+		"/api/canvas-llm/v1/chat/completions",
+		"/v1/chat/completions",
+		"/v1/messages",
+	} {
+		if !IsProtocolSurface(path) {
+			t.Fatalf("%s 应判定为协议面", path)
+		}
+	}
+	for _, path := range []string{"/api/canvas/projects", "/api/canvas-desktop/projects", "/api/portal/me"} {
+		if IsProtocolSurface(path) {
+			t.Fatalf("%s 不应判定为协议面", path)
+		}
+	}
+}
+
 func TestEndpointTableIntegrity(t *testing.T) {
 	seenKind := make(map[Kind]bool, len(endpointTable))
 	seenRoute := make(map[string]Kind, len(endpointTable))

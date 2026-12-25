@@ -23,6 +23,9 @@ vi.mock("@/pages/admin/apps/tabs/BrandTab", () => ({
 vi.mock("@/pages/admin/apps/tabs/NoticesTab", () => ({
   NoticesTab: () => <div data-testid="panel-notices">公告内容</div>,
 }));
+vi.mock("@/pages/admin/apps/tabs/AdsTab", () => ({
+  AdsTab: () => <div data-testid="panel-ads">广告内容</div>,
+}));
 vi.mock("@/pages/admin/apps/tabs/ReleasesTab", () => ({
   ReleasesTab: () => <div data-testid="panel-releases">版本内容</div>,
 }));
@@ -82,7 +85,7 @@ describe("AppManageDialog 左分区导航", () => {
     expect(rail).toBeTruthy();
     expect(document.querySelector(".app-manage-pane")).toBeTruthy();
 
-    for (const name of ["概览", "品牌", "公告", "版本", "运营"]) {
+    for (const name of ["概览", "品牌", "公告", "广告", "版本", "运营"]) {
       expect(screen.getByRole("button", { name })).toBeTruthy();
     }
     expect(screen.queryByRole("button", { name: "官网" })).toBeNull();

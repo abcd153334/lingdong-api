@@ -39,8 +39,8 @@ var docsImagesGptImage = []FamilyEndpoint{
 				std("background", TypeString, ReqOptional, "auto", "背景处理。").
 					withEnum("auto", "transparent", "opaque").
 					withNote("官方只把 transparent 列为可选值，且仅 gpt-image-2-vip / 2.5-flare / 2.5-sunburst 支持；其余模型传了由提供方拒绝。"),
-				std("mask_url", TypeString, ReqOptional, "—", "蒙版直链：透明区域 = 允许修改的区域。").
-					withNote("公网 http(s) 直链，尺寸需与原图一致；默认字段名 mask_url，可由模型能力 capabilities.image.maskField 配置（入站兼容 mask 别名）。"),
+				std("mask", TypeString, ReqOptional, "—", "蒙版直链：透明区域 = 允许修改的区域。").
+					withNote("公网 http(s) 直链，尺寸需与原图一致；默认字段名 mask，可由模型能力 capabilities.image.maskField 按模型覆盖（入站兼容 mask_url 别名）。"),
 				// n 是 OpenAI 契约字段：平台原样转发，按实际交付张数结算，
 				// 官方 gpt-image 文档未列该参数 —— 所以只说"平台转发、按实际交付结算"，不承诺一定出 N 张。
 				std("n", TypeInteger, ReqOptional, "1", "张数：原样透传给模型提供方，平台不校验上限。").
@@ -87,7 +87,7 @@ var docsImagesGptImage = []FamilyEndpoint{
 				{K: "model", V: "gpt-image-2-vip"},
 				{K: "prompt", V: "把背景换成纯白摄影棚布光，保留商品细节"},
 				{K: "image", V: []any{"https://cdn.example.com/product.png"}},
-				{K: "mask_url", V: "https://cdn.example.com/mask.png"},
+				{K: "mask", V: "https://cdn.example.com/mask.png"},
 				{K: "size", V: "2048x2048"},
 				{K: "quality", V: "high"},
 			},

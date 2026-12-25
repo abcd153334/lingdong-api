@@ -69,9 +69,9 @@
 |---|---|---|
 | S1 | [脚本与口播](skill://video-methods/references/workflow/methods/scriptsAndNarration.md) 一、二、四、五 | 先写课程地图（章、节、知识点三级目录），再写单节脚本；建术语表，全课一个叫法 |
 | S2–S3 | [资产设计](skill://video-methods/references/workflow/methods/assetDesign.md) 二、四；[光与色](skill://video-methods/references/workflow/methods/lightingAndColor.md) 七 | 课件模板与片头片尾先冻结；全课共用一套色彩与明暗基底，不按节重调 |
-| S4 | [分段与装配](skill://video-methods/references/workflow/methods/segmentationAndAssembly.md) 二、八、十；[镜头设计](skill://video-methods/references/workflow/methods/shotDesign.md) 二、四；[声音](skill://video-methods/references/workflow/methods/sound.md) 四、五 | 讲师镜固定"中景、平视、柔光"，全课不变；初始站位写死；口播一个语义单元一镜；音色块全课一字不改 |
+| S4 | [分段与装配](skill://video-methods/references/workflow/methods/segmentationAndAssembly.md) 二、八、十；[镜头设计](skill://video-methods/references/workflow/methods/shotDesign.md) 二、四；[声音](skill://video-methods/references/workflow/methods/sound.md) 零、四、五 | 讲师镜固定"中景、平视、柔光"，全课不变；初始站位写死；口播一个语义单元一镜；音色块全课一字不改 |
 | S5 | [画布与交付](skill://video-methods/references/workflow/methods/canvasAndDelivery.md) 四、五 | 先做第一节完整版当模板验收，过了再批量 |
-| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 九；[脚本与口播](skill://video-methods/references/workflow/methods/scriptsAndNarration.md) 六 | 独立字幕文件；片头片尾音量与正片对齐 |
+| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 零、九；[脚本与口播](skill://video-methods/references/workflow/methods/scriptsAndNarration.md) 六 | 独立字幕文件；片头片尾音量与正片对齐 |
 
 本类目用不上：故事与剧作、表演与动作的群戏。
 

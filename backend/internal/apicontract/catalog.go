@@ -429,8 +429,8 @@ var catalog = []Endpoint{
 
 	// ---------------- 应用 ----------------
 	//
-	// 三条公开面排在最前：它们是终端接入的第一站，也是本组唯一不需要凭证的接口。
-	// 三条而不是一条聚合，判据是「变更频率 × 鉴权等级 × 缓存策略」是否一致 ——
+	// 公开面排在最前：它们是终端接入的第一站，也是本组不需要凭证的接口。
+	// 多条而不是一条聚合，判据是「变更频率 × 鉴权等级 × 缓存策略」是否一致 ——
 	// 合成一条就只能取最严的那个（公告要求新鲜 ⇒ 整条 no-store ⇒ 周级变更的品牌
 	// 每次冷调用都要重查）。详见 controller/app_public.go 的包注释。
 	{
@@ -462,6 +462,15 @@ var catalog = []Endpoint{
 			"无公告时是 `[]` 而不是 `null`，终端可以直接遍历。" +
 			"这是最易变、体积最大的一份数据（最坏约 40KB），所以单独一条端点 —— " +
 			"不要与品牌/版本合拉，否则三者只能一起过期。",
+	},
+	{
+		Key: "apps.ads", Group: GroupApp, Title: "查询应用首页广告",
+		Method: "GET", Path: "/api/apps/:slug/ads", Auth: AuthOpen,
+		Media:  MediaJSON,
+		Public: &PublicPolicy{RouteLimit: 300, MaxAge: 30},
+		Notes: "**不需要凭证**。只含**已启用**的广告（按 sort_order、id 升序，最多 50 条）；" +
+			"无数据时恒为 `[]` 而不是 `null`。图片为 `/api/icons/` 规则地址（终端按当前 API 基址重基），" +
+			"`platforms` 为 `all/web/desktop`，终端按自身平台过滤；内链只可能是 `/home`、`/inspiration`、`/media-library`。",
 	},
 	{
 		Key: "apps.release", Group: GroupApp, Title: "查询应用最近发布",

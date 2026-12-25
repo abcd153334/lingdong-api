@@ -44,7 +44,7 @@ func TestRunStorageGCOnlyDeletesConfirmedOrphans(t *testing.T) {
 		t.Fatalf("改时间失败: %v", err)
 	}
 
-	exists := func(_ context.Context, _ string, keys []string) (map[string]bool, error) {
+	exists := func(_ context.Context, _, _ string, keys []string) (map[string]bool, error) {
 		out := map[string]bool{}
 		for _, k := range keys {
 			if k == kept {

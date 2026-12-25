@@ -9,7 +9,14 @@
  * toast 一句"参数不合法"运营不知道该改哪。
  */
 
-import type { AdminAppBrand, BrandDocKey } from "@/types";
+import type {
+  AdminAppBrand,
+  AdminHomeAdLinkType,
+  AdminHomeAdOpenMode,
+  AdminHomeAdPlatform,
+  AdminHomeAdSlot,
+  BrandDocKey,
+} from "@/types";
 
 export type FormErrors = Record<string, string>;
 
@@ -50,6 +57,23 @@ export interface NoticeForm {
   startsAt: string;
   endsAt: string;
 }
+
+export interface AdForm {
+  slot: AdminHomeAdSlot;
+  title: string;
+  imageIcon: string;
+  imageUrl: string;
+  imageWidth: number;
+  imageHeight: number;
+  linkType: AdminHomeAdLinkType;
+  linkUrl: string;
+  openMode: AdminHomeAdOpenMode;
+  platforms: AdminHomeAdPlatform | "";
+  sortOrder: string;
+  enabled: boolean;
+}
+
+export const AD_INTERNAL_PATHS = ["/home", "/inspiration", "/media-library"] as const;
 
 export interface ReleaseForm {
   version: string;
@@ -178,6 +202,57 @@ export function validateNotice(v: NoticeForm): FormErrors {
   if (start && end && new Date(end) <= new Date(start)) {
     e.endsAt = "结束时间必须晚于开始时间";
   }
+  return e;
+}
+
+/** 广告外链校验：非空 http(s)、拒绝 userinfo 与协议相对地址。 */
+function validAdExternalURL(raw: string): boolean {
+  const value = raw.trim();
+  if (!value || runeLen(value) > 1024) return false;
+  try {
+    const u = new URL(value);
+    if ((u.protocol !== "http:" && u.protocol !== "https:") || !u.hostname || u.username || u.password) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** 广告内链校验：仅白名单站内路径，可带 query。 */
+export function validAdInternalPath(raw: string): boolean {
+  const value = raw.trim();
+  if (!value || value.startsWith("//") || runeLen(value) > 256) return false;
+  if (/[\s\\#\u0000-\u001f\u007f]/.test(value)) return false;
+  try {
+    const u = new URL(value, "https://internal.invalid");
+    if (u.origin !== "https://internal.invalid") return false;
+    return (AD_INTERNAL_PATHS as readonly string[]).includes(u.pathname);
+  } catch {
+    return false;
+  }
+}
+
+export function validateAd(v: AdForm): FormErrors {
+  const e: FormErrors = {};
+  const title = v.title.trim();
+  if (!title) e.title = "标题必填";
+  else if (runeLen(title) > 100) e.title = "不超过 100 个字符";
+  if (!v.imageIcon.trim()) e.imageIcon = "请上传广告图片";
+  if (v.slot === "home_top_banner" && v.imageWidth > 0 && v.imageHeight > 0) {
+    const ratio = v.imageWidth / v.imageHeight;
+    if (ratio < 1.5 || ratio > 16) e.imageIcon = "顶部通栏图片宽高比需在 1.5:1 到 16:1 之间";
+  }
+  if (v.linkType === "external" && !validAdExternalURL(v.linkUrl)) {
+    e.linkUrl = "外部链接必须是 http(s) 绝对地址且不超过 1024 个字符";
+  }
+  if (v.linkType === "internal" && !validAdInternalPath(v.linkUrl)) {
+    e.linkUrl = "站内链接只支持 /home、/inspiration、/media-library（可带查询参数）";
+  }
+  if (!v.platforms) e.platforms = "至少选择一个平台";
+  const sort = Number(v.sortOrder);
+  if (!Number.isInteger(sort) || sort < 0 || sort > 9999) e.sortOrder = "排序值需为 0–9999 的整数";
   return e;
 }
 

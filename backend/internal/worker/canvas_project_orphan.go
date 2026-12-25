@@ -7,6 +7,7 @@ import (
 
 	"go.uber.org/zap"
 
+	"lingdong-api/internal/collab/projectcleanup"
 	"lingdong-api/internal/db"
 	"lingdong-api/internal/model"
 	"lingdong-api/internal/pkg/logger"
@@ -37,35 +38,11 @@ func (j *CanvasProjectOrphanJob) Run(ctx context.Context) error {
 	if gdb == nil {
 		return nil
 	}
-	var total int64
-
-	// 1. 项目已删除的协作域数据：任务/路径/输出/成员/聊天/文档 Room/同步调用。
-	for _, item := range []struct {
-		model any
-		where string
-	}{
-		{&model.CanvasTask{}, "project_id NOT IN (SELECT id FROM canvas_projects)"},
-		{&model.CanvasTaskBatch{}, "project_id NOT IN (SELECT id FROM canvas_projects)"},
-		{&model.WorkspacePath{}, "project_id NOT IN (SELECT id FROM canvas_projects)"},
-		{&model.ProjectBlob{}, "project_id NOT IN (SELECT id FROM canvas_projects)"},
-		{&model.ProjectOutput{}, "project_id NOT IN (SELECT id FROM canvas_projects)"},
-		{&model.TaskOutbox{}, "project_id NOT IN (SELECT id FROM canvas_projects)"},
-		{&model.ProjectMember{}, "project_id NOT IN (SELECT id FROM canvas_projects)"},
-		{&model.ProjectInvitation{}, "project_id NOT IN (SELECT id FROM canvas_projects)"},
-		{&model.ProjectActivity{}, "project_id NOT IN (SELECT id FROM canvas_projects)"},
-		{&model.ProjectChatMessage{}, "project_id NOT IN (SELECT id FROM canvas_projects)"},
-		{&model.ProjectChatRead{}, "project_id NOT IN (SELECT id FROM canvas_projects)"},
-		{&model.DocUpdate{}, "project_id NOT IN (SELECT id FROM canvas_projects)"},
-		{&model.DocSnapshot{}, "project_id NOT IN (SELECT id FROM canvas_projects)"},
-		{&model.CollabRoom{}, "project_id NOT IN (SELECT id FROM canvas_projects)"},
-		{&model.NodeGenerationGuard{}, "project_id NOT IN (SELECT id FROM canvas_projects)"},
-		{&model.CanvasCall{}, "project_id <> '' AND project_id NOT IN (SELECT id FROM canvas_projects)"},
-	} {
-		res := gdb.WithContext(ctx).Where(item.where).Delete(item.model)
-		if res.Error != nil {
-			return res.Error
-		}
-		total += res.RowsAffected
+	// 1. 项目已删除的协作域数据：与项目删除共用同一份表清单（projectcleanup）。
+	// project_id 为空的用户级 outbox（通知/存储用量事件）不会被清理。
+	total, err := projectcleanup.DeleteOrphans(gdb.WithContext(ctx))
+	if err != nil {
+		return err
 	}
 
 	// 2. 任务消息/回调：所属任务已不存在。

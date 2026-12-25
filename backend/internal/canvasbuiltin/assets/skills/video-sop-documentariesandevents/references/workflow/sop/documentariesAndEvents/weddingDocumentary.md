@@ -79,7 +79,7 @@
 | S2–S3 | [资产设计](skill://video-methods/references/workflow/methods/assetDesign.md) 三（场景） | 只为补拍空镜做地点主视图；人物不做板 |
 | S4 | [镜头设计](skill://video-methods/references/workflow/methods/shotDesign.md) 七；[光与色](skill://video-methods/references/workflow/methods/lightingAndColor.md) 七；[提示词写法](skill://video-methods/references/workflow/methods/promptWriting.md) 一 | 补空镜只写场景、空间、开场状态、光、声音，不写角色与表演；一场婚礼一种色温 |
 | S5 | [画布与交付](skill://video-methods/references/workflow/methods/canvasAndDelivery.md) 三 | 主体是拍摄与剪辑：双机位对齐、同期声挑句、快剪先出 |
-| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 二、九 | 誓言与长辈说话用原声，音乐压在下面让话出来；誓言段拉掉音乐 |
+| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 零、二、九 | 誓言与长辈说话用原声，音乐压在下面让话出来；誓言段拉掉音乐 |
 
 本类目用不上：故事与剧作、表演与动作、分段与装配。
 

@@ -637,18 +637,22 @@ func (s *Service) BackfillMissing(ctx context.Context, since time.Time, limit in
 		AmountCent int64
 	}
 	var list []cand
-	// 判据用「有 recharge 流水 + 无返利行」：流水才是入账事实，订单状态可能被人改过。
-	if err := s.db.WithContext(ctx).Raw(`
-		SELECT o.id, o.user_id, o.amount_cent
-		  FROM orders o
-		 WHERE o.created_at >= ?
-		   AND o.status = ?
-		   AND (o.refund_status IS NULL OR o.refund_status = '')
-		   AND EXISTS (SELECT 1 FROM transactions t
-		                WHERE t.ref_type = 'order' AND t.ref_id = o.id::text AND t.type = ?)
-		   AND NOT EXISTS (SELECT 1 FROM affiliate_rewards r WHERE r.order_id = o.id)
-		 ORDER BY o.id
-		 LIMIT ?`, since, model.OrderPaid, model.TxnRecharge, limit).Scan(&list).Error; err != nil {
+	// 候选判据与对账 Missing 共用 MissingRewardWhere：正常跳过（无邀请人/超笔数等）
+	// 不进候选避免 Scanned 虚高；真正发放仍由下方 RewardTx 逐单行锁强校验兜底。
+	where, args, ok := MissingRewardWhere(ConfigNow())
+	if !ok {
+		return rep, nil
+	}
+	queryArgs := make([]any, 0, len(args)+2)
+	queryArgs = append(queryArgs, since)
+	queryArgs = append(queryArgs, args...)
+	queryArgs = append(queryArgs, limit)
+	if err := s.db.WithContext(ctx).Raw(
+		`SELECT o.id, o.user_id, o.amount_cent
+		   FROM orders o
+		  WHERE o.created_at >= ? AND `+where+`
+		  ORDER BY o.id
+		  LIMIT ?`, queryArgs...).Scan(&list).Error; err != nil {
 		return rep, err
 	}
 	rep.Scanned = int64(len(list))

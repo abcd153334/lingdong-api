@@ -63,9 +63,9 @@
 |---|---|---|
 | S1 | [脚本与口播](skill://video-methods/references/workflow/methods/scriptsAndNarration.md) 一、三、四、八 | 先写逐字稿，再标时间码，再决定切几镜；拆成 8–15 字短句，念一遍计时，超时砍句子不砍信息 |
 | S2–S3 | [资产设计](skill://video-methods/references/workflow/methods/assetDesign.md) 四（角色板）、五、六 | 数字人板重点测"不同动作、景别下认不认得出" |
-| S4 | [分段与装配](skill://video-methods/references/workflow/methods/segmentationAndAssembly.md) 四（一个说话人一个切分点）；[表演与动作](skill://video-methods/references/workflow/methods/actingAndMovement.md) 四、五、六；[声音](skill://video-methods/references/workflow/methods/sound.md) 四、五；[结构规则/minimax_h3](skill://prompt-formats/references/workflow/methods/formatRules/minimaxH3.md) 六 | 一句台词一镜；口型镜不做大动作；每镜 2–5 个微动作（抬眼、点头、手抬起）；产品特写单独出，不和人脸同镜抢焦；锁死同一张脸、同一件衣、同一间屋 |
+| S4 | [分段与装配](skill://video-methods/references/workflow/methods/segmentationAndAssembly.md) 四（一个说话人一个切分点）；[表演与动作](skill://video-methods/references/workflow/methods/actingAndMovement.md) 四、五、六；[声音](skill://video-methods/references/workflow/methods/sound.md) 零、四、五；[结构规则/minimax_h3](skill://prompt-formats/references/workflow/methods/formatRules/minimaxH3.md) 六 | 一句台词一镜；口型镜不做大动作；每镜 2–5 个微动作（抬眼、点头、手抬起）；产品特写单独出，不和人脸同镜抢焦；锁死同一张脸、同一件衣、同一间屋 |
 | S5 | [生成与返修](skill://video-methods/references/workflow/methods/generationAndRevision.md) 一、三 | 先出前 8 秒，不对就停，别往下批量 |
-| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 九；[脚本与口播](skill://video-methods/references/workflow/methods/scriptsAndNarration.md) 六 | 真声优先；TTS 逐句调停顿与重音；字幕与台词逐字对齐；音乐压在人声下 |
+| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 零、九；[脚本与口播](skill://video-methods/references/workflow/methods/scriptsAndNarration.md) 六 | 真声优先；TTS 逐句调停顿与重音；字幕与台词逐字对齐；音乐压在人声下 |
 
 本类目用不上：故事与剧作。
 
@@ -79,7 +79,7 @@
 | S3 | 人物板 + 产品板 | 已采用资产 |
 | S4 | 一句一镜，口型镜与产品镜分开 | 分镜提示词 |
 | S5 | 前 8 秒先跑通再批量；证据镜实拍叠入 | 粗剪 |
-| S6 | 配音、字幕、混音 | 混音版 |
+| S6 | 按声音方案补齐、字幕、混音 | 混音版 |
 | S7 | 按第八节验收；静音只看字幕测一遍 | 主版 + 开头变体 |
 
 ## 八、验收清单

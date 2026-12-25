@@ -15,11 +15,11 @@ func TestExtractMaskAliasesAndConfiguredField(t *testing.T) {
 		wantMask  string
 		forbidKey string
 	}{
-		{"默认字段 mask_url", "", `{"model":"m","prompt":"p","mask_url":"` + u + `"}`, u, "mask_url"},
-		{"别名 mask", "", `{"model":"m","prompt":"p","mask":"` + u + `"}`, u, "mask"},
+		{"默认字段 mask", "", `{"model":"m","prompt":"p","mask":"` + u + `"}`, u, "mask"},
+		{"兼容名 mask_url", "", `{"model":"m","prompt":"p","mask_url":"` + u + `"}`, u, "mask_url"},
 		{"配置字段 mask", "mask", `{"model":"m","prompt":"p","mask":"` + u + `"}`, u, "mask"},
 		{"配置字段自定义", "mask_image", `{"model":"m","prompt":"p","mask_image":"` + u + `"}`, u, "mask_image"},
-		{"历史别名在自定义配置下也剥离", "mask_image", `{"model":"m","prompt":"p","mask_url":"` + u + `"}`, u, "mask_url"},
+		{"兼容名在自定义配置下也剥离", "mask_image", `{"model":"m","prompt":"p","mask_url":"` + u + `"}`, u, "mask_url"},
 		{"同值多键允许", "mask", `{"model":"m","prompt":"p","mask":"` + u + `","mask_url":"` + u + `"}`, u, "mask_url"},
 		{"null 仅剥离", "mask", `{"model":"m","prompt":"p","mask":null}`, "", "mask"},
 		{"未传蒙版原样返回", "mask", `{"model":"m","prompt":"p"}`, "", ""},

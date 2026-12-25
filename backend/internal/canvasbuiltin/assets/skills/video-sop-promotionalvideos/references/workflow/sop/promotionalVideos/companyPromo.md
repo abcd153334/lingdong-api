@@ -66,7 +66,7 @@
 | S2–S3 | [资产设计](skill://video-methods/references/workflow/methods/assetDesign.md) 一、二、四；[光与色](skill://video-methods/references/workflow/methods/lightingAndColor.md) 七 | 只给需要生成的空镜场景做板；同一栋楼不同时段分开记状态 |
 | S4 | [镜头设计](skill://video-methods/references/workflow/methods/shotDesign.md) 一、二、七；[分段与装配](skill://video-methods/references/workflow/methods/segmentationAndAssembly.md) 二；[光与色](skill://video-methods/references/workflow/methods/lightingAndColor.md) 四 | 只为空镜、转场、氛围写提示词；证据镜头优先于美感镜头 |
 | S5 | [画布与交付](skill://video-methods/references/workflow/methods/canvasAndDelivery.md) 三；[生成与返修](skill://video-methods/references/workflow/methods/generationAndRevision.md) | 实拍为主线，生成只补缺口 |
-| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 六、九；[脚本与口播](skill://video-methods/references/workflow/methods/scriptsAndNarration.md) 六 | 解说、音乐、音效三层分开；展会版做无解说版 |
+| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 零、六、九；[脚本与口播](skill://video-methods/references/workflow/methods/scriptsAndNarration.md) 六 | 解说、音乐、音效三层分开；展会版做无解说版 |
 
 本类目用不上：故事与剧作、表演与动作的主档与群戏。
 

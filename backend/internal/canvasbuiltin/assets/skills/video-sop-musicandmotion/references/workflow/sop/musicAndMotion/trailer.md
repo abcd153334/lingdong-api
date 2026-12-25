@@ -65,9 +65,9 @@
 |---|---|---|
 | S1 | [故事与剧作](skill://video-methods/references/workflow/methods/storyDevelopment.md) 七（悬念） | 先写信息红线表（给 / 藏 / 误导），再写三幕意图各一句；预告卖的是一个具体的问题 |
 | S2–S3 | [资产设计](skill://video-methods/references/workflow/methods/assetDesign.md) 六 | 沿用正片已采用资产，不重做；主角在第二幕像换了个人是最致命的失败 |
-| S4 | [镜头设计](skill://video-methods/references/workflow/methods/shotDesign.md) 二、七；[分段与装配](skill://video-methods/references/workflow/methods/segmentationAndAssembly.md) 七；[声音](skill://video-methods/references/workflow/methods/sound.md) 五 | 只写补镜；从正片挑"最宽的"给第一幕、"最动的"给第二幕；一句台词截断成切点 |
+| S4 | [镜头设计](skill://video-methods/references/workflow/methods/shotDesign.md) 二、七；[分段与装配](skill://video-methods/references/workflow/methods/segmentationAndAssembly.md) 七；[声音](skill://video-methods/references/workflow/methods/sound.md) 零、五 | 只写补镜；从正片挑"最宽的"给第一幕、"最动的"给第二幕；一句台词截断成切点 |
 | S5 | [画布与交付](skill://video-methods/references/workflow/methods/canvasAndDelivery.md) 三 | 先定曲，再按曲剪 |
-| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 六、九 | 标题卡落点对到最响的一击；旁白与配乐分开 |
+| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 零、六、九 | 标题卡落点对到最响的一击；旁白与配乐分开 |
 
 本类目用不上：脚本与口播的证据链。
 

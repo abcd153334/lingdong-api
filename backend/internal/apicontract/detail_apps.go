@@ -93,6 +93,40 @@ var detailApps = map[string]Detail{
 		TrialRisk: RiskSafe,
 	},
 
+	"apps.ads": {
+		Params: []Param{
+			path("slug", "应用标识（终端内置的那个串，不是应用名称）"),
+		},
+		Returns: []Return{
+			ret("ads[].id", TypeInteger, "广告 ID"),
+			ret("ads[].slot", TypeString, "广告位：`home_top_banner`（顶部通栏）/ `home_create_cards`（新建项目卡片）"),
+			ret("ads[].title", TypeString, "标题与管理名称，同时作为图片 alt"),
+			ret("ads[].image_url", TypeString, "图片地址（`/api/icons/` 规则地址，终端按当前 API 基址重基）"),
+			ret("ads[].image_width", TypeInteger, "图片自然宽；未知为 0"),
+			ret("ads[].image_height", TypeInteger, "图片自然高；未知为 0"),
+			ret("ads[].link_type", TypeString, "链接类型：`none` / `external` / `internal`"),
+			ret("ads[].link_url", TypeString, "外链 http(s) 或内链白名单路径；`none` 时为空串"),
+			ret("ads[].open_mode", TypeString, "打开方式：`new` / `same`"),
+			ret("ads[].platforms", TypeString, "目标平台：`all` / `web` / `desktop`，终端按自身平台过滤"),
+			ret("ads[].sort_order", TypeInteger, "排序值，越小越靠前；同值按 id 升序"),
+		},
+		Errors: []ErrCode{
+			errCode("app_not_found", "该标识不存在；标识格式不合法也返回此码（不区分，避免枚举）"),
+			errCode("rate_limited", "单 IP 请求过于频繁"),
+			errCode("internal_error", "服务端异常"),
+		},
+		RespExample: map[string]any{
+			"ads": []any{map[string]any{
+				"id": 12, "slot": "home_top_banner", "title": "首页顶部活动",
+				"image_url": "https://api.example.com/api/icons/u/abc",
+				"image_width": 1920, "image_height": 240,
+				"link_type": "external", "link_url": "https://example.com/activity",
+				"open_mode": "new", "platforms": "all", "sort_order": 0,
+			}},
+		},
+		TrialRisk: RiskSafe,
+	},
+
 	"apps.release": {
 		Params: []Param{
 			path("slug", "应用标识（终端内置的那个串，不是应用名称）"),

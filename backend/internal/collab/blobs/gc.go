@@ -275,7 +275,8 @@ type BucketSweepResult struct {
 	Skipped   int
 }
 
-// SweepOrphanBlobObjects 扫描当前激活云桶的 blobs/ 前缀，把无 DB 行的老对象登记为墓碑行。
+// SweepOrphanBlobObjects 扫描当前激活存储位置（云桶或本地目录）的 blobs/ 前缀，
+// 把无 DB 行的老对象登记为墓碑行。
 //
 // 不直接删对象：先 INSERT 墓碑行（ON CONFLICT DO NOTHING）占住 sha，
 // 并发 Put 遇到墓碑会等待清理后再上传，避免“桶扫描删掉刚被并发写入并即将建行的对象”。
@@ -285,10 +286,6 @@ func (s *Service) SweepOrphanBlobObjects(ctx context.Context, opts BucketSweepOp
 	st, err := storage.Active()
 	if err != nil {
 		return out, err
-	}
-	// 本地后端不做列表对账；云后端必须有 bucket 才能对齐 blobs 表定位三元组。
-	if strings.TrimSpace(st.Bucket()) == "" {
-		return out, nil
 	}
 	lister, ok := st.(storage.Lister)
 	if !ok {

@@ -77,7 +77,7 @@
 | S2–S3 | — | 只做场地主视图（需要补空镜时）与字幕卡模板；人物不做板 |
 | S4 | [光与色](skill://video-methods/references/workflow/methods/lightingAndColor.md) 七；[提示词写法](skill://video-methods/references/workflow/methods/promptWriting.md) 二 | 只给空镜、桌面插入写提示词；与现场同一套光、同一色温；每条注明"补拍"或"插入"，不冒充现场 |
 | S5 | [画布与交付](skill://video-methods/references/workflow/methods/canvasAndDelivery.md) 三 | 主线是剪辑：多机位对齐、跳剪、去口癖与长停顿 |
-| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 九；[脚本与口播](skill://video-methods/references/workflow/methods/scriptsAndNarration.md) 六 | 原声不换配音；响度统一；关键词高亮，不做满屏花字 |
+| S6 | [声音](skill://video-methods/references/workflow/methods/sound.md) 零、九；[脚本与口播](skill://video-methods/references/workflow/methods/scriptsAndNarration.md) 六 | 原声不换配音；响度统一；关键词高亮，不做满屏花字 |
 
 本类目用不上：故事与剧作、资产设计的角色部分、表演与动作。
 

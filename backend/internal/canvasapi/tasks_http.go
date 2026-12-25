@@ -17,7 +17,17 @@ import (
 	"lingdong-api/internal/model"
 	"lingdong-api/internal/pkg/errs"
 	"lingdong-api/internal/pkg/response"
+	"lingdong-api/internal/service/storageusage"
 )
+
+// checkProjectStorageTaskGate 预检项目 owner 的云端存储容量：未开通/已满/超额拒绝创建落文件任务。
+func checkProjectStorageTaskGate(ctx context.Context, projectID string) error {
+	ownerID, err := acl.OwnerUserID(db.DB, projectID)
+	if err != nil {
+		return err
+	}
+	return storageusage.CheckCanStartStorageTask(ctx, ownerID)
+}
 
 func taskService() *tasks.Service {
 	return &tasks.Service{
@@ -149,6 +159,11 @@ func createGenerationBatch(c *gin.Context) {
 			response.OK(c, existing)
 			return
 		}
+	}
+	// 存储容量预检：在发布参考素材与冻结计费之前拒绝，避免「扣费后无法落盘」。
+	if err := checkProjectStorageTaskGate(c.Request.Context(), acc.Project.ID); err != nil {
+		failErr(c, err)
+		return
 	}
 	// 媒体任务：创建批次前发布参考素材并回写已发布 URL，
 	// 让定价（含参考素材时长）与执行器拿到同一份参数快照。

@@ -51,6 +51,9 @@ const (
 	ActionAppNoticeCreate  = "app.notice.create"
 	ActionAppNoticeUpdate  = "app.notice.update"
 	ActionAppNoticeDelete  = "app.notice.delete"
+	ActionAppAdCreate      = "app.ad.create"
+	ActionAppAdUpdate      = "app.ad.update"
+	ActionAppAdDelete      = "app.ad.delete"
 	ActionAppReleaseCreate = "app.release.create"
 	ActionAppReleaseUpdate = "app.release.update"
 	ActionAppReleaseStatus = "app.release.status"
@@ -228,6 +231,7 @@ var AllowedActions = []string{
 	ActionAppBrandUpdate,
 	ActionAppBrandDocUpdate,
 	ActionAppNoticeCreate, ActionAppNoticeUpdate, ActionAppNoticeDelete,
+	ActionAppAdCreate, ActionAppAdUpdate, ActionAppAdDelete,
 	ActionAppReleaseCreate, ActionAppReleaseUpdate, ActionAppReleaseStatus, ActionAppReleaseDelete,
 	ActionAppMaintenance,
 	ActionAppContentPluginUpdate, ActionAppContentAssetUpload,

@@ -15,6 +15,7 @@ import (
 	"lingdong-api/internal/pkg/errs"
 	"lingdong-api/internal/pkg/response"
 	"lingdong-api/internal/pkg/ulid"
+	"lingdong-api/internal/service/storageusage"
 )
 
 // projectRow 是 `canvas_projects` 的行类型（别名，避免各处重复写 model. 前缀）。
@@ -364,6 +365,14 @@ func deleteProject(c *gin.Context) {
 
 // failErr 把 errs.Def 与内部错误分开处理。
 func failErr(c *gin.Context, err error) {
+	if errors.Is(err, storageusage.ErrStorageDisabled) {
+		response.FailDefMsg(c, errs.StorageDisabled, storageusage.FormatQuotaMessage(err, 0))
+		return
+	}
+	if errors.Is(err, storageusage.ErrQuotaExceeded) {
+		response.FailDefMsg(c, errs.CanvasStorageQuota, storageusage.FormatQuotaMessage(err, 0))
+		return
+	}
 	var def errs.Def
 	if errors.As(err, &def) {
 		response.FailDef(c, def)

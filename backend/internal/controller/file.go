@@ -19,6 +19,7 @@ import (
 	"lingdong-api/internal/pkg/siteurl"
 	"lingdong-api/internal/pkg/uploadcfg"
 	"lingdong-api/internal/relay"
+	"lingdong-api/internal/service/storageusage"
 	"lingdong-api/internal/service/upload"
 )
 
@@ -354,6 +355,25 @@ func uploadFailDefOf(err error) errs.Def {
 		return errs.StorageDisabled
 	case errors.Is(err, upload.ErrLongTermQuotaExceeded):
 		return errs.StorageQuotaExceeded
+	case errors.Is(err, upload.ErrLongTermInUse):
+		return errs.StorageFileInUse
 	}
 	return errs.Internal
+}
+
+// failUploadErr 输出上传域错误：配额/来源占用使用动态文案，其余沿用 Def 文案。
+func failUploadErr(c *gin.Context, err error) {
+	def := uploadFailDefOf(err)
+	switch {
+	case errors.Is(err, upload.ErrLongTermQuotaExceeded):
+		response.FailDefMsg(c, def, storageusage.FormatQuotaMessage(err, 0))
+	case errors.Is(err, upload.ErrLongTermInUse):
+		msg := def.Message
+		if err != nil && err.Error() != "" {
+			msg = err.Error()
+		}
+		response.FailDefMsg(c, def, msg)
+	default:
+		response.FailDef(c, def)
+	}
 }

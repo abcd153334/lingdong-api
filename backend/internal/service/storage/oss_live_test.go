@@ -117,7 +117,9 @@ func TestOSSLiveDeleteVerified(t *testing.T) {
 		MinAge:   time.Nanosecond, // 刚写入的对象也要进入候选，才能验证「dry-run 不删」
 		Limit:    10,
 		DryRun:   true,
-		Exists:   func(context.Context, string, []string) (map[string]bool, error) { return map[string]bool{}, nil },
+		Exists: func(context.Context, string, string, []string) (map[string]bool, error) {
+			return map[string]bool{}, nil
+		},
 	})
 	if err != nil {
 		t.Fatalf("对账失败: %v", err)
