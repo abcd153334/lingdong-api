@@ -64,28 +64,64 @@ func worksPackageDB(t *testing.T) *gorm.DB {
 	return gdb
 }
 
-// TestPackageExcludedRules 断言排除规则与桌面 `works-package.ts` 逐条一致。
+// TestPackageExcludedRules 断言统一包规范的工作区排除规则（与桌面 package-format.ts 对齐）。
 func TestPackageExcludedRules(t *testing.T) {
 	excluded := []string{"Thumbs.db", ".DS_Store", "auth.json", "auth-token.json", "user.session", "run.log", "a.bak", "a.orig", "a.rej", "a.tmp"}
 	for _, name := range excluded {
-		if !packageExcludedFile(name) {
+		if !isExcludedWorkspaceRelPath(name) {
 			t.Errorf("%s 必须排除（凭证/会话/临时物不得进公开包）", name)
 		}
 	}
-	kept := []string{"project.json", "画布1.json", "auth.md", "session.json", "note.txt"}
+	kept := []string{"画布1.json", "assets/n1/a.png", "assets/n1/auth.md", "note.txt"}
 	for _, name := range kept {
-		if packageExcludedFile(name) {
+		if isExcludedWorkspaceRelPath(name) {
 			t.Errorf("%s 不应被排除", name)
 		}
 	}
-	if !packageExcludedRel(".agent/session.json") {
+	if !isExcludedWorkspaceRelPath(".agent/session.json") {
 		t.Error(".agent 目录下的文件必须排除")
 	}
-	if !packageExcludedRel("sub/logs/run.json") {
+	if !isExcludedWorkspaceRelPath(".preview/x.json") {
+		t.Error(".preview 目录下的文件必须排除")
+	}
+	if !isExcludedWorkspaceRelPath("sub/logs/run.json") {
 		t.Error("任意层级的 logs 目录必须排除")
 	}
-	if packageExcludedRel("sub/keep.json") {
+	if isExcludedWorkspaceRelPath("sub/keep.json") {
 		t.Error("普通子目录文件不应被排除")
+	}
+	if !isProjectRootArtifactName("thumbs") || !isProjectRootArtifactName("llm-chat") || !isProjectRootArtifactName("media-queue") {
+		t.Error("项目根运行期目录必须视为非公开产物")
+	}
+	if isProjectRootArtifactName("canvas") {
+		t.Error("canvas 不是私有产物")
+	}
+}
+
+func TestWorkPackageLayout(t *testing.T) {
+	cases := []struct {
+		entries []string
+		want    string
+	}{
+		{[]string{"works-package.json", "project.json", "canvas/a.json"}, "v2"},
+		{[]string{"project.json", "画布1.json", "assets/a.png"}, "flat"},
+		{[]string{"project.json", "画布1.json", "canvas/readme.md"}, "flat"},
+		{[]string{"project.json", "canvas/画布1.json", "canvas/assets/a.png", "thumbs/a.png", "llm-chat/s.json"}, "prefixed"},
+		{[]string{"project.json"}, "unknown"},
+	}
+	for _, c := range cases {
+		if got := workPackageLayout(c.entries); got != c.want {
+			t.Errorf("layout(%v)=%s want %s", c.entries, got, c.want)
+		}
+	}
+	if _, ok := normalizeWorkPackagePath("../a.json"); ok {
+		t.Error("穿越路径必须拒绝")
+	}
+	if _, ok := normalizeWorkPackagePath("canvas/CON.png"); ok {
+		t.Error("Windows 保留名必须拒绝")
+	}
+	if got, _ := normalizeWorkPackagePath("canvas//assets\\a.png"); got != "canvas/assets/a.png" {
+		t.Errorf("路径归一化错误：%q", got)
 	}
 }
 

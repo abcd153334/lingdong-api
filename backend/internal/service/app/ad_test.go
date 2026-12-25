@@ -70,41 +70,29 @@ func TestNormalizeAdRejectsInvalidFields(t *testing.T) {
 	}
 }
 
-func TestNormalizeAdTopBannerAspectRatio(t *testing.T) {
-	// 未知宽高（0/0）跳过比例校验，取 1.5/16 边界必须放行。
-	ok := []func() AdInput{
-		func() AdInput { in := topAd(); in.ImageWidth, in.ImageHeight = 0, 0; return in },
-		func() AdInput { in := topAd(); in.ImageWidth, in.ImageHeight = 1500, 1000; return in },
-		func() AdInput { in := topAd(); in.ImageWidth, in.ImageHeight = 1600, 100; return in },
-		// 卡片位不受顶部比例限制。
-		func() AdInput { in := cardAd(); in.ImageWidth, in.ImageHeight = 300, 600; return in },
+func TestNormalizeAdAcceptsAnyImageDimensions(t *testing.T) {
+	// 广告图片比例与尺寸由管理员自行决定：服务端不校验、不拒绝、不归一。
+	cases := []struct {
+		name string
+		slot string
+		w, h int
+	}{
+		{"顶部通栏极端竖图", "home_top_banner", 100, 1200},
+		{"顶部通栏极端横图", "home_top_banner", 9000, 1},
+		{"顶部通栏正方形", "home_top_banner", 100, 100},
+		{"顶部通栏未知宽高", "home_top_banner", 0, 0},
+		{"卡片位仅宽", "home_create_cards", 300, 0},
+		{"卡片位超大尺寸", "home_create_cards", 5000, 100},
 	}
-	for i, build := range ok {
-		if _, msg := NormalizeAd(build()); msg != "" {
-			t.Errorf("用例 %d 应通过，实际 %q", i, msg)
-		}
-	}
-	bad := [][2]int{{1499, 1000}, {1601, 100}}
-	for _, wh := range bad {
+	for _, c := range cases {
 		in := topAd()
-		in.ImageWidth, in.ImageHeight = wh[0], wh[1]
-		if _, msg := NormalizeAd(in); msg != "顶部通栏图片宽高比需在 1.5:1 到 16:1 之间" {
-			t.Errorf("越界比例 %v 应拒绝，实际 %q", wh, msg)
-		}
-	}
-}
-
-func TestNormalizeAdNormalizesImageSize(t *testing.T) {
-	// 只给一边或越界（>4096）一律归零成未知，不阻断保存也不下发脏比例。
-	for _, wh := range [][2]int{{300, 0}, {0, 200}, {5000, 100}, {0, 0}} {
-		in := cardAd()
-		in.ImageWidth, in.ImageHeight = wh[0], wh[1]
+		in.Slot, in.ImageWidth, in.ImageHeight = c.slot, c.w, c.h
 		got, msg := NormalizeAd(in)
 		if msg != "" {
-			t.Fatalf("宽高 %v 应通过，实际 %q", wh, msg)
+			t.Errorf("%s 应通过，实际 %q", c.name, msg)
 		}
-		if got.ImageWidth != 0 || got.ImageHeight != 0 {
-			t.Errorf("宽高 %v 应归零，实际 %dx%d", wh, got.ImageWidth, got.ImageHeight)
+		if got.ImageWidth != c.w || got.ImageHeight != c.h {
+			t.Errorf("%s 宽高应原样保留，实际 %dx%d", c.name, got.ImageWidth, got.ImageHeight)
 		}
 	}
 }

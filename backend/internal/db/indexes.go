@@ -52,6 +52,11 @@ var indexes = []struct {
 		sql:  `CREATE INDEX IF NOT EXISTS idx_canvas_projects_app ON canvas_projects (app_id, updated_at DESC)`,
 	},
 	{
+		// 项目导入映射：按项目反查清理与审计。
+		name: "idx_canvas_work_imports_project",
+		sql:  `CREATE INDEX IF NOT EXISTS idx_canvas_work_imports_project ON canvas_work_imports (project_id)`,
+	},
+	{
 		// 助手运行流：按 runId 定位 canvas_tasks（params->>'runId'），避免终态恢复全表扫描。
 		name: "idx_canvas_tasks_run_id",
 		sql:  `CREATE INDEX IF NOT EXISTS idx_canvas_tasks_run_id ON canvas_tasks ((params->>'runId')) WHERE params ? 'runId'`,

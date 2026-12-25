@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -158,42 +159,87 @@ func serveWorkAssetFile(c *gin.Context, asset *model.WorkAsset, cacheControl str
 //
 // 中断必须留日志：只 `_, _ = io.Copy` 时，上游/客户端任一环断开都表现为
 // 「响应头正常、body 空或半截」，前端只看到视频加载失败，现场无从排查。
-func copyAsset(c *gin.Context, rc io.Reader) {
-	if _, err := io.Copy(c.Writer, rc); err != nil {
+func copyAsset(c *gin.Context, rc io.Reader) (int64, error) {
+	written, err := io.Copy(c.Writer, rc)
+	if err != nil {
 		logger.WithRequestID(c.GetString("request_id")).Warn("作品资产流式输出中断", zap.Error(err))
 	}
+	return written, err
 }
 
 // WorksDownload 处理 GET/HEAD /api/apps/:slug/works/:wid/download（项目包）。
+// 支持 ETag/If-Range/Range 断点续传；仅无 Range 的完整 200 下载成功写完全部字节后累计 clone_count。
 func WorksDownload(c *gin.Context) {
 	a, ok := publicAppOf(c)
 	if !ok {
 		return
 	}
 	work, asset, err := service.DownloadProject(
-		c.Request.Context(), db.DB, a.ID, c.Param("wid"), c.Request.Method != http.MethodHead,
+		c.Request.Context(), db.DB, a.ID, c.Param("wid"), false,
 	)
 	if err != nil {
 		failWork(c, err)
 		return
 	}
 	ref := storage.Ref{Backend: asset.StorageBackend, Bucket: asset.StorageBucket, Key: asset.StorageKey}
+	etag := `"` + asset.SHA256 + `"`
 	c.Header("Content-Type", "application/zip")
-	c.Header("Content-Length", strconv.FormatInt(asset.SizeBytes, 10))
 	c.Header("Content-Disposition", attachmentDisposition(work.Title, work.ID+".zip"))
 	c.Header("Cache-Control", "no-store")
+	c.Header("Accept-Ranges", "bytes")
+	c.Header("ETag", etag)
 	if c.Request.Method == http.MethodHead {
+		c.Header("Content-Length", strconv.FormatInt(asset.SizeBytes, 10))
 		c.Status(http.StatusOK)
 		return
 	}
-	rc, _, err := storage.OpenRef(c.Request.Context(), ref)
+
+	rangeHeader := strings.TrimSpace(c.GetHeader("Range"))
+	if rangeHeader != "" {
+		if ifRange := strings.TrimSpace(c.GetHeader("If-Range")); ifRange != "" && ifRange != etag {
+			rangeHeader = ""
+		}
+	}
+	if rangeHeader != "" {
+		start, length, ok := parseRange(rangeHeader, asset.SizeBytes)
+		if !ok {
+			c.Header("Content-Range", fmt.Sprintf("bytes */%d", asset.SizeBytes))
+			c.Status(http.StatusRequestedRangeNotSatisfiable)
+			return
+		}
+		rc, err := storage.OpenRangeRef(c.Request.Context(), ref, start, length)
+		if err == nil {
+			defer rc.Close()
+			c.Header("Content-Length", strconv.FormatInt(length, 10))
+			c.Header("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, start+length-1, asset.SizeBytes))
+			c.Status(http.StatusPartialContent)
+			_, _ = copyAsset(c, rc)
+			return
+		}
+		// 后端不支持 Range（或范围读取失败）：回落完整 200
+		if !errors.Is(err, storage.ErrRangeUnsupported) {
+			response.FailDef(c, errs.StorageUnavailable)
+			return
+		}
+	}
+
+	rc, size, err := storage.OpenRef(c.Request.Context(), ref)
 	if err != nil {
 		response.FailDef(c, errs.StorageUnavailable)
 		return
 	}
 	defer rc.Close()
+	if size <= 0 {
+		size = asset.SizeBytes
+	}
+	c.Header("Content-Length", strconv.FormatInt(asset.SizeBytes, 10))
 	c.Status(http.StatusOK)
-	copyAsset(c, rc)
+	written, copyErr := copyAsset(c, rc)
+	if copyErr == nil && written == asset.SizeBytes {
+		if err := service.IncrementCloneCountTx(db.DB.WithContext(c.Request.Context()), a.ID, work.ID); err != nil {
+			logger.WithRequestID(c.GetString("request_id")).Warn("作品下载计数失败", zap.Error(err))
+		}
+	}
 }
 
 // attachmentDisposition 同时给 ASCII 回退与 RFC 5987 中文名。

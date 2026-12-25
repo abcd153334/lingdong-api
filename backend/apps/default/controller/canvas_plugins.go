@@ -138,6 +138,8 @@ type canvasPluginCommitReq struct {
 	Confirm bool   `json:"confirm"`
 	Force   bool   `json:"force"`
 	IconURL string `json:"iconUrl"`
+	// Agents 是技能安装作用域覆盖（非空；仅技能包允许）。
+	Agents []string `json:"agents,omitempty"`
 }
 
 // CanvasPluginCommit POST /plugin-packages/commit —— 复核并写安装记录。
@@ -149,7 +151,7 @@ func CanvasPluginCommit(c *gin.Context) {
 		return
 	}
 	key, replaced, err := service.CommitCanvasPlugin(
-		c.Request.Context(), db.DB, userID, req.Token, req.Confirm, req.Force, req.IconURL,
+		c.Request.Context(), db.DB, userID, req.Token, req.Confirm, req.Force, req.IconURL, req.Agents...,
 	)
 	if err != nil {
 		failCanvasPlugin(c, err)

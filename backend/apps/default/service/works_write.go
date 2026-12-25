@@ -339,6 +339,7 @@ func hardDeleteWork(ctx context.Context, gdb *gorm.DB, w *dm.Work) error {
 	if err != nil {
 		return err
 	}
+	CleanupWorkUploadSessions(ctx, gdb, w.ID)
 	for _, a := range assets {
 		deleteRef(ctx, storage.Ref{Backend: a.StorageBackend, Bucket: a.StorageBucket, Key: a.StorageKey})
 	}

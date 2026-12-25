@@ -8,7 +8,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -32,9 +31,9 @@ import (
 	appsvc "lingdong-api/internal/service/app"
 )
 
-// 本文件实现「从画布工作区发布作品」：打包 → 建草稿 → 写入项目资产。
-//
-// 工作区真相是路径索引 + 内容寻址 blob（workspace_paths / blobs），打包直接流式读 blob。
+// 本文件实现「从画布工作区发布作品」：分页读取工作区路径 → 打成 canonical v2 包
+// （project.json + canvas/** + works-package.json）→ 建草稿 → 写入三件资产。
+// 进度通过同请求 SSE 输出；非 SSE 客户端保持旧 JSON 响应。
 
 // packageWorkInput 是请求体（与 works 草稿字段同名，线格式 snake_case）。
 type packageWorkInput struct {
@@ -46,43 +45,6 @@ type packageWorkInput struct {
 	// 封面与演示视频在工作区内的相对路径。
 	CoverPath string `json:"cover_path"`
 	VideoPath string `json:"video_path"`
-}
-
-// 排除规则与桌面 `works-package.ts` 逐条对齐：`.agent` 是助手本地会话，不随作品公开；
-// `auth*.json` / `*.session` 是凭证与会话文件，绝不能进公开包。
-var (
-	packageExcludedDirs     = map[string]bool{".git": true, "node_modules": true, "logs": true, "tmp": true, ".cache": true, ".works-upload": true, ".agent": true}
-	packageExcludedFiles    = map[string]bool{"Thumbs.db": true, ".DS_Store": true}
-	packageExcludedSuffixes = []string{".log", ".bak", ".orig", ".rej", ".tmp"}
-)
-
-func packageExcludedFile(name string) bool {
-	if packageExcludedFiles[name] {
-		return true
-	}
-	if strings.HasPrefix(name, "auth") && strings.HasSuffix(name, ".json") {
-		return true
-	}
-	if strings.Contains(name, ".session") {
-		return true
-	}
-	for _, suffix := range packageExcludedSuffixes {
-		if strings.HasSuffix(name, suffix) {
-			return true
-		}
-	}
-	return false
-}
-
-// packageExcludedRel 按路径各段判断。
-func packageExcludedRel(rel string) bool {
-	segments := strings.Split(rel, "/")
-	for i, seg := range segments {
-		if i < len(segments)-1 && packageExcludedDirs[seg] {
-			return true
-		}
-	}
-	return packageExcludedFile(segments[len(segments)-1])
 }
 
 // packagedZip 是打完的包；调用方负责在用完后调 cleanup。
@@ -101,6 +63,17 @@ func (z *packagedZip) cleanup() {
 	}
 }
 
+func workPackageErrorDef(err error) errs.Def {
+	var def errs.Def
+	if errors.As(err, &def) {
+		return def
+	}
+	if mapped := worksvc.WorkErrDef(err); mapped != errs.Internal {
+		return mapped
+	}
+	return errs.Internal
+}
+
 // packageWorkFromWorkspace POST /api/canvas/projects/:pid/works/package
 func packageWorkFromWorkspace(c *gin.Context) {
 	ctx := c.Request.Context()
@@ -114,31 +87,58 @@ func packageWorkFromWorkspace(c *gin.Context) {
 	if !jsonBody(c, &in) {
 		return
 	}
-
-	// 作品只属于默认应用（唯一注册 works 用户面的应用模块），不接受客户端指定 slug。
 	app, err := appsvc.AppBySlug(ctx, defaultapp.New().Slug())
 	if err != nil {
 		response.FailDef(c, errs.AppNotFound)
 		return
 	}
-
 	ownerID, err := acl.OwnerUserID(db.DB, p.ID)
 	if err != nil {
 		failErr(c, err)
 		return
 	}
-	// 打包前刷新 project.json 投影（确保包含最新名称/设置）。
-	if err := syncProjectJson(p, ownerID); err != nil {
-		fail(c, err)
-		return
+
+	var sse *worksSSE
+	if wantsWorksSSE(c) {
+		sse = startWorksSSE(c)
+		sse.progress("preparing", 0, 0, 0, 0, 0)
+		defer sse.close()
+	}
+	fail := func(err error) {
+		if sse != nil {
+			def := workPackageErrorDef(err)
+			if def == errs.Internal {
+				logger.WithRequestID(gateway.RequestIDOf(c)).Error("作品打包失败", zap.String("path", c.Request.URL.Path), zap.Error(err))
+			}
+			sse.fail(def)
+			return
+		}
+		failPackage(c, err)
+	}
+	emit := func(phase string, percent int, bytesDone, bytesTotal int64, filesDone, filesTotal int) {
+		if sse != nil {
+			sse.progress(phase, percent, bytesDone, bytesTotal, filesDone, filesTotal)
+		}
 	}
 
-	pkg, err := packageWorkspaceZip(ctx, p.ID)
+	// 打包前刷新 project.json 投影（确保包含最新名称/设置），并传递请求 ctx 以支持取消。
+	if err := syncProjectJsonCtx(ctx, p, ownerID); err != nil {
+		fail(err)
+		return
+	}
+	emit("packaging", 2, 0, 0, 0, 0)
+
+	pkg, err := packageWorkspaceZip(ctx, p.ID, func(percent int, bytesDone, bytesTotal int64, filesDone, filesTotal int) {
+		emit("packaging", 2+percent*43/100, bytesDone, bytesTotal, filesDone, filesTotal)
+	})
 	if err != nil {
-		failPackage(c, err)
+		fail(err)
 		return
 	}
 	defer pkg.cleanup()
+	if ctx.Err() != nil {
+		return
+	}
 
 	draft, err := worksvc.CreateDraft(ctx, db.DB, app.ID, uid, worksvc.CreateDraftInput{
 		Title:          in.Title,
@@ -151,40 +151,72 @@ func packageWorkFromWorkspace(c *gin.Context) {
 		ProjectSHA256:  pkg.sha256,
 	})
 	if err != nil {
-		failPackage(c, err)
+		fail(err)
 		return
+	}
+	cleanupDraft := func() {
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = worksvc.DeleteMine(cleanupCtx, db.DB, app.ID, uid, draft.ID)
 	}
 
+	emit("uploading", 46, 0, pkg.sizeBytes, 0, 3)
 	src, err := os.Open(pkg.path)
 	if err != nil {
-		_ = worksvc.DeleteMine(ctx, db.DB, app.ID, uid, draft.ID)
-		failPackage(c, err)
+		cleanupDraft()
+		fail(err)
 		return
 	}
-	defer src.Close()
-	if _, err := worksvc.PutAsset(ctx, db.DB, app.ID, uid, draft.ID, dm.WorkAssetProject,
-		"zip", src, pkg.sizeBytes, pkg.projectName+".zip", "application/zip"); err != nil {
-		// 草稿已建但项目资产写失败：删掉草稿，避免留下永远提交不了的空壳。
-		_ = worksvc.DeleteMine(ctx, db.DB, app.ID, uid, draft.ID)
-		failPackage(c, err)
+	progressSrc := &workPackageProgressReader{
+		r:     src,
+		total: pkg.sizeBytes,
+		onChange: func(done int64) {
+			emit("uploading", 46+int(done*34/maxInt64(1, pkg.sizeBytes)), done, pkg.sizeBytes, 0, 3)
+		},
+	}
+	_, err = worksvc.PutAsset(ctx, db.DB, app.ID, uid, draft.ID, dm.WorkAssetProject,
+		"zip", progressSrc, pkg.sizeBytes, pkg.projectName+".zip", "application/zip")
+	_ = src.Close()
+	if err != nil {
+		cleanupDraft()
+		fail(err)
+		return
+	}
+	if ctx.Err() != nil {
+		cleanupDraft()
 		return
 	}
 
 	// 封面与演示视频：任一失败都删草稿（提交审核要求三件资产齐全）。
-	for _, asset := range []struct {
+	for index, asset := range []struct {
 		kind string
 		rel  string
 	}{
 		{dm.WorkAssetCover, in.CoverPath},
 		{dm.WorkAssetVideo, in.VideoPath},
 	} {
+		emit("uploading", 82+index*4, 0, 0, index+1, 3)
 		if err := putWorkspaceAsset(ctx, app.ID, uid, p.ID, draft.ID, asset.kind, asset.rel); err != nil {
-			_ = worksvc.DeleteMine(ctx, db.DB, app.ID, uid, draft.ID)
-			failPackage(c, err)
+			cleanupDraft()
+			fail(err)
 			return
 		}
 	}
-
+	if ctx.Err() != nil {
+		cleanupDraft()
+		return
+	}
+	emit("finalizing", 95, pkg.sizeBytes, pkg.sizeBytes, 3, 3)
+	if sse != nil {
+		sse.done(map[string]any{
+			"workId":           draft.ID,
+			"projectName":      pkg.projectName,
+			"schemaVersion":    pkg.schemaVersion,
+			"projectSizeBytes": pkg.sizeBytes,
+			"projectFileCount": pkg.fileCount,
+		})
+		return
+	}
 	response.OK(c, gin.H{
 		"workId":           draft.ID,
 		"projectName":      pkg.projectName,
@@ -192,6 +224,33 @@ func packageWorkFromWorkspace(c *gin.Context) {
 		"projectSizeBytes": pkg.sizeBytes,
 		"projectFileCount": pkg.fileCount,
 	})
+}
+
+func maxInt64(a, b int64) int64 {
+	if a > b {
+		return a
+	}
+	return b
+}
+
+type workPackageProgressReader struct {
+	r        io.Reader
+	total    int64
+	done     int64
+	lastEmit int64
+	onChange func(done int64)
+}
+
+func (r *workPackageProgressReader) Read(p []byte) (int, error) {
+	n, err := r.r.Read(p)
+	if n > 0 {
+		r.done += int64(n)
+		if r.done-r.lastEmit >= 4<<20 || r.done >= r.total {
+			r.lastEmit = r.done
+			r.onChange(r.done)
+		}
+	}
+	return n, err
 }
 
 // putWorkspaceAsset 把工作区里的一个文件写成作品资产（封面 / 演示视频）。
@@ -235,71 +294,171 @@ func failPackage(c *gin.Context, err error) {
 	response.FailDef(c, errs.Internal)
 }
 
-// packageWorkspaceZip 把工作区路径索引里的文件流式打成 zip，并算出 sha256。
-func packageWorkspaceZip(ctx context.Context, pid string) (*packagedZip, error) {
-	items, err := blobService().ListPaths(ctx, pid, "", 5000)
-	if err != nil {
-		return nil, err
-	}
-	projectName, schemaVersion, err := readPackagedProjectMeta(ctx, items)
-	if err != nil {
-		return nil, err
-	}
-	entries := make([]blobs.PathView, 0, len(items))
-	for _, item := range items {
-		if item.Kind == "directory" || packageExcludedRel(item.Path) {
-			continue
+type workPackageItem struct {
+	path   string
+	blobID string
+	size   int64
+	method string
+}
+
+// listWorkspaceForPackage 游标分页取全量工作区路径（不截断），过滤私有路径与 project.json。
+func listWorkspaceForPackage(ctx context.Context, pid string) ([]workPackageItem, *blobs.PathView, error) {
+	svc := blobService()
+	var items []workPackageItem
+	var projectItem *blobs.PathView
+	after := ""
+	for {
+		if ctx.Err() != nil {
+			return nil, nil, ctx.Err()
 		}
-		entries = append(entries, item)
+		page, err := svc.ListPathsAfter(ctx, pid, after, 1000)
+		if err != nil {
+			return nil, nil, err
+		}
+		for i := range page {
+			row := page[i]
+			after = row.Path
+			if row.Kind == "directory" {
+				continue
+			}
+			if row.Path == workPackageProjectName {
+				copyRow := row
+				projectItem = &copyRow
+				continue
+			}
+			if isExcludedWorkspaceRelPath(row.Path) || isProjectRootArtifactName(strings.Split(row.Path, "/")[0]) {
+				continue
+			}
+			clean, ok := normalizeWorkPackagePath(row.Path)
+			if !ok {
+				return nil, nil, workImportInvalid("工作区包含非法路径")
+			}
+			if clean != row.Path {
+				return nil, nil, workImportInvalid("工作区路径未归一化")
+			}
+			items = append(items, workPackageItem{path: clean, blobID: row.BlobID, size: row.Size, method: workPackageCompressionMethod(clean)})
+			if len(items) > worksvc.MaxProjectFiles {
+				return nil, nil, errs.InvalidParam.WithMessage("项目文件数超过上限")
+			}
+		}
+		if len(page) < 1000 {
+			break
+		}
 	}
-	if len(entries) > worksvc.MaxProjectFiles {
-		return nil, errs.InvalidParam.WithMessage(fmt.Sprintf("项目文件数超过上限（%d）", worksvc.MaxProjectFiles))
+	if projectItem == nil {
+		return nil, nil, errs.InvalidParam.WithMessage("项目缺少 project.json")
+	}
+	return items, projectItem, nil
+}
+
+// packageWorkspaceZip 把工作区路径打为 canonical v2 zip（固定时间/排序、媒体 STORE、清单先行）并算 sha256。
+func packageWorkspaceZip(ctx context.Context, pid string, progress func(percent int, bytesDone, bytesTotal int64, filesDone, filesTotal int)) (*packagedZip, error) {
+	items, projectItem, err := listWorkspaceForPackage(ctx, pid)
+	if err != nil {
+		return nil, err
+	}
+	if projectItem.BlobID == "" {
+		return nil, errs.InvalidParam.WithMessage("project.json 不是合法 JSON")
+	}
+	_, projectRC, _, err := blobService().Open(ctx, projectItem.BlobID)
+	if err != nil {
+		return nil, err
+	}
+	projectBytes, readErr := io.ReadAll(io.LimitReader(projectRC, 4<<20))
+	_ = projectRC.Close()
+	if readErr != nil {
+		return nil, readErr
+	}
+	projectName, schemaVersion, err := parsePackagedProjectMeta(projectBytes)
+	if err != nil {
+		return nil, err
+	}
+
+	manifest := workPackageManifest{
+		FormatVersion: workPackageFormatVersion,
+		FileCount:     len(items),
+		Files:         make([]workPackageFileEntry, 0, len(items)),
+	}
+	var totalInput int64
+	for _, item := range items {
+		if _, ok := canonicalWorkPackagePath(item.path); !ok {
+			return nil, workImportInvalid("工作区包含不可打包路径")
+		}
+		manifest.Files = append(manifest.Files, workPackageFileEntry{Path: workPackageCanvasPrefix + item.path, Size: item.size, Method: item.method})
+		totalInput += item.size
+	}
+	manifest.TotalBytes = totalInput
+	manifestBytes, err := json.Marshal(manifest)
+	if err != nil {
+		return nil, errs.Internal
 	}
 
 	tmp, err := os.CreateTemp("", "canvas-works-*.zip")
 	if err != nil {
-		return nil, err
+		return nil, errs.Internal
 	}
 	cleanup := func() {
 		_ = tmp.Close()
 		_ = os.Remove(tmp.Name())
 	}
-
 	hasher := sha256.New()
 	zw := zip.NewWriter(io.MultiWriter(tmp, hasher))
-	// 媒体多为已压缩格式：用最快压缩级别，避免 512MB 上限下把 CPU 打满。
 	zw.RegisterCompressor(zip.Deflate, func(w io.Writer) (io.WriteCloser, error) {
 		return flate.NewWriter(w, flate.BestSpeed)
 	})
-
-	var total int64
-	for _, entry := range entries {
-		w, headerErr := zw.CreateHeader(&zip.FileHeader{Name: entry.Path, Method: zip.Deflate, Modified: time.Now()})
-		if headerErr != nil {
-			_ = zw.Close()
-			cleanup()
-			return nil, headerErr
+	fixedTime := time.Date(1980, 1, 1, 0, 0, 0, 0, time.UTC)
+	abort := func(e error) (*packagedZip, error) {
+		_ = zw.Close()
+		cleanup()
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
 		}
-		if entry.BlobID != "" {
-			_, rc, _, openErr := blobService().Open(ctx, entry.BlobID)
-			if openErr != nil {
-				_ = zw.Close()
-				cleanup()
-				return nil, openErr
-			}
-			n, copyErr := io.Copy(w, rc)
-			_ = rc.Close()
-			total += n
-			if copyErr != nil {
-				_ = zw.Close()
-				cleanup()
-				return nil, copyErr
-			}
+		return nil, e
+	}
+	writeBytes := func(name, method string, body []byte) error {
+		w, err := createZipEntry(zw, name, method, fixedTime)
+		if err != nil {
+			return err
 		}
-		if total > worksvc.MaxProjectBytes {
-			_ = zw.Close()
-			cleanup()
-			return nil, errs.FileTooLarge.WithMessage("项目包超过大小上限")
+		_, err = w.Write(body)
+		return err
+	}
+	if err := writeBytes(workPackageManifestName, "deflate", manifestBytes); err != nil {
+		return abort(err)
+	}
+	if err := writeBytes(workPackageProjectName, "deflate", projectBytes); err != nil {
+		return abort(err)
+	}
+	var doneBytes int64
+	for index, item := range items {
+		if ctx.Err() != nil {
+			return abort(ctx.Err())
+		}
+		if item.blobID == "" {
+			if progress != nil {
+				progress(percentOf(doneBytes, totalInput), doneBytes, totalInput, index+1, len(items))
+			}
+			continue
+		}
+		w, err := createZipEntry(zw, workPackageCanvasPrefix+item.path, item.method, fixedTime)
+		if err != nil {
+			return abort(err)
+		}
+		_, rc, _, openErr := blobService().Open(ctx, item.blobID)
+		if openErr != nil {
+			return abort(openErr)
+		}
+		n, copyErr := io.Copy(w, rc)
+		_ = rc.Close()
+		doneBytes += n
+		if copyErr != nil {
+			return abort(copyErr)
+		}
+		if doneBytes > worksvc.MaxProjectBytes {
+			return abort(errs.FileTooLarge.WithMessage("项目包超过大小上限"))
+		}
+		if progress != nil {
+			progress(percentOf(doneBytes, totalInput), doneBytes, totalInput, index+1, len(items))
 		}
 	}
 	if err := zw.Close(); err != nil {
@@ -316,37 +475,36 @@ func packageWorkspaceZip(ctx context.Context, pid string) (*packagedZip, error) 
 		return nil, err
 	}
 	_ = tmp.Close()
+	if info.Size() > worksvc.MaxProjectBytes {
+		_ = os.Remove(tmp.Name())
+		return nil, errs.FileTooLarge.WithMessage("项目包超过大小上限")
+	}
+	if progress != nil {
+		progress(100, totalInput, totalInput, len(items), len(items))
+	}
 	return &packagedZip{
 		path:          tmp.Name(),
 		sizeBytes:     info.Size(),
 		sha256:        hex.EncodeToString(hasher.Sum(nil)),
 		projectName:   projectName,
 		schemaVersion: schemaVersion,
-		fileCount:     len(entries),
+		fileCount:     len(items),
 	}, nil
 }
 
-// readPackagedProjectMeta 读 project.json 里的作品元信息（与桌面打包同一判据）。
-func readPackagedProjectMeta(ctx context.Context, items []blobs.PathView) (string, int, error) {
-	for _, item := range items {
-		if item.Path != "project.json" {
-			continue
-		}
-		if item.BlobID == "" {
-			return "", 0, errs.InvalidParam.WithMessage("project.json 不是合法 JSON")
-		}
-		_, rc, _, err := blobService().Open(ctx, item.BlobID)
-		if err != nil {
-			return "", 0, err
-		}
-		raw, readErr := io.ReadAll(io.LimitReader(rc, 4<<20))
-		_ = rc.Close()
-		if readErr != nil {
-			return "", 0, readErr
-		}
-		return parsePackagedProjectMeta(raw)
+func percentOf(done, total int64) int {
+	if total <= 0 {
+		return 100
 	}
-	return "", 0, errs.InvalidParam.WithMessage("项目缺少 project.json")
+	return int(done * 100 / total)
+}
+
+func createZipEntry(zw *zip.Writer, name, method string, modified time.Time) (io.Writer, error) {
+	header := &zip.FileHeader{Name: name, Method: zip.Deflate, Modified: modified}
+	if method == "store" {
+		header.Method = zip.Store
+	}
+	return zw.CreateHeader(header)
 }
 
 // parsePackagedProjectMeta 解析 project.json 里的作品元信息（纯函数）。

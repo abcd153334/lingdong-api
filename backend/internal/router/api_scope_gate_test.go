@@ -143,7 +143,7 @@ func TestDeclaredLevelDistribution(t *testing.T) {
 		apicontract.AuthOpen:    27,
 		apicontract.AuthReader:  22,
 		apicontract.AuthWriter:  6,
-		apicontract.AuthSession: 39,
+		apicontract.AuthSession: 43,
 	}
 	for level, n := range want {
 		if got[level] != n {
@@ -160,7 +160,7 @@ func TestDeclaredLevelDistribution(t *testing.T) {
 //
 // 刻意重复一次而不是导出：两个包的期望值同时被改，才说明是真的有意变更；
 // 只改一处会红，这正是我们想要的摩擦。
-const expectedRuleCountForRouter = 94
+const expectedRuleCountForRouter = 98
 
 // TestAnonymousRejectedOnCredentialRequiredRoutes 无凭证访问 reader / session 端点必须 401。
 //

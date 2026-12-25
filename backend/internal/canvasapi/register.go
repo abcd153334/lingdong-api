@@ -166,6 +166,10 @@ func Register(g *gin.RouterGroup) {
 	// ---- 从工作区发布作品（服务端打包；封面/视频仍由客户端上传）----
 	// 独立小桶：打包会读整个工作区并写临时 zip，不能吃画布组的 3000 次/分钟。
 	g.POST("/projects/:pid/works/package", middleware.RateLimitN(10, "works_package"), packageWorkFromWorkspace)
+
+	// ---- 灵感作品拉取到云端（下载项目包 → 解包写工作区/媒体；持久化 work→project 去重映射）----
+	// 独立小桶：下载/解压/写 blob 都是重活，不能吃画布组的普通请求配额。
+	g.POST("/works/:workId/import", middleware.RateLimitN(10, workImportRateName), importWorkToCloud)
 }
 
 // RegisterAdmin 把「云项目」管理接口挂到已鉴权的 `/api/admin` 分组上。

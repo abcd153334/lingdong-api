@@ -47,7 +47,7 @@ import (
 //	Web 开放接口补齐 = 95（+usage.overview/usage.project/files.config/media.ticket/
 //	chat 6 条，均仅会话票）
 //	应用首页广告 = 96（+apps.ads：公开面广告配置，独立缓存策略）
-const expectedRuleCount = 96
+const expectedRuleCount = 100
 
 func TestRuleManifestSize(t *testing.T) {
 	if got := len(apicontract.Rules()); got != expectedRuleCount {
@@ -308,10 +308,10 @@ func TestNotExposedNeverLeaksAdminPaths(t *testing.T) {
 // 两种都不会编译失败。
 func TestPublicPolicyIsOnlyOnOpenAppEndpoints(t *testing.T) {
 	want := map[string]bool{
-		"apps.profile": false,
-		"apps.docs":    false,
-		"apps.notices": false,
-		"apps.ads":     false,
+		"apps.profile":        false,
+		"apps.docs":           false,
+		"apps.notices":        false,
+		"apps.ads":            false,
 		"apps.release":        false,
 		"apps.plugin_catalog": false,
 		"apps.asset":          false,

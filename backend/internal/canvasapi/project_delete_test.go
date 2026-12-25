@@ -52,6 +52,7 @@ func projectDeleteDB(t *testing.T) *gorm.DB {
 		&model.CanvasMediaPendingDelete{},
 		&model.LongTermFile{},
 		// 团队协作新表：项目删除级联清理需要这些表存在。
+		&model.CanvasWorkImport{},
 		&model.ProjectMember{},
 		&model.ProjectInvitation{},
 		&model.ProjectActivity{},
@@ -124,6 +125,11 @@ func TestRemoveProjectCascadeHardDeletesEverything(t *testing.T) {
 	}).Error; err != nil {
 		t.Fatalf("建项目成员失败: %v", err)
 	}
+	if err := gdb.Create(&model.CanvasWorkImport{
+		AppID: 1, UserID: uid, WorkID: "01WORKDELETE0000000000001", ProjectID: pid, CreatedAt: now,
+	}).Error; err != nil {
+		t.Fatalf("建作品导入映射失败: %v", err)
+	}
 	if err := gdb.Create(&model.CanvasTask{
 		ID: "01TASKDELETE000000000001", ProjectID: pid, CreatedBy: uid, PayerUserID: uid,
 		Kind: model.CanvasTaskKindFFmpeg, Status: model.CanvasTaskStatusQueued, CreatedAt: now,
@@ -166,6 +172,7 @@ func TestRemoveProjectCascadeHardDeletesEverything(t *testing.T) {
 	assertRowCount(t, gdb, &model.CanvasTaskCall{}, "task_id = ?", "01TASKDELETE000000000001", 0)
 	assertRowCount(t, gdb, &model.CanvasRunEvent{}, "project_id = ?", pid, 0)
 	assertRowCount(t, gdb, &model.ProjectMember{}, "project_id = ?", pid, 0)
+	assertRowCount(t, gdb, &model.CanvasWorkImport{}, "project_id = ?", pid, 0)
 	// owner 的存储用量失效事件必须入队，且 project_id 为空（不能被项目孤儿清理误删）。
 	var outbox model.TaskOutbox
 	if err := gdb.Where("event_type = ? AND payload->>'userId' = ?", "storage.usage.changed", "7001").

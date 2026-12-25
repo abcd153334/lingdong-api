@@ -28,14 +28,38 @@ func TestSkillReadableAndVisible(t *testing.T) {
 	}
 }
 
-func TestFilterAgentSkillPoolDedupesSlugBuiltinFirst(t *testing.T) {
+func TestCanvasSkillRowsDedupesSlugBuiltinFirstAndIgnoresAgent(t *testing.T) {
 	skills := []agentSkillContext{
-		{Slug: "video-workflow", Source: "builtin", DisplayName: "视频制作流程"},
-		{Slug: "video-workflow", Source: "server", DisplayName: "同名市场技能"},
+		{ID: "user:video-workflow", Slug: "video-workflow", Source: "server", DisplayName: "同名市场技能", Enabled: true, Agents: []string{"canvas"}},
+		{ID: "builtin:video-workflow", Slug: "video-workflow", Source: "builtin", DisplayName: "视频制作流程", Enabled: true, Agents: []string{"canvas"}},
+		{ID: "builtin:framework", Slug: "canvas-foundation", Source: "builtin", Kind: "framework", Enabled: true, Agents: []string{"canvas"}},
+		{ID: "user:storyboard-only", Slug: "storyboard-only", Source: "server", Enabled: true, Agents: []string{"storyboard"}},
+		{ID: "user:disabled", Slug: "disabled", Source: "server", Enabled: false, Agents: []string{"canvas"}},
 	}
-	agent := agentManifestWire{ID: "agent-x", Skills: []string{"video-workflow"}}
-	out := filterAgentSkillPool(skills, agent)
-	if len(out) != 1 || out[0]["name"] != "video-workflow" {
-		t.Fatalf("同名技能应内置优先且只投影一条：%v", out)
+	out := canvasSkillRows(skills)
+	if len(out) != 1 || out[0]["name"] != "video-workflow" || out[0]["displayName"] != "视频制作流程" {
+		t.Fatalf("全局可用池应内置优先去重、排除框架/停用/非画布技能：%v", out)
+	}
+}
+
+func TestEffectiveSkillAgents(t *testing.T) {
+	if got := effectiveSkillAgents([]string{"storyboard"}, []string{"canvas"}); len(got) != 1 || got[0] != "storyboard" {
+		t.Fatalf("安装覆盖应优先：%v", got)
+	}
+	if got := effectiveSkillAgents(nil, []string{"canvas"}); len(got) != 1 || got[0] != "canvas" {
+		t.Fatalf("无覆盖应回退 frontmatter：%v", got)
+	}
+	if got := effectiveSkillAgents(nil, nil); len(got) != 0 {
+		t.Fatalf("两者都未声明保持空（全作用域可见）：%v", got)
+	}
+}
+
+func TestCanvasSkillEntriesSortedBySlug(t *testing.T) {
+	entries := canvasSkillEntries([]agentSkillContext{
+		{Slug: "zeta", Source: "server", Enabled: true},
+		{Slug: "alpha", Source: "server", Enabled: true},
+	})
+	if len(entries) != 2 || entries[0].Slug != "alpha" || entries[1].Slug != "zeta" {
+		t.Fatalf("技能池应按 slug 稳定排序：%v", entries)
 	}
 }

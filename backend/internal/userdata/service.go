@@ -146,13 +146,28 @@ func MutateItem(
 	namespace, key string,
 	mutate func(current json.RawMessage, exists bool) (json.RawMessage, error),
 ) (PutResult, error) {
+	return MutateItemWithDB(db.DB, ctx, userID, appID, namespace, key, mutate)
+}
+
+// MutateItemWithDB 与 MutateItem 同一实现，但显式指定 DB 句柄：
+// 供调用方已有会话/连接时与相关业务表共用同一数据源，避免全局 db.DB 与传入 gdb 分裂。
+func MutateItemWithDB(
+	gdb *gorm.DB,
+	ctx context.Context,
+	userID, appID uint64,
+	namespace, key string,
+	mutate func(current json.RawMessage, exists bool) (json.RawMessage, error),
+) (PutResult, error) {
+	if gdb == nil {
+		return PutResult{}, errs.Internal
+	}
 	probe := PutItem{Namespace: namespace, Key: key, Value: json.RawMessage(`{}`)}
 	if err := validateOne(probe); err != nil {
 		return PutResult{}, err
 	}
 	quota := conf.System().Int(db.UserDataMaxBytesKey, db.UserDataMaxBytesDefault)
 	var result PutResult
-	err := db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := gdb.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		lockKey := itemLockKey(userID, appID, namespace, key)
 		if err := tx.Exec("SELECT pg_advisory_xact_lock(?)", lockKey).Error; err != nil {
 			return err

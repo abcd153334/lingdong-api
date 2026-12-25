@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 
 import { confirmDialog } from "@/components/common/ConfirmDialog";
 import { EmptyState } from "@/components/common/EmptyState";
@@ -15,30 +15,37 @@ import {
 } from "@/lib/api";
 import { DEFAULT_PAGE_SIZE } from "@/lib/apiClient";
 import type { AdminAppAd, AdminAppItem, AdminHomeAdSlot } from "@/types";
+import {
+  AD_LINK_TYPE_LABEL,
+  AD_PLATFORM_LABEL,
+  DEFAULT_AD_SLOT,
+  adSlotFilterOptions,
+  adSlotLabel,
+} from "../ad-meta";
 import { AdEditorDrawer } from "./AdEditorDrawer";
 
-const SLOT_TEXT: Record<AdminHomeAdSlot, string> = {
-  home_top_banner: "顶部通栏",
-  home_create_cards: "新建项目卡片",
-};
-
-const PLATFORM_TEXT: Record<AdminAppAd["platforms"], string> = {
-  all: "全部平台",
-  web: "网页端",
-  desktop: "桌面端",
-};
-
-const LINK_TEXT: Record<AdminAppAd["link_type"], string> = {
-  none: "不跳转",
-  external: "外链",
-  internal: "站内",
-};
+const SLOT_FILTER_OPTIONS = adSlotFilterOptions();
 
 function linkSummary(a: AdminAppAd): string {
   if (a.link_type === "none") return "不跳转";
   const mode = a.open_mode === "same" ? "当前窗口" : "新窗口";
-  return `${LINK_TEXT[a.link_type]} · ${a.link_url} · ${mode}`;
+  return `${AD_LINK_TYPE_LABEL[a.link_type]} · ${a.link_url} · ${mode}`;
 }
+
+/** 编辑会话：关闭时保留上一会话内容用于滑出动画，再次打开时 session 递增并重建表单。 */
+interface AdEditorState {
+  open: boolean;
+  session: number;
+  row: AdminAppAd | null;
+  defaultSlot: AdminHomeAdSlot;
+}
+
+const CLOSED_EDITOR: AdEditorState = {
+  open: false,
+  session: 0,
+  row: null,
+  defaultSlot: DEFAULT_AD_SLOT,
+};
 
 /** 应用首页广告管理。 */
 export function AdsTab({ app }: { app: AdminAppItem }) {
@@ -51,10 +58,26 @@ export function AdsTab({ app }: { app: AdminAppItem }) {
   const list = useAdminAppAdsQuery(app.id, params);
   const setStatus = useSetAppAdStatusMutation();
   const remove = useDeleteAppAdMutation();
-  const [editor, setEditor] = useState<{ row: AdminAppAd | null } | null>(null);
+  const [editor, setEditor] = useState<AdEditorState>(CLOSED_EDITOR);
+  const sessionSeq = useRef(0);
 
   const items = list.data?.items ?? [];
   const total = list.data?.total ?? 0;
+
+  /** 打开一个全新的编辑会话：新建默认继承当前广告位筛选，避免默认值把卡片位带偏。 */
+  const openEditor = (row: AdminAppAd | null) => {
+    sessionSeq.current += 1;
+    setEditor({
+      open: true,
+      session: sessionSeq.current,
+      row,
+      defaultSlot: row?.slot ?? (slotFilter || DEFAULT_AD_SLOT),
+    });
+  };
+
+  const closeEditor = () => {
+    setEditor((prev) => (prev.open ? { ...prev, open: false } : prev));
+  };
 
   const toggle = async (a: AdminAppAd, enabled: boolean) => {
     try {
@@ -94,13 +117,9 @@ export function AdsTab({ app }: { app: AdminAppItem }) {
               setSlotFilter(e.target.value as AdminHomeAdSlot | "");
               setPage(1);
             }}
-            items={[
-              ["", "全部广告位"],
-              ["home_top_banner", "顶部通栏"],
-              ["home_create_cards", "新建项目卡片"],
-            ]}
+            items={SLOT_FILTER_OPTIONS}
           />
-          <button type="button" className="btn btn-primary btn-sm" onClick={() => setEditor({ row: null })}>
+          <button type="button" className="btn btn-primary btn-sm" onClick={() => openEditor(null)}>
             新建广告
           </button>
         </div>
@@ -125,8 +144,8 @@ export function AdsTab({ app }: { app: AdminAppItem }) {
                   {linkSummary(a)} · 排序 {a.sort_order}
                 </div>
               </div>
-              <Tag tone="info">{SLOT_TEXT[a.slot]}</Tag>
-              <Tag tone="gray">{PLATFORM_TEXT[a.platforms]}</Tag>
+              <Tag tone="info">{adSlotLabel(a.slot)}</Tag>
+              <Tag tone="gray">{AD_PLATFORM_LABEL[a.platforms]}</Tag>
               <SwitchRow
                 label=""
                 ariaLabel={`启用广告：${a.title}`}
@@ -134,7 +153,7 @@ export function AdsTab({ app }: { app: AdminAppItem }) {
                 disabled={setStatus.isPending}
                 onChange={(v) => void toggle(a, v)}
               />
-              <button type="button" className="btn btn-sm btn-text" onClick={() => setEditor({ row: a })}>
+              <button type="button" className="btn btn-sm btn-text" onClick={() => openEditor(a)}>
                 编辑
               </button>
               <button
@@ -156,9 +175,11 @@ export function AdsTab({ app }: { app: AdminAppItem }) {
 
       <AdEditorDrawer
         appId={app.id}
-        open={editor !== null}
-        row={editor?.row ?? null}
-        onClose={() => setEditor(null)}
+        open={editor.open}
+        session={editor.session}
+        row={editor.row}
+        defaultSlot={editor.defaultSlot}
+        onClose={closeEditor}
         onCreated={() => setPage(1)}
       />
     </div>

@@ -1713,6 +1713,21 @@ function isSkillReadableForCanvas(skill) {
 function isSkillAvailableForCanvas(skill) {
   return isSkillReadableForCanvas(skill) && skill.kind !== "framework";
 }
+function canvasSkillPool(skills) {
+  const bySlug = /* @__PURE__ */ new Map();
+  for (const skill of skills) {
+    if (!isSkillAvailableForCanvas(skill))
+      continue;
+    const slug = skill.slug.trim();
+    if (!slug)
+      continue;
+    const existing = bySlug.get(slug);
+    if (!existing || existing.source !== "builtin" && skill.source === "builtin") {
+      bySlug.set(slug, skill);
+    }
+  }
+  return [...bySlug.values()].sort((left, right) => left.slug < right.slug ? -1 : left.slug > right.slug ? 1 : 0);
+}
 
 // packages/shared/dist/canvas/agent-manifest.js
 var DEFAULT_AGENT_ID = "canvas-director";
@@ -2080,33 +2095,25 @@ var SkillRuntime = class _SkillRuntime {
     }
     return out;
   }
-  /** 按 Agent 声明投影访问域；声明缺失/停用/非 canvas 记入 missing。 */
+  /** 全局画布可用技能池（不接收 Agent）：菜单、显式选择、目录与技能检索唯一来源。 */
+  available() {
+    const manifests = canvasSkillPool(this.library());
+    return { manifests, infos: manifests.map(infoOfManifest) };
+  }
+  /** 按 Agent 声明投影推荐域；available 不受 Agent 声明影响，preferred 仅用于 L0 推荐提示。 */
   accessFor(agent) {
     const readable = this.library();
-    const bySlug = /* @__PURE__ */ new Map();
-    for (const manifest of readable) {
-      if (manifest.kind === "framework")
-        continue;
-      if (!bySlug.has(manifest.slug))
-        bySlug.set(manifest.slug, manifest);
-    }
-    const selectable = [];
-    const missing = [];
+    const available2 = this.available();
+    const bySlug = new Map(available2.manifests.map((manifest) => [manifest.slug, manifest]));
+    const preferred = [];
     for (const slug of agent.skills) {
       const manifest = bySlug.get(slug);
-      if (!manifest || !isSkillAvailableForCanvas(manifest)) {
-        missing.push(slug);
-        continue;
-      }
-      if (!selectable.some((item) => item.id === manifest.id))
-        selectable.push(manifest);
+      if (manifest && !preferred.some((item) => item.id === manifest.id))
+        preferred.push(manifest);
     }
     return {
-      selectable: {
-        manifests: selectable,
-        infos: selectable.map(infoOfManifest),
-        missing
-      },
+      available: available2,
+      preferred: { manifests: preferred, infos: preferred.map(infoOfManifest) },
       readable,
       embedded: readable.filter((manifest) => manifest.kind === "framework")
     };
@@ -2164,13 +2171,13 @@ var SkillRuntime = class _SkillRuntime {
     }
     return void 0;
   }
-  /** 显式技能：必须落在当前 Agent 可选域内。 */
-  resolveExplicitSkill(value, selectable) {
-    return this.resolveInManifests(value, selectable);
+  /** 显式技能：解析范围为全局画布可用技能池。 */
+  resolveExplicitSkill(value, available2) {
+    return this.resolveInManifests(value, available2);
   }
   /**
    * 可读域读取：skillOperator 与技能文档引用均经此。
-   * 菜单/search 仍受 Agent 声明约束；read 允许读取所有启用 canvas 技能与框架技能资料。
+   * read 允许读取所有启用 canvas 技能与框架技能资料。
    */
   async readAccessibleSkill(name, path, readable) {
     const request = normalizeSkillReadRequest(name, path);
@@ -2185,11 +2192,11 @@ var SkillRuntime = class _SkillRuntime {
     }
     throw new Error(`\u6280\u80FD\u4E0D\u5728\u5F53\u524D\u53EF\u8BFB\u8303\u56F4\uFF1A${request.name}`);
   }
-  /** 用户消息上的技能标识：名称随消息固化；仅在当前可选域内解析。 */
-  skillLabel(input2, selectable) {
+  /** 用户消息上的技能标识：名称随消息固化；在全局可用域内解析。 */
+  skillLabel(input2, available2) {
     let manifest;
     try {
-      manifest = input2.skillId ? this.resolveInManifests(input2.skillId, selectable) : void 0;
+      manifest = input2.skillId ? this.resolveInManifests(input2.skillId, available2) : void 0;
     } catch {
       return void 0;
     }
@@ -9281,13 +9288,15 @@ function resolveEntry(settings, input2, projectSettings) {
 
 // packages/canvas-agent/dist/runtime/skill-prompt.js
 var SKILL_CATALOG_HINT = "\u9700\u8981\u5176\u5B83\u80FD\u529B\u65F6\u5148\u770B\u6280\u80FD\u76EE\u5F55\uFF1B\u76EE\u5F55\u91CC\u6CA1\u6709\u660E\u786E\u7684\uFF0C\u7528 `skillOperator(action=search)` \u68C0\u7D22\uFF0C\u518D\u7528 `skillOperator(action=read, name=<id>)` \u8BFB\u53D6\u6B63\u6587\u6216\u8D44\u6599\uFF08name \u4F7F\u7528\u76EE\u5F55\u6216\u68C0\u7D22\u7ED3\u679C\u91CC\u7684 id\uFF09\u3002";
-function renderSkillCatalog(catalog) {
+function renderSkillCatalog(catalog, availableCount = catalog.length) {
   const items = catalog.filter((item) => item.kind !== "framework");
-  if (!items.length)
+  if (!items.length && availableCount <= 0)
     return "";
+  const summary = availableCount > items.length ? `\u6280\u80FD\u5E93\u5171 ${availableCount} \u4E2A\u53EF\u7528\u6280\u80FD\uFF0C\u6B64\u5904\u4EC5\u5217\u51FA\u5F53\u524D\u667A\u80FD\u4F53\u7684\u63A8\u8350\u6280\u80FD\uFF1B\u672A\u5217\u51FA\u7684\u7528 \`skillOperator(action=search/list)\` \u68C0\u7D22\u3002` : "";
   return [
-    "## \u6280\u80FD\u76EE\u5F55\uFF08\u6309\u9700\u8BFB\u53D6\uFF1AskillOperator\uFF09",
+    "## \u6280\u80FD\u76EE\u5F55\uFF08\u63A8\u8350\u6280\u80FD\uFF09",
     ...items.map((item) => `- ${item.displayName || item.name}\uFF08${item.id ?? item.name}\uFF0C${item.category ?? item.kind ?? "skill"}\uFF09\uFF1A${truncateSkillDescription(item.description)}`),
+    ...[summary].filter(Boolean),
     SKILL_CATALOG_HINT
   ].join("\n");
 }
@@ -9296,7 +9305,7 @@ function renderSkillBlock(input2) {
   return [
     input2.foundationBody.trim() ? `## \u753B\u5E03\u57FA\u7840\u6846\u67B6
 ${input2.foundationBody.trim()}` : "",
-    renderSkillCatalog(input2.catalog),
+    renderSkillCatalog(input2.preferred, input2.availableCount),
     activated.length ? ["## \u5DF2\u542F\u7528\u6280\u80FD", ...activated.map((item) => `### ${item.name}
 ${item.body.trim()}`)].join("\n\n") : ""
   ].filter(Boolean).join("\n\n");
@@ -35641,7 +35650,7 @@ function createAgentTools(deps) {
       "\u6D89\u53CA\u5177\u4F53\u9879\u76EE\u7684\u4E8B\u5B9E\u6CE8\u660E\u9879\u76EE\u540D\uFF1B\u9879\u76EE\u89C4\u8303\u7531\u5DE5\u4F5C\u533A AGENTS.md \u7BA1\u7406\u3002",
       "\u66F4\u65B0\u524D\u5148 read\uFF0C\u5408\u5E76\u540C\u7C7B\u9879\u3001\u66FF\u6362\u8FC7\u65F6\u5185\u5BB9\u3001\u4FDD\u7559\u4ECD\u6709\u6548\u7684\u6761\u76EE\uFF1Brevision \u51B2\u7A81\u65F6\u91CD\u65B0\u8BFB\u53D6\uFF0C\u7981\u6B62\u8986\u76D6\u7528\u6237\u4FEE\u6539\u3002"
     ]
-  }), definition("skillOperator", "\u6280\u80FD", "\u6280\u80FD\u7684\u552F\u4E00\u5165\u53E3\uFF1Alist \u5217\u51FA\u5F53\u524D\u53EF\u9009\u6280\u80FD\u76EE\u5F55\uFF1Bsearch \u6309\u5173\u952E\u8BCD\u68C0\u7D22\u5019\u9009\uFF08\u8FD4\u56DE\u6458\u8981\uFF0C\u4E0D\u542B\u6B63\u6587\uFF09\uFF1Bread \u6309 name + path \u8BFB\u53D6\u5F53\u524D\u53EF\u8BFB\u6280\u80FD\uFF08\u542B\u6846\u67B6\u8D44\u6599\u4E0E\u8DE8\u5305\u8D44\u6599\uFF09\u7684 SKILL.md \u6216\u8D44\u6599\u6587\u4EF6\uFF08name \u652F\u6301 id/slug \u6216 skill://<\u5305>/<\u8DEF\u5F84>\uFF09\u3002\u76EE\u5F55\u91CC\u6CA1\u6709\u6240\u9700\u80FD\u529B\u65F6\u5148 search\uFF0C\u518D read\u3002", external_exports.strictObject({
+  }), definition("skillOperator", "\u6280\u80FD", "\u6280\u80FD\u7684\u552F\u4E00\u5165\u53E3\uFF1Alist \u5217\u51FA\u5F53\u524D\u753B\u5E03\u53EF\u7528\u6280\u80FD\u76EE\u5F55\uFF1Bsearch \u6309\u5173\u952E\u8BCD\u68C0\u7D22\u5019\u9009\uFF08\u8FD4\u56DE\u6458\u8981\uFF0C\u4E0D\u542B\u6B63\u6587\uFF09\uFF1Bread \u6309 name + path \u8BFB\u53D6\u5F53\u524D\u53EF\u8BFB\u6280\u80FD\uFF08\u542B\u6846\u67B6\u8D44\u6599\u4E0E\u8DE8\u5305\u8D44\u6599\uFF09\u7684 SKILL.md \u6216\u8D44\u6599\u6587\u4EF6\uFF08name \u652F\u6301 id/slug \u6216 skill://<\u5305>/<\u8DEF\u5F84>\uFF09\u3002\u76EE\u5F55\u91CC\u6CA1\u6709\u6240\u9700\u80FD\u529B\u65F6\u5148 search\uFF0C\u518D read\u3002", external_exports.strictObject({
     action: external_exports.enum(["list", "search", "read"]),
     name: external_exports.string().trim().min(1).max(256).optional(),
     query: external_exports.string().trim().min(1).max(200).optional().describe("search \u7528\uFF1A\u80FD\u529B\u5173\u952E\u8BCD\uFF0C\u5982\u201C\u77ED\u5267 \u5206\u955C\u201D"),
@@ -36737,7 +36746,7 @@ function buildSharedContextBlock(input2) {
     modelBlock,
     skillNames.length ? [
       "## \u6280\u80FD\u4F7F\u7528",
-      `\u5F53\u524D\u667A\u80FD\u4F53\u53EF\u9009\u6280\u80FD\uFF1A${skillNames.join("\u3001")}\u3002\u4E3B\u52A8\u6309\u9700\u4F7F\u7528\u6280\u80FD\uFF1A\u4EFB\u52A1\u5F00\u59CB\u524D\u5148\u8BFB\u76F8\u5173\u6280\u80FD\u6B63\u6587\uFF08skillOperator(action="read")\uFF09\uFF1B\u6280\u80FD\u76EE\u5F55\u4E0E\u6458\u8981\u4E0D\u80FD\u4EE3\u66FF\u6B63\u6587\uFF1B\u6846\u67B6\u7EA2\u7EBF\u6309\u5BBF\u4E3B\u6CE8\u5165\u7684\u6846\u67B6\u6B63\u6587\u6267\u884C\u3002`
+      `\u5F53\u524D\u667A\u80FD\u4F53\u63A8\u8350\u6280\u80FD\uFF1A${skillNames.join("\u3001")}\u3002\u4E3B\u52A8\u6309\u9700\u4F7F\u7528\u6280\u80FD\uFF1A\u4EFB\u52A1\u5F00\u59CB\u524D\u5148\u8BFB\u76F8\u5173\u6280\u80FD\u6B63\u6587\uFF08skillOperator(action="read")\uFF09\uFF1B\u6280\u80FD\u5E93\u4E2D\u7684\u5176\u5B83\u53EF\u7528\u6280\u80FD\u53EF\u7528 skillOperator search/list \u68C0\u7D22\uFF1B\u6280\u80FD\u76EE\u5F55\u4E0E\u6458\u8981\u4E0D\u80FD\u4EE3\u66FF\u6B63\u6587\uFF1B\u6846\u67B6\u7EA2\u7EBF\u6309\u5BBF\u4E3B\u6CE8\u5165\u7684\u6846\u67B6\u6B63\u6587\u6267\u884C\u3002`
     ].join("\n") : "",
     pluginBlock,
     agents ? `\u5DE5\u4F5C\u533A\u534F\u4F5C\u89C4\u8303\uFF08AGENTS.md\uFF09\uFF1A
@@ -39357,13 +39366,9 @@ var CanvasAgentRuntime = class {
       activeRun.agentId = agent.id;
       recordAgentSelection(manager, agent.id);
       const access2 = this.skillRuntime.accessFor(agent);
-      if (access2.selectable.missing.length) {
-        console.warn("[canvas-agent] \u667A\u80FD\u4F53\u5F15\u7528\u7684\u6280\u80FD\u4E0D\u53EF\u7528\uFF0C\u5DF2\u8DF3\u8FC7\uFF1A", access2.selectable.missing.join("\u3001"));
-      }
-      const explicitManifest = input2.skillId ? this.skillRuntime.resolveExplicitSkill(input2.skillId, access2.selectable.manifests) : void 0;
+      const explicitManifest = input2.skillId ? this.skillRuntime.resolveExplicitSkill(input2.skillId, access2.available.manifests) : void 0;
       if (input2.skillId && !explicitManifest) {
-        const available2 = access2.selectable.infos.map((item) => item.id ?? item.name).join("\u3001");
-        throw new Error(`\u6240\u9009\u6280\u80FD\u4E0D\u5728\u5F53\u524D\u667A\u80FD\u4F53\u53EF\u9009\u8303\u56F4\uFF1A${input2.skillId}${available2 ? `\uFF1B\u53EF\u9009\u6280\u80FD\uFF1A${available2}` : "\uFF1B\u5F53\u524D\u6CA1\u6709\u53EF\u9009\u6280\u80FD"}`);
+        throw new Error(`\u6240\u9009\u6280\u80FD\u4E0D\u5B58\u5728\u6216\u5F53\u524D\u4E0D\u53EF\u7528\uFF08\u672A\u5B89\u88C5\u3001\u5DF2\u505C\u7528\u6216\u672A\u4F5C\u7528\u4E8E\u753B\u5E03\uFF09\uFF1A${input2.skillId}`);
       }
       const activatedBodies = [];
       if (explicitManifest) {
@@ -39376,7 +39381,8 @@ var CanvasAgentRuntime = class {
       const foundationBody = await this.skillRuntime.readSkillBodySafe(foundationRef);
       const skillBlock = renderSkillBlock({
         foundationBody,
-        catalog: access2.selectable.infos,
+        preferred: access2.preferred.infos,
+        availableCount: access2.available.infos.length,
         activated: activatedBodies
       });
       const settingsManager = SettingsManager2.inMemory({
@@ -39438,7 +39444,7 @@ var CanvasAgentRuntime = class {
           ...canvasBridge ? { canvas: canvasBridge.context } : {},
           ...mode === "primary" ? { question: questionBridge.context } : {},
           sessionFile: layer.sessionFile,
-          listSkills: () => currentAccess.selectable.infos,
+          listSkills: () => currentAccess.available.infos,
           readSkill: async (name, path = "SKILL.md") => this.skillRuntime.readAccessibleSkill(name, path, currentAccess.readable),
           getProjectSettings: async () => projectSettings,
           ...this.deps.getContractModels ? { getContractModels: this.deps.getContractModels } : {},
@@ -39481,7 +39487,8 @@ var CanvasAgentRuntime = class {
               const childAccess = this.skillRuntime.accessFor(child);
               const childSkillBlock = renderSkillBlock({
                 foundationBody,
-                catalog: childAccess.selectable.infos,
+                preferred: childAccess.preferred.infos,
+                availableCount: childAccess.available.infos.length,
                 activated: []
               });
               const childTools = guardToolDefinitions(buildTools(child, depth + 1, "subagent", childLayer), () => readPlanMode(manager));
@@ -39496,7 +39503,7 @@ var CanvasAgentRuntime = class {
                 memoryText,
                 ...this.deps.pluginToolIssues ? { pluginToolIssues: this.deps.pluginToolIssues } : {},
                 toolNames: childTools.map((tool3) => tool3.name),
-                skillNames: childAccess.selectable.infos.map((item) => `${item.displayName || item.name}\uFF08${item.id ?? item.name}\uFF09`)
+                skillNames: childAccess.preferred.infos.map((item) => `${item.displayName || item.name}\uFF08${item.id ?? item.name}\uFF09`)
               });
               return {
                 systemPrompt: composeSystemPrompt({
@@ -39531,7 +39538,7 @@ var CanvasAgentRuntime = class {
         memoryText,
         ...this.deps.pluginToolIssues ? { pluginToolIssues: this.deps.pluginToolIssues } : {},
         toolNames,
-        skillNames: access2.selectable.infos.map((item) => `${item.displayName || item.name}\uFF08${item.id ?? item.name}\uFF09`)
+        skillNames: access2.preferred.infos.map((item) => `${item.displayName || item.name}\uFF08${item.id ?? item.name}\uFF09`)
       });
       const systemPrompt = composeSystemPrompt({
         hostContract: buildHostContract(toolNames, agent.id, this.deps.getBrandName?.()),
@@ -39704,7 +39711,7 @@ var CanvasAgentRuntime = class {
         const attachments = first ? input2.attachments ?? [] : [];
         const mentions = first ? input2.mentions ?? [] : [];
         const content = first ? input2.prompt.trim() : contentText(entry2.message.content);
-        const skill = first ? this.skillRuntime.skillLabel(input2, access2.selectable.manifests) : void 0;
+        const skill = first ? this.skillRuntime.skillLabel(input2, access2.available.manifests) : void 0;
         manager.appendCustomEntry(SESSION_ENTRY.userMessage, {
           entryId: entry2.id,
           content,
@@ -40051,24 +40058,10 @@ var CanvasAgentRuntime = class {
   async mentionSource(projectRoot, query) {
     return mentionSource(projectRoot, query);
   }
-  /** 当前智能体技能池：只返回该 Agent 声明且可用的技能（供前端技能菜单）。 */
-  async skills(projectRoot, agentId) {
+  /** 全局画布可用技能池（与当前智能体无关，供前端技能菜单）。 */
+  async skills(projectRoot) {
     void projectRoot;
-    if (!this.deps.getAgent || !this.deps.listAgents)
-      return [];
-    const agents = this.deps.listAgents();
-    const settings = this.deps.getSettings ? await this.deps.getSettings() : null;
-    const resolved = resolveAgentSelection({
-      requestedAgentId: agentId,
-      defaultAgentId: settings?.canvas?.assistantAgentId ?? DEFAULT_AGENT_ID,
-      agents
-    });
-    if (!resolved.ok)
-      throw new Error(resolved.error);
-    const agent = this.deps.getAgent(resolved.agentId) ?? agents.find((item) => item.id === resolved.agentId);
-    if (!agent)
-      throw new Error(`\u667A\u80FD\u4F53\u4E0D\u5B58\u5728\uFF1A${resolved.agentId}`);
-    return this.skillRuntime.accessFor(agent).selectable.infos;
+    return this.skillRuntime.available().infos;
   }
   async cwdOf(projectRoot) {
     const { resolveCanvasWorkspace: resolveCanvasWorkspace2 } = await Promise.resolve().then(() => (init_host(), host_exports));

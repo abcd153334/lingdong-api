@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 
 import { Drawer } from "@/components/common/Drawer";
 import { Field } from "@/components/common/Field";
@@ -21,11 +21,14 @@ import type {
   AppAdPayload,
   AppAdUpdatePayload,
 } from "@/types";
+import { adSlotOptions } from "../ad-meta";
 import { hasError, runeLen, validateAd, type AdForm, type FormErrors } from "../validation";
 
-function draftOf(row: AdminAppAd | null): AdForm {
+const SLOT_OPTIONS = adSlotOptions();
+
+function draftOf(row: AdminAppAd | null, defaultSlot: AdminHomeAdSlot): AdForm {
   return {
-    slot: row?.slot ?? "home_top_banner",
+    slot: row?.slot ?? defaultSlot,
     title: row?.title ?? "",
     imageIcon: row?.image_icon ?? "",
     imageUrl: row?.image_url ?? "",
@@ -52,52 +55,56 @@ function readImageSize(url: string): Promise<{ width: number; height: number }> 
 export function AdEditorDrawer({
   appId,
   open,
+  session,
   row,
+  defaultSlot,
   onClose,
   onCreated,
 }: {
   appId: number;
   open: boolean;
+  /** 每次打开新的编辑会话都会递增；表单按它重建，不依赖 wasOpen 边沿检测。 */
+  session: number;
   row: AdminAppAd | null;
+  /** 新建时的默认广告位（继承当前筛选；无筛选为顶部通栏）。 */
+  defaultSlot: AdminHomeAdSlot;
   onClose: () => void;
   onCreated?: () => void;
 }) {
   return (
     <Drawer open={open} onClose={onClose} portal title={row ? "编辑广告" : "新建广告"}>
-      <AdFormPanel appId={appId} open={open} row={row} onClose={onClose} onCreated={onCreated} />
+      <AdFormPanel
+        key={session}
+        appId={appId}
+        row={row}
+        defaultSlot={defaultSlot}
+        onClose={onClose}
+        onCreated={onCreated}
+      />
     </Drawer>
   );
 }
 
 function AdFormPanel({
   appId,
-  open,
   row,
+  defaultSlot,
   onClose,
   onCreated,
 }: {
   appId: number;
-  open: boolean;
   row: AdminAppAd | null;
+  defaultSlot: AdminHomeAdSlot;
   onClose: () => void;
   onCreated?: () => void;
 }) {
-  const [form, setForm] = useState<AdForm>(() => draftOf(row));
+  const [form, setForm] = useState<AdForm>(() => draftOf(row, defaultSlot));
   const [errors, setErrors] = useState<FormErrors>({});
   const create = useCreateAppAdMutation();
   const update = useUpdateAppAdMutation();
   const uploadImage = useUploadAdImageMutation();
   const fileRef = useRef<HTMLInputElement>(null);
   const busy = create.isPending || update.isPending || uploadImage.isPending;
-
-  const wasOpen = useRef(open);
-  useEffect(() => {
-    if (open && !wasOpen.current) {
-      setForm(draftOf(row));
-      setErrors({});
-    }
-    wasOpen.current = open;
-  }, [open, row]);
 
   const set = <K extends keyof AdForm>(k: K, v: AdForm[K]) =>
     setForm((prev) => ({ ...prev, [k]: v }));
@@ -185,10 +192,7 @@ function AdFormPanel({
           id="ad-slot"
           value={form.slot}
           onChange={(e) => set("slot", e.target.value as AdminHomeAdSlot)}
-          items={[
-            ["home_top_banner", "首页顶部通栏"],
-            ["home_create_cards", "新建项目组件底部卡片"],
-          ]}
+          items={SLOT_OPTIONS}
         />
       </Field>
 

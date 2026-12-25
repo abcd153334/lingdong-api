@@ -615,6 +615,30 @@ var catalog = []Endpoint{
 		Notes: "ZIP 原始流；服务端只校验 ZIP 魔数与大小，不在服务端解压；摘要用于提交时与草稿声明比对。",
 	},
 	{
+		Key: "works.upload_session_create", Group: GroupApp, Title: "创建作品资产分片上传会话",
+		Method: "POST", Path: "/api/apps/:slug/works/:wid/assets/:kind/upload-sessions", Auth: AuthSession,
+		Media: MediaJSON,
+		Notes: "桌面端大文件分片上传：声明整文件大小/摘要/扩展名；返回会话与分片大小，可在会话内断点续传。",
+	},
+	{
+		Key: "works.upload_session_get", Group: GroupApp, Title: "查询分片上传会话",
+		Method: "GET", Path: "/api/apps/:slug/works/:wid/assets/:kind/upload-sessions/:sid", Auth: AuthSession,
+		Media: MediaJSON,
+		Notes: "返回已上传分片序号，供桌面端断点续传。",
+	},
+	{
+		Key: "works.upload_session_chunk", Group: GroupApp, Title: "上传作品资产分片",
+		Method: "PUT", Path: "/api/apps/:slug/works/:wid/assets/:kind/upload-sessions/:sid/chunks/:index", Auth: AuthSession,
+		Media: MediaJSON,
+		Notes: "单个分片原始流；校验会话归属/过期/序号与精确长度，幂等覆盖分片对象。",
+	},
+	{
+		Key: "works.upload_session_complete", Group: GroupApp, Title: "完成分片上传并落作品资产",
+		Method: "POST", Path: "/api/apps/:slug/works/:wid/assets/:kind/upload-sessions/:sid/complete", Auth: AuthSession,
+		Media: MediaJSON,
+		Notes: "合并分片、校验整文件 sha256/魔数/大小后写入作品资产，替换旧资产并清理会话。",
+	},
+	{
 		Key: "works.submit", Group: GroupApp, Title: "提交作品审核",
 		Method: "POST", Path: "/api/apps/:slug/works/:wid/submit", Auth: AuthSession,
 		Media: MediaJSON,

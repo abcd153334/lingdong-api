@@ -163,10 +163,16 @@ func TestValidateAgentDefinitionRejectsDelegateCycle(t *testing.T) {
 func TestMaterializeBundledSkillsAndBuildAgent(t *testing.T) {
 	withAgentTestStorage(t)
 	gdb := testutil.Open(t)
-	if err := gdb.AutoMigrate(&model.CanvasPluginInstall{}); err != nil {
+	if err := gdb.AutoMigrate(&model.CanvasPluginInstall{}, &model.UserData{}, &model.UserDataClock{}); err != nil {
 		t.Fatalf("迁移失败: %v", err)
 	}
 	resetAgentTestInstalls(t, gdb, 301)
+	cleanupUserState := func() {
+		gdb.Where("user_id = ? AND app_id = 0", 301).Delete(&model.UserData{})
+		gdb.Where("user_id = ? AND app_id = 0", 301).Delete(&model.UserDataClock{})
+	}
+	cleanupUserState()
+	t.Cleanup(cleanupUserState)
 	sha := strings.Repeat("c", 64)
 	objectDir := pluginstore.ObjectDir(sha)
 	if err := os.MkdirAll(filepath.Join(objectDir, "skills", "my-skill"), 0o755); err != nil {
@@ -183,6 +189,17 @@ func TestMaterializeBundledSkillsAndBuildAgent(t *testing.T) {
 	}
 	if len(keys) != 1 || keys[0] != "skill:my-skill" {
 		t.Fatalf("应新增一条技能行: %v", keys)
+	}
+	var stateRow model.UserData
+	if err := gdb.Where("user_id = ? AND app_id = 0 AND namespace = 'plugin.state' AND item_key = ?", 301, "skill:my-skill").First(&stateRow).Error; err != nil {
+		t.Fatalf("技能物化应在同一数据源写入 plugin.state: %v", err)
+	}
+	var stateVal struct {
+		Enabled *bool    `json:"enabled"`
+		Agents  []string `json:"agents"`
+	}
+	if err := json.Unmarshal(stateRow.Value, &stateVal); err != nil || stateVal.Enabled == nil || !*stateVal.Enabled || len(stateVal.Agents) != 1 || stateVal.Agents[0] != "canvas" {
+		t.Fatalf("plugin.state 作用域内容异常: %+v err=%v", stateVal, err)
 	}
 	var row model.CanvasPluginInstall
 	if err := gdb.Where("user_id = ? AND app_id = 0 AND plugin_key = ?", 301, "skill:my-skill").First(&row).Error; err != nil {

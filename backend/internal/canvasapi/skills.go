@@ -48,7 +48,7 @@ func builtinSkillItems() ([]gin.H, error) {
 		out = append(out, gin.H{
 			"slug": item.Slug, "displayName": item.DisplayName, "description": item.Description,
 			"version": item.Version, "source": "builtin", "agents": item.Agents,
-			"category": item.Category, "tags": item.Tags,
+			"kind": item.Kind, "category": item.Category, "tags": item.Tags,
 			"installedAt": "", "sha256": "",
 		})
 	}
@@ -65,6 +65,7 @@ func listSkills(c *gin.Context) {
 	if builtinOut, builtinErr := builtinSkillItems(); builtinErr == nil {
 		out = append(out, builtinOut...)
 	}
+	entries := loadPluginStateEntries(c.Request.Context(), userID)
 	rows, err := loadInstalledSkills(db.DB, userID)
 	if err != nil {
 		response.FailDef(c, errs.Internal)
@@ -72,17 +73,23 @@ func listSkills(c *gin.Context) {
 	}
 	for _, row := range rows {
 		slug := strings.TrimPrefix(row.PluginKey, "skill:")
+		meta := readInstalledSkillMeta(row)
 		displayName := strings.TrimSpace(row.DisplayName)
 		if displayName == "" {
-			displayName = strings.TrimSpace(readInstalledSkillMeta(row).DisplayName)
+			displayName = strings.TrimSpace(meta.DisplayName)
 		}
 		if displayName == "" {
 			displayName = slug
+		}
+		agents := meta.Agents
+		if entry, ok := entries["skill:"+slug]; ok {
+			agents = effectiveSkillAgents(entry.Agents, meta.Agents)
 		}
 		out = append(out, gin.H{
 			"slug": slug, "displayName": displayName, "description": row.Description,
 			"author": row.Author, "version": row.Version, "sha256": row.Sha256,
 			"source": "market", "installedAt": row.CreatedAt.UTC().Format(time.RFC3339),
+			"agents": agents, "kind": meta.Kind, "category": meta.Category, "tags": meta.Tags,
 		})
 	}
 	response.OK(c, out)

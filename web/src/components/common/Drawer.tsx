@@ -1,4 +1,4 @@
-import { useRef, type ReactNode } from "react";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { cn } from "@/lib/utils";
 import { EntityIcon } from "./EntityIcon";
@@ -50,7 +50,14 @@ export function Drawer({
   portal,
 }: DrawerProps) {
   const ref = useRef<HTMLElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
   useOverlayBehavior(open, onClose, ref);
+
+  // Drawer 关闭时不卸载子树：不重置滚动位置的话，长表单再次打开会停在底部，
+  // 顶部字段（如广告位）看起来“消失”，用户只能沿用底部默认值保存。
+  useLayoutEffect(() => {
+    if (open && bodyRef.current) bodyRef.current.scrollTop = 0;
+  }, [open]);
 
   const foot = actions?.length ? (
     <>
@@ -96,7 +103,9 @@ export function Drawer({
             <Icon name="close" size={18} />
           </button>
         </div>
-        <div className="dr-body">{children}</div>
+        <div className="dr-body" ref={bodyRef}>
+          {children}
+        </div>
         {foot ? <div className="dr-foot">{foot}</div> : null}
       </aside>
     </>

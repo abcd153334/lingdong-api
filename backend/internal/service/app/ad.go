@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"errors"
-	"math"
 	"net/url"
 	"strings"
 
@@ -22,13 +21,10 @@ const publicAdLimit = 50
 var ErrAdNotFound = errors.New("app: 广告不存在")
 
 const (
-	adTitleMaxRunes  = 100
-	adLinkMaxRunes   = 1024
-	adInternalRunes  = 256
-	adSortMax        = 9999
-	adEdgeMax        = 4096
-	adTopMinRatio    = 1.5
-	adTopMaxRatio    = 16.0
+	adTitleMaxRunes = 100
+	adLinkMaxRunes  = 1024
+	adInternalRunes = 256
+	adSortMax       = 9999
 )
 
 // AdInput 是广告的创建/更新输入（不含 Enabled；上下架走独立入口避免覆盖）。
@@ -174,18 +170,8 @@ func NormalizeAd(in AdInput) (AdInput, string) {
 		return in, "排序值需在 0–9999 之间"
 	}
 
-	w, h := in.ImageWidth, in.ImageHeight
-	if w < 0 || h < 0 || w > adEdgeMax || h > adEdgeMax || (w == 0) != (h == 0) {
-		w, h = 0, 0
-	}
-	in.ImageWidth, in.ImageHeight = w, h
-	if in.Slot == model.AppAdSlotTopBanner && w > 0 && h > 0 {
-		ratio := float64(w) / float64(h)
-		if math.IsNaN(ratio) || math.IsInf(ratio, 0) || ratio < adTopMinRatio || ratio > adTopMaxRatio {
-			return in, "顶部通栏图片宽高比需在 1.5:1 到 16:1 之间"
-		}
-	}
-
+	// 图片宽高只作为客户端 aspect-ratio 预占位的可选提示，不校验、不限制、不归零：
+	// 管理员选择什么比例与尺寸的广告图由运营自行负责，服务端不替其做内容判断。
 	switch in.LinkType {
 	case model.AppAdLinkTypeNone:
 		in.LinkURL = ""

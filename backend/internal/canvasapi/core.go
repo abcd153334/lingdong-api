@@ -319,11 +319,15 @@ func stringOf(m map[string]any, keys ...string) string {
 
 // syncProjectJson 物化 project.json 到路径索引（首次创建、设置变更与作品打包前调用）。
 func syncProjectJson(p *projectRow, ownerID uint64) error {
+	return syncProjectJsonCtx(context.Background(), p, ownerID)
+}
+
+// syncProjectJsonCtx 与 syncProjectJson 相同，但使用调用方 ctx：长任务/SSE 取消后不再继续补写投影。
+func syncProjectJsonCtx(ctx context.Context, p *projectRow, ownerID uint64) error {
 	body, err := materializeProjectJSON(p)
 	if err != nil {
 		return err
 	}
-	ctx := context.Background()
 	svc := blobs.NewService(db.DB)
 	blob, err := svc.Put(ctx, ownerID, bytes.NewReader(body), int64(len(body)), "application/json", "canvas_project_json")
 	if err != nil {

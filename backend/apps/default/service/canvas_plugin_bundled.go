@@ -174,6 +174,11 @@ func materializeBundledSkills(
 			rollbackBundledSkillRows(gdb, userID, added)
 			return nil, err
 		}
+		if err := saveInstalledSkillAgents(gdb, gdb.Statement.Context, userID, bundle.Slug, []string{"canvas"}); err != nil {
+			added = append(added, row.PluginKey)
+			rollbackBundledSkillRows(gdb, userID, added)
+			return nil, err
+		}
 		added = append(added, row.PluginKey)
 	}
 	return added, nil

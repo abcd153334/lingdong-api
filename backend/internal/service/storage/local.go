@@ -157,11 +157,13 @@ func (s *localStore) Put(ctx context.Context, key string, r io.Reader, size int6
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		return err
 	}
-	tmp := p + ".part"
-	f, err := os.Create(tmp)
+	// 同 key 并发写必须使用各自唯一的临时文件名：固定 `.part` 会互相覆盖导致内容损坏。
+	tmpFile, err := os.CreateTemp(filepath.Dir(p), "."+filepath.Base(p)+".part-*")
 	if err != nil {
 		return err
 	}
+	tmp := tmpFile.Name()
+	f := tmpFile
 	n, err := io.Copy(f, io.LimitReader(r, size))
 	if err != nil {
 		f.Close()

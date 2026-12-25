@@ -42,6 +42,7 @@ func projectOrphanDB(t *testing.T) *gorm.DB {
 	}
 	if err := gdb.AutoMigrate(
 		&model.CanvasProject{},
+		&model.CanvasWorkImport{},
 		&model.CanvasTask{},
 		&model.CanvasTaskBatch{},
 		&model.CanvasTaskMessage{},
@@ -115,6 +116,11 @@ func TestCanvasProjectOrphanJob(t *testing.T) {
 	}).Error; err != nil {
 		t.Fatalf("建项目 blob 归属失败: %v", err)
 	}
+	if err := gdb.Create(&model.CanvasWorkImport{
+		AppID: 1, UserID: uid, WorkID: "01ORPHANWORK0000000000001", ProjectID: goneProject, CreatedAt: now,
+	}).Error; err != nil {
+		t.Fatalf("建作品导入映射失败: %v", err)
+	}
 	// 用户级 outbox（project_id 为空）必须保留；已删项目的 outbox 必须回收。
 	userOutbox := &model.TaskOutbox{ProjectID: "", EventType: "storage.usage.changed",
 		Payload: model.JSON([]byte(`{"userId":"8801"}`)), CreatedAt: now}
@@ -135,6 +141,7 @@ func TestCanvasProjectOrphanJob(t *testing.T) {
 	assertCount(t, gdb, &model.CanvasCall{}, "project_id = ?", goneProject, 0)
 	assertCount(t, gdb, &model.WorkspacePath{}, "project_id = ?", goneProject, 0)
 	assertCount(t, gdb, &model.ProjectBlob{}, "project_id = ?", goneProject, 0)
+	assertCount(t, gdb, &model.CanvasWorkImport{}, "project_id = ?", goneProject, 0)
 	assertCount(t, gdb, &model.TaskOutbox{}, "project_id = ?", goneProject, 0)
 	// 用户级事件（project_id=''）不得被项目孤儿清理误删。
 	assertCount(t, gdb, &model.TaskOutbox{}, "id = ?", userOutbox.ID, 1)

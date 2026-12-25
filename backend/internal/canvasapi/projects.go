@@ -208,10 +208,28 @@ func createProject(c *gin.Context) {
 	if req.StyleName != "" {
 		settings["styleName"] = req.StyleName
 	}
-	raw, err := model.NewJSON(settings)
+	if settings == nil {
+		settings = map[string]any{}
+	}
+	p, err := insertProjectWithOwner(uid, appID, name, settings)
 	if err != nil {
 		response.FailDef(c, errs.Internal)
 		return
+	}
+	v := toView(p, coverPathOf(p.ID))
+	applyTeamMeta(&v, loadTeamMetaForProjects(db.DB, uid, []string{p.ID})[p.ID])
+	response.OK(c, v)
+}
+
+// insertProjectWithOwner 是云端项目新建的唯一实现（用户建项目与作品导入共用）：
+// 项目行 + owner 成员同事务创建，再物化 project.json；任一步失败不留半项目。
+func insertProjectWithOwner(uid, appID uint64, name string, settings map[string]any) (*projectRow, error) {
+	if settings == nil {
+		settings = map[string]any{}
+	}
+	raw, err := model.NewJSON(settings)
+	if err != nil {
+		return nil, err
 	}
 	now := time.Now()
 	p := projectRow{
@@ -238,23 +256,19 @@ func createProject(c *gin.Context) {
 			UpdatedAt: now,
 		}).Error
 	}); err != nil {
-		response.FailDef(c, errs.Internal)
-		return
+		return nil, err
 	}
 	if err := syncProjectJson(&p, uid); err != nil {
-		// 建目录失败：回滚 DB 行，避免「列表里有个打不开的项目」。
+		// 物化失败：回滚 DB 行，避免「列表里有个打不开的项目」。
 		db.DB.Transaction(func(tx *gorm.DB) error {
 			if err := tx.Where("project_id = ?", p.ID).Delete(&model.ProjectMember{}).Error; err != nil {
 				return err
 			}
 			return tx.Delete(&projectRow{}, "id = ?", p.ID).Error
 		})
-		response.FailDef(c, errs.Internal)
-		return
+		return nil, err
 	}
-	v := toView(&p, coverPathOf(p.ID))
-	applyTeamMeta(&v, loadTeamMetaForProjects(db.DB, uid, []string{p.ID})[p.ID])
-	response.OK(c, v)
+	return &p, nil
 }
 
 // getProject GET /api/canvas/projects/:pid

@@ -2,6 +2,7 @@ package controller
 
 import (
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -110,4 +111,71 @@ func WorksDelete(c *gin.Context) {
 		return
 	}
 	response.OK(c, gin.H{"deleted": true})
+}
+
+// WorksCreateUploadSession 处理 POST /api/apps/:slug/works/:wid/assets/:kind/upload-sessions。
+func WorksCreateUploadSession(c *gin.Context) {
+	a, ok := publicAppOf(c)
+	if !ok {
+		return
+	}
+	var in service.CreateUploadSessionInput
+	if err := c.ShouldBindJSON(&in); err != nil {
+		response.FailDef(c, errs.InvalidParam)
+		return
+	}
+	view, err := service.CreateUploadSession(c.Request.Context(), db.DB, a.ID, c.GetUint64("user_id"), c.Param("wid"), c.Param("kind"), in)
+	if err != nil {
+		failWork(c, err)
+		return
+	}
+	response.OK(c, view)
+}
+
+// WorksGetUploadSession 处理 GET /api/apps/:slug/works/:wid/assets/:kind/upload-sessions/:sid。
+func WorksGetUploadSession(c *gin.Context) {
+	a, ok := publicAppOf(c)
+	if !ok {
+		return
+	}
+	view, err := service.GetUploadSession(c.Request.Context(), db.DB, a.ID, c.GetUint64("user_id"), c.Param("wid"), c.Param("kind"), c.Param("sid"))
+	if err != nil {
+		failWork(c, err)
+		return
+	}
+	response.OK(c, view)
+}
+
+// WorksPutUploadChunk 处理 PUT /api/apps/:slug/works/:wid/assets/:kind/upload-sessions/:sid/chunks/:index。
+func WorksPutUploadChunk(c *gin.Context) {
+	a, ok := publicAppOf(c)
+	if !ok {
+		return
+	}
+	index, err := strconv.Atoi(c.Param("index"))
+	if err != nil || index < 0 {
+		response.FailDef(c, errs.InvalidParam)
+		return
+	}
+	body := http.MaxBytesReader(c.Writer, c.Request.Body, service.WorkUploadChunkSize+1)
+	view, err := service.PutUploadChunk(c.Request.Context(), db.DB, a.ID, c.GetUint64("user_id"), c.Param("wid"), c.Param("kind"), c.Param("sid"), index, body)
+	if err != nil {
+		failWork(c, err)
+		return
+	}
+	response.OK(c, view)
+}
+
+// WorksCompleteUploadSession 处理 POST /api/apps/:slug/works/:wid/assets/:kind/upload-sessions/:sid/complete。
+func WorksCompleteUploadSession(c *gin.Context) {
+	a, ok := publicAppOf(c)
+	if !ok {
+		return
+	}
+	view, err := service.CompleteUploadSession(c.Request.Context(), db.DB, a.ID, c.GetUint64("user_id"), c.Param("wid"), c.Param("kind"), c.Param("sid"))
+	if err != nil {
+		failWork(c, err)
+		return
+	}
+	response.OK(c, view)
 }

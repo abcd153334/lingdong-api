@@ -240,10 +240,6 @@ export function validateAd(v: AdForm): FormErrors {
   if (!title) e.title = "标题必填";
   else if (runeLen(title) > 100) e.title = "不超过 100 个字符";
   if (!v.imageIcon.trim()) e.imageIcon = "请上传广告图片";
-  if (v.slot === "home_top_banner" && v.imageWidth > 0 && v.imageHeight > 0) {
-    const ratio = v.imageWidth / v.imageHeight;
-    if (ratio < 1.5 || ratio > 16) e.imageIcon = "顶部通栏图片宽高比需在 1.5:1 到 16:1 之间";
-  }
   if (v.linkType === "external" && !validAdExternalURL(v.linkUrl)) {
     e.linkUrl = "外部链接必须是 http(s) 绝对地址且不超过 1024 个字符";
   }

@@ -13,6 +13,7 @@ import (
 
 // projectScopedTables 是全部按 project_id 归属的项目域表（顺序即删除顺序）。
 var projectScopedTables = []string{
+	"canvas_work_imports",
 	"project_members",
 	"project_invitations",
 	"project_activity",

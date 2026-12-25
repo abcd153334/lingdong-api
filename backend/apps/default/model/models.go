@@ -8,5 +8,7 @@ func Models() []any {
 		&ContentPluginVersion{},
 		&Work{},
 		&WorkAsset{},
+		&WorkUploadSession{},
+		&WorkUploadChunk{},
 	}
 }

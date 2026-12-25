@@ -108,6 +108,14 @@ func AdminAsset(ctx context.Context, gdb *gorm.DB, appID uint64, workID, kind st
 	return assetOf(ctx, gdb, workID, kind)
 }
 
+// IncrementCloneCountTx 在事务内累加已通过审核作品的拉取次数。
+// 与作品导出下载、云端导入共用同一条件，避免成功判定不一致。
+func IncrementCloneCountTx(tx *gorm.DB, appID uint64, workID string) error {
+	return tx.Model(&dm.Work{}).
+		Where("id = ? AND app_id = ? AND status = ?", workID, appID, dm.WorkStatusApproved).
+		UpdateColumn("clone_count", gorm.Expr("clone_count + 1")).Error
+}
+
 // DownloadProject 返回作品与项目包资产；count=true 时原子累加克隆数（HEAD 不计数）。
 func DownloadProject(ctx context.Context, gdb *gorm.DB, appID uint64, workID string, count bool) (*dm.Work, *dm.WorkAsset, error) {
 	var w dm.Work
@@ -120,11 +128,8 @@ func DownloadProject(ctx context.Context, gdb *gorm.DB, appID uint64, workID str
 		return nil, nil, err
 	}
 	if count {
-		res := gdb.WithContext(ctx).Model(&dm.Work{}).
-			Where("id = ? AND app_id = ? AND status = ?", workID, appID, dm.WorkStatusApproved).
-			UpdateColumn("clone_count", gorm.Expr("clone_count + 1"))
-		if res.Error != nil {
-			return nil, nil, res.Error
+		if err := IncrementCloneCountTx(gdb.WithContext(ctx), appID, workID); err != nil {
+			return nil, nil, err
 		}
 	}
 	asset, err := assetOf(ctx, gdb, workID, dm.WorkAssetProject)

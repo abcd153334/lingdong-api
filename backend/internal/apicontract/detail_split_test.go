@@ -21,7 +21,7 @@ func TestNoDuplicateDetailKeys(t *testing.T) {
 	if len(details) != sum {
 		t.Fatalf("detail 合并存在重复 Key：合并后 %d，分组之和 %d", len(details), sum)
 	}
-	if len(details) != 96 {
-		t.Fatalf("detail Key 数变了：期望 96，实际 %d", len(details))
+	if len(details) != 100 {
+		t.Fatalf("detail Key 数变了：期望 100，实际 %d", len(details))
 	}
 }

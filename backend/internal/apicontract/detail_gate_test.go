@@ -231,10 +231,13 @@ var noBodyWriteEndpoints = map[string]bool{
 	"keys.self_rotate": true,
 	// 作品资产上传/提交：请求体是原始字节流（非 JSON），参数在 header 与路径上；
 	// 这里登记为「确实没有 JSON body」，避免文档给出一个不存在的字段表。
-	"works.asset_cover":   true,
-	"works.asset_video":   true,
-	"works.asset_project": true,
-	"works.submit":        true,
+	"works.asset_cover":             true,
+	"works.asset_video":             true,
+	"works.asset_project":           true,
+	"works.submit":                  true,
+	"works.upload_session_create":   true,
+	"works.upload_session_chunk":    true,
+	"works.upload_session_complete": true,
 	// 顶部对话重置、媒体票据签发：POST 但无请求体。
 	"chat.session_reset": true,
 	"media.ticket":       true,

@@ -276,10 +276,19 @@ func TestAdminAppAdValidationCrossAppAndList(t *testing.T) {
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("内置图标应 400，实际 %d: %s", rec.Code, rec.Body.String())
 	}
-	// 宽高比越界。
-	rec = adReq(t, eng, http.MethodPost, adURL(appA.ID, ""), adPayload(map[string]any{"image_width": 100, "image_height": 100}))
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("通栏宽高比越界应 400，实际 %d: %s", rec.Code, rec.Body.String())
+	// 任意图片比例/尺寸均允许保存（不替管理员做内容判断）；用停用态避免影响后续公开面断言。
+	rec = adReq(t, eng, http.MethodPost, adURL(appA.ID, ""), adPayload(map[string]any{
+		"title": "任意比例通栏", "enabled": false, "image_width": 100, "image_height": 100,
+	}))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("任意比例通栏应 200，实际 %d: %s", rec.Code, rec.Body.String())
+	}
+	var ratioItem adminAppAdItem
+	if err := json.Unmarshal(decodeEnvelope(t, rec.Body.Bytes()).Data, &ratioItem); err != nil {
+		t.Fatalf("解析任意比例通栏返回失败: %v", err)
+	}
+	if ratioItem.ImageWidth != 100 || ratioItem.ImageHeight != 100 {
+		t.Fatalf("宽高应原样保留，实际 %dx%d", ratioItem.ImageWidth, ratioItem.ImageHeight)
 	}
 	// 非法 slot 过滤。
 	rec = adReq(t, eng, http.MethodGet, adURL(appA.ID, "")+"?slot=bad", nil)

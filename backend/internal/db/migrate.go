@@ -520,6 +520,8 @@ func models() []any {
 		&model.Upload{},
 		// 云端画布项目元数据（唯一写入点）。
 		&model.CanvasProject{},
+		// 作品导入映射：用户级幂等与项目级联清理（删除项目后允许重新拉取）。
+		&model.CanvasWorkImport{},
 		// 多端团队实时协作：成员/邀请/通知/活动/聊天/文档 Room/统一任务/blob 投影。
 		&model.ProjectMember{},
 		&model.ProjectInvitation{},

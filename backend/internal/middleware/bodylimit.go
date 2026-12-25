@@ -31,7 +31,9 @@ import (
 // 上传体积的唯一真相源仍是 `uploadcfg`：任何在这里重新写死数字的改动都是回归。
 // **新增大体积上传路由必须登记到 uploadExactPaths**，否则会被 1 MiB 卡住。
 const (
-	portalBodyLimit = 1 << 20
+	// worksUploadChunkBodyLimit 是作品分片上传单片上限（应用层分片 8MiB + 余量）。
+	worksUploadChunkBodyLimit = 16 << 20
+	portalBodyLimit           = 1 << 20
 	// userDataBodyLimit 是用户数据批量写入的精确档（2 MiB）。
 	// AI 设置单行上限 512KB，一次 PUT 可能带多条；用默认 1 MiB 会在业务校验前截断。
 	userDataBodyLimit = 2 << 20
@@ -82,6 +84,13 @@ func UploadBodyCap() int64 { return uploadcfg.RequestCapCached() }
 func worksAssetBodyLimit(path string) (int64, bool) {
 	if !strings.HasPrefix(path, "/api/apps/") || !strings.Contains(path, "/works/") {
 		return 0, false
+	}
+	// 分片上传会话（桌面大文件上传）：chunks 为单分片原始流，其余为 JSON 小请求体。
+	if strings.Contains(path, "/assets/") && strings.Contains(path, "/upload-sessions") {
+		if strings.Contains(path, "/chunks/") {
+			return worksUploadChunkBodyLimit, true
+		}
+		return portalBodyLimit, true
 	}
 	switch {
 	case strings.HasSuffix(path, "/assets/cover"):

@@ -26,7 +26,7 @@ describe("validateAd", () => {
     expect(hasError(validateAd(form({ linkType: "none", linkUrl: "" })))).toBe(false);
   });
 
-  it("拒绝空标题/空图片/空平台/非法外链/非法内链/非法排序/极端比例", () => {
+  it("拒绝空标题/空图片/空平台/非法外链/非法内链/非法排序", () => {
     expect(validateAd(form({ title: " " })).title).toBeTruthy();
     expect(validateAd(form({ imageIcon: "" })).imageIcon).toBeTruthy();
     expect(validateAd(form({ platforms: "" })).platforms).toBeTruthy();
@@ -36,7 +36,12 @@ describe("validateAd", () => {
     expect(validateAd(form({ linkType: "internal", linkUrl: "/canvas" })).linkUrl).toBeTruthy();
     expect(validateAd(form({ sortOrder: "-1" })).sortOrder).toBeTruthy();
     expect(validateAd(form({ sortOrder: "1.5" })).sortOrder).toBeTruthy();
-    expect(validateAd(form({ imageWidth: 300, imageHeight: 1200 })).imageIcon).toBeTruthy();
+  });
+
+  it("不限制图片比例与尺寸：任意宽高校验通过", () => {
+    expect(hasError(validateAd(form({ imageWidth: 300, imageHeight: 1200 })))).toBe(false);
+    expect(hasError(validateAd(form({ imageWidth: 100, imageHeight: 100 })))).toBe(false);
+    expect(hasError(validateAd(form({ imageWidth: 99999, imageHeight: 1 })))).toBe(false);
   });
 
   it("内链白名单校验", () => {

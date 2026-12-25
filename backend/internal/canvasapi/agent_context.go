@@ -7,6 +7,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -235,6 +236,14 @@ func skillVisibleForCanvas(enabled bool, kind string, agents []string) bool {
 	return strings.TrimSpace(kind) != "framework"
 }
 
+// effectiveSkillAgents 解析有效作用域：安装覆盖非空优先，否则 frontmatter；两者都为空 = 全作用域可见。
+func effectiveSkillAgents(override, frontmatter []string) []string {
+	if len(override) > 0 {
+		return override
+	}
+	return frontmatter
+}
+
 func buildAgentSkills(ctx context.Context, userID uint64) ([]agentSkillContext, error) {
 	out := make([]agentSkillContext, 0, 8)
 	if builtin, err := canvasbuiltin.Skills(); err == nil {
@@ -251,7 +260,7 @@ func buildAgentSkills(ctx context.Context, userID uint64) ([]agentSkillContext, 
 			})
 		}
 	}
-	states := loadPluginStates(ctx, userID)
+	entries := loadPluginStateEntries(ctx, userID)
 	rows, err := loadInstalledSkills(db.DB.WithContext(ctx), userID)
 	if err != nil {
 		return nil, err
@@ -259,11 +268,16 @@ func buildAgentSkills(ctx context.Context, userID uint64) ([]agentSkillContext, 
 	for _, row := range rows {
 		slug := strings.TrimPrefix(row.PluginKey, "skill:")
 		enabled := true
-		if value, ok := states["skill:"+slug]; ok {
-			enabled = value
+		entry, hasState := entries["skill:"+slug]
+		if hasState && entry.Enabled != nil {
+			enabled = *entry.Enabled
 		}
 		meta := readInstalledSkillMeta(row)
-		if !skillReadableForCanvas(enabled, meta.Agents) {
+		agents := meta.Agents
+		if hasState {
+			agents = effectiveSkillAgents(entry.Agents, meta.Agents)
+		}
+		if !skillReadableForCanvas(enabled, agents) {
 			continue
 		}
 		rootRel := path.Dir(filepath.ToSlash(row.EntryRel))
@@ -278,7 +292,7 @@ func buildAgentSkills(ctx context.Context, userID uint64) ([]agentSkillContext, 
 			// 与 Web 清单同键：`user:<slug>`；rootId 用 slug（路径安全 id）。
 			ID: "user:" + slug, Slug: slug, DisplayName: row.DisplayName,
 			Description: row.Description, Source: "server", Enabled: enabled,
-			Agents: meta.Agents, Kind: meta.Kind, Category: meta.Category, Tags: meta.Tags,
+			Agents: agents, Kind: meta.Kind, Category: meta.Category, Tags: meta.Tags,
 			RootRef:   map[string]any{"kind": "user", "skillSlug": slug, "userSkillRootId": slug},
 			ObjectDir: objectDir,
 		})
@@ -389,9 +403,39 @@ func buildAgentToolPlugins(ctx context.Context, userID uint64) ([]agentToolPlugi
 	return out, issues
 }
 
-// loadPluginStates 读取 `plugin.state`（键为 `kind:id`，值为 {enabled}）。
-func loadPluginStates(ctx context.Context, userID uint64) map[string]bool {
-	out := map[string]bool{}
+// canvasSkillEntries 是画布技能池唯一投影：过滤框架、按 slug 去重（内置优先）并按 slug 稳定排序。
+// 画布助手菜单与白模预演列表必须共用此函数。
+func canvasSkillEntries(skills []agentSkillContext) []agentSkillContext {
+	bySlug := make(map[string]agentSkillContext, len(skills))
+	for _, skill := range skills {
+		if !skillVisibleForCanvas(skill.Enabled, skill.Kind, skill.Agents) {
+			continue
+		}
+		slug := strings.TrimSpace(skill.Slug)
+		if slug == "" {
+			continue
+		}
+		existing, exists := bySlug[slug]
+		if !exists || (existing.Source != "builtin" && skill.Source == "builtin") {
+			bySlug[slug] = skill
+		}
+	}
+	out := make([]agentSkillContext, 0, len(bySlug))
+	for _, skill := range bySlug {
+		out = append(out, skill)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Slug < out[j].Slug })
+	return out
+}
+
+// loadPluginStateEntries 读取 `plugin.state` 行级结构（启停 + 技能作用域覆盖），供技能投影解析有效作用域。
+type pluginStateEntry struct {
+	Enabled *bool
+	Agents  []string
+}
+
+func loadPluginStateEntries(ctx context.Context, userID uint64) map[string]pluginStateEntry {
+	out := map[string]pluginStateEntry{}
 	if db.DB == nil {
 		return out
 	}
@@ -403,12 +447,25 @@ func loadPluginStates(ctx context.Context, userID uint64) map[string]bool {
 	}
 	for _, row := range rows {
 		var value struct {
-			Enabled *bool `json:"enabled"`
+			Enabled *bool    `json:"enabled"`
+			Agents  []string `json:"agents"`
 		}
-		if len(row.Value) == 0 || json.Unmarshal(row.Value, &value) != nil || value.Enabled == nil {
+		if len(row.Value) == 0 || json.Unmarshal(row.Value, &value) != nil {
 			continue
 		}
-		out[row.ItemKey] = *value.Enabled
+		out[row.ItemKey] = pluginStateEntry{Enabled: value.Enabled, Agents: value.Agents}
+	}
+	return out
+}
+
+// loadPluginStates 读取 `plugin.state`（键为 `kind:id`，值为 {enabled}）。
+func loadPluginStates(ctx context.Context, userID uint64) map[string]bool {
+	out := map[string]bool{}
+	for key, entry := range loadPluginStateEntries(ctx, userID) {
+		if entry.Enabled == nil {
+			continue
+		}
+		out[key] = *entry.Enabled
 	}
 	return out
 }

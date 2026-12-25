@@ -298,78 +298,28 @@ func agentBranch(c *gin.Context) {
 	agentSessionCall(c, "session.branch", gin.H{"file": in.File, "messageId": in.MessageID}, agentAccessWrite)
 }
 
-// agentSkills GET /projects/:pid/agent/skills?agentId= —— 技能菜单。
+// agentSkills GET /projects/:pid/agent/skills —— 画布助手技能菜单。
 //
-// 技能池硬边界：只返回该智能体 `skills` 声明的可用技能（框架技能由宿主常驻注入，不进池）。
-// `name` 必须与运行时清单的主键一致：内置用 slug，市场用 `user:<slug>`；
-// 作用域与启停已由 `buildAgentSkills` 判定，这里不再重复过滤。
+// 技能池为全局画布可用域，与当前智能体无关：`agent.skills` 只决定 L0 推荐提示，不再限制菜单/可选性。
+// 旧 `agentId` query 参数保留但忽略，避免旧客户端请求失败。
 func agentSkills(c *gin.Context) {
 	if _, ok := projectAccess(c, c.Param("pid"), acl.CapRead); !ok {
 		return
 	}
 	userID := c.GetUint64("user_id")
-	requested := strings.TrimSpace(c.Query("agentId"))
-	agentID := requested
-	if agentID == "" {
-		// 与桌面 runtime.skills 同口径：未显式传 agentId 时用用户设置默认智能体，再回落内置默认。
-		if settings, _, err := buildAgentSettings(c.Request.Context(), userID); err == nil {
-			if canvas, ok := settings["canvas"].(map[string]any); ok {
-				if value, ok := canvas["assistantAgentId"].(string); ok {
-					agentID = strings.TrimSpace(value)
-				}
-			}
-		}
-	}
-	if agentID == "" {
-		agentID = defaultAgentID
-	}
-	agent, found, err := agentForID(userID, agentID)
-	if err != nil {
-		response.FailDef(c, errs.Internal)
-		return
-	}
-	if !found && requested == "" && agentID != defaultAgentID {
-		agentID = defaultAgentID
-		agent, found, err = agentForID(userID, agentID)
-		if err != nil {
-			response.FailDef(c, errs.Internal)
-			return
-		}
-	}
-	if !found {
-		response.FailDefMsg(c, errs.NotFound, "智能体不存在："+agentID)
-		return
-	}
 	skills, err := buildAgentSkills(c.Request.Context(), userID)
 	if err != nil {
 		response.FailDef(c, errs.Internal)
 		return
 	}
-	response.OK(c, filterAgentSkillPool(skills, agent))
+	response.OK(c, canvasSkillRows(skills))
 }
 
-// filterAgentSkillPool 是按智能体技能池过滤的核心逻辑（抽出便于单测）。
-func filterAgentSkillPool(skills []agentSkillContext, agent agentManifestWire) []gin.H {
-	allowed := make(map[string]struct{}, len(agent.Skills))
-	for _, slug := range agent.Skills {
-		if clean := strings.TrimSpace(slug); clean != "" {
-			allowed[clean] = struct{}{}
-		}
-	}
-	out := make([]gin.H, 0, len(allowed))
-	seen := make(map[string]struct{}, len(allowed))
-	for _, skill := range skills {
-		if strings.TrimSpace(skill.Kind) == "framework" {
-			continue
-		}
-		if _, ok := allowed[skill.Slug]; !ok {
-			continue
-		}
-		// 与运行时按 slug 解析一致：同名技能内置优先，不重复投影。
-		if _, dup := seen[skill.Slug]; dup {
-			continue
-		}
-		seen[skill.Slug] = struct{}{}
+// canvasSkillRows 把全局画布技能池投影为菜单响应（过滤框架、去重、稳定排序由 canvasSkillEntries 唯一实现）。
+func canvasSkillRows(skills []agentSkillContext) []gin.H {
+	entries := canvasSkillEntries(skills)
+	out := make([]gin.H, 0, len(entries))
+	for _, skill := range entries {
 		id := skill.ID
 		if strings.TrimSpace(id) == "" {
 			id = "builtin:" + skill.Slug

@@ -182,22 +182,21 @@ func TestFindDelegateCycle(t *testing.T) {
 	}
 }
 
-func TestFilterAgentSkillPool(t *testing.T) {
+func TestCanvasSkillRowsGlobalPool(t *testing.T) {
 	skills := []agentSkillContext{
-		{Slug: "canvas-foundation", Kind: "framework"},
-		{Slug: "video-workflow", DisplayName: "视频制作流程"},
-		{Slug: "secret-skill", DisplayName: "池外"},
-		{Slug: "market-skill", Source: "server", DisplayName: "市场技能"},
+		{Slug: "canvas-foundation", Kind: "framework", Enabled: true},
+		{Slug: "video-workflow", DisplayName: "视频制作流程", Enabled: true},
+		{Slug: "secret-skill", DisplayName: "独立技能", Enabled: true},
+		{Slug: "market-skill", Source: "server", DisplayName: "市场技能", Enabled: true},
 	}
-	agent := agentManifestWire{ID: "agent-x", Skills: []string{"video-workflow", "market-skill", "canvas-foundation"}}
-	out := filterAgentSkillPool(skills, agent)
-	if len(out) != 2 {
-		t.Fatalf("技能池应有 2 项，得到 %d：%v", len(out), out)
+	out := canvasSkillRows(skills)
+	if len(out) != 3 {
+		t.Fatalf("全局技能池应排除框架并保留未在智能体声明的技能，得到 %d：%v", len(out), out)
 	}
-	if out[0]["name"] != "video-workflow" || out[1]["name"] != "user:market-skill" {
+	if out[0]["name"] != "user:market-skill" || out[1]["name"] != "secret-skill" || out[2]["name"] != "video-workflow" {
 		t.Fatalf("技能池身份或顺序不对：%v", out)
 	}
-	if empty := filterAgentSkillPool(skills, agentManifestWire{ID: "empty"}); len(empty) != 0 {
+	if empty := canvasSkillRows(nil); len(empty) != 0 {
 		t.Fatalf("空技能池应返回空数组：%v", empty)
 	}
 }

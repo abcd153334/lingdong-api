@@ -32,6 +32,9 @@ func TestCanvasPluginRoutes(t *testing.T) {
 		"GET /api/canvas/skills",
 		"GET /api/canvas/skills/:slug/files",
 		"GET /api/canvas/skills/:slug/file",
+		// 作品导入云端：Web/桌面共用同一实现（Web 走 canvas-desktop Bearer 面）。
+		"POST /api/canvas/works/:workId/import",
+		"POST /api/canvas-desktop/works/:workId/import",
 	}
 	for _, path := range want {
 		if !live[path] {

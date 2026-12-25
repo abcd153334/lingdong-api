@@ -14,6 +14,7 @@ import (
 	"io"
 	"os"
 	"path"
+	"sort"
 	"strings"
 	"time"
 
@@ -750,6 +751,187 @@ func (s *Service) ListPaths(ctx context.Context, projectID, prefix string, limit
 		out = append(out, v)
 	}
 	return out, nil
+}
+
+// ListPathsAfter 游标分页列出项目路径索引（path > after，JOIN blob 取 size/mime）。
+// 作品打包等需要全量遍历的场景必须用本方法逐页取完，不能用 ListPaths 的固定上限截断。
+func (s *Service) ListPathsAfter(ctx context.Context, projectID, after string, limit int) ([]PathView, error) {
+	if limit <= 0 || limit > 2000 {
+		limit = 1000
+	}
+	type row struct {
+		ProjectID string
+		Path      string
+		Kind      string
+		BlobID    string
+		Version   int64
+		UpdatedAt time.Time
+		Size      int64
+		Mime      string
+	}
+	var rows []row
+	q := s.DB.WithContext(ctx).Table("workspace_paths").
+		Select("workspace_paths.project_id, workspace_paths.path, workspace_paths.kind, workspace_paths.blob_id, workspace_paths.version, workspace_paths.updated_at, COALESCE(blobs.size, 0) AS size, COALESCE(blobs.mime, '') AS mime").
+		Joins("LEFT JOIN blobs ON blobs.sha256 = workspace_paths.blob_id AND blobs.deleting_at IS NULL").
+		Where("workspace_paths.project_id = ?", projectID)
+	if after != "" {
+		q = q.Where("workspace_paths.path > ?", after)
+	}
+	if err := q.Order("workspace_paths.path ASC").Limit(limit).Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	out := make([]PathView, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, PathView{
+			ProjectID: r.ProjectID, Path: r.Path, Kind: r.Kind, BlobID: r.BlobID,
+			Version: r.Version, UpdatedAt: r.UpdatedAt.UTC().Format(time.RFC3339),
+			Size: r.Size, Mime: r.Mime,
+		})
+	}
+	return out, nil
+}
+
+// BatchPathWrite 是批量写入路径索引的输入项。
+type BatchPathWrite struct {
+	Path   string
+	Kind   string
+	BlobID string
+}
+
+const maxBatchPathWrites = 5000
+
+// PutPathsBatch 在新项目导入等场景一次性写入多条路径索引：
+// 单事务、项目行锁一次、配额 advisory 锁/重算一次、blob 锁与关联各一次、revision 只递增一次。
+// 保持与 PutPath 相同的不变式（路径规范化/上限、blob 关联、配额、投影事件），禁止外部循环 PutPath 替代。
+func (s *Service) PutPathsBatch(ctx context.Context, projectID string, writes []BatchPathWrite, actorID uint64) error {
+	if len(writes) == 0 {
+		return nil
+	}
+	if len(writes) > maxBatchPathWrites {
+		return errs.InvalidParam.WithMessage("批量路径写入数量超限")
+	}
+	type prepared struct {
+		path        string
+		kind        string
+		blobID      string
+		internal    bool
+		quotaExempt bool
+	}
+	seen := make(map[string]bool, len(writes))
+	rowsPrepared := make([]prepared, 0, len(writes))
+	blobSet := make(map[string]struct{})
+	hasBillable := false
+	hasVisible := false
+	for _, w := range writes {
+		p, err := NormalizeProjectPath(w.Path)
+		if err != nil {
+			return errs.InvalidParam.WithMessage("路径不合法")
+		}
+		if seen[p] {
+			return errs.InvalidParam.WithMessage("路径重复")
+		}
+		seen[p] = true
+		kind := w.Kind
+		if kind == "" {
+			kind = "file"
+		}
+		blobID := strings.TrimSpace(w.BlobID)
+		if blobID != "" && (len(blobID) != 64 || !isHex(blobID)) {
+			return errs.InvalidParam.WithMessage("引用的 blob 不合法")
+		}
+		if blobID != "" {
+			blobSet[blobID] = struct{}{}
+		}
+		internal := IsInternalPath(p)
+		quotaExempt := isQuotaExemptPath(p)
+		if !internal {
+			hasVisible = true
+			if !quotaExempt {
+				hasBillable = true
+			}
+		}
+		rowsPrepared = append(rowsPrepared, prepared{path: p, kind: kind, blobID: blobID, internal: internal, quotaExempt: quotaExempt})
+	}
+	blobIDs := make([]string, 0, len(blobSet))
+	for id := range blobSet {
+		blobIDs = append(blobIDs, id)
+	}
+	sort.Strings(blobIDs)
+	now := time.Now()
+
+	return s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockProjectForRefTx(tx, projectID); err != nil {
+			return err
+		}
+		ownerID := uint64(0)
+		if hasBillable {
+			oid, err := projectOwnerTx(tx, projectID)
+			if err != nil {
+				return err
+			}
+			ownerID = oid
+			if ownerID > 0 {
+				if err := storageusage.AdvisoryLockTx(tx, ownerID); err != nil {
+					return err
+				}
+			}
+		}
+		for _, blobID := range blobIDs {
+			if err := lockBlobForRefTx(tx, blobID); err != nil {
+				return err
+			}
+			if err := linkProjectBlobTx(tx, projectID, blobID); err != nil {
+				return err
+			}
+			if err := touchBlobLastUsedTx(tx, blobID); err != nil {
+				return err
+			}
+		}
+		var existing int64
+		if err := tx.Model(&model.WorkspacePath{}).Where("project_id = ?", projectID).Count(&existing).Error; err != nil {
+			return err
+		}
+		if existing+int64(len(rowsPrepared)) > MaxProjectPaths {
+			return errs.CanvasProjectFileLimit
+		}
+		rows := make([]model.WorkspacePath, 0, len(rowsPrepared))
+		for _, p := range rowsPrepared {
+			rows = append(rows, model.WorkspacePath{
+				ProjectID: projectID, Path: p.path, Kind: p.kind, BlobID: p.blobID,
+				Version: 1, UpdatedBy: actorID, UpdatedAt: now,
+			})
+		}
+		if err := tx.CreateInBatches(&rows, 200).Error; err != nil {
+			return err
+		}
+		if hasBillable && ownerID > 0 {
+			if qerr := storageusage.EnsureWithinQuotaTx(tx, ownerID); qerr != nil {
+				return joinQuotaErr(qerr)
+			}
+		}
+		if hasVisible {
+			if err := bumpProjectRevisionTx(tx, projectID); err != nil {
+				return err
+			}
+			for _, p := range rowsPrepared {
+				if p.internal {
+					continue
+				}
+				if _, err := events.Enqueue(tx, projectID, "", events.EventProjectionChanged, map[string]any{
+					"event": "path_updated", "path": p.path, "category": PathCategoryOf(p.path),
+					"blobId": p.blobID, "version": 1,
+				}); err != nil {
+					return err
+				}
+			}
+		}
+		if hasBillable && ownerID > 0 {
+			if err := storageusage.EnqueueUsageChanged(tx, ownerID); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // OutputView 是节点输出投影视图。

@@ -32,6 +32,7 @@ import (
 	"lingdong-api/internal/pkg/pluginpolicy"
 	"lingdong-api/internal/pkg/pluginstore"
 	"lingdong-api/internal/pluginrunner"
+	"lingdong-api/internal/userdata"
 )
 
 // 插件包分发目录与限制（与桌面安装器/发布端同一口径）。
@@ -370,6 +371,7 @@ func CommitCanvasPlugin(
 	confirm bool,
 	force bool,
 	iconURL string,
+	agents ...string,
 ) (key string, replaced bool, err error) {
 	token = strings.TrimSpace(token)
 	if !canvasPluginTokenRE.MatchString(token) {
@@ -423,6 +425,10 @@ func CommitCanvasPlugin(
 	}
 	if !pluginpolicy.AllowKind(meta.Kind) {
 		return "", false, errs.CanvasPluginInstallDisabled
+	}
+	scopeAgents, err := normalizeInstallSkillAgents(meta.Kind, agents)
+	if err != nil {
+		return "", false, err
 	}
 
 	key = meta.Kind + ":" + meta.Slug
@@ -511,6 +517,11 @@ func CommitCanvasPlugin(
 	}).Create(&row).Error; err != nil {
 		rollbackBundledSkillRows(gdb.WithContext(ctx), userID, bundledSkillKeys)
 		return "", false, err
+	}
+	if meta.Kind == dm.ContentKindSkill && len(scopeAgents) > 0 {
+		if err := saveInstalledSkillAgents(gdb, ctx, userID, meta.Slug, scopeAgents); err != nil {
+			return "", false, err
+		}
 	}
 	if agentBody != nil {
 		if err := canvasstore.WriteAgent(userID, agentID, agentBody); err != nil {
@@ -721,6 +732,33 @@ func buildInstalledAgent(
 	if installErr != nil {
 		return "", nil, installErr
 	}
+	// 与桌面 ensureLocalSkill 对齐：智能体依赖的既有技能补 canvas 作用域并启用（不改空作用域的历史全可见语义）。
+	for _, slug := range doc.Skills {
+		scope, ok := installed[slug]
+		if !ok {
+			continue
+		}
+		hasCanvas := len(scope.agents) == 0
+		for _, agent := range scope.agents {
+			if strings.TrimSpace(agent) == "canvas" {
+				hasCanvas = true
+				break
+			}
+		}
+		if scope.enabled && hasCanvas {
+			continue
+		}
+		nextAgents := append([]string{}, scope.agents...)
+		if !hasCanvas {
+			nextAgents = append(nextAgents, "canvas")
+		}
+		if err := saveInstalledSkillAgents(gdb, gdb.Statement.Context, userID, slug, nextAgents); err != nil {
+			return "", nil, err
+		}
+		scope.enabled = true
+		scope.agents = nextAgents
+		installed[slug] = scope
+	}
 	knownAgents := map[string]struct{}{}
 	if builtin, err := canvasbuiltin.Agents(); err == nil {
 		for _, item := range builtin {
@@ -757,6 +795,54 @@ func buildInstalledAgent(
 	return manifest.ID, body, nil
 }
 
+// normalizeInstallSkillAgents 校验安装请求携带的作用域覆盖：仅技能包允许，非空且必须在已知作用域内。
+func normalizeInstallSkillAgents(kind string, values []string) ([]string, error) {
+	if len(values) == 0 {
+		return nil, nil
+	}
+	if kind != dm.ContentKindSkill {
+		return nil, errs.InvalidParam.WithMessage("只有技能包可以设置作用域")
+	}
+	allowed := map[string]bool{"canvas": true, "storyboard": true, "comfyui": true, "adapter-authoring": true}
+	out := make([]string, 0, len(values))
+	for _, raw := range values {
+		scope := strings.ToLower(strings.TrimSpace(raw))
+		if !allowed[scope] {
+			return nil, errs.InvalidParam.WithMessage("技能作用域无效：" + strings.TrimSpace(raw))
+		}
+		seen := false
+		for _, existing := range out {
+			if existing == scope {
+				seen = true
+				break
+			}
+		}
+		if !seen {
+			out = append(out, scope)
+		}
+	}
+	if len(out) == 0 {
+		return nil, errs.InvalidParam.WithMessage("至少选择一个助手作用域")
+	}
+	return out, nil
+}
+
+// saveInstalledSkillAgents 把安装作用域覆盖字段合并写入 plugin.state（保留其它字段并启用）。
+// 显式复用调用方的 gdb，确保与 CanvasPluginInstall / installedSkillScopes 读写同一数据源。
+func saveInstalledSkillAgents(gdb *gorm.DB, ctx context.Context, userID uint64, slug string, agents []string) error {
+	key := "skill:" + slug
+	_, err := userdata.MutateItemWithDB(gdb, ctx, userID, 0, "plugin.state", key, func(current json.RawMessage, exists bool) (json.RawMessage, error) {
+		value := map[string]any{}
+		if exists && len(current) > 0 {
+			_ = json.Unmarshal(current, &value)
+		}
+		value["enabled"] = true
+		value["agents"] = agents
+		return json.Marshal(value)
+	})
+	return err
+}
+
 type installedSkillScope struct {
 	enabled bool
 	kind    string
@@ -776,7 +862,10 @@ func installedSkillScopes(gdb *gorm.DB, userID uint64) (map[string]installedSkil
 		Scan(&rows).Error; err != nil {
 		return nil, err
 	}
-	states := map[string]bool{}
+	states := map[string]struct {
+		enabled *bool
+		agents  []string
+	}{}
 	var stateRows []struct {
 		ItemKey string `gorm:"column:item_key"`
 		Value   []byte `gorm:"column:value"`
@@ -787,10 +876,14 @@ func installedSkillScopes(gdb *gorm.DB, userID uint64) (map[string]installedSkil
 		Scan(&stateRows).Error
 	for _, state := range stateRows {
 		var value struct {
-			Enabled *bool `json:"enabled"`
+			Enabled *bool    `json:"enabled"`
+			Agents  []string `json:"agents"`
 		}
-		if json.Unmarshal(state.Value, &value) == nil && value.Enabled != nil {
-			states[state.ItemKey] = *value.Enabled
+		if json.Unmarshal(state.Value, &value) == nil {
+			entry := states[state.ItemKey]
+			entry.enabled = value.Enabled
+			entry.agents = value.Agents
+			states[state.ItemKey] = entry
 		}
 	}
 	out := make(map[string]installedSkillScope, len(rows))
@@ -800,8 +893,12 @@ func installedSkillScopes(gdb *gorm.DB, userID uint64) (map[string]installedSkil
 			continue
 		}
 		enabled := true
+		overrideAgents := []string{}
 		if value, exists := states["skill:"+slug]; exists {
-			enabled = value
+			if value.enabled != nil {
+				enabled = *value.enabled
+			}
+			overrideAgents = value.agents
 		}
 		rootRel := path.Dir(filepath.ToSlash(row.EntryRel))
 		if rootRel == "." || rootRel == "/" {
@@ -809,15 +906,24 @@ func installedSkillScopes(gdb *gorm.DB, userID uint64) (map[string]installedSkil
 		}
 		raw, readErr := os.ReadFile(filepath.Join(canvasPluginObjectDir(row.Sha256), filepath.FromSlash(rootRel), "SKILL.md"))
 		if readErr != nil {
-			out[slug] = installedSkillScope{enabled: enabled}
+			out[slug] = installedSkillScope{enabled: enabled, agents: overrideAgents}
 			continue
 		}
 		doc, parseErr := ParseSkillDoc(raw)
 		if parseErr != nil {
-			out[slug] = installedSkillScope{enabled: enabled}
+			out[slug] = installedSkillScope{enabled: enabled, agents: overrideAgents}
 			continue
 		}
-		out[slug] = installedSkillScope{enabled: enabled, kind: strings.TrimSpace(doc.Kind), agents: doc.Agents}
+		out[slug] = installedSkillScope{
+			enabled: enabled,
+			kind:    strings.TrimSpace(doc.Kind),
+			agents: func() []string {
+				if len(overrideAgents) > 0 {
+					return overrideAgents
+				}
+				return doc.Agents
+			}(),
+		}
 	}
 	return out, nil
 }
@@ -839,28 +945,6 @@ func pluginSkillVisibleForCanvas(enabled bool, kind string, agents []string) boo
 		}
 	}
 	return false
-}
-
-// canvasAgentsReferencingSkill 返回引用某服务端技能的智能体 id 列表。
-func canvasAgentsReferencingSkill(userID uint64, slug string) ([]string, error) {
-	agents, err := canvasstore.ListAgents(userID)
-	if err != nil {
-		return nil, err
-	}
-	var out []string
-	for _, raw := range agents {
-		var agent installedAgentManifest
-		if json.Unmarshal(raw, &agent) != nil {
-			continue
-		}
-		for _, item := range agent.Skills {
-			if item == slug {
-				out = append(out, agent.ID)
-				break
-			}
-		}
-	}
-	return out, nil
 }
 
 // canvasAgentsReferencingAgent 返回委派目标包含 id 的其他智能体名称（排除自身）。
@@ -896,16 +980,10 @@ func RemoveCanvasPlugin(ctx context.Context, gdb *gorm.DB, userID uint64, kind, 
 	if _, ok := canvasPluginKinds[kind]; !ok {
 		return false, errs.CanvasPluginNotFound
 	}
-	if kind == dm.ContentKindSkill {
-		agents, err := canvasAgentsReferencingSkill(userID, id)
-		if err != nil {
-			return false, err
-		}
-		if len(agents) > 0 {
-			return false, errs.CanvasPluginReferenced.WithMessage("技能仍被智能体引用：" + strings.Join(agents, "、"))
-		}
-	}
-	if kind == dm.ContentKindAgent {
+	switch kind {
+	case dm.ContentKindSkill:
+		// 智能体 skills 仅是推荐提示：技能删除后运行时自动忽略失效引用，不再阻塞用户删除。
+	case dm.ContentKindAgent:
 		if referrers, err := canvasAgentsReferencingAgent(userID, id); err != nil {
 			return false, err
 		} else if len(referrers) > 0 {

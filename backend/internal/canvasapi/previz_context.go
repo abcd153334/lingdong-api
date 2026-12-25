@@ -83,16 +83,7 @@ func previzSkills(c *gin.Context) {
 		return
 	}
 	out := make([]gin.H, 0, len(skills))
-	seen := make(map[string]struct{}, len(skills))
-	for _, item := range skills {
-		// 菜单只展示可选域：与画布助手一致排除框架技能，并按 slug 去重（内置优先）。
-		if strings.TrimSpace(item.Kind) == "framework" {
-			continue
-		}
-		if _, dup := seen[item.Slug]; dup {
-			continue
-		}
-		seen[item.Slug] = struct{}{}
+	for _, item := range canvasSkillEntries(skills) {
 		out = append(out, gin.H{
 			"name":        item.Slug,
 			"displayName": item.DisplayName,
