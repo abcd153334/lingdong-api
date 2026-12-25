@@ -18,7 +18,7 @@ func Shapes() []modelcontract.ShapeElement {
 			&modelcontract.TaskClass{Cancel: true, Artifacts: true}),
 		newShape(modelcontract.ImageEdit, modelcontract.ShapeCapabilityImage,
 			"/v1/images/edits", modelcontract.Sync, modelcontract.TransportMultipart,
-			[]string{"model", "prompt", "image"}, []string{"size", "quality", "n"}, false, modelcontract.ResponseKindJSON, "X-Lingdong-Usage-Id", nil),
+			[]string{"model", "prompt", "image"}, []string{"size", "quality", "n", "mask"}, false, modelcontract.ResponseKindJSON, "X-Lingdong-Usage-Id", nil),
 		newShape(modelcontract.VideoSubmit, modelcontract.ShapeCapabilityVideo,
 			"/v1/video/generations", modelcontract.SubmitPoll, modelcontract.TransportJSON,
 			[]string{"model", "prompt"}, nil, true, modelcontract.Task, "X-Lingdong-Usage-Id",

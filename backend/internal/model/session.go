@@ -18,7 +18,8 @@ type UserSession struct {
 	TicketHash string    `gorm:"size:64;not null"`
 	CreatedAt  time.Time `gorm:"type:timestamptz;not null"`
 	LastSeenAt time.Time `gorm:"type:timestamptz;not null"`
-	// ExpiresAt 是**滑动**过期时间：活跃会话会被续期到 now+absolute_ttl（见 session.Touch）。
+	// ExpiresAt 是绝对过期时间（硬上限）：创建后不因活跃而延长；
+	// 空闲过期由 LastSeenAt + idle_ttl 单独判定。
 	ExpiresAt time.Time `gorm:"type:timestamptz;not null"`
 	// RevokedAt 非空即失效。吊销只打时间戳不删行，否则设备列表与审计会丢历史。
 	RevokedAt *time.Time `gorm:"type:timestamptz"`

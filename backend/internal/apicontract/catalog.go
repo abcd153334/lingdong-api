@@ -105,7 +105,7 @@ var catalog = []Endpoint{
 	{
 		Key: "auth.login", Group: GroupAuth, Title: "登录并获取会话票",
 		Method: "POST", Path: "/api/user/login", Auth: AuthOpen, Media: MediaJSON,
-		Notes: "响应只下发 token，不下发任何 Cookie；已开启二次验证时只返回挑战，不返回 token",
+		Notes: "默认下发 lds_ 会话票；独立 Web 带 X-LD-Auth-Mode: web 时下发 lda_ 会话引用令牌，均不写 Cookie；已开启二次验证时只返回挑战，不返回 token",
 	},
 	{
 		Key: "auth.login_mfa", Group: GroupAuth, Title: "二次验证登录",

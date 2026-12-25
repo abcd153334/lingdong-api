@@ -435,6 +435,10 @@ func RunMigrations(gdb *gorm.DB) error {
 	if err := MigrateWebAuthDrop(gdb); err != nil {
 		return err
 	}
+	// 会话策略默认值升级：仅覆盖仍为旧默认 7d/12h 的配置，管理员自定义值不动。
+	if _, err := MigrateAuthSessionPolicy(gdb, false); err != nil {
+		return err
+	}
 	// 官网能力整体下线（2026-12）：接口与模型已移除，但旧表与官网媒资行保留
 	// （无损升级 / 可回滚），这里只写一次性迁移标记。
 	if err := MigrateSiteDrop(gdb); err != nil {

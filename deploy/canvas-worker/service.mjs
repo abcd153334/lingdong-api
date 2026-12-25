@@ -838,6 +838,51 @@ function invoke(command, call, extra = []) {
   const args = call.args.map((value, index) => call.undefinedArgs?.includes(index) ? void 0 : value);
   return Reflect.apply(command[call.method], command, [...args, ...extra]);
 }
+function dirOfPath(value) {
+  const normalized = value.replace(/\\/g, "/");
+  const index = normalized.lastIndexOf("/");
+  return index > 0 ? normalized.slice(0, index) : "";
+}
+function collectFfmpegFileArgs(request) {
+  const inputs = /* @__PURE__ */ new Set();
+  const outputs = /* @__PURE__ */ new Set();
+  const patternDirs = /* @__PURE__ */ new Set();
+  const outputPatternDirs = /* @__PURE__ */ new Set();
+  const add = (value, direction) => {
+    if (typeof value !== "string" || !value.trim())
+      return;
+    if (value.includes("%")) {
+      const dir = dirOfPath(value);
+      if (!dir)
+        return;
+      if (direction === "in")
+        patternDirs.add(dir);
+      else
+        outputPatternDirs.add(dir);
+      return;
+    }
+    const target = direction === "in" ? inputs : outputs;
+    target.add(value);
+  };
+  add(request.options?.source, "in");
+  add(request.filterScript, "in");
+  const cwd = request.options?.cwd;
+  if (typeof cwd === "string" && cwd.trim())
+    patternDirs.add(cwd);
+  for (const call of [...request.calls, request.operation]) {
+    if (inputNames.has(call.method))
+      add(call.args[0], "in");
+    else if (outputNames.has(call.method))
+      add(call.args[0], "out");
+  }
+  add(sceneDetectOutputOf(request), "out");
+  return {
+    inputs: [...inputs],
+    outputs: [...outputs],
+    patternDirs: [...patternDirs],
+    outputPatternDirs: [...outputPatternDirs]
+  };
+}
 function assertFfmpegMethods(calls, operation) {
   for (const call of calls) {
     if (runMethods.has(call.method)) {
@@ -1055,7 +1100,7 @@ function createKilnRenderer(options) {
     }
     if (!queue)
       throw new Error("Kiln \u6B63\u5728\u7F16\u8BD1\u53E6\u4E00\u4E2A\u6A21\u578B\uFF0C\u8BF7\u7B49\u5F85\u540E\u91CD\u8BD5");
-    await new Promise((resolve8) => waiters.push(resolve8));
+    await new Promise((resolve9) => waiters.push(resolve9));
     active += 1;
   };
   const release = () => {
@@ -1080,7 +1125,7 @@ function createKilnRenderer(options) {
     await acquire();
     const bridgePath = join3(options.root, "evaluatorBridge.mjs");
     try {
-      return await new Promise((resolve8, reject) => {
+      return await new Promise((resolve9, reject) => {
         const child = spawn(loaded.nodePath, [`--max-old-space-size=${KILN_NODE_HEAP_MB}`, "--disable-proto=delete", bridgePath], {
           env: { ...loaded.evaluator.sanitizedEvaluatorEnv(), ...options.env ?? {} },
           stdio: ["pipe", "pipe", "pipe"],
@@ -1131,7 +1176,7 @@ function createKilnRenderer(options) {
             if (result.render.tris > KILN_MAX_TRIS) {
               throw new Error("\u6A21\u578B\u8D85\u8FC7 50000 \u4E2A\u4E09\u89D2\u5F62\uFF0C\u8BF7\u964D\u4F4E\u51E0\u4F55\u7EC6\u5206\u6216\u62C6\u5206\u8D44\u4EA7");
             }
-            resolve8(result.render);
+            resolve9(result.render);
           } catch (error62) {
             reject(error62);
           }
@@ -1634,7 +1679,6 @@ function friendlyCompactionErrorText(message) {
 }
 
 // packages/shared/dist/skill/types.js
-var STORYBOARD_SKILL_SLUG = "storyboard-media-prompt-engineer";
 var SKILL_KINDS = ["framework", "workflow", "capability", "scenario"];
 var CANVAS_FOUNDATION_SKILL = "canvas-foundation";
 var SKILL_CATALOG_DESC_MAX = 120;
@@ -1642,13 +1686,14 @@ function truncateSkillDescription(description) {
   const text2 = (description ?? "").trim();
   return text2.length > SKILL_CATALOG_DESC_MAX ? `${text2.slice(0, SKILL_CATALOG_DESC_MAX)}\u2026` : text2;
 }
-function isSkillAvailableForCanvas(skill) {
+function isSkillReadableForCanvas(skill) {
   if (skill.enabled === false)
-    return false;
-  if (skill.kind === "framework")
     return false;
   const agents = skill.agents ?? [];
   return agents.length === 0 || agents.includes("canvas");
+}
+function isSkillAvailableForCanvas(skill) {
+  return isSkillReadableForCanvas(skill) && skill.kind !== "framework";
 }
 
 // packages/shared/dist/canvas/agent-manifest.js
@@ -1936,6 +1981,26 @@ function capSkillText(text2) {
 
 > \u5185\u5BB9\u8FC7\u957F\u5DF2\u622A\u65AD\uFF08\u539F\u59CB ${text2.length} \u5B57\u7B26\uFF09\uFF1B\u8BF7\u6309\u9700\u8BFB\u53D6\u8BE5\u6280\u80FD\u7684 references/ \u8D44\u6599\u6587\u4EF6\u3002`;
 }
+function normalizeSkillReadRequest(name, path = "SKILL.md") {
+  const rawName = name.trim();
+  let rawPath = path.trim() || "SKILL.md";
+  if (!rawName || /[<>]/.test(rawName) || /[<>]/.test(rawPath)) {
+    throw new Error("\u6280\u80FD\u540D\u79F0\u6216\u8DEF\u5F84\u65E0\u6548\uFF1A\u8BF7\u4F7F\u7528\u771F\u5B9E\u6280\u80FD\u5305\u76EE\u5F55\u4E0E\u76F8\u5BF9\u8DEF\u5F84\uFF0C\u4E0D\u8981\u4F20\u5165\u5360\u4F4D\u7B26");
+  }
+  const text2 = rawName.startsWith("skill://") ? rawName.slice("skill://".length) : rawName;
+  if (!text2)
+    throw new Error("\u6280\u80FD\u8DEF\u5F84\u65E0\u6548");
+  const slash = text2.indexOf("/");
+  if (slash >= 0) {
+    const pkg = text2.slice(0, slash);
+    const inner = text2.slice(slash + 1).replace(/^\/+/, "");
+    if (!pkg)
+      throw new Error("\u6280\u80FD\u8DEF\u5F84\u65E0\u6548");
+    const combined = rawPath === "SKILL.md" ? inner : `${inner.replace(/\/+$/, "")}/${rawPath.replace(/^\/+/, "")}`;
+    return { name: pkg, path: combined.replace(/^\/+/, "") };
+  }
+  return { name: text2, path: rawPath.replace(/^\/+/, "") };
+}
 function infoOfManifest(manifest) {
   const profile = deriveSkillProfile({
     id: manifest.id,
@@ -1961,12 +2026,12 @@ function infoOfManifest(manifest) {
     ...manifest.enabled && !manifest.disableModelInvocation ? {} : { disableModelInvocation: true }
   };
 }
-function usableForCanvas(manifest) {
-  return isSkillAvailableForCanvas(manifest);
-}
-var SkillRuntime = class {
+var SkillRuntime = class _SkillRuntime {
   deps;
   manifestCache;
+  /** 正文短缓存：同一轮/相近请求复用；技能文件变更由短 TTL 与 invalidateCache 双重兜底。 */
+  skillTextCache = /* @__PURE__ */ new Map();
+  static SKILL_TEXT_TTL_MS = 2e3;
   constructor(deps) {
     this.deps = deps;
   }
@@ -1978,35 +2043,54 @@ var SkillRuntime = class {
     }
     return this.manifestCache.items;
   }
-  /** 显式失效清单缓存：宿主在技能/插件变更事件后调用。 */
+  /** 显式失效清单与正文缓存：宿主在技能/插件变更事件后调用。 */
   invalidateCache() {
     this.manifestCache = void 0;
+    this.skillTextCache.clear();
   }
-  /** 按 Agent 声明的 skills（slug）解析技能池；缺失/停用/非 canvas 记入 missing。 */
-  poolFor(agent) {
-    const manifests = this.skillManifests();
+  /** 全部可读清单：已启用且作用于 canvas（含框架），按 id 去重。 */
+  library() {
+    const out = [];
+    const seen = /* @__PURE__ */ new Set();
+    for (const manifest of this.skillManifests()) {
+      if (!isSkillReadableForCanvas(manifest))
+        continue;
+      if (seen.has(manifest.id))
+        continue;
+      seen.add(manifest.id);
+      out.push(manifest);
+    }
+    return out;
+  }
+  /** 按 Agent 声明投影访问域；声明缺失/停用/非 canvas 记入 missing。 */
+  accessFor(agent) {
+    const readable = this.library();
     const bySlug = /* @__PURE__ */ new Map();
-    for (const manifest of manifests) {
+    for (const manifest of readable) {
       if (manifest.kind === "framework")
         continue;
       if (!bySlug.has(manifest.slug))
         bySlug.set(manifest.slug, manifest);
     }
-    const pool = [];
+    const selectable = [];
     const missing = [];
     for (const slug of agent.skills) {
       const manifest = bySlug.get(slug);
-      if (!manifest || !usableForCanvas(manifest)) {
+      if (!manifest || !isSkillAvailableForCanvas(manifest)) {
         missing.push(slug);
         continue;
       }
-      if (!pool.some((item) => item.id === manifest.id))
-        pool.push(manifest);
+      if (!selectable.some((item) => item.id === manifest.id))
+        selectable.push(manifest);
     }
     return {
-      manifests: pool,
-      infos: pool.map(infoOfManifest),
-      missing
+      selectable: {
+        manifests: selectable,
+        infos: selectable.map(infoOfManifest),
+        missing
+      },
+      readable,
+      embedded: readable.filter((manifest) => manifest.kind === "framework")
     };
   }
   manifestOf(ref2) {
@@ -2017,15 +2101,19 @@ var SkillRuntime = class {
     const manifest = this.manifestOf(ref2);
     return manifest ? { name: manifest.displayName, description: manifest.description } : void 0;
   }
-  /** 按引用读技能正文：主键与 slug 依次尝试（worker/桌面两种读取键均可命中）。 */
+  /** 按引用读技能正文：主键与 slug 依次尝试（worker/桌面两种读取键均可命中），保留底层错误。 */
   async readSkillByRef(ref2, path = "SKILL.md") {
+    let lastError;
     for (const key of skillRefKeys(ref2)) {
       try {
         return await this.readSkill(key, path);
-      } catch {
+      } catch (error62) {
+        lastError = error62;
       }
     }
-    throw new Error("\u6240\u9009\u6280\u80FD\u4E0D\u53EF\u7528\uFF0C\u8BF7\u91CD\u65B0\u9009\u62E9");
+    if (lastError instanceof Error)
+      throw lastError;
+    throw new Error(`\u6280\u80FD\u6587\u4EF6\u4E0D\u53EF\u8BFB\uFF1A${skillRefId(ref2)}/${path}`);
   }
   /** 框架正文读取：读不到返回空串，不让整轮失败。 */
   async readSkillBodySafe(ref2) {
@@ -2036,21 +2124,21 @@ var SkillRuntime = class {
       return "";
     }
   }
-  /** 在技能池内按 id/引用键/slug/唯一 displayName 解析；同名多技能要求使用 id。 */
-  resolveInPool(value, pool) {
+  /** 在给定清单内按 id/引用键/slug/唯一 displayName 解析；同名多技能要求使用 id。 */
+  resolveInManifests(value, manifests) {
     const text2 = this.normalizeSkillName(value);
     if (!text2)
       return void 0;
-    const byId4 = pool.find((manifest) => manifest.id === text2 || skillRefId(manifest.rootRef) === text2);
-    if (byId4)
-      return byId4;
+    const byId = manifests.find((manifest) => manifest.id === text2 || skillRefId(manifest.rootRef) === text2);
+    if (byId)
+      return byId;
     const bare = text2.startsWith("builtin:") ? text2.slice("builtin:".length) : text2;
-    const bySlug = pool.filter((manifest) => manifest.slug === bare);
+    const bySlug = manifests.filter((manifest) => manifest.slug === bare);
     if (bySlug.length) {
       const builtin = bySlug.find((manifest) => manifest.source === "builtin");
       return builtin ?? (bySlug.length === 1 ? bySlug[0] : void 0);
     }
-    const byDisplay = pool.filter((manifest) => manifest.displayName === text2);
+    const byDisplay = manifests.filter((manifest) => manifest.displayName === text2);
     if (byDisplay.length === 1)
       return byDisplay[0];
     if (byDisplay.length > 1) {
@@ -2058,22 +2146,32 @@ var SkillRuntime = class {
     }
     return void 0;
   }
-  /** 显式技能：必须落在当前 Agent 技能池内。 */
-  resolveExplicitSkill(value, pool) {
-    return this.resolveInPool(value, pool);
+  /** 显式技能：必须落在当前 Agent 可选域内。 */
+  resolveExplicitSkill(value, selectable) {
+    return this.resolveInManifests(value, selectable);
   }
-  /** 池内读取：skillOperator 与显式技能均经此，池外一律拒绝。 */
-  async readPoolSkill(name, path, pool) {
-    const manifest = this.resolveInPool(name, pool);
-    if (!manifest)
-      throw new Error(`\u6280\u80FD\u4E0D\u5728\u5F53\u524D\u667A\u80FD\u4F53\u6280\u80FD\u6C60\u4E2D\uFF1A${name}`);
-    return this.readSkillByRef(manifest.rootRef, path);
+  /**
+   * 可读域读取：skillOperator 与技能文档引用均经此。
+   * 菜单/search 仍受 Agent 声明约束；read 允许读取所有启用 canvas 技能与框架技能资料。
+   */
+  async readAccessibleSkill(name, path, readable) {
+    const request = normalizeSkillReadRequest(name, path);
+    const manifest = this.resolveInManifests(request.name, readable);
+    if (manifest)
+      return this.readSkillByRef(manifest.rootRef, request.path);
+    const known = this.resolveInManifests(request.name, this.skillManifests());
+    if (!known)
+      throw new Error(`\u6280\u80FD\u4E0D\u5B58\u5728\uFF1A${request.name}`);
+    if (!isSkillReadableForCanvas(known)) {
+      throw new Error(`\u6280\u80FD\u5F53\u524D\u4E0D\u53EF\u7528\uFF08\u5DF2\u505C\u7528\u6216\u672A\u4F5C\u7528\u4E8E\u753B\u5E03\uFF09\uFF1A${request.name}`);
+    }
+    throw new Error(`\u6280\u80FD\u4E0D\u5728\u5F53\u524D\u53EF\u8BFB\u8303\u56F4\uFF1A${request.name}`);
   }
-  /** 用户消息上的技能标识：名称随消息固化；仅在当前池内解析。 */
-  skillLabel(input2, pool) {
+  /** 用户消息上的技能标识：名称随消息固化；仅在当前可选域内解析。 */
+  skillLabel(input2, selectable) {
     let manifest;
     try {
-      manifest = input2.skillId ? this.resolveInPool(input2.skillId, pool) : void 0;
+      manifest = input2.skillId ? this.resolveInManifests(input2.skillId, selectable) : void 0;
     } catch {
       return void 0;
     }
@@ -2086,9 +2184,15 @@ var SkillRuntime = class {
     if (!normalized || normalized.split("/").includes(".."))
       throw new Error("\u6280\u80FD\u6587\u4EF6\u8DEF\u5F84\u65E0\u6548");
     const skillName = this.normalizeSkillName(name);
+    const cacheKey = `${skillName}\0${normalized}`;
+    const cached2 = this.skillTextCache.get(cacheKey);
+    if (cached2 && Date.now() - cached2.at < _SkillRuntime.SKILL_TEXT_TTL_MS)
+      return cached2.text;
     try {
       const raw2 = this.deps.readSkillByName ? this.deps.readSkillByName(skillName, normalized) : this.deps.skillReader?.readText({ kind: "builtin", skillSlug: skillName }, normalized) ?? "";
-      return capSkillText(normalized === "SKILL.md" ? stripFrontmatter(raw2) : raw2);
+      const text2 = capSkillText(normalized === "SKILL.md" ? stripFrontmatter(raw2) : raw2);
+      this.skillTextCache.set(cacheKey, { at: Date.now(), text: text2 });
+      return text2;
     } catch (error62) {
       throw new Error(`\u6280\u80FD\u6587\u4EF6\u4E0D\u53EF\u8BFB\uFF1A${skillName}/${normalized}\uFF08${error62 instanceof Error ? error62.message : "\u672A\u77E5\u9519\u8BEF"}\uFF09`, { cause: error62 });
     }
@@ -2110,7 +2214,8 @@ var SESSION_ENTRY = {
   goal: `${PREFIX}Goal`,
   memoryCheckpoint: `${PREFIX}MemoryCheckpoint`,
   agent: `${PREFIX}Agent`,
-  agentIssue: `${PREFIX}AgentIssue`
+  agentIssue: `${PREFIX}AgentIssue`,
+  agentUsage: `${PREFIX}AgentUsage`
 };
 var SUFFIX = {
   planMode: "PlanMode",
@@ -2122,7 +2227,8 @@ var SUFFIX = {
   goal: "Goal",
   memoryCheckpoint: "MemoryCheckpoint",
   agent: "Agent",
-  agentIssue: "AgentIssue"
+  agentIssue: "AgentIssue",
+  agentUsage: "AgentUsage"
 };
 function matchesCustomType(value, kind) {
   if (typeof value !== "string")
@@ -2287,15 +2393,6 @@ function isAdapterAvailable(adapterId) {
   return available.has(id);
 }
 
-// packages/shared/dist/ai/routing.js
-var DEFAULT_MODEL_ROUTING = {
-  llm: [],
-  image: [],
-  video: [],
-  tts: [],
-  music: []
-};
-
 // packages/shared/dist/ai/seeds.js
 var AI_SEED_VENDORS = [
   {
@@ -2445,6 +2542,7 @@ var AI_SEED_MODELS = [
       "kind": "llm",
       "mode": "sync",
       "llm": {
+        "maxOutput": 131072,
         "reasoning": {
           "levels": [
             "low",
@@ -2472,8 +2570,7 @@ var AI_SEED_MODELS = [
             }
           },
           "target": "top"
-        },
-        "maxOutput": 131072
+        }
       }
     },
     "params": {
@@ -2508,6 +2605,11 @@ var AI_SEED_MODELS = [
       "kind": "llm",
       "mode": "sync",
       "llm": {
+        "maxOutput": 131072,
+        "inputs": {
+          "image": true,
+          "video": true
+        },
         "reasoning": {
           "levels": [
             "low",
@@ -2535,11 +2637,6 @@ var AI_SEED_MODELS = [
             }
           },
           "target": "top"
-        },
-        "maxOutput": 131072,
-        "inputs": {
-          "image": true,
-          "video": true
         }
       }
     },
@@ -2575,6 +2672,11 @@ var AI_SEED_MODELS = [
       "kind": "llm",
       "mode": "sync",
       "llm": {
+        "maxOutput": 131072,
+        "inputs": {
+          "image": true,
+          "video": true
+        },
         "reasoning": {
           "levels": [
             "low",
@@ -2602,11 +2704,6 @@ var AI_SEED_MODELS = [
             }
           },
           "target": "top"
-        },
-        "maxOutput": 131072,
-        "inputs": {
-          "image": true,
-          "video": true
         }
       }
     },
@@ -2642,7 +2739,20 @@ var AI_SEED_MODELS = [
       "kind": "llm",
       "mode": "sync",
       "llm": {
-        "maxOutput": 131072
+        "maxOutput": 131072,
+        "reasoning": {
+          "levels": [
+            "medium"
+          ],
+          "fields": {
+            "medium": {
+              "thinking": {
+                "type": "enabled"
+              }
+            }
+          },
+          "target": "top"
+        }
       }
     },
     "params": {
@@ -2677,31 +2787,31 @@ var AI_SEED_MODELS = [
       "kind": "llm",
       "mode": "sync",
       "llm": {
+        "maxOutput": 131072,
         "reasoning": {
           "levels": [
             "medium"
           ],
           "fields": {
-            "off": {
-              "thinking": {
-                "type": "disabled"
-              }
-            },
             "medium": {
               "thinking": {
                 "type": "enabled"
               }
+            },
+            "off": {
+              "thinking": {
+                "type": "disabled"
+              }
             }
           },
           "target": "top"
-        },
-        "maxOutput": 131072
+        }
       }
     },
     "params": {
       "temperature": 0.7,
       "max_tokens": 4096,
-      "reasoning_enabled": false,
+      "reasoning_enabled": true,
       "reasoning_effort": "medium"
     },
     "billing": {
@@ -2730,31 +2840,31 @@ var AI_SEED_MODELS = [
       "kind": "llm",
       "mode": "sync",
       "llm": {
+        "maxOutput": 131072,
         "reasoning": {
           "levels": [
             "medium"
           ],
           "fields": {
-            "off": {
-              "thinking": {
-                "type": "disabled"
-              }
-            },
             "medium": {
               "thinking": {
                 "type": "enabled"
               }
+            },
+            "off": {
+              "thinking": {
+                "type": "disabled"
+              }
             }
           },
           "target": "top"
-        },
-        "maxOutput": 131072
+        }
       }
     },
     "params": {
       "temperature": 0.7,
       "max_tokens": 4096,
-      "reasoning_enabled": false,
+      "reasoning_enabled": true,
       "reasoning_effort": "medium"
     },
     "billing": {
@@ -2783,31 +2893,31 @@ var AI_SEED_MODELS = [
       "kind": "llm",
       "mode": "sync",
       "llm": {
+        "maxOutput": 131072,
         "reasoning": {
           "levels": [
             "medium"
           ],
           "fields": {
-            "off": {
-              "thinking": {
-                "type": "disabled"
-              }
-            },
             "medium": {
               "thinking": {
                 "type": "enabled"
               }
+            },
+            "off": {
+              "thinking": {
+                "type": "disabled"
+              }
             }
           },
           "target": "top"
-        },
-        "maxOutput": 131072
+        }
       }
     },
     "params": {
       "temperature": 0.7,
       "max_tokens": 4096,
-      "reasoning_enabled": false,
+      "reasoning_enabled": true,
       "reasoning_effort": "medium"
     },
     "billing": {
@@ -2836,38 +2946,18 @@ var AI_SEED_MODELS = [
       "kind": "llm",
       "mode": "sync",
       "llm": {
+        "maxOutput": 131072,
         "reasoning": {
           "levels": [
-            "low",
-            "medium",
             "high",
-            "xhigh",
             "max"
           ],
           "fields": {
-            "low": {
-              "thinking": {
-                "type": "enabled"
-              },
-              "reasoning_effort": "low"
-            },
-            "medium": {
-              "thinking": {
-                "type": "enabled"
-              },
-              "reasoning_effort": "medium"
-            },
             "high": {
               "thinking": {
                 "type": "enabled"
               },
               "reasoning_effort": "high"
-            },
-            "xhigh": {
-              "thinking": {
-                "type": "enabled"
-              },
-              "reasoning_effort": "xhigh"
             },
             "max": {
               "thinking": {
@@ -2882,15 +2972,14 @@ var AI_SEED_MODELS = [
             }
           },
           "target": "top"
-        },
-        "maxOutput": 131072
+        }
       }
     },
     "params": {
       "temperature": 0.7,
       "max_tokens": 4096,
-      "reasoning_enabled": false,
-      "reasoning_effort": "medium"
+      "reasoning_enabled": true,
+      "reasoning_effort": "max"
     },
     "billing": {
       "currency": "CNY",
@@ -2918,17 +3007,16 @@ var AI_SEED_MODELS = [
       "kind": "llm",
       "mode": "sync",
       "llm": {
+        "maxOutput": 393216,
+        "inputs": {
+          "image": true
+        },
         "reasoning": {
           "levels": [
             "high",
             "max"
           ],
           "fields": {
-            "off": {
-              "thinking": {
-                "type": "disabled"
-              }
-            },
             "high": {
               "thinking": {
                 "type": "enabled"
@@ -2940,20 +3028,21 @@ var AI_SEED_MODELS = [
                 "type": "enabled"
               },
               "reasoning_effort": "max"
+            },
+            "off": {
+              "thinking": {
+                "type": "disabled"
+              }
             }
           },
           "target": "top"
-        },
-        "maxOutput": 393216,
-        "inputs": {
-          "image": true
         }
       }
     },
     "params": {
       "temperature": 0.7,
       "max_tokens": 4096,
-      "reasoning_enabled": false,
+      "reasoning_enabled": true,
       "reasoning_effort": "high"
     },
     "billing": {
@@ -2982,17 +3071,13 @@ var AI_SEED_MODELS = [
       "kind": "llm",
       "mode": "sync",
       "llm": {
+        "maxOutput": 393216,
         "reasoning": {
           "levels": [
             "high",
             "max"
           ],
           "fields": {
-            "off": {
-              "thinking": {
-                "type": "disabled"
-              }
-            },
             "high": {
               "thinking": {
                 "type": "enabled"
@@ -3004,17 +3089,21 @@ var AI_SEED_MODELS = [
                 "type": "enabled"
               },
               "reasoning_effort": "max"
+            },
+            "off": {
+              "thinking": {
+                "type": "disabled"
+              }
             }
           },
           "target": "top"
-        },
-        "maxOutput": 393216
+        }
       }
     },
     "params": {
       "temperature": 0.7,
       "max_tokens": 4096,
-      "reasoning_enabled": false,
+      "reasoning_enabled": true,
       "reasoning_effort": "high"
     },
     "billing": {
@@ -3043,17 +3132,16 @@ var AI_SEED_MODELS = [
       "kind": "llm",
       "mode": "sync",
       "llm": {
+        "maxOutput": 393216,
+        "inputs": {
+          "image": true
+        },
         "reasoning": {
           "levels": [
             "high",
             "max"
           ],
           "fields": {
-            "off": {
-              "thinking": {
-                "type": "disabled"
-              }
-            },
             "high": {
               "thinking": {
                 "type": "enabled"
@@ -3065,20 +3153,21 @@ var AI_SEED_MODELS = [
                 "type": "enabled"
               },
               "reasoning_effort": "max"
+            },
+            "off": {
+              "thinking": {
+                "type": "disabled"
+              }
             }
           },
           "target": "top"
-        },
-        "maxOutput": 393216,
-        "inputs": {
-          "image": true
         }
       }
     },
     "params": {
       "temperature": 0.7,
       "max_tokens": 4096,
-      "reasoning_enabled": false,
+      "reasoning_enabled": true,
       "reasoning_effort": "high"
     },
     "billing": {
@@ -3107,32 +3196,43 @@ var AI_SEED_MODELS = [
       "kind": "llm",
       "mode": "sync",
       "llm": {
-        "reasoning": {
-          "levels": [
-            "medium"
-          ],
-          "fields": {
-            "off": {
-              "enable_thinking": false
-            },
-            "medium": {
-              "enable_thinking": true
-            }
-          },
-          "target": "top"
-        },
         "maxOutput": 131072,
         "inputs": {
           "image": true,
           "video": true
+        },
+        "reasoning": {
+          "levels": [
+            "low",
+            "medium",
+            "xhigh"
+          ],
+          "fields": {
+            "low": {
+              "enable_thinking": true,
+              "reasoning_effort": "low"
+            },
+            "medium": {
+              "enable_thinking": true,
+              "reasoning_effort": "medium"
+            },
+            "xhigh": {
+              "enable_thinking": true,
+              "reasoning_effort": "xhigh"
+            },
+            "off": {
+              "enable_thinking": false
+            }
+          },
+          "target": "top"
         }
       }
     },
     "params": {
       "temperature": 0.7,
       "max_tokens": 4096,
-      "reasoning_enabled": false,
-      "reasoning_effort": "medium"
+      "reasoning_enabled": true,
+      "reasoning_effort": "xhigh"
     },
     "billing": {
       "currency": "CNY",
@@ -3160,32 +3260,43 @@ var AI_SEED_MODELS = [
       "kind": "llm",
       "mode": "sync",
       "llm": {
-        "reasoning": {
-          "levels": [
-            "medium"
-          ],
-          "fields": {
-            "off": {
-              "enable_thinking": false
-            },
-            "medium": {
-              "enable_thinking": true
-            }
-          },
-          "target": "top"
-        },
         "maxOutput": 131072,
         "inputs": {
           "image": true,
           "video": true
+        },
+        "reasoning": {
+          "levels": [
+            "low",
+            "medium",
+            "xhigh"
+          ],
+          "fields": {
+            "low": {
+              "enable_thinking": true,
+              "reasoning_effort": "low"
+            },
+            "medium": {
+              "enable_thinking": true,
+              "reasoning_effort": "medium"
+            },
+            "xhigh": {
+              "enable_thinking": true,
+              "reasoning_effort": "xhigh"
+            },
+            "off": {
+              "enable_thinking": false
+            }
+          },
+          "target": "top"
         }
       }
     },
     "params": {
       "temperature": 0.7,
       "max_tokens": 4096,
-      "reasoning_enabled": false,
-      "reasoning_effort": "medium"
+      "reasoning_enabled": true,
+      "reasoning_effort": "xhigh"
     },
     "billing": {
       "currency": "CNY",
@@ -3213,31 +3324,31 @@ var AI_SEED_MODELS = [
       "kind": "llm",
       "mode": "sync",
       "llm": {
+        "maxOutput": 65536,
+        "inputs": {
+          "image": true,
+          "video": true
+        },
         "reasoning": {
           "levels": [
             "medium"
           ],
           "fields": {
-            "off": {
-              "enable_thinking": false
-            },
             "medium": {
               "enable_thinking": true
+            },
+            "off": {
+              "enable_thinking": false
             }
           },
           "target": "top"
-        },
-        "maxOutput": 65536,
-        "inputs": {
-          "image": true,
-          "video": true
         }
       }
     },
     "params": {
       "temperature": 0.7,
       "max_tokens": 4096,
-      "reasoning_enabled": false,
+      "reasoning_enabled": true,
       "reasoning_effort": "medium"
     },
     "billing": {
@@ -3271,11 +3382,11 @@ var AI_SEED_MODELS = [
             "medium"
           ],
           "fields": {
-            "off": {
-              "enable_thinking": false
-            },
             "medium": {
               "enable_thinking": true
+            },
+            "off": {
+              "enable_thinking": false
             }
           },
           "target": "top"
@@ -3285,7 +3396,7 @@ var AI_SEED_MODELS = [
     "params": {
       "temperature": 0.7,
       "max_tokens": 4096,
-      "reasoning_enabled": false,
+      "reasoning_enabled": true,
       "reasoning_effort": "medium"
     },
     "billing": {
@@ -3318,11 +3429,11 @@ var AI_SEED_MODELS = [
             "medium"
           ],
           "fields": {
-            "off": {
-              "enable_thinking": false
-            },
             "medium": {
               "enable_thinking": true
+            },
+            "off": {
+              "enable_thinking": false
             }
           },
           "target": "top"
@@ -3332,7 +3443,7 @@ var AI_SEED_MODELS = [
     "params": {
       "temperature": 0.7,
       "max_tokens": 4096,
-      "reasoning_enabled": false,
+      "reasoning_enabled": true,
       "reasoning_effort": "medium"
     },
     "billing": {
@@ -3359,7 +3470,19 @@ var AI_SEED_MODELS = [
     "capabilities": {
       "kind": "llm",
       "mode": "sync",
-      "llm": {}
+      "llm": {
+        "reasoning": {
+          "levels": [
+            "medium"
+          ],
+          "fields": {
+            "medium": {
+              "enable_thinking": true
+            }
+          },
+          "target": "top"
+        }
+      }
     },
     "params": {
       "temperature": 0.7,
@@ -3392,14 +3515,34 @@ var AI_SEED_MODELS = [
       "kind": "llm",
       "mode": "sync",
       "llm": {
-        "maxOutput": 393216
+        "maxOutput": 393216,
+        "reasoning": {
+          "levels": [
+            "high",
+            "max"
+          ],
+          "fields": {
+            "high": {
+              "enable_thinking": true,
+              "reasoning_effort": "high"
+            },
+            "max": {
+              "enable_thinking": true,
+              "reasoning_effort": "max"
+            },
+            "off": {
+              "enable_thinking": false
+            }
+          },
+          "target": "top"
+        }
       }
     },
     "params": {
       "temperature": 0.7,
       "max_tokens": 4096,
-      "reasoning_enabled": false,
-      "reasoning_effort": "medium"
+      "reasoning_enabled": true,
+      "reasoning_effort": "high"
     },
     "billing": {
       "currency": "CNY",
@@ -3427,14 +3570,34 @@ var AI_SEED_MODELS = [
       "kind": "llm",
       "mode": "sync",
       "llm": {
-        "maxOutput": 393216
+        "maxOutput": 393216,
+        "reasoning": {
+          "levels": [
+            "high",
+            "max"
+          ],
+          "fields": {
+            "high": {
+              "enable_thinking": true,
+              "reasoning_effort": "high"
+            },
+            "max": {
+              "enable_thinking": true,
+              "reasoning_effort": "max"
+            },
+            "off": {
+              "enable_thinking": false
+            }
+          },
+          "target": "top"
+        }
       }
     },
     "params": {
       "temperature": 0.7,
       "max_tokens": 4096,
-      "reasoning_enabled": false,
-      "reasoning_effort": "medium"
+      "reasoning_enabled": true,
+      "reasoning_effort": "high"
     },
     "billing": {
       "currency": "CNY",
@@ -3549,7 +3712,8 @@ var AI_SEED_MODELS = [
             "21:9": "3840x1648",
             "9:21": "1648x3840"
           }
-        }
+        },
+        "editMask": false
       },
       "referenceImages": {
         "max": 10
@@ -3638,7 +3802,8 @@ var AI_SEED_MODELS = [
             "21:9": "1456x624",
             "9:21": "624x1456"
           }
-        }
+        },
+        "editMask": false
       },
       "referenceImages": {
         "max": 10
@@ -3759,7 +3924,8 @@ var AI_SEED_MODELS = [
             "21:9": "3840x1648",
             "9:21": "1648x3840"
           }
-        }
+        },
+        "editMask": false
       },
       "referenceImages": {
         "max": 10
@@ -3794,6 +3960,8 @@ var AI_SEED_MODELS = [
       "mode": "submit_poll",
       "image": {
         "edit": true,
+        "editMask": true,
+        "maskField": "mask_url",
         "aspects": [
           {
             "value": "1:1"
@@ -3915,6 +4083,8 @@ var AI_SEED_MODELS = [
       "mode": "submit_poll",
       "image": {
         "edit": true,
+        "editMask": true,
+        "maskField": "mask_url",
         "aspects": [
           {
             "value": "1:1"
@@ -4402,6 +4572,8 @@ var AI_SEED_MODELS = [
       "mode": "submit_poll",
       "image": {
         "edit": true,
+        "editMask": true,
+        "maskField": "mask_url",
         "aspects": [
           {
             "value": "1:1"
@@ -4523,6 +4695,8 @@ var AI_SEED_MODELS = [
       "mode": "submit_poll",
       "image": {
         "edit": true,
+        "editMask": true,
+        "maskField": "mask_url",
         "aspects": [
           {
             "value": "1:1"
@@ -4644,6 +4818,8 @@ var AI_SEED_MODELS = [
       "mode": "submit_poll",
       "image": {
         "edit": true,
+        "editMask": true,
+        "maskField": "mask_url",
         "aspects": [
           {
             "value": "1:1"
@@ -4851,7 +5027,8 @@ var AI_SEED_MODELS = [
             "21:9": "3840x1648",
             "9:21": "1648x3840"
           }
-        }
+        },
+        "editMask": false
       },
       "referenceImages": {
         "max": 10
@@ -5652,6 +5829,8 @@ var AI_SEED_MODELS = [
       "mode": "sync",
       "image": {
         "edit": true,
+        "editMask": true,
+        "maskField": "mask",
         "aspects": [
           {
             "value": "1:1"
@@ -5859,7 +6038,8 @@ var AI_SEED_MODELS = [
             "21:9": "3840x1648",
             "9:21": "1648x3840"
           }
-        }
+        },
+        "editMask": false
       },
       "referenceImages": {
         "max": 10
@@ -5904,6 +6084,8 @@ var AI_SEED_MODELS = [
       "mode": "sync",
       "image": {
         "edit": true,
+        "editMask": true,
+        "maskField": "mask",
         "aspects": [
           {
             "value": "1:1"
@@ -6025,6 +6207,8 @@ var AI_SEED_MODELS = [
       "mode": "sync",
       "image": {
         "edit": true,
+        "editMask": true,
+        "maskField": "mask",
         "aspects": [
           {
             "value": "1:1"
@@ -6146,6 +6330,8 @@ var AI_SEED_MODELS = [
       "mode": "sync",
       "image": {
         "edit": true,
+        "editMask": true,
+        "maskField": "mask",
         "aspects": [
           {
             "value": "1:1"
@@ -6267,6 +6453,8 @@ var AI_SEED_MODELS = [
       "mode": "sync",
       "image": {
         "edit": true,
+        "editMask": true,
+        "maskField": "mask",
         "aspects": [
           {
             "value": "1:1"
@@ -6388,6 +6576,8 @@ var AI_SEED_MODELS = [
       "mode": "sync",
       "image": {
         "edit": true,
+        "editMask": true,
+        "maskField": "mask",
         "aspects": [
           {
             "value": "1:1"
@@ -6509,6 +6699,8 @@ var AI_SEED_MODELS = [
       "mode": "sync",
       "image": {
         "edit": true,
+        "editMask": true,
+        "maskField": "mask",
         "aspects": [
           {
             "value": "1:1"
@@ -6939,18 +7131,30 @@ var AI_SEED_MODELS = [
       "llm": {
         "reasoning": {
           "levels": [
-            "medium"
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
           ],
           "fields": {
-            "off": {
-              "thinking": {
-                "type": "disabled"
-              }
+            "low": {
+              "reasoning_effort": "low"
             },
             "medium": {
-              "thinking": {
-                "type": "enabled"
-              }
+              "reasoning_effort": "medium"
+            },
+            "high": {
+              "reasoning_effort": "high"
+            },
+            "xhigh": {
+              "reasoning_effort": "xhigh"
+            },
+            "max": {
+              "reasoning_effort": "max"
+            },
+            "off": {
+              "reasoning_effort": "none"
             }
           },
           "target": "top"
@@ -6960,7 +7164,7 @@ var AI_SEED_MODELS = [
     "params": {
       "temperature": 0.7,
       "max_tokens": 65536,
-      "reasoning_enabled": false,
+      "reasoning_enabled": true,
       "reasoning_effort": "medium"
     },
     "billing": {
@@ -6990,18 +7194,27 @@ var AI_SEED_MODELS = [
       "llm": {
         "reasoning": {
           "levels": [
-            "medium"
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
           ],
           "fields": {
-            "off": {
-              "thinking": {
-                "type": "disabled"
-              }
+            "low": {
+              "reasoning_effort": "low"
             },
             "medium": {
-              "thinking": {
-                "type": "enabled"
-              }
+              "reasoning_effort": "medium"
+            },
+            "high": {
+              "reasoning_effort": "high"
+            },
+            "xhigh": {
+              "reasoning_effort": "xhigh"
+            },
+            "max": {
+              "reasoning_effort": "max"
             }
           },
           "target": "top"
@@ -7011,7 +7224,7 @@ var AI_SEED_MODELS = [
     "params": {
       "temperature": 0.7,
       "max_tokens": 65536,
-      "reasoning_enabled": false,
+      "reasoning_enabled": true,
       "reasoning_effort": "medium"
     },
     "billing": {
@@ -7191,16 +7404,23 @@ var AI_SEED_MODELS = [
       "kind": "llm",
       "mode": "sync",
       "llm": {
+        "maxOutput": 262144,
+        "inputs": {
+          "image": true,
+          "video": true
+        },
         "reasoning": {
           "levels": [
+            "low",
             "medium",
             "high"
           ],
           "fields": {
-            "off": {
+            "low": {
               "thinking": {
-                "type": "disabled"
-              }
+                "type": "enabled"
+              },
+              "reasoning_effort": "low"
             },
             "medium": {
               "thinking": {
@@ -7213,22 +7433,22 @@ var AI_SEED_MODELS = [
                 "type": "enabled"
               },
               "reasoning_effort": "high"
+            },
+            "off": {
+              "thinking": {
+                "type": "disabled"
+              }
             }
           },
           "target": "top"
-        },
-        "maxOutput": 262144,
-        "inputs": {
-          "image": true,
-          "video": true
         }
       }
     },
     "params": {
       "temperature": 0.7,
       "max_tokens": 4096,
-      "reasoning_enabled": false,
-      "reasoning_effort": "medium"
+      "reasoning_enabled": true,
+      "reasoning_effort": "high"
     },
     "billing": {
       "currency": "CNY",
@@ -7256,16 +7476,22 @@ var AI_SEED_MODELS = [
       "kind": "llm",
       "mode": "sync",
       "llm": {
+        "inputs": {
+          "image": true,
+          "video": true
+        },
         "reasoning": {
           "levels": [
+            "low",
             "medium",
             "high"
           ],
           "fields": {
-            "off": {
+            "low": {
               "thinking": {
-                "type": "disabled"
-              }
+                "type": "enabled"
+              },
+              "reasoning_effort": "low"
             },
             "medium": {
               "thinking": {
@@ -7278,21 +7504,22 @@ var AI_SEED_MODELS = [
                 "type": "enabled"
               },
               "reasoning_effort": "high"
+            },
+            "off": {
+              "thinking": {
+                "type": "disabled"
+              }
             }
           },
           "target": "top"
-        },
-        "inputs": {
-          "image": true,
-          "video": true
         }
       }
     },
     "params": {
       "temperature": 0.7,
       "max_tokens": 4096,
-      "reasoning_enabled": false,
-      "reasoning_effort": "medium"
+      "reasoning_enabled": true,
+      "reasoning_effort": "high"
     },
     "billing": {
       "currency": "CNY",
@@ -7321,16 +7548,22 @@ var AI_SEED_MODELS = [
       "kind": "llm",
       "mode": "sync",
       "llm": {
+        "inputs": {
+          "image": true,
+          "video": true
+        },
         "reasoning": {
           "levels": [
+            "low",
             "medium",
             "high"
           ],
           "fields": {
-            "off": {
+            "low": {
               "thinking": {
-                "type": "disabled"
-              }
+                "type": "enabled"
+              },
+              "reasoning_effort": "low"
             },
             "medium": {
               "thinking": {
@@ -7343,21 +7576,22 @@ var AI_SEED_MODELS = [
                 "type": "enabled"
               },
               "reasoning_effort": "high"
+            },
+            "off": {
+              "thinking": {
+                "type": "disabled"
+              }
             }
           },
           "target": "top"
-        },
-        "inputs": {
-          "image": true,
-          "video": true
         }
       }
     },
     "params": {
       "temperature": 0.7,
       "max_tokens": 4096,
-      "reasoning_enabled": false,
-      "reasoning_effort": "medium"
+      "reasoning_enabled": true,
+      "reasoning_effort": "high"
     },
     "billing": {
       "currency": "CNY",
@@ -7385,16 +7619,23 @@ var AI_SEED_MODELS = [
       "kind": "llm",
       "mode": "sync",
       "llm": {
+        "maxOutput": 262144,
+        "inputs": {
+          "image": true,
+          "video": true
+        },
         "reasoning": {
           "levels": [
+            "low",
             "medium",
             "high"
           ],
           "fields": {
-            "off": {
+            "low": {
               "thinking": {
-                "type": "disabled"
-              }
+                "type": "enabled"
+              },
+              "reasoning_effort": "low"
             },
             "medium": {
               "thinking": {
@@ -7407,22 +7648,22 @@ var AI_SEED_MODELS = [
                 "type": "enabled"
               },
               "reasoning_effort": "high"
+            },
+            "off": {
+              "thinking": {
+                "type": "disabled"
+              }
             }
           },
           "target": "top"
-        },
-        "maxOutput": 262144,
-        "inputs": {
-          "image": true,
-          "video": true
         }
       }
     },
     "params": {
       "temperature": 0.7,
       "max_tokens": 4096,
-      "reasoning_enabled": false,
-      "reasoning_effort": "medium"
+      "reasoning_enabled": true,
+      "reasoning_effort": "high"
     },
     "billing": {
       "currency": "CNY",
@@ -7953,7 +8194,8 @@ var AI_SEED_MODELS = [
             "21:9": "2912x1248",
             "9:21": "1248x2912"
           }
-        }
+        },
+        "editRegion": true
       },
       "referenceImages": {
         "max": 10
@@ -8081,7 +8323,8 @@ var AI_SEED_MODELS = [
             "21:9": "2912x1248",
             "9:21": "1248x2912"
           }
-        }
+        },
+        "editRegion": true
       },
       "referenceImages": {
         "max": 10
@@ -8207,7 +8450,8 @@ var AI_SEED_MODELS = [
             "21:9": "2912x1248",
             "9:21": "1248x2912"
           }
-        }
+        },
+        "editRegion": true
       },
       "referenceImages": {
         "max": 10
@@ -8270,7 +8514,6 @@ var DEFAULT_VIDU_MODELS = seedsOf(VIDU_VENDOR_ID);
 var DEFAULT_GRSAI_MODELS = seedsOf(GRSAI_VENDOR_ID);
 var DEFAULT_AUTODL_MODELS = seedsOf(AUTODL_VENDOR_ID);
 var DEFAULT_INDEXTTS_MODELS = seedsOf(INDEXTTS_VENDOR_ID);
-var DEFAULT_COMFYUI_MODELS = [];
 
 // packages/shared/dist/ai/vendor-fields.js
 var VENDOR_FIELD = {
@@ -8569,9 +8812,9 @@ var BUILTIN_ADAPTERS = ADAPTER_META_BASE;
 var ALL_BUILTIN_DIALECTS = BUILTIN_ADAPTERS.flatMap((m) => m.dialects);
 var BY_ID = new Map(BUILTIN_ADAPTERS.map((m) => [m.id, m]));
 var DIALECT_BY_KEY = /* @__PURE__ */ new Map();
-for (const meta4 of BUILTIN_ADAPTERS) {
-  for (const d of meta4.dialects)
-    DIALECT_BY_KEY.set(`${meta4.id}/${d.id}`, d);
+for (const meta3 of BUILTIN_ADAPTERS) {
+  for (const d of meta3.dialects)
+    DIALECT_BY_KEY.set(`${meta3.id}/${d.id}`, d);
 }
 function adapterMetaFrom(catalog, adapterId) {
   return catalog.find((m) => m.id === adapterId);
@@ -8583,10 +8826,10 @@ var installedAdapters = [];
 function runtimeAdapterCatalog() {
   if (!installedAdapters.length)
     return BUILTIN_ADAPTERS;
-  const byId4 = new Map(BUILTIN_ADAPTERS.map((meta4) => [meta4.id, meta4]));
-  for (const meta4 of installedAdapters)
-    byId4.set(meta4.id, meta4);
-  return [...byId4.values()];
+  const byId = new Map(BUILTIN_ADAPTERS.map((meta3) => [meta3.id, meta3]));
+  for (const meta3 of installedAdapters)
+    byId.set(meta3.id, meta3);
+  return [...byId.values()];
 }
 function dialectOf(adapterId, dialectId, catalog = runtimeAdapterCatalog()) {
   if (catalog === BUILTIN_ADAPTERS)
@@ -8775,7 +9018,7 @@ function resolveModelSelection(input2) {
   };
   const capability = capabilityOfSlot(input2.slot);
   const ordered2 = orderModelCatalogEntries(input2.entries, input2.vendorOrder);
-  const byId4 = new Map(ordered2.map((entry) => [entry.id, entry]));
+  const byId = new Map(ordered2.map((entry) => [entry.id, entry]));
   const authoritative = input2.catalogAuthoritative !== false;
   const explicitEntryId = trimId(input2.explicitEntryId);
   const projectDefaultEntryId = trimId(input2.projectDefaultEntryId);
@@ -8809,11 +9052,11 @@ function resolveModelSelection(input2) {
     skipped: [],
     pendingCloud: { entryId, source }
   });
-  const isPendingCloud = (id) => !authoritative && id.startsWith("cloud:") && !byId4.has(id);
+  const isPendingCloud = (id) => !authoritative && id.startsWith("cloud:") && !byId.has(id);
   if (explicitEntryId) {
     if (isPendingCloud(explicitEntryId))
       return pending(explicitEntryId, "explicit");
-    const entry = byId4.get(explicitEntryId);
+    const entry = byId.get(explicitEntryId);
     const reason = entry ? modelEntryAvailability(entry, req) : "entry_missing";
     if (!entry || reason !== "ok") {
       return {
@@ -8837,7 +9080,7 @@ function resolveModelSelection(input2) {
   const acceptOrSkip = (id, layer, source) => {
     if (isPendingCloud(id))
       return pending(id, source);
-    const entry = byId4.get(id);
+    const entry = byId.get(id);
     const reason = entry ? modelEntryAvailability(entry, req) : "entry_missing";
     if (entry && reason === "ok")
       return pick2(entry, source);
@@ -9046,5923 +9289,6 @@ ${item.body.trim()}`)].join("\n\n") : ""
 import { InMemoryCredentialStore } from "@earendil-works/pi-ai";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 
-// packages/shared/dist/config/api-base-url.js
-var DEFAULT_OPS_API_PORT = 8088;
-var DEFAULT_OPS_API_HOST = "127.0.0.1";
-var DEFAULT_OPS_API_BASE_URL = `http://${DEFAULT_OPS_API_HOST}:${DEFAULT_OPS_API_PORT}`;
-
-// packages/shared/dist/config/api-lines.js
-var DEFAULT_LOCAL_OPS_API_LINE = {
-  id: "local",
-  label: "\u672C\u5730",
-  url: DEFAULT_OPS_API_BASE_URL
-};
-
-// packages/shared/dist/style/visual-style-catalog.data.js
-var STYLE_PRESETS_DATA = [
-  {
-    "id": "live_01",
-    "category": "live",
-    "name": "\u751C\u5BA0",
-    "promptSnippet": "\u9AD8\u9971\u548C\u5EA6\u660E\u4EAE\u6696\u8272\u8C03\uFF0C\u67D4\u548C\u6F2B\u5C04\u67D4\u5149\uFF0C\u76AE\u80A4\u767D\u7699\u901A\u900F\u78E8\u76AE\u8D28\u611F\uFF0C\u4EBA\u7269\u4E94\u5B98\u7CBE\u81F4\u7ACB\u4F53\uFF0C\u5986\u5BB9\u5E72\u51C0\u6E05\u900F\uFF0C\u670D\u88C5\u65F6\u5C1A\u751C\u7F8E\uFF0C\u573A\u666F\u8272\u5F69\u9C9C\u8273\u6E29\u99A8\uFF0C\u6784\u56FE\u9971\u6EE1\u7A81\u51FA\u4EBA\u7269\uFF0C\u6574\u4F53\u6C1B\u56F4\u751C\u871C\u6D6A\u6F2B\u3001\u8F7B\u677E\u6109\u60A6",
-    "genres": [
-      "\u751C\u5BA0",
-      "\u604B\u7231",
-      "\u6821\u56ED",
-      "\u90FD\u5E02\u8A00\u60C5"
-    ],
-    "coverFile": "live/live_01.png"
-  },
-  {
-    "id": "live_02",
-    "category": "live",
-    "name": "\u9738\u603B",
-    "promptSnippet": "\u51B7\u8C03\u9AD8\u7EA7\u7070\u5E95\u8272 + \u91D1\u8272\u70B9\u7F00\uFF0C\u786C\u6717\u4FA7\u5149 + \u4F26\u52C3\u6717\u5149\uFF0C\u76AE\u80A4\u8D28\u611F\u9AD8\u7EA7\u54D1\u5149\uFF0C\u4EBA\u7269\u8F6E\u5ED3\u5206\u660E\u6C14\u573A\u5F3A\u5927\uFF0C\u897F\u88C5\u526A\u88C1\u5229\u843D\uFF0C\u573A\u666F\u5962\u534E\u5927\u6C14\uFF08\u5927\u7406\u77F3\u3001\u6C34\u6676\u706F\u3001\u843D\u5730\u7A97\uFF09\uFF0C\u6784\u56FE\u6C89\u7A33\u5927\u6C14\uFF0C\u6574\u4F53\u6C1B\u56F4\u9AD8\u51B7\u7981\u6B32\u3001\u5C0A\u8D35\u5962\u534E",
-    "genres": [
-      "\u9738\u603B",
-      "\u8C6A\u95E8",
-      "\u9006\u88AD",
-      "\u5951\u7EA6\u5A5A\u59FB"
-    ],
-    "coverFile": "live/live_02.png"
-  },
-  {
-    "id": "live_03",
-    "category": "live",
-    "name": "\u9006\u88AD\u723D\u6587",
-    "promptSnippet": "\u9AD8\u5BF9\u6BD4\u5EA6\u9C9C\u8273\u8272\u8C03\uFF0C\u5F3A\u70C8\u660E\u6697\u5BF9\u6BD4\uFF0C\u4EBA\u7269\u8868\u60C5\u5938\u5F20\u6709\u5F20\u529B\uFF0C\u670D\u88C5\u524D\u540E\u53CD\u5DEE\u5DE8\u5927\uFF08\u4ECE\u6734\u7D20\u5230\u534E\u4E3D\uFF09\uFF0C\u573A\u666F\u5BF9\u6BD4\u9C9C\u660E\uFF08\u4ECE\u7834\u65E7\u5230\u5962\u534E\uFF09\uFF0C\u6784\u56FE\u51B2\u51FB\u529B\u5F3A\uFF0C\u6574\u4F53\u6C1B\u56F4\u70ED\u8840\u6FC0\u6602\u3001\u5927\u5FEB\u4EBA\u5FC3",
-    "genres": [
-      "\u9006\u88AD",
-      "\u723D\u6587",
-      "\u590D\u4EC7",
-      "\u6253\u8138",
-      "\u91CD\u751F"
-    ],
-    "coverFile": "live/live_03.png"
-  },
-  {
-    "id": "live_04",
-    "category": "live",
-    "name": "\u60AC\u7591\u60CA\u609A",
-    "promptSnippet": "\u4F4E\u5149\u6697\u8C03\u51B7\u8272\u7CFB\uFF0C\u5C40\u90E8\u70B9\u72B6\u5149\u6E90\uFF08\u624B\u7535\u7B52\u3001\u8721\u70DB\u3001\u8DEF\u706F\uFF09\uFF0C\u5927\u9762\u79EF\u9634\u5F71\uFF0C\u9AD8\u5BF9\u6BD4\u5EA6\uFF0C\u76AE\u80A4\u504F\u82CD\u767D\uFF0C\u4EBA\u7269\u8868\u60C5\u60CA\u6050\u7D27\u5F20\uFF0C\u573A\u666F\u7834\u8D25\u9634\u68EE\uFF08\u5E9F\u5F03\u5EFA\u7B51\u3001\u9ED1\u6697\u8D70\u5ECA\u3001\u96E8\u591C\u8857\u9053\uFF09\uFF0C\u6574\u4F53\u6C1B\u56F4\u7D27\u5F20\u538B\u6291\u3001\u6BDB\u9AA8\u609A\u7136",
-    "genres": [
-      "\u60AC\u7591",
-      "\u60CA\u609A",
-      "\u6050\u6016",
-      "\u7075\u5F02",
-      "\u63A8\u7406"
-    ],
-    "coverFile": "live/live_04.png"
-  },
-  {
-    "id": "live_05",
-    "category": "live",
-    "name": "\u53E4\u88C5\u751C\u5BA0",
-    "promptSnippet": "\u6696\u67D4\u7C73\u9EC4\u8272\u8C03\uFF0C\u67D4\u548C\u6563\u5C04\u5149\uFF0C\u67D4\u7126\u6726\u80E7\u8D28\u611F\uFF0C\u76AE\u80A4\u767D\u7699\u7C89\u5AE9\uFF0C\u53E4\u98CE\u5986\u5BB9\u7CBE\u81F4\u6DE1\u96C5\uFF0C\u670D\u88C5\u98D8\u9038\u8272\u5F69\u67D4\u548C\uFF08\u7C89\u3001\u84DD\u3001\u767D\uFF09\uFF0C\u573A\u666F\u552F\u7F8E\u96C5\u81F4\uFF08\u6C5F\u5357\u56ED\u6797\u3001\u6843\u82B1\u6797\u3001\u53E4\u4EE3\u5EAD\u9662\uFF09\uFF0C\u6574\u4F53\u6C1B\u56F4\u6E05\u65B0\u8131\u4FD7\u3001\u6E29\u5A49\u6D6A\u6F2B",
-    "genres": [
-      "\u53E4\u88C5\u751C\u5BA0",
-      "\u7A7F\u8D8A",
-      "\u4ED9\u4FA0",
-      "\u5BAB\u6597\u5C0F\u751C\u5267"
-    ],
-    "coverFile": "live/live_05.png"
-  },
-  {
-    "id": "live_06",
-    "category": "live",
-    "name": "\u53E4\u88C5\u6743\u8C0B",
-    "promptSnippet": "\u4F4E\u9971\u548C\u5EA6\u6697\u8272\u8C03\uFF0C\u786C\u6717\u4FA7\u5149\uFF0C\u539A\u91CD\u8D28\u611F\uFF0C\u4EBA\u7269\u8868\u60C5\u6DF1\u6C89\u5185\u655B\uFF0C\u670D\u88C5\u6DF1\u8272\u5E84\u91CD\uFF08\u9ED1\u3001\u7EA2\u3001\u91D1\uFF09\uFF0C\u573A\u666F\u5E84\u4E25\u8083\u7A46\uFF08\u7687\u5BAB\u5927\u6BBF\u3001\u4E66\u623F\u3001\u519B\u8425\uFF09\uFF0C\u6574\u4F53\u6C1B\u56F4\u51DD\u91CD\u538B\u6291\u3001\u5371\u673A\u56DB\u4F0F",
-    "genres": [
-      "\u6743\u8C0B",
-      "\u5BAB\u6597",
-      "\u5386\u53F2",
-      "\u6218\u4E89",
-      "\u590D\u4EC7"
-    ],
-    "coverFile": "live/live_06.png"
-  },
-  {
-    "id": "live_07",
-    "category": "live",
-    "name": "\u53E4\u88C5\u4ED9\u4FA0",
-    "promptSnippet": "\u51B7\u8C03\u4ED9\u96FE\u84DD + \u767D\u8272\uFF0C\u67D4\u548C\u9876\u5149\uFF0C\u6726\u80E7\u96FE\u611F\uFF0C\u76AE\u80A4\u901A\u900F\u767D\u7699\uFF0C\u4ED9\u98CE\u9053\u9AA8\u5986\u5BB9\uFF0C\u670D\u88C5\u98D8\u9038\u4ED9\u6C14\uFF08\u767D\u3001\u6D45\u84DD\u3001\u6D45\u7D2B\uFF09\uFF0C\u573A\u666F\u4E91\u96FE\u7F2D\u7ED5\uFF08\u4ED9\u5C71\u3001\u5929\u5BAB\u3001\u7476\u6C60\uFF09\uFF0C\u6574\u4F53\u6C1B\u56F4\u4ED9\u6C14\u98D8\u98D8\u3001\u8D85\u51E1\u8131\u4FD7",
-    "genres": [
-      "\u4ED9\u4FA0",
-      "\u7384\u5E7B",
-      "\u4FEE\u4ED9",
-      "\u795E\u8BDD",
-      "\u5947\u5E7B"
-    ],
-    "coverFile": "live/live_07.png"
-  },
-  {
-    "id": "live_08",
-    "category": "live",
-    "name": "\u6C11\u56FD\u8650\u604B",
-    "promptSnippet": "\u590D\u53E4\u6696\u68D5\u8272\u8C03\uFF0C\u67D4\u548C\u4FA7\u5149\uFF0C\u80F6\u7247\u9897\u7C92\u8D28\u611F\uFF0C\u76AE\u80A4\u504F\u9EC4\u6709\u5E74\u4EE3\u611F\uFF0C\u6C11\u56FD\u5986\u5BB9\u7CBE\u81F4\u590D\u53E4\uFF0C\u670D\u88C5\u65D7\u888D\u3001\u897F\u88C5\u3001\u5B66\u751F\u88C5\uFF0C\u573A\u666F\u590D\u53E4\u6000\u65E7\uFF08\u8001\u4E0A\u6D77\u6D0B\u623F\u3001\u767E\u4E50\u95E8\u3001\u706B\u8F66\u7AD9\uFF09\uFF0C\u6574\u4F53\u6C1B\u56F4\u51C4\u7F8E\u5FE7\u4F24\u3001\u7F20\u7EF5\u60B1\u607B",
-    "genres": [
-      "\u6C11\u56FD\u8650\u604B",
-      "\u4E71\u4E16\u60C5\u7F18",
-      "\u8C0D\u6218\u7231\u60C5"
-    ],
-    "coverFile": "live/live_08.png"
-  },
-  {
-    "id": "live_09",
-    "category": "live",
-    "name": "\u6C11\u56FD\u8C0D\u6218",
-    "promptSnippet": "\u4F4E\u9971\u548C\u5EA6\u51B7\u7070\u8272\u8C03\uFF0C\u9AD8\u5BF9\u6BD4\u5EA6\u660E\u6697\u5BF9\u6BD4\uFF0C\u786C\u6717\u5149\u5F71\uFF0C\u4EBA\u7269\u8868\u60C5\u51B7\u5CFB\u4E25\u8083\uFF0C\u670D\u88C5\u4E2D\u5C71\u88C5\u3001\u519B\u88C5\u3001\u98CE\u8863\uFF0C\u573A\u666F\u7D27\u5F20\u538B\u6291\uFF08\u79D8\u5BC6\u636E\u70B9\u3001\u706B\u8F66\u7AD9\u3001\u76D1\u72F1\uFF09\uFF0C\u6574\u4F53\u6C1B\u56F4\u7D27\u5F20\u523A\u6FC0\u3001\u5371\u673A\u91CD\u91CD",
-    "genres": [
-      "\u8C0D\u6218",
-      "\u60AC\u7591",
-      "\u7279\u5DE5",
-      "\u6218\u4E89",
-      "\u590D\u4EC7"
-    ],
-    "coverFile": "live/live_09.png"
-  },
-  {
-    "id": "live_10",
-    "category": "live",
-    "name": "\u73B0\u4EE3\u90FD\u5E02\u804C\u573A",
-    "promptSnippet": "\u4E2D\u6027\u51B7\u8272\u8C03\uFF0C\u660E\u4EAE\u5747\u5300\u529E\u516C\u5BA4\u706F\u5149\uFF0C\u5E72\u51C0\u5229\u843D\u8D28\u611F\uFF0C\u4EBA\u7269\u5986\u5BB9\u804C\u4E1A\u5E72\u7EC3\uFF0C\u670D\u88C5\u897F\u88C5\u3001\u804C\u4E1A\u88C5\uFF0C\u573A\u666F\u73B0\u4EE3\u7B80\u7EA6\uFF08\u5199\u5B57\u697C\u3001\u4F1A\u8BAE\u5BA4\u3001\u5496\u5561\u9986\uFF09\uFF0C\u6574\u4F53\u6C1B\u56F4\u4E13\u4E1A\u9AD8\u6548\u3001\u7D27\u5F20\u5FD9\u788C",
-    "genres": [
-      "\u804C\u573A",
-      "\u90FD\u5E02",
-      "\u52B1\u5FD7",
-      "\u5546\u6218",
-      "\u7231\u60C5"
-    ],
-    "coverFile": "live/live_10.png"
-  },
-  {
-    "id": "live_11",
-    "category": "live",
-    "name": "\u73B0\u4EE3\u5BB6\u5EAD\u4F26\u7406",
-    "promptSnippet": "\u6696\u8272\u8C03\u67D4\u548C\u81EA\u7136\u5149\uFF0C\u6E29\u99A8\u5C45\u5BB6\u8D28\u611F\uFF0C\u4EBA\u7269\u5986\u5BB9\u81EA\u7136\u751F\u6D3B\u5316\uFF0C\u670D\u88C5\u4F11\u95F2\u8212\u9002\uFF0C\u573A\u666F\u771F\u5B9E\u5C45\u5BB6\uFF08\u5BA2\u5385\u3001\u53A8\u623F\u3001\u5367\u5BA4\uFF09\uFF0C\u6574\u4F53\u6C1B\u56F4\u6E29\u99A8\u65E5\u5E38\u3001\u771F\u5B9E\u63A5\u5730\u6C14",
-    "genres": [
-      "\u5BB6\u5EAD",
-      "\u4F26\u7406",
-      "\u4EB2\u60C5",
-      "\u5A46\u5AB3",
-      "\u80B2\u513F"
-    ],
-    "coverFile": "live/live_11.png"
-  },
-  {
-    "id": "live_12",
-    "category": "live",
-    "name": "\u6821\u56ED\u9752\u6625\u7EAF\u7231",
-    "promptSnippet": "\u660E\u4EAE\u6E05\u65B0\u6696\u8272\u8C03\uFF0C\u67D4\u548C\u81EA\u7136\u5149\uFF0C\u901A\u900F\u8D28\u611F\uFF0C\u76AE\u80A4\u767D\u7699\u7C89\u5AE9\uFF0C\u5986\u5BB9\u81EA\u7136\u6E05\u7EAF\uFF0C\u670D\u88C5\u6821\u670D\u3001\u4F11\u95F2\u88C5\uFF0C\u573A\u666F\u5145\u6EE1\u9752\u6625\u6C14\u606F\uFF08\u6559\u5BA4\u3001\u64CD\u573A\u3001\u56FE\u4E66\u9986\uFF09\uFF0C\u6574\u4F53\u6C1B\u56F4\u9752\u6DA9\u61F5\u61C2\u3001\u7EAF\u771F\u7F8E\u597D",
-    "genres": [
-      "\u6821\u56ED",
-      "\u9752\u6625",
-      "\u7EAF\u7231",
-      "\u6210\u957F",
-      "\u52B1\u5FD7"
-    ],
-    "coverFile": "live/live_12.png"
-  },
-  {
-    "id": "live_13",
-    "category": "live",
-    "name": "\u4E61\u6751\u4E61\u571F\u77ED\u5267",
-    "promptSnippet": "\u9AD8\u9971\u548C\u5EA6\u81EA\u7136\u8272\u8C03\uFF0C\u660E\u4EAE\u592A\u9633\u5149\uFF0C\u771F\u5B9E\u8D28\u6734\u8D28\u611F\uFF0C\u4EBA\u7269\u5986\u5BB9\u6734\u7D20\u81EA\u7136\uFF0C\u670D\u88C5\u63A5\u5730\u6C14\uFF0C\u573A\u666F\u4E61\u6751\u7530\u91CE\u3001\u519C\u5BB6\u5C0F\u9662\u3001\u96C6\u5E02\uFF0C\u6574\u4F53\u6C1B\u56F4\u6734\u5B9E\u65E0\u534E\u3001\u4E61\u571F\u6C14\u606F\u6D53\u539A",
-    "genres": [
-      "\u4E61\u6751",
-      "\u4E61\u571F",
-      "\u5BB6\u5EAD",
-      "\u52B1\u5FD7",
-      "\u641E\u7B11"
-    ],
-    "coverFile": "live/live_13.png"
-  },
-  {
-    "id": "live_14",
-    "category": "live",
-    "name": "\u571F\u5473\u77ED\u5267",
-    "promptSnippet": "\u9AD8\u5BF9\u6BD4\u5EA6\u9C9C\u8273\u8272\u8C03\uFF0C\u5F3A\u70C8\u8272\u5F69\u78B0\u649E\uFF0C\u4EBA\u7269\u8868\u60C5\u6781\u5EA6\u5938\u5F20\uFF0C\u52A8\u4F5C\u5E45\u5EA6\u5927\uFF0C\u670D\u88C5\u63A5\u5730\u6C14\u751A\u81F3\u7565\u663E\u6D6E\u5938\uFF0C\u573A\u666F\u519C\u6751\u3001\u5DE5\u5730\u3001\u666E\u901A\u6C11\u5C45\uFF0C\u6574\u4F53\u6C1B\u56F4\u76F4\u767D\u70ED\u70C8\u3001\u641E\u7B11\u63A5\u5730\u6C14",
-    "genres": [
-      "\u571F\u5473",
-      "\u641E\u7B11",
-      "\u5BB6\u5EAD\u4F26\u7406",
-      "\u9006\u88AD",
-      "\u6BB5\u5B50"
-    ],
-    "coverFile": "live/live_14.png"
-  },
-  {
-    "id": "live_15",
-    "category": "live",
-    "name": "\u97E9\u5F0F\u5076\u50CF\u5267",
-    "promptSnippet": "\u67D4\u548C\u6696\u8C03\u5976\u6CB9\u8272\uFF0C\u67D4\u5149\u78E8\u76AE\u8D28\u611F\uFF0C\u76AE\u80A4\u767D\u7699\u901A\u900F\uFF0C\u4EBA\u7269\u4E94\u5B98\u7CBE\u81F4\uFF0C\u5986\u5BB9\u6E05\u900F\u81EA\u7136\uFF0C\u670D\u88C5\u65F6\u5C1A\u97E9\u7CFB\uFF0C\u573A\u666F\u6D6A\u6F2B\u552F\u7F8E\uFF08\u5496\u5561\u9986\u3001\u82B1\u5E97\u3001\u6D77\u8FB9\uFF09\uFF0C\u6574\u4F53\u6C1B\u56F4\u6D6A\u6F2B\u552F\u7F8E\u3001\u6E05\u65B0\u6CBB\u6108",
-    "genres": [
-      "\u7231\u60C5",
-      "\u90FD\u5E02",
-      "\u9752\u6625",
-      "\u751C\u5BA0",
-      "\u6CBB\u6108"
-    ],
-    "coverFile": "live/live_15.png"
-  },
-  {
-    "id": "live_16",
-    "category": "live",
-    "name": "\u65E5\u5F0F\u6CBB\u6108\u7CFB",
-    "promptSnippet": "\u4F4E\u9971\u548C\u5EA6\u6696\u9EC4\u8272\u8C03\uFF0C\u67D4\u548C\u6F2B\u5C04\u81EA\u7136\u5149\uFF0C\u6726\u80E7\u8D28\u611F\uFF0C\u4EBA\u7269\u7A7F\u7740\u7B80\u7EA6\u8212\u9002\uFF0C\u573A\u666F\u5E72\u51C0\u6574\u6D01\uFF08\u65E5\u5F0F\u5EAD\u9662\u3001\u4E61\u6751\u5C0F\u5C4B\u3001\u4E66\u5E97\uFF09\uFF0C\u6574\u4F53\u6C1B\u56F4\u5B81\u9759\u7965\u548C\u3001\u6E29\u99A8\u6CBB\u6108",
-    "genres": [
-      "\u6CBB\u6108",
-      "\u751F\u6D3B",
-      "\u7231\u60C5",
-      "\u5BB6\u5EAD",
-      "\u6210\u957F"
-    ],
-    "coverFile": "live/live_16.png"
-  },
-  {
-    "id": "live_17",
-    "category": "live",
-    "name": "\u6E2F\u5F0F\u8B66\u532A\u9ED1\u5E2E",
-    "promptSnippet": "\u9AD8\u5BF9\u6BD4\u5EA6\u6697\u8C03\uFF0C\u84DD\u7EFF\u8272\u8C03\u4E3A\u4E3B\uFF0C\u9713\u8679\u706F\u5149\u5F71\uFF0C\u70DF\u96FE\u5F25\u6F2B\uFF0C\u4EBA\u7269\u9020\u578B\u786C\u6717\uFF0C\u670D\u88C5\u76AE\u8863\u3001\u897F\u88C5\uFF0C\u573A\u666F\u8001\u65E7\u8857\u9053\u3001\u8336\u9910\u5385\u3001\u5929\u53F0\uFF0C\u6574\u4F53\u6C1B\u56F4\u7D27\u5F20\u523A\u6FC0\u3001 gritty \u5199\u5B9E",
-    "genres": [
-      "\u8B66\u532A",
-      "\u9ED1\u5E2E",
-      "\u60AC\u7591",
-      "\u52A8\u4F5C",
-      "\u590D\u4EC7"
-    ],
-    "coverFile": "live/live_17.png"
-  },
-  {
-    "id": "live_18",
-    "category": "live",
-    "name": "\u6B27\u7F8E\u60AC\u7591\u72AF\u7F6A",
-    "promptSnippet": "\u51B7\u7070\u8272\u8C03\uFF0C\u9AD8\u5BF9\u6BD4\u5EA6\uFF0C\u786C\u6717\u5149\u5F71\uFF0C\u4EBA\u7269\u8868\u60C5\u51B7\u5CFB\uFF0C\u670D\u88C5\u7B80\u7EA6\u5B9E\u7528\uFF0C\u573A\u666F\u771F\u5B9E\u7C97\u7CD9\uFF08\u57CE\u5E02\u8857\u9053\u3001\u8B66\u5C40\u3001\u72AF\u7F6A\u73B0\u573A\uFF09\uFF0C\u6574\u4F53\u6C1B\u56F4\u9ED1\u6697\u538B\u6291\u3001\u7D27\u5F20\u60AC\u7591",
-    "genres": [
-      "\u72AF\u7F6A",
-      "\u60AC\u7591",
-      "\u63A8\u7406",
-      "\u8B66\u532A",
-      "\u60CA\u609A"
-    ],
-    "coverFile": "live/live_18.png"
-  },
-  {
-    "id": "live_19",
-    "category": "live",
-    "name": "\u597D\u83B1\u575E\u5546\u4E1A\u5927\u7247",
-    "promptSnippet": "\u9AD8\u5BF9\u6BD4\u5EA6 HDR \u8272\u8C03\uFF0C\u7535\u5F71\u7EA7\u5E03\u5149\uFF0C\u80F6\u7247\u9897\u7C92\u8D28\u611F\uFF0C\u52A8\u6001\u8303\u56F4\u9AD8\uFF0C\u4EBA\u7269\u9020\u578B\u7CBE\u81F4\uFF0C\u573A\u666F\u5B8F\u5927\u58EE\u89C2\uFF0C\u6574\u4F53\u6C1B\u56F4\u9707\u64BC\u4EBA\u5FC3\u3001\u53F2\u8BD7\u611F\u5F3A",
-    "genres": [
-      "\u52A8\u4F5C",
-      "\u79D1\u5E7B",
-      "\u6218\u4E89",
-      "\u707E\u96BE",
-      "\u5192\u9669"
-    ],
-    "coverFile": "live/live_19.png"
-  },
-  {
-    "id": "live_20",
-    "category": "live",
-    "name": "\u6B27\u6D32\u6587\u827A\u5267\u60C5",
-    "promptSnippet": "\u4F4E\u9971\u548C\u5EA6\u67D4\u548C\u8272\u8C03\uFF0C\u81EA\u7136\u5149\u4E3A\u4E3B\uFF0C\u771F\u5B9E\u8D28\u6734\u8D28\u611F\uFF0C\u4EBA\u7269\u8868\u60C5\u7EC6\u817B\uFF0C\u573A\u666F\u81EA\u7136\u771F\u5B9E\uFF0C\u6574\u4F53\u6C1B\u56F4\u6C89\u9759\u5185\u655B\u3001\u5BCC\u6709\u6DF1\u610F",
-    "genres": [
-      "\u5267\u60C5",
-      "\u7231\u60C5",
-      "\u6587\u827A",
-      "\u5BB6\u5EAD",
-      "\u4EBA\u751F"
-    ],
-    "coverFile": "live/live_20.png"
-  },
-  {
-    "id": "live_21",
-    "category": "live",
-    "name": "\u7EAA\u5F55\u7247\u7EAA\u5B9E",
-    "promptSnippet": "\u81EA\u7136\u5149\u4E3A\u4E3B\uFF0C\u771F\u5B9E\u65E0\u4FEE\u9970\u8D28\u611F\uFF0C\u4EBA\u7269\u81EA\u7136\u65E0\u8868\u6F14\u75D5\u8FF9\uFF0C\u573A\u666F\u771F\u5B9E\u539F\u751F\uFF0C\u6574\u4F53\u6C1B\u56F4\u5BA2\u89C2\u771F\u5B9E\u3001\u7EAA\u5B9E\u611F\u5F3A",
-    "genres": [
-      "\u7EAA\u5B9E",
-      "\u4F20\u8BB0",
-      "\u5386\u53F2",
-      "\u79D1\u666E",
-      "\u793E\u4F1A"
-    ],
-    "coverFile": "live/live_21.png"
-  },
-  {
-    "id": "live_22",
-    "category": "live",
-    "name": "\u5E7F\u544A\u5BA3\u4F20\u7247",
-    "promptSnippet": "\u9AD8\u9971\u548C\u5EA6\u660E\u4EAE\u8272\u8C03\uFF0C\u7535\u5F71\u7EA7\u5E03\u5149\uFF0C\u7CBE\u81F4\u8D28\u611F\uFF0C\u4EA7\u54C1 / \u4EBA\u7269\u7A81\u51FA\uFF0C\u573A\u666F\u5E72\u51C0\u7F8E\u89C2\uFF0C\u6574\u4F53\u6C1B\u56F4\u9AD8\u7AEF\u5927\u6C14\u3001\u5BCC\u6709\u5438\u5F15\u529B",
-    "genres": [
-      "\u5E7F\u544A",
-      "\u5BA3\u4F20\u7247",
-      "\u4EA7\u54C1\u5C55\u793A",
-      "\u54C1\u724C\u6545\u4E8B"
-    ],
-    "coverFile": "live/live_22.png"
-  },
-  {
-    "id": "live_23",
-    "category": "live",
-    "name": "\u6050\u6016\u7075\u5F02",
-    "promptSnippet": "\u6781\u4F4E\u5149\u6697\u8C03\uFF0C\u51B7\u84DD\u8272\u8C03\uFF0C\u5927\u9762\u79EF\u9ED1\u6697\uFF0C\u5C40\u90E8\u5FAE\u5F31\u5149\u6E90\uFF0C\u76AE\u80A4\u82CD\u767D\uFF0C\u4EBA\u7269\u8868\u60C5\u626D\u66F2\u60CA\u6050\uFF0C\u573A\u666F\u9634\u68EE\u6050\u6016\uFF08\u9B3C\u5C4B\u3001\u5893\u5730\u3001\u68EE\u6797\uFF09\uFF0C\u6574\u4F53\u6C1B\u56F4\u9634\u68EE\u6050\u6016\u3001\u6BDB\u9AA8\u609A\u7136",
-    "genres": [
-      "\u6050\u6016",
-      "\u7075\u5F02",
-      "\u9B3C\u7247",
-      "\u60CA\u609A",
-      "\u8BC5\u5492"
-    ],
-    "coverFile": "live/live_23.png"
-  },
-  {
-    "id": "live_24",
-    "category": "live",
-    "name": "\u79D1\u5E7B\u672A\u6765",
-    "promptSnippet": "\u51B7\u84DD\u8272\u8C03 + \u9713\u8679\u70B9\u7F00\uFF0C\u9AD8\u79D1\u6280\u5149\u5F71\uFF0C\u91D1\u5C5E\u8D28\u611F\uFF0C\u4EBA\u7269\u7A7F\u7740\u672A\u6765\u611F\u670D\u88C5\uFF0C\u573A\u666F\u5145\u6EE1\u79D1\u6280\u611F\uFF08\u672A\u6765\u90FD\u5E02\u3001\u5B9E\u9A8C\u5BA4\u3001\u98DE\u8239\uFF09\uFF0C\u6574\u4F53\u6C1B\u56F4\u79D1\u6280\u611F\u5341\u8DB3\u3001\u672A\u6765\u611F\u5F3A",
-    "genres": [
-      "\u79D1\u5E7B",
-      "\u672A\u6765",
-      "\u8D5B\u535A\u670B\u514B",
-      "\u4EBA\u5DE5\u667A\u80FD",
-      "\u592A\u7A7A"
-    ],
-    "coverFile": "live/live_24.png"
-  },
-  {
-    "id": "live_25",
-    "category": "live",
-    "name": "\u5947\u5E7B\u7384\u5E7B",
-    "promptSnippet": "\u4E30\u5BCC\u7EDA\u4E3D\u8272\u5F69\uFF0C\u68A6\u5E7B\u5149\u5F71\uFF0C\u9B54\u6CD5\u8D28\u611F\uFF0C\u4EBA\u7269\u9020\u578B\u5947\u5E7B\uFF0C\u573A\u666F\u5145\u6EE1\u60F3\u8C61\u529B\uFF08\u9B54\u6CD5\u4E16\u754C\u3001\u7CBE\u7075\u68EE\u6797\u3001\u5DE8\u9F99\u5DE2\u7A74\uFF09\uFF0C\u6574\u4F53\u6C1B\u56F4\u5947\u5E7B\u795E\u79D8\u3001\u5145\u6EE1\u9B54\u529B",
-    "genres": [
-      "\u5947\u5E7B",
-      "\u7384\u5E7B",
-      "\u9B54\u6CD5",
-      "\u795E\u8BDD",
-      "\u5192\u9669"
-    ],
-    "coverFile": "live/live_25.png"
-  },
-  {
-    "id": "live_26",
-    "category": "live",
-    "name": "\u897F\u90E8\u725B\u4ED4",
-    "promptSnippet": "\u6696\u68D5\u9EC4\u8272\u8C03\uFF0C\u5F3A\u70C8\u592A\u9633\u5149\uFF0C\u9AD8\u5BF9\u6BD4\u5EA6\uFF0C\u76AE\u80A4\u9EDD\u9ED1\u7C97\u7CD9\uFF0C\u4EBA\u7269\u7A7F\u7740\u725B\u4ED4\u670D\u9970\uFF0C\u573A\u666F\u897F\u90E8\u8352\u91CE\u3001\u5C0F\u9547\u3001\u6C99\u6F20\uFF0C\u6574\u4F53\u6C1B\u56F4\u72C2\u91CE\u5954\u653E\u3001\u81EA\u7531\u4E0D\u7F81",
-    "genres": [
-      "\u897F\u90E8",
-      "\u5192\u9669",
-      "\u52A8\u4F5C",
-      "\u67AA\u6218",
-      "\u590D\u4EC7"
-    ],
-    "coverFile": "live/live_26.png"
-  },
-  {
-    "id": "live_27",
-    "category": "live",
-    "name": "\u5370\u5EA6\u5B9D\u83B1\u575E",
-    "promptSnippet": "\u9AD8\u9971\u548C\u5EA6\u9C9C\u8273\u8272\u5F69\uFF0C\u534E\u4E3D\u670D\u9970\uFF0C\u6D53\u90C1\u6C11\u65CF\u98CE\u60C5\uFF0C\u6B4C\u821E\u5143\u7D20\uFF0C\u573A\u666F\u534E\u4E3D\u591A\u5F69\uFF0C\u6574\u4F53\u6C1B\u56F4\u70ED\u70C8\u6B22\u5FEB\u3001\u8F7D\u6B4C\u8F7D\u821E",
-    "genres": [
-      "\u7231\u60C5",
-      "\u6B4C\u821E",
-      "\u559C\u5267",
-      "\u5BB6\u5EAD",
-      "\u5192\u9669"
-    ],
-    "coverFile": "live/live_27.png"
-  },
-  {
-    "id": "live_28",
-    "category": "live",
-    "name": "\u6CF0\u56FD\u6050\u6016",
-    "promptSnippet": "\u51B7\u7EFF\u8272\u8C03\uFF0C\u4F4E\u5149\u73AF\u5883\uFF0C\u5B97\u6559\u5143\u7D20\uFF0C\u76AE\u80A4\u82CD\u767D\uFF0C\u4EBA\u7269\u8868\u60C5\u60CA\u6050\uFF0C\u573A\u666F\u5BFA\u5E99\u3001\u4E61\u6751\u3001\u8001\u5B85\uFF0C\u6574\u4F53\u6C1B\u56F4\u9634\u68EE\u8BE1\u5F02\u3001\u5145\u6EE1\u5B97\u6559\u795E\u79D8\u611F",
-    "genres": [
-      "\u6050\u6016",
-      "\u7075\u5F02",
-      "\u8BC5\u5492",
-      "\u5B97\u6559",
-      "\u60AC\u7591"
-    ],
-    "coverFile": "live/live_28.png"
-  },
-  {
-    "id": "live_29",
-    "category": "live",
-    "name": "\u590D\u53E4\u6E2F\u98CE",
-    "promptSnippet": "\u6696\u68D5\u7EA2\u8272\u8C03\uFF0C\u80F6\u7247\u9897\u7C92\u8D28\u611F\uFF0C\u67D4\u5149\uFF0C\u4EBA\u7269\u5986\u5BB9\u590D\u53E4\u6D53\u8273\uFF0C\u670D\u88C5\u6E2F\u98CE\u590D\u53E4\uFF0C\u573A\u666F\u8001\u9999\u6E2F\u8857\u9053\u3001\u8336\u9910\u5385\u3001\u6B4C\u821E\u5385\uFF0C\u6574\u4F53\u6C1B\u56F4\u6000\u65E7\u590D\u53E4\u3001\u98CE\u60C5\u4E07\u79CD",
-    "genres": [
-      "\u590D\u53E4",
-      "\u7231\u60C5",
-      "\u5267\u60C5",
-      "\u6587\u827A",
-      "\u5E74\u4EE3"
-    ],
-    "coverFile": "live/live_29.png"
-  },
-  {
-    "id": "live_30",
-    "category": "live",
-    "name": "\u65E5\u7CFB\u4E0D\u826F\u5C11\u5E74",
-    "promptSnippet": "\u9AD8\u5BF9\u6BD4\u5EA6\u51B7\u8272\u8C03\uFF0C\u786C\u6717\u5149\u5F71\uFF0C\u4EBA\u7269\u9020\u578B\u53DB\u9006\uFF0C\u670D\u88C5\u6821\u670D\u6539\u9020\u3001\u76AE\u8863\uFF0C\u573A\u666F\u5B66\u6821\u3001\u8857\u5934\u3001\u5E9F\u5F03\u5EFA\u7B51\uFF0C\u6574\u4F53\u6C1B\u56F4\u53DB\u9006\u4E0D\u7F81\u3001\u70ED\u8840\u9752\u6625",
-    "genres": [
-      "\u9752\u6625",
-      "\u6821\u56ED",
-      "\u70ED\u8840",
-      "\u53CB\u60C5",
-      "\u6210\u957F"
-    ],
-    "coverFile": "live/live_30.png"
-  },
-  {
-    "id": "live_31",
-    "category": "live",
-    "name": "\u53E4\u98CE\u6B66\u4FA0\u5B9E\u666F",
-    "promptSnippet": "\u81EA\u7136\u786C\u5149\u642D\u914D\u6797\u95F4\u6F2B\u5C04\u5149\uFF0C\u4F4E\u9971\u548C\u9752\u7070\u8272\u8C03\uFF0C\u4EBA\u7269\u8EAB\u59FF\u633A\u62D4\u5229\u843D\uFF0C\u53E4\u88C5\u52B2\u88C5\u5E72\u7EC3\uFF0C\u6B66\u6253\u52A8\u4F5C\u5F20\u529B\u5341\u8DB3\uFF0C\u573A\u666F\u4E3A\u5C71\u6797\u3001\u6C5F\u6E56\u5BA2\u6808\u3001\u53E4\u9053\uFF0C\u6574\u4F53\u6C1B\u56F4\u4FA0\u6C14\u51DB\u7136\u3001\u6C5F\u6E56\u6C1B\u56F4\u611F\u6D53\u539A",
-    "genres": [
-      "\u53E4\u98CE\u6B66\u4FA0",
-      "\u6C5F\u6E56\u6069\u6028",
-      "\u6B66\u6253\u77ED\u5267",
-      "\u4ED9\u4FA0\u6253\u6597"
-    ],
-    "coverFile": "live/live_31.png"
-  },
-  {
-    "id": "live_32",
-    "category": "live",
-    "name": "\u53E4\u98CE\u5E02\u4E95\u70DF\u706B",
-    "promptSnippet": "\u6696\u9EC4\u4EBA\u95F4\u70DF\u706B\u8272\u8C03\uFF0C\u6DF7\u5408\u81EA\u7136\u5149\u4E0E\u8857\u8FB9\u706F\u7B3C\u6696\u5149\uFF0C\u5986\u9020\u7B80\u7EA6\u751F\u6D3B\u5316\uFF0C\u53E4\u88C5\u504F\u5411\u5E73\u6C11\u670D\u9970\uFF0C\u573A\u666F\u4E3A\u53E4\u8857\u3001\u96C6\u5E02\u3001\u8336\u9986\u3001\u6C11\u5C45\uFF0C\u6574\u4F53\u6C1B\u56F4\u70ED\u95F9\u9C9C\u6D3B\u3001\u70DF\u706B\u6C14\u5341\u8DB3",
-    "genres": [
-      "\u53E4\u98CE\u751F\u6D3B",
-      "\u5E02\u4E95\u559C\u5267",
-      "\u53E4\u4EE3\u6C11\u4FD7",
-      "\u53E4\u88C5\u8F7B\u559C\u5267"
-    ],
-    "coverFile": "live/live_32.png"
-  },
-  {
-    "id": "live_33",
-    "category": "live",
-    "name": "\u53E4\u98CE\u5927\u5973\u4E3B\u98D2\u723D",
-    "promptSnippet": "\u51B7\u8C03\u96C5\u7070\u4E3A\u4E3B\uFF0C\u5355\u4FA7\u786C\u6717\u8F6E\u5ED3\u5149\uFF0C\u5986\u5BB9\u82F1\u6C14\u7CBE\u81F4\uFF0C\u670D\u9970\u5E72\u7EC3\u5927\u6C14\uFF0C\u9020\u578B\u6C14\u573A\u5F3A\u5927\uFF0C\u573A\u666F\u4E3A\u5BAB\u5EF7\u504F\u6BBF\u3001\u6C5F\u6E56\u5E9C\u90B8\u3001\u57CE\u697C\uFF0C\u6574\u4F53\u6C1B\u56F4\u679C\u6562\u51B7\u8273\u3001\u6C14\u573A\u5168\u5F00",
-    "genres": [
-      "\u53E4\u88C5\u5927\u5973\u4E3B",
-      "\u5BAB\u5EF7\u9006\u88AD",
-      "\u6C5F\u6E56\u5973\u4FA0",
-      "\u6743\u8C0B\u5973\u5F3A"
-    ],
-    "coverFile": "live/live_33.png"
-  },
-  {
-    "id": "live_34",
-    "category": "live",
-    "name": "\u53E4\u98CE\u6E05\u51B7\u4ED9\u7CFB\u5B9E\u666F",
-    "promptSnippet": "\u6D45\u9752\u51B7\u767D\u67D4\u8272\u8C03\uFF0C\u5168\u57DF\u6F2B\u5C04\u67D4\u5149\uFF0C\u76AE\u80A4\u901A\u900F\u767D\u7699\uFF0C\u5986\u5BB9\u6DE1\u96C5\u8FD1\u4E4E\u7D20\u989C\uFF0C\u7D20\u8272\u98D8\u9038\u53E4\u88C5\uFF0C\u573A\u666F\u4E3A\u6DF1\u5C71\u53E4\u5BFA\u3001\u5BD2\u6F6D\u3001\u5B64\u5CF0\uFF0C\u6574\u4F53\u6C1B\u56F4\u6E05\u51B7\u5B64\u50B2\u3001\u9057\u4E16\u72EC\u7ACB",
-    "genres": [
-      "\u6E05\u51B7\u4ED9\u4FA0",
-      "\u53E4\u98CE\u8650\u604B",
-      "\u9690\u58EB\u9898\u6750",
-      "\u6587\u827A\u53E4\u98CE"
-    ],
-    "coverFile": "live/live_34.png"
-  },
-  {
-    "id": "live_35",
-    "category": "live",
-    "name": "\u4E2D\u5F0F\u5BAB\u5EF7\u5962\u534E\u5B9E\u666F",
-    "promptSnippet": "\u91D1\u7EA2\u4E3A\u4E3B\u534E\u8D35\u8272\u8C03\uFF0C\u5BA4\u5185\u591A\u5C42\u67D4\u5149 + \u938F\u91D1\u53CD\u5149\uFF0C\u5986\u5BB9\u6D53\u8273\u7CBE\u81F4\uFF0C\u5BAB\u5EF7\u793C\u670D\u534E\u4E3D\u7E41\u590D\uFF0C\u573A\u666F\u4E3A\u7687\u5BAB\u5927\u6BBF\u3001\u8D35\u5983\u5BDD\u5BAB\u3001\u5FA1\u82B1\u56ED\uFF0C\u6574\u4F53\u6C1B\u56F4\u96CD\u5BB9\u534E\u8D35\u3001\u5BCC\u4E3D\u5802\u7687",
-    "genres": [
-      "\u5BAB\u5EF7\u5BAB\u6597",
-      "\u7687\u5BB6\u8A00\u60C5",
-      "\u540E\u5BAB\u77ED\u5267",
-      "\u7687\u5BA4\u6545\u4E8B"
-    ],
-    "coverFile": "live/live_35.png"
-  },
-  {
-    "id": "live_36",
-    "category": "live",
-    "name": "\u53E4\u98CE\u7985\u610F\u5B9E\u666F",
-    "promptSnippet": "\u4F4E\u9971\u548C\u8336\u8910\u8272\u8C03\uFF0C\u6797\u95F4 / \u5EAD\u9662\u67D4\u548C\u81EA\u7136\u5149\uFF0C\u670D\u9970\u7D20\u96C5\u68C9\u9EBB\u8D28\u611F\uFF0C\u5986\u5BB9\u6781\u7B80\u6E05\u6DE1\uFF0C\u573A\u666F\u4E3A\u53E4\u5BFA\u3001\u7985\u9662\u3001\u7AF9\u6797\uFF0C\u6574\u4F53\u6C1B\u56F4\u5B81\u9759\u6DE1\u7136\u3001\u6E05\u5FC3\u5BE1\u6B32",
-    "genres": [
-      "\u53E4\u98CE\u7985\u610F",
-      "\u56FD\u5B66\u79D1\u666E",
-      "\u4FEE\u884C\u6545\u4E8B",
-      "\u53E4\u98CE\u6CBB\u6108"
-    ],
-    "coverFile": "live/live_36.png"
-  },
-  {
-    "id": "live_37",
-    "category": "live",
-    "name": "\u73B0\u4EE3\u751C\u9177\u98CE",
-    "promptSnippet": "\u51B7\u6696\u649E\u8272\u8272\u8C03\uFF0C\u660E\u6697\u4EA4\u9519\u5149\u5F71\uFF0C\u5986\u5BB9\u53EF\u751C\u53EF\u98D2\uFF0C\u53D1\u578B\u9020\u578B\u5229\u843D\uFF0C\u670D\u88C5\u6DF7\u642D\u4F11\u95F2\u4E0E\u9177\u611F\u5355\u54C1\uFF0C\u573A\u666F\u4E3A\u57CE\u5E02\u8857\u5934\u3001\u7F51\u7EA2\u5546\u5708\uFF0C\u6574\u4F53\u6C1B\u56F4\u7075\u52A8\u5F20\u626C\u3001\u53C8\u751C\u53C8\u98D2",
-    "genres": [
-      "\u90FD\u5E02\u751C\u5BA0",
-      "\u8857\u5934\u77ED\u5267",
-      "\u6F6E\u6D41\u604B\u7231",
-      "\u9752\u5E74\u65E5\u5E38"
-    ],
-    "coverFile": "live/live_37.png"
-  },
-  {
-    "id": "live_38",
-    "category": "live",
-    "name": "\u73B0\u4EE3\u5FA1\u59D0\u9AD8\u51B7\u98CE",
-    "promptSnippet": "\u9AD8\u7EA7\u51B7\u7070\u5355\u8272\u8C03\uFF0C\u7B80\u7EA6\u5BA4\u5185\u786C\u5149\uFF0C\u54D1\u5149\u9AD8\u7EA7\u80A4\u8D28\uFF0C\u7CBE\u81F4\u6D53\u989C\u5986\u5BB9\uFF0C\u804C\u573A / \u8F7B\u5962\u65F6\u88C5\u526A\u88C1\u4FEE\u8EAB\uFF0C\u573A\u666F\u4E3A\u9AD8\u7AEF\u5199\u5B57\u697C\u3001\u8F7B\u5962\u516C\u5BD3\uFF0C\u6574\u4F53\u6C1B\u56F4\u758F\u79BB\u51B7\u8273\u3001\u72EC\u7ACB\u5F3A\u52BF",
-    "genres": [
-      "\u90FD\u5E02\u5FA1\u59D0",
-      "\u59D0\u5F1F\u604B",
-      "\u7CBE\u82F1\u5973\u6027",
-      "\u804C\u573A\u5927\u5973\u4E3B"
-    ],
-    "coverFile": "live/live_38.png"
-  },
-  {
-    "id": "live_39",
-    "category": "live",
-    "name": "\u5C11\u5E74\u611F\u6E05\u65B0\u98CE",
-    "promptSnippet": "\u6D45\u67E0\u6696\u7EFF\u6E05\u900F\u8272\u8C03\uFF0C\u6237\u5916\u67D4\u548C\u81EA\u7136\u5149\uFF0C\u80A4\u8D28\u5E72\u51C0\u65E0\u539A\u91CD\u5986\u611F\uFF0C\u7A7F\u642D\u7B80\u7EA6\u4F11\u95F2\uFF0C\u573A\u666F\u4E3A\u57CE\u5E02\u8857\u9053\u3001\u516C\u56ED\u3001\u6B65\u9053\uFF0C\u6574\u4F53\u6C1B\u56F4\u5E72\u51C0\u7EAF\u7CB9\u3001\u9633\u5149\u5C11\u5E74\u611F",
-    "genres": [
-      "\u9752\u6625\u90FD\u5E02",
-      "\u7EAF\u7231\u77ED\u5267",
-      "\u6821\u56ED\u884D\u751F",
-      "\u5C11\u5E74\u6210\u957F"
-    ],
-    "coverFile": "live/live_39.png"
-  },
-  {
-    "id": "live_40",
-    "category": "live",
-    "name": "\u60C5\u7EEA\u6C1B\u56F4\u611F\u77ED\u7247",
-    "promptSnippet": "\u4F4E\u9971\u548C\u83AB\u5170\u8FEA\u8272\u8C03\uFF0C\u5F31\u5149\u6F2B\u5C04\u5149\u5F71\uFF0C\u5986\u5BB9\u6E05\u6DE1\u81EA\u7136\uFF0C\u7A7F\u642D\u7B80\u7EA6\u6587\u827A\uFF0C\u573A\u666F\u4E3A\u8857\u89D2\u3001\u7A97\u8FB9\u3001\u9EC4\u660F\u8857\u9053\uFF0C\u6574\u4F53\u6C1B\u56F4\u7EC6\u817B\u5FE7\u90C1\u3001\u6C1B\u56F4\u611F\u62C9\u6EE1",
-    "genres": [
-      "\u60C5\u7EEA\u77ED\u5267",
-      "\u6587\u827A\u604B\u7231",
-      "\u6CBB\u6108\u77ED\u7247",
-      "\u4F24\u611F\u5267\u60C5"
-    ],
-    "coverFile": "live/live_40.png"
-  },
-  {
-    "id": "live_41",
-    "category": "live",
-    "name": "\u8F7B\u5962\u540D\u5A9B\u751F\u6D3B\u98CE",
-    "promptSnippet": "\u7C73\u91D1\u6696\u8C03\uFF0C\u5BA4\u5185\u67D4\u548C\u8865\u5149\uFF0C\u5986\u5BB9\u7CBE\u81F4\u534E\u4E3D\uFF0C\u8F7B\u5962\u65F6\u88C5\u4E0E\u914D\u9970\u642D\u914D\u8003\u7A76\uFF0C\u573A\u666F\u4E3A\u9AD8\u7AEF\u4F1A\u6240\u3001\u6D77\u666F\u516C\u5BD3\u3001\u4E0B\u5348\u8336\u9910\u5385\uFF0C\u6574\u4F53\u6C1B\u56F4\u7CBE\u81F4\u4F18\u96C5\u3001\u9AD8\u7AEF\u95F2\u9002",
-    "genres": [
-      "\u8C6A\u95E8\u65E5\u5E38",
-      "\u8F7B\u5962\u751F\u6D3B",
-      "\u95FA\u871C\u77ED\u5267",
-      "\u9AD8\u7AEF\u8A00\u60C5"
-    ],
-    "coverFile": "live/live_41.png"
-  },
-  {
-    "id": "live_42",
-    "category": "live",
-    "name": "\u6C89\u6D78\u5F0F\u5C45\u5BB6\u65E5\u5E38",
-    "promptSnippet": "\u6696\u7C73\u674F\u8272\u6E29\u99A8\u8272\u8C03\uFF0C\u5BA4\u5185\u5168\u57DF\u67D4\u5149\uFF0C\u5168\u7D20\u989C / \u4F2A\u7D20\u989C\u5986\u5BB9\uFF0C\u5BBD\u677E\u5C45\u5BB6\u670D\u9970\uFF0C\u573A\u666F\u4E3A\u5BA2\u5385\u3001\u5367\u5BA4\u3001\u53A8\u623F\uFF0C\u6574\u4F53\u6C1B\u56F4\u677E\u5F1B\u6175\u61D2\u3001\u751F\u6D3B\u5316\u6781\u5F3A",
-    "genres": [
-      "\u5C45\u5BB6\u77ED\u5267",
-      "\u751F\u6D3B vlog",
-      "\u6C89\u6D78\u5F0F\u65E5\u5E38",
-      "\u7F8E\u98DF\u5C45\u5BB6"
-    ],
-    "coverFile": "live/live_42.png"
-  },
-  {
-    "id": "live_43",
-    "category": "live",
-    "name": "\u90FD\u5E02\u6587\u827A\u6CBB\u6108\u98CE",
-    "promptSnippet": "\u6D45\u7070\u84DD\u4F4E\u9971\u548C\u8272\u8C03\uFF0C\u6237\u5916\u81EA\u7136\u5149 + \u6811\u836B\u788E\u5149\uFF0C\u7A7F\u642D\u6587\u827A\u7B80\u7EA6\uFF0C\u5986\u5BB9\u7D20\u96C5\uFF0C\u573A\u666F\u4E3A\u4E66\u5E97\u3001\u5496\u5561\u9986\u3001\u8001\u8857\u5DF7\uFF0C\u6574\u4F53\u6C1B\u56F4\u5B89\u9759\u6E29\u67D4\u3001\u6CBB\u6108\u8212\u7F13",
-    "genres": [
-      "\u90FD\u5E02\u6CBB\u6108",
-      "\u6587\u827A\u7231\u60C5",
-      "\u4E66\u5E97\u6545\u4E8B",
-      "\u6162\u751F\u6D3B\u77ED\u5267"
-    ],
-    "coverFile": "live/live_43.png"
-  },
-  {
-    "id": "live_44",
-    "category": "live",
-    "name": "\u516B\u4E5D\u5341\u5E74\u4EE3\u5185\u5730\u5E74\u4EE3\u98CE",
-    "promptSnippet": "\u590D\u53E4\u6697\u9EC4\u65E7\u80F6\u7247\u8272\u8C03\uFF0C\u81EA\u7136\u5149\u504F\u6696\u9EC4\uFF0C\u5986\u5BB9\u6734\u7D20\u590D\u53E4\uFF0C\u8001\u5F0F\u5E03\u8863\u3001\u5DE5\u88C5\u3001\u788E\u82B1\u88D9\u4E3A\u4E3B\uFF0C\u573A\u666F\u4E3A\u8001\u5382\u533A\u3001\u8001\u5F0F\u6C11\u5C45\u3001\u4E61\u6751\u571F\u8DEF\uFF0C\u6574\u4F53\u6C1B\u56F4\u6000\u65E7\u8D28\u6734\u3001\u5E74\u4EE3\u611F\u6D53\u539A",
-    "genres": [
-      "\u5E74\u4EE3\u77ED\u5267",
-      "\u6000\u65E7\u4EB2\u60C5",
-      "\u5382\u533A\u6545\u4E8B",
-      "\u4E61\u6751\u5E74\u4EE3\u5267"
-    ],
-    "coverFile": "live/live_44.png"
-  },
-  {
-    "id": "live_45",
-    "category": "live",
-    "name": "\u6E2F\u53F0\u7ECF\u5178\u6000\u65E7\u5076\u50CF\u5267",
-    "promptSnippet": "\u67D4\u7C89\u590D\u53E4\u6696\u8C03\uFF0C\u67D4\u5149 + \u8F7B\u5FAE\u80F6\u7247\u9897\u7C92\uFF0C\u5986\u5BB9\u662F 90 \u5E74\u4EE3\u6E2F\u53F0\u7ECF\u5178\u5986\u9020\uFF0C\u590D\u53E4\u6E2F\u98CE / \u53F0\u7CFB\u65F6\u88C5\uFF0C\u573A\u666F\u4E3A\u8001\u5F0F\u8857\u9053\u3001\u51B7\u996E\u5E97\u3001\u6821\u56ED\uFF0C\u6574\u4F53\u6C1B\u56F4\u9752\u6DA9\u6000\u65E7\u3001\u6D6A\u6F2B\u590D\u53E4",
-    "genres": [
-      "\u6000\u65E7\u604B\u7231",
-      "\u7ECF\u5178\u7FFB\u62CD",
-      "\u9752\u6625\u6000\u65E7",
-      "\u6E2F\u53F0\u98CE\u683C\u77ED\u5267"
-    ],
-    "coverFile": "live/live_45.png"
-  },
-  {
-    "id": "live_46",
-    "category": "live",
-    "name": "\u97E9\u5F0F\u6E05\u51B7\u6C1B\u56F4\u611F",
-    "promptSnippet": "\u51B7\u8C03\u96FE\u9762\u7070\u84DD\uFF0C\u5927\u9762\u79EF\u67D4\u5149\u6F2B\u5C04\uFF0C\u6E05\u900F\u4F2A\u7D20\u989C\u8D28\u611F\uFF0C\u7A7F\u642D\u7B80\u7EA6\u97E9\u7CFB\uFF0C\u573A\u666F\u4E3A\u97E9\u5F0F\u8857\u9053\u3001\u5496\u5561\u9986\u3001\u6D77\u8FB9\uFF0C\u6574\u4F53\u6C1B\u56F4\u6E05\u51B7\u758F\u79BB\u3001\u97E9\u5F0F\u6587\u827A\u611F",
-    "genres": [
-      "\u97E9\u5F0F\u60C5\u7EEA\u5267",
-      "\u6E05\u51B7\u604B\u7231",
-      "\u6587\u827A\u97E9\u5267",
-      "\u90FD\u5E02\u4F24\u611F"
-    ],
-    "coverFile": "live/live_46.png"
-  },
-  {
-    "id": "live_47",
-    "category": "live",
-    "name": "\u65E5\u5F0F\u662D\u548C\u590D\u53E4",
-    "promptSnippet": "\u6DF1\u68D5\u590D\u53E4\u6697\u8C03\uFF0C\u4FA7\u5149\u8425\u9020\u590D\u53E4\u5149\u5F71\uFF0C\u7A7F\u642D\u4E3A\u662D\u548C\u5E74\u4EE3\u670D\u9970\uFF0C\u573A\u666F\u4E3A\u8001\u5F0F\u65E5\u5F0F\u8857\u9053\u3001\u65E7\u5C45\u3001\u94C1\u9053\u65C1\uFF0C\u6574\u4F53\u6C1B\u56F4\u590D\u53E4\u6CA7\u6851\u3001\u6000\u65E7\u65E5\u5F0F\u98CE\u60C5",
-    "genres": [
-      "\u65E5\u5F0F\u590D\u53E4",
-      "\u5E74\u4EE3\u6545\u4E8B",
-      "\u6000\u65E7\u77ED\u7247",
-      "\u662D\u548C\u9898\u6750"
-    ],
-    "coverFile": "live/live_47.png"
-  },
-  {
-    "id": "live_48",
-    "category": "live",
-    "name": "\u65E5\u5F0F\u6821\u56ED\u6697\u9ED1",
-    "promptSnippet": "\u51B7\u9752\u6697\u8272\u8C03\uFF0C\u5BA4\u5185\u5F31\u5149 + \u9634\u5F71\u5BF9\u6BD4\uFF0C\u5986\u5BB9\u6E05\u6DE1\u504F\u51B7\uFF0C\u65E5\u5F0F\u6821\u670D\u9020\u578B\uFF0C\u573A\u666F\u4E3A\u7A7A\u6559\u5BA4\u3001\u8D70\u5ECA\u3001\u5929\u53F0\uFF0C\u6574\u4F53\u6C1B\u56F4\u538B\u6291\u9634\u90C1\u3001\u6821\u56ED\u60AC\u7591\u611F",
-    "genres": [
-      "\u6821\u56ED\u60AC\u7591",
-      "\u65E5\u5F0F\u60CA\u609A",
-      "\u6821\u56ED\u6697\u9ED1",
-      "\u63A8\u7406\u77ED\u5267"
-    ],
-    "coverFile": "live/live_48.png"
-  },
-  {
-    "id": "live_49",
-    "category": "live",
-    "name": "\u6237\u5916\u9732\u8425\u5C71\u91CE\u98CE",
-    "promptSnippet": "\u81EA\u7136\u9752\u7EFF\u8272\u539F\u751F\u8272\u8C03\uFF0C\u6B63\u5348\u6237\u5916\u786C\u5149\uFF0C\u7A7F\u642D\u6237\u5916\u4F11\u95F2\u670D\u9970\uFF0C\u5986\u5BB9\u6781\u7B80\uFF0C\u573A\u666F\u4E3A\u5C71\u91CE\u8425\u5730\u3001\u8349\u5730\u3001\u6797\u95F4\uFF0C\u6574\u4F53\u6C1B\u56F4\u81EA\u7531\u677E\u5F1B\u3001\u5C71\u91CE\u6CBB\u6108",
-    "genres": [
-      "\u9732\u8425\u77ED\u5267",
-      "\u6237\u5916\u751F\u6D3B",
-      "\u5C71\u91CE\u63A2\u9669",
-      "\u4F11\u95F2\u6CBB\u6108"
-    ],
-    "coverFile": "live/live_49.png"
-  },
-  {
-    "id": "live_50",
-    "category": "live",
-    "name": "\u519B\u65C5\u5B9E\u666F\u98CE",
-    "promptSnippet": "\u519B\u7EFF\u4E3B\u8272\u8C03\uFF0C\u6237\u5916\u5F3A\u5149 + \u786C\u6717\u4FA7\u5149\uFF0C\u80A4\u8D28\u9EDD\u9ED1\u5065\u5EB7\uFF0C\u5236\u5F0F\u519B\u88C5\u6574\u6D01\u5229\u843D\uFF0C\u573A\u666F\u4E3A\u519B\u8425\u3001\u8BAD\u7EC3\u573A\u3001\u91CE\u5916\u9A7B\u5730\uFF0C\u6574\u4F53\u6C1B\u56F4\u4E25\u8083\u521A\u6BC5\u3001\u6B63\u6C14\u5341\u8DB3",
-    "genres": [
-      "\u519B\u65C5\u77ED\u5267",
-      "\u519B\u4EBA\u6545\u4E8B",
-      "\u6B63\u80FD\u91CF\u9898\u6750",
-      "\u519B\u4E8B\u7EAA\u5B9E"
-    ],
-    "coverFile": "live/live_50.png"
-  },
-  {
-    "id": "live_51",
-    "category": "live",
-    "name": "\u5BC6\u5BA4\u9003\u8131\u5B9E\u666F\u98CE",
-    "promptSnippet": "\u6697\u7D2B / \u6697\u9752\u51B7\u8272\u8C03\uFF0C\u5C40\u90E8\u8721\u70DB / \u624B\u7535\u70B9\u72B6\u5149\u6E90\uFF0C\u5927\u9762\u79EF\u9634\u5F71\uFF0C\u4EBA\u7269\u8868\u60C5\u7D27\u5F20\uFF0C\u7A7F\u642D\u65E5\u5E38\u4F11\u95F2\uFF0C\u573A\u666F\u4E3A\u5BC6\u5BA4\u623F\u95F4\u3001\u8D70\u5ECA\u3001\u673A\u5173\u623F\uFF0C\u6574\u4F53\u6C1B\u56F4\u7D27\u5F20\u523A\u6FC0\u3001\u6C89\u6D78\u5F0F\u60AC\u7591",
-    "genres": [
-      "\u5BC6\u5BA4\u77ED\u5267",
-      "\u5267\u672C\u6740",
-      "\u4E92\u52A8\u60AC\u7591",
-      "\u5B9E\u666F\u63A8\u7406"
-    ],
-    "coverFile": "live/live_51.png"
-  },
-  {
-    "id": "live_52",
-    "category": "live",
-    "name": "\u7F8E\u5F0F\u65E5\u5E38\u751F\u6D3B\u5316",
-    "promptSnippet": "\u6D45\u6696\u7C73\u8272\u8C03\uFF0C\u81EA\u7136\u968F\u6027\u6237\u5916\u5149\uFF0C\u5986\u5BB9\u6781\u7B80\uFF0C\u7F8E\u5F0F\u4F11\u95F2\u7A7F\u642D\uFF0C\u573A\u666F\u4E3A\u7F8E\u5F0F\u5C0F\u9547\u3001\u5EAD\u9662\u3001\u516C\u8DEF\uFF0C\u6574\u4F53\u6C1B\u56F4\u8F7B\u677E\u968F\u6027\u3001\u7F8E\u5F0F\u65E5\u5E38\u611F",
-    "genres": [
-      "\u7F8E\u5F0F\u751F\u6D3B",
-      "\u6D77\u5916\u65E5\u5E38",
-      "\u5BB6\u5EAD\u559C\u5267",
-      "\u6237\u5916\u77ED\u7247"
-    ],
-    "coverFile": "live/live_52.png"
-  },
-  {
-    "id": "live_53",
-    "category": "live",
-    "name": "\u4E2D\u5F0F\u6C11\u4FD7\u6050\u6016",
-    "promptSnippet": "\u6697\u6C89\u571F\u9EC4 + \u9752\u7070\u6DF7\u5408\u8272\u8C03\uFF0C\u8001\u65E7\u5BA4\u5185\u5F31\u5149\uFF0C\u76AE\u80A4\u82CD\u767D\u65E0\u8840\u8272\uFF0C\u5986\u5BB9\u6734\u7D20\u8001\u65E7\uFF0C\u573A\u666F\u4E3A\u53E4\u6751\u843D\u3001\u8001\u5B85\u3001\u8352\u5E99\uFF0C\u878D\u5408\u6C11\u95F4\u6C11\u4FD7\u5143\u7D20\uFF0C\u6574\u4F53\u6C1B\u56F4\u9634\u68EE\u8BE1\u5F02\u3001\u672C\u571F\u6050\u6016\u611F",
-    "genres": [
-      "\u4E2D\u5F0F\u7075\u5F02",
-      "\u6C11\u95F4\u4F20\u8BF4",
-      "\u6C11\u4FD7\u6050\u6016",
-      "\u4E61\u6751\u60CA\u609A"
-    ],
-    "coverFile": "live/live_53.png"
-  },
-  {
-    "id": "live_54",
-    "category": "live",
-    "name": "\u4E1C\u5357\u4E9A\u6E05\u65B0\u65E5\u5E38",
-    "promptSnippet": "\u4EAE\u900F\u6D45\u7EFF + \u6696\u6A59\u9633\u5149\u8272\u8C03\uFF0C\u5F3A\u70C8\u6237\u5916\u65E5\u5149\uFF0C\u7A7F\u642D\u4E1C\u5357\u4E9A\u4F20\u7EDF\u670D\u9970 / \u4F11\u95F2\u590F\u88C5\uFF0C\u573A\u666F\u4E3A\u70ED\u5E26\u7530\u56ED\u3001\u4F5B\u5BFA\u3001\u8857\u8FB9\u96C6\u5E02\uFF0C\u6574\u4F53\u6C1B\u56F4\u660E\u5A9A\u95F2\u9002\u3001\u70ED\u5E26\u98CE\u60C5",
-    "genres": [
-      "\u4E1C\u5357\u4E9A\u65E5\u5E38",
-      "\u65C5\u6E38\u77ED\u5267",
-      "\u5F02\u57DF\u98CE\u60C5",
-      "\u7530\u56ED\u6CBB\u6108"
-    ],
-    "coverFile": "live/live_54.png"
-  },
-  {
-    "id": "live_55",
-    "category": "live",
-    "name": "\u5B9E\u666F\u76F4\u64AD\u98CE",
-    "promptSnippet": "\u9AD8\u4EAE\u5EA6\u6696\u767D\u4E3B\u5149 + \u8865\u5149\uFF0C\u80A4\u8D28\u78E8\u76AE\u901A\u900F\uFF0C\u5986\u5BB9\u7CBE\u81F4\u4E0A\u955C\uFF0C\u7A7F\u642D\u65F6\u5C1A\u5438\u775B\uFF0C\u80CC\u666F\u4E3A\u76F4\u64AD\u95F4\u5E03\u666F\u3001\u5BA4\u5185\u5B9E\u666F\uFF0C\u6574\u4F53\u6C1B\u56F4\u6D3B\u6CFC\u70ED\u95F9\u3001\u955C\u5934\u611F\u6781\u5F3A",
-    "genres": [
-      "\u76F4\u64AD\u5207\u7247",
-      "\u5E26\u8D27\u77ED\u5267",
-      "\u804A\u5929\u4E92\u52A8",
-      "\u7F51\u7EA2\u76F4\u64AD\u5185\u5BB9"
-    ],
-    "coverFile": "live/live_55.png"
-  },
-  {
-    "id": "live_56",
-    "category": "live",
-    "name": "\u5BA4\u5185\u60C5\u666F\u559C\u5267",
-    "promptSnippet": "\u660E\u4EAE\u5747\u8861\u5BA4\u5185\u67D4\u5149\uFF0C\u8272\u5F69\u660E\u5FEB\u9971\u6EE1\uFF0C\u5986\u5BB9\u751F\u6D3B\u5316\uFF0C\u4F11\u95F2\u5C45\u5BB6\u670D\u9970\uFF0C\u573A\u666F\u4E3A\u56FA\u5B9A\u5BA4\u5185\u5BA2\u5385\u3001\u5DE5\u4F5C\u5BA4\uFF0C\u6574\u4F53\u6C1B\u56F4\u8F7B\u677E\u8BD9\u8C10\u3001\u559C\u5267\u611F\u6D53\u539A",
-    "genres": [
-      "\u5BA4\u5185\u559C\u5267",
-      "\u5BB6\u5EAD\u641E\u7B11",
-      "\u60C5\u666F\u77ED\u5267",
-      "\u529E\u516C\u5BA4\u6BB5\u5B50"
-    ],
-    "coverFile": "live/live_56.png"
-  },
-  {
-    "id": "3d_01",
-    "category": "3d",
-    "name": "\u8D85\u5199\u5B9E\u7535\u5F71\u7EA7",
-    "promptSnippet": "\u7EAF3D\u7535\u5F71\u7EA7CG\u5EFA\u6A21\u6E32\u67D3\uFF0C\u975E\u771F\u4EBA\u5B9E\u62CD\uFF0C\u91C7\u7528PBR\u7269\u7406\u6750\u8D28\u3001\u5168\u5C40\u5149\u7167\u3001\u5149\u7EBF\u8FFD\u8E2A\u6280\u672F\uFF0C\u8D85\u9AD8\u7CBE\u5EA6\u6A21\u578B\uFF0C\u6BDB\u53D1\u3001\u76AE\u80A4\u3001\u5E03\u6599\u7EB9\u7406\u7EC6\u8282\u6781\u81F4\u7EC6\u817B\uFF0C\u81EA\u5E26\u666F\u6DF1\u3001\u52A8\u6001\u6A21\u7CCA\u7535\u5F71\u7EA7\u7279\u6548\uFF0C\u8272\u5F69\u5206\u7EA7\u9AD8\u7EA7\uFF0C\u6574\u4F53\u4E3A\u903C\u771F\u4E09\u7EF4\u5F71\u89C6\u8D28\u611F",
-    "genres": [
-      "\u79D1\u5E7B",
-      "\u5947\u5E7B",
-      "\u52A8\u4F5C",
-      "\u707E\u96BE",
-      "\u53F2\u8BD7"
-    ],
-    "coverFile": "3d/3d_01.png"
-  },
-  {
-    "id": "3d_02",
-    "category": "3d",
-    "name": "\u6B21\u4E16\u4EE3\u6E38\u620F\u5199\u5B9E",
-    "promptSnippet": "\u7EAF\u6B21\u4E16\u4EE3\u6E38\u620F3D\u5EFA\u6A21\u6E32\u67D3\uFF0C\u975E\u771F\u4EBA\u5B9E\u62CD\uFF0C\u6807\u51C6PBR\u5B9E\u65F6\u6E32\u67D3\u6750\u8D28\uFF0C\u6A21\u578B\u7EC6\u8282\u4E30\u5BCC\uFF0C\u89D2\u8272\u6BD4\u4F8B\u9002\u5EA6\u5938\u5F20\uFF0C\u573A\u666F\u5B8F\u5927\u7ACB\u4F53\uFF0C\u6280\u80FD\u7279\u6548\u70AB\u9177\uFF0C\u5149\u5F71\u8D34\u54083D\u6E38\u620F\u8FC7\u573A\u52A8\u753B\u8D28\u611F\uFF0C\u6574\u4F53\u4E3A\u9AD8\u7CBE\u5EA6\u6E38\u620FCG\u98CE\u683C",
-    "genres": [
-      "\u6E38\u620F\u6539\u7F16",
-      "\u79D1\u5E7B",
-      "\u5947\u5E7B",
-      "\u5192\u9669",
-      "\u52A8\u4F5C"
-    ],
-    "coverFile": "3d/3d_02.png"
-  },
-  {
-    "id": "3d_03",
-    "category": "3d",
-    "name": "\u8FEA\u58EB\u5C3C\u76AE\u514B\u65AF\u5361\u901A",
-    "promptSnippet": "\u7EAF\u76AE\u514B\u65AF\u5361\u901A3D\u5EFA\u6A21\u6E32\u67D3\uFF0C\u975E\u771F\u4EBA\u5B9E\u62CD\uFF0C\u89D2\u8272\u5706\u6DA6Q\u5F39\u7ACB\u4F53\uFF0C\u8D85\u5927\u5361\u901A\u53CC\u773C\uFF0C\u8868\u60C5\u52A8\u4F5C\u5938\u5F20\u7AE5\u8DA3\uFF0C\u9A6C\u5361\u9F99\u9AD8\u9971\u548C\u660E\u4EAE\u914D\u8272\uFF0C\u67D4\u548C\u5168\u5C40\u6F2B\u5C04\u5149\uFF0C\u573A\u666F\u7EC6\u8282\u9971\u6EE1\uFF0C\u6574\u4F53\u6E29\u99A8\u6CBB\u6108\uFF0C\u6807\u51C6\u7F8E\u5F0F\u52A8\u753B3D\u8D28\u611F",
-    "genres": [
-      "\u513F\u7AE5",
-      "\u5BB6\u5EAD",
-      "\u559C\u5267",
-      "\u5947\u5E7B",
-      "\u5192\u9669"
-    ],
-    "coverFile": "3d/3d_03.png"
-  },
-  {
-    "id": "3d_04",
-    "category": "3d",
-    "name": "\u68A6\u5DE5\u5382\u5361\u901A",
-    "promptSnippet": "\u7EAF\u68A6\u5DE5\u5382\u98CE\u683C3D\u5361\u901A\u5EFA\u6A21\uFF0C\u975E\u771F\u4EBA\u5B9E\u62CD\uFF0C\u89D2\u8272\u9020\u578B\u5938\u5F20\u641E\u602A\u3001\u7ACB\u4F53\u611F\u6781\u5F3A\uFF0C\u8868\u60C5\u4E30\u5BCC\u7075\u52A8\uFF0C\u8272\u5F69\u9AD8\u9971\u548C\u9C9C\u8273\uFF0C\u52A8\u4F5C\u6D41\u7545\u5938\u5F20\uFF0C\u573A\u666F\u5B8F\u5927\u7ACB\u4F53\uFF0C\u81EA\u5E26\u5E7D\u9ED8\u52A8\u753B\u8D28\u611F\uFF0C\u6574\u4F53\u8F7B\u677E\u6D3B\u6CFC",
-    "genres": [
-      "\u559C\u5267",
-      "\u5192\u9669",
-      "\u5947\u5E7B",
-      "\u5BB6\u5EAD",
-      "\u641E\u7B11"
-    ],
-    "coverFile": "3d/3d_04.png"
-  },
-  {
-    "id": "3d_05",
-    "category": "3d",
-    "name": "\u65E5\u5F0F Q \u7248",
-    "promptSnippet": "\u7EAF\u65E5\u7CFBQ\u72483D\u5EFA\u6A21\u6E32\u67D3\uFF0C\u975E\u771F\u4EBA\u5B9E\u62CD\uFF0C\u6807\u51C62-3\u5934\u8EAB\u7ACB\u4F53\u6BD4\u4F8B\uFF0C\u5934\u5927\u8EAB\u5C0F\u840C\u7CFB\u9020\u578B\uFF0C\u5927\u773C\u5C0F\u5634\u5361\u901A\u4E94\u5B98\uFF0C\u8272\u5F69\u67D4\u548C\u660E\u4EAE\uFF0C\u573A\u666F\u7B80\u7EA6\u7ACB\u4F53\uFF0C\u52A8\u4F5C\u5446\u840C\u5938\u5F20\uFF0C\u6574\u4F53\u65E5\u7CFB\u840C\u7CFB\u4E09\u7EF4\u8D28\u611F",
-    "genres": [
-      "\u513F\u7AE5",
-      "\u641E\u7B11",
-      "\u4F11\u95F2",
-      "\u840C\u7CFB",
-      "\u65E5\u5E38"
-    ],
-    "coverFile": "3d/3d_05.png"
-  },
-  {
-    "id": "3d_06",
-    "category": "3d",
-    "name": "\u7F8E\u5F0F\u5361\u901A",
-    "promptSnippet": "\u7EAF\u7F8E\u5F0F\u8D85\u7EA7\u82F1\u96C43D\u5361\u901A\u5EFA\u6A21\uFF0C\u975E\u771F\u4EBA\u5B9E\u62CD\uFF0C\u89D2\u8272\u68F1\u89D2\u7ACB\u4F53\u5206\u660E\uFF0C\u808C\u8089\u7EBF\u6761\u5938\u5F20\u786C\u6717\uFF0C\u8272\u5F69\u5BF9\u6BD4\u5F3A\u70C8\uFF0C\u52A8\u4F5C\u5145\u6EE1\u529B\u91CF\u611F\uFF0C\u573A\u666F\u7C97\u72B7\u7ACB\u4F53\uFF0C\u6574\u4F53\u6D3B\u529B\u5341\u8DB3\u7684\u7F8E\u5F0F\u4E09\u7EF4\u52A8\u753B\u98CE\u683C",
-    "genres": [
-      "\u52A8\u4F5C",
-      "\u5192\u9669",
-      "\u8D85\u7EA7\u82F1\u96C4",
-      "\u559C\u5267"
-    ],
-    "coverFile": "3d/3d_06.png"
-  },
-  {
-    "id": "3d_07",
-    "category": "3d",
-    "name": "\u8D5B\u535A\u670B\u514B",
-    "promptSnippet": "\u7EAF\u8D5B\u535A\u670B\u514B\u9898\u67503D\u5EFA\u6A21\u6E32\u67D3\uFF0C\u975E\u771F\u4EBA\u5B9E\u62CD\uFF0C\u7ACB\u4F53\u672A\u6765\u90FD\u5E02\u573A\u666F\uFF0C\u9713\u8679\u706F\u5149\u4E09\u7EF4\u5149\u5F71\uFF0C\u91D1\u5C5E\u3001\u73BB\u7483\u7ACB\u4F53\u6750\u8D28\uFF0C\u673A\u68B0\u4E49\u4F53\u6A21\u578B\u7CBE\u7EC6\uFF0C\u84DD\u7D2B\u4E3B\u8272\u8C03\uFF0C\u96E8\u96FE\u7ACB\u4F53\u7279\u6548\uFF0C\u517C\u5177\u79D1\u6280\u611F\u4E0E\u9893\u5E9F\u611F\u7684\u4E09\u7EF4\u8D5B\u535A\u98CE\u683C",
-    "genres": [
-      "\u79D1\u5E7B",
-      "\u8D5B\u535A\u670B\u514B",
-      "\u672A\u6765",
-      "\u4EBA\u5DE5\u667A\u80FD",
-      "\u72AF\u7F6A"
-    ],
-    "coverFile": "3d/3d_07.png"
-  },
-  {
-    "id": "3d_08",
-    "category": "3d",
-    "name": "\u84B8\u6C7D\u670B\u514B",
-    "promptSnippet": "\u7EAF\u84B8\u6C7D\u670B\u514B\u590D\u53E43D\u5EFA\u6A21\uFF0C\u975E\u771F\u4EBA\u5B9E\u62CD\uFF0C\u4E09\u7EF4\u7EF4\u591A\u5229\u4E9A\u5EFA\u7B51\u3001\u9F7F\u8F6E\u3001\u84B8\u6C7D\u7BA1\u9053\u6A21\u578B\uFF0C\u9EC4\u94DC\u3001\u5B9E\u6728\u7ACB\u4F53\u6750\u8D28\u8D28\u611F\u7EC6\u817B\uFF0C\u6696\u68D5\u590D\u53E4\u8272\u8C03\uFF0C\u673A\u68B0\u7ED3\u6784\u7ACB\u4F53\u9971\u6EE1\uFF0C\u590D\u53E4\u5DE5\u4E1A\u4E09\u7EF4\u98CE\u683C",
-    "genres": [
-      "\u5947\u5E7B",
-      "\u5192\u9669",
-      "\u590D\u53E4\u79D1\u5E7B",
-      "\u5DE5\u4E1A\u9769\u547D"
-    ],
-    "coverFile": "3d/3d_08.png"
-  },
-  {
-    "id": "3d_09",
-    "category": "3d",
-    "name": "\u5947\u5E7B\u9B54\u6CD5",
-    "promptSnippet": "\u7EAF\u897F\u65B9\u5947\u5E7B3D\u5EFA\u6A21\u6E32\u67D3\uFF0C\u975E\u771F\u4EBA\u5B9E\u62CD\uFF0C\u7ACB\u4F53\u9B54\u6CD5\u57CE\u5821\u3001\u7CBE\u7075\u68EE\u6797\u3001\u5DE8\u9F99\u6A21\u578B\uFF0C\u4E09\u7EF4\u70AB\u9177\u9B54\u6CD5\u6D41\u5149\u7279\u6548\uFF0C\u8272\u5F69\u7EDA\u4E3D\u68A6\u5E7B\uFF0C\u77F3\u6750\u3001\u6728\u6750\u7ACB\u4F53\u6750\u8D28\uFF0C\u6574\u4F53\u795E\u79D8\u9B54\u5E7B\u7684\u4E09\u7EF4\u5947\u5E7B\u8D28\u611F",
-    "genres": [
-      "\u5947\u5E7B",
-      "\u9B54\u6CD5",
-      "\u795E\u8BDD",
-      "\u5192\u9669",
-      "\u53F2\u8BD7"
-    ],
-    "coverFile": "3d/3d_09.png"
-  },
-  {
-    "id": "3d_10",
-    "category": "3d",
-    "name": "\u672B\u65E5\u5E9F\u571F",
-    "promptSnippet": "\u7EAF\u672B\u65E5\u5E9F\u571F3D\u5EFA\u6A21\u6E32\u67D3\uFF0C\u975E\u771F\u4EBA\u5B9E\u62CD\uFF0C\u7ACB\u4F53\u7834\u8D25\u57CE\u5E02\u3001\u8352\u6F20\u5E9F\u589F\u6A21\u578B\uFF0C\u751F\u9508\u673A\u68B0\u3001\u7834\u65E7\u670D\u9970\u7ACB\u4F53\u6750\u8D28\uFF0C\u571F\u9EC4\u6697\u6C89\u8272\u8C03\uFF0C\u4E09\u7EF4\u98CE\u6C99\u70DF\u96FE\u7279\u6548\uFF0C\u6574\u4F53\u8352\u51C9\u7EDD\u671B\u7684\u4E09\u7EF4\u5E9F\u571F\u98CE\u683C",
-    "genres": [
-      "\u672B\u65E5",
-      "\u751F\u5B58",
-      "\u5192\u9669",
-      "\u79D1\u5E7B",
-      "\u6218\u4E89"
-    ],
-    "coverFile": "3d/3d_10.png"
-  },
-  {
-    "id": "3d_11",
-    "category": "3d",
-    "name": "\u592A\u7A7A\u79D1\u5E7B",
-    "promptSnippet": "\u7EAF\u592A\u7A7A\u79D1\u5E7B3D\u5EFA\u6A21\u6E32\u67D3\uFF0C\u975E\u771F\u4EBA\u5B9E\u62CD\uFF0C\u4E09\u7EF4\u5B87\u5B99\u98DE\u8239\u3001\u7A7A\u95F4\u7AD9\u3001\u5916\u661F\u661F\u7403\u7ACB\u4F53\u6A21\u578B\uFF0C\u6DF1\u7A7A\u9ED1\u84DD\u4E3B\u8272\u8C03\uFF0C\u4E09\u7EF4\u661F\u5149\u7C92\u5B50\u7279\u6548\uFF0C\u91D1\u5C5E\u73BB\u7483\u79D1\u6280\u6750\u8D28\uFF0C\u6D69\u701A\u795E\u79D8\u7684\u661F\u9645\u4E09\u7EF4\u8D28\u611F",
-    "genres": [
-      "\u79D1\u5E7B",
-      "\u592A\u7A7A",
-      "\u661F\u9645\u65C5\u884C",
-      "\u5916\u661F\u4EBA",
-      "\u672A\u6765"
-    ],
-    "coverFile": "3d/3d_11.png"
-  },
-  {
-    "id": "3d_12",
-    "category": "3d",
-    "name": "\u56FD\u98CE\u4ED9\u4FA0",
-    "promptSnippet": "\u7EAF\u56FD\u98CE\u4ED9\u4FA03D\u5EFA\u6A21\u6E32\u67D3\uFF0C\u975E\u771F\u4EBA\u5B9E\u62CD\uFF0C\u4E09\u7EF4\u4ED9\u5C71\u697C\u9601\u3001\u4E91\u6D77\u79D8\u5883\u7ACB\u4F53\u573A\u666F\uFF0C\u98D8\u9038\u53E4\u98CE\u7ACB\u4F53\u670D\u9970\uFF0C\u51B7\u8C03\u4ED9\u96FE\u914D\u8272\uFF0C\u67D4\u548C\u4E09\u7EF4\u9876\u5149\uFF0C\u6C34\u58A8\u6655\u67D3\u4E09\u7EF4\u8D28\u611F\uFF0C\u4ED9\u6C14\u5341\u8DB3\u7684\u4E2D\u5F0F\u4ED9\u4FA0CG\u98CE\u683C",
-    "genres": [
-      "\u4ED9\u4FA0",
-      "\u7384\u5E7B",
-      "\u4FEE\u4ED9",
-      "\u795E\u8BDD",
-      "\u53E4\u88C5"
-    ],
-    "coverFile": "3d/3d_12.png"
-  },
-  {
-    "id": "3d_13",
-    "category": "3d",
-    "name": "\u4F4E\u591A\u8FB9\u5F62",
-    "promptSnippet": "\u7EAFLow Poly\u4F4E\u591A\u8FB9\u5F623D\u5EFA\u6A21\uFF0C\u975E\u771F\u4EBA\u5B9E\u62CD\uFF0C\u5168\u51E0\u4F55\u7ACB\u4F53\u62FC\u63A5\u9020\u578B\uFF0C\u65E0\u590D\u6742\u7EB9\u7406\uFF0C\u5E73\u6D82\u5E72\u51C0\u8272\u5F69\uFF0C\u7ED3\u6784\u7B80\u7EA6\u7ACB\u4F53\uFF0C\u8272\u5F69\u660E\u5FEB\u65F6\u5C1A\uFF0C\u6781\u7B80\u4E09\u7EF4\u827A\u672F\u98CE\u683C",
-    "genres": [
-      "\u73B0\u4EE3",
-      "\u65F6\u5C1A",
-      "\u7B80\u7EA6",
-      "\u79D1\u666E",
-      "\u52A8\u753B"
-    ],
-    "coverFile": "3d/3d_13.png"
-  },
-  {
-    "id": "3d_14",
-    "category": "3d",
-    "name": "\u9ECF\u571F\u52A8\u753B",
-    "promptSnippet": "\u7EAF\u9ECF\u571F\u8D28\u611F3D\u5EFA\u6A21\u6E32\u67D3\uFF0C\u975E\u771F\u4EBA\u5B9E\u62CD\uFF0C\u7ACB\u4F53\u9ECF\u571F\u9020\u578B\uFF0C\u81EA\u5E26\u624B\u5DE5\u634F\u5236\u6307\u7EB9\u3001\u808C\u7406\u8D28\u611F\uFF0C\u8272\u5F69\u67D4\u548C\u6E29\u6DA6\uFF0C\u52A8\u4F5C\u8F7B\u5FAE\u5361\u987F\uFF0C\u7AE5\u8DA3\u6EE1\u6EE1\u7684\u4E09\u7EF4\u9ECF\u571F\u52A8\u753B\u98CE\u683C",
-    "genres": [
-      "\u513F\u7AE5",
-      "\u641E\u7B11",
-      "\u6E29\u99A8",
-      "\u6CBB\u6108",
-      "\u624B\u5DE5"
-    ],
-    "coverFile": "3d/3d_14.png"
-  },
-  {
-    "id": "3d_15",
-    "category": "3d",
-    "name": "\u4E50\u9AD8\u79EF\u6728",
-    "promptSnippet": "\u7EAF\u4E50\u9AD8\u79EF\u67283D\u5EFA\u6A21\u6E32\u67D3\uFF0C\u975E\u771F\u4EBA\u5B9E\u62CD\uFF0C\u5168\u65B9\u5757\u7ACB\u4F53\u62FC\u63A5\u6A21\u578B\uFF0C\u79EF\u6728\u63A5\u7F1D\u6E05\u6670\u7ACB\u4F53\uFF0C\u8272\u5F69\u9C9C\u8273\u9971\u6EE1\uFF0C\u573A\u666F\u89D2\u8272\u5747\u4E3A\u79EF\u6728\u7ED3\u6784\uFF0C\u521B\u610F\u8DA3\u5473\u4E09\u7EF4\u98CE\u683C",
-    "genres": [
-      "\u513F\u7AE5",
-      "\u5BB6\u5EAD",
-      "\u641E\u7B11",
-      "\u521B\u610F",
-      "\u5192\u9669"
-    ],
-    "coverFile": "3d/3d_15.png"
-  },
-  {
-    "id": "3d_16",
-    "category": "3d",
-    "name": "\u6C34\u58A8\u56FD\u98CE",
-    "promptSnippet": "\u7EAF\u6C34\u58A8\u56FD\u98CE3D\u5EFA\u6A21\u6E32\u67D3\uFF0C\u975E\u771F\u4EBA\u5B9E\u62CD\uFF0C\u4E09\u7EF4\u5C71\u6C34\u53E4\u98CE\u573A\u666F\uFF0C\u9ED1\u767D\u7070\u6C34\u58A8\u4E3B\u8272\u8C03\uFF0C\u7ACB\u4F53\u6655\u67D3\u7279\u6548\uFF0C\u6D41\u7545\u4E2D\u5F0F\u7EBF\u6761\uFF0C\u610F\u5883\u60A0\u8FDC\uFF0C\u517C\u5177\u7ACB\u4F53\u5EFA\u6A21\u4E0E\u4F20\u7EDF\u6C34\u58A8\u7684\u4E1C\u65B9\u4E09\u7EF4\u7F8E\u5B66",
-    "genres": [
-      "\u53E4\u88C5",
-      "\u4ED9\u4FA0",
-      "\u5386\u53F2",
-      "\u6587\u827A",
-      "\u6C34\u58A8"
-    ],
-    "coverFile": "3d/3d_16.png"
-  },
-  {
-    "id": "3d_17",
-    "category": "3d",
-    "name": "\u50CF\u7D20",
-    "promptSnippet": "\u7EAF\u50CF\u7D20\u7ACB\u4F533D\u5EFA\u6A21\u6E32\u67D3\uFF0C\u975E\u771F\u4EBA\u5B9E\u62CD\uFF0C\u65B9\u5757\u50CF\u7D20\u7ACB\u4F53\u6A21\u578B\uFF0C\u590D\u53E48/16\u4F4D\u6E38\u620F\u8272\u5F69\u4F53\u7CFB\uFF0C\u9020\u578B\u7B80\u7EA6\u7ACB\u4F53\uFF0C\u81EA\u5E26\u6000\u65E7\u50CF\u7D20\u4E09\u7EF4\u8D28\u611F\uFF0C\u65E0\u5B9E\u62CD\u5F71\u50CF\u6548\u679C",
-    "genres": [
-      "\u590D\u53E4",
-      "\u6E38\u620F",
-      "\u641E\u7B11",
-      "\u6000\u65E7",
-      "\u50CF\u7D20"
-    ],
-    "coverFile": "3d/3d_17.png"
-  },
-  {
-    "id": "3d_18",
-    "category": "3d",
-    "name": "\u6697\u9ED1\u54E5\u7279",
-    "promptSnippet": "\u7EAF\u6697\u9ED1\u54E5\u72793D\u5EFA\u6A21\u6E32\u67D3\uFF0C\u975E\u771F\u4EBA\u5B9E\u62CD\uFF0C\u7ACB\u4F53\u54E5\u7279\u57CE\u5821\u3001\u5C16\u9876\u5EFA\u7B51\u6A21\u578B\uFF0C\u6697\u9ED1\u4E3B\u8272\u8C03\u642D\u914D\u6697\u7EA2\u70B9\u7F00\uFF0C\u4E09\u7EF4\u70DB\u5149\u5149\u5F71\uFF0C\u9AB7\u9AC5\u3001\u5341\u5B57\u67B6\u7ACB\u4F53\u5143\u7D20\uFF0C\u9634\u68EE\u538B\u6291\u7684\u4E09\u7EF4\u6697\u9ED1\u98CE\u683C",
-    "genres": [
-      "\u6050\u6016",
-      "\u5947\u5E7B",
-      "\u5438\u8840\u9B3C",
-      "\u9ED1\u6697",
-      "\u60AC\u7591"
-    ],
-    "coverFile": "3d/3d_18.png"
-  },
-  {
-    "id": "3d_19",
-    "category": "3d",
-    "name": "\u84B8\u6C7D\u6CE2",
-    "promptSnippet": "\u7EAF\u84B8\u6C7D\u6CE2\u590D\u53E43D\u5EFA\u6A21\u6E32\u67D3\uFF0C\u975E\u771F\u4EBA\u5B9E\u62CD\uFF0C\u7ACB\u4F53\u590D\u53E4\u6570\u7801\u573A\u666F\uFF0C\u7C89\u7D2B\u9713\u8679\u4E09\u7EF4\u5149\u5F71\uFF0C\u68D5\u6988\u6811\u3001\u590D\u53E4\u8BBE\u5907\u7ACB\u4F53\u6A21\u578B\uFF0C\u68A6\u5E7B\u8FF7\u5E7B\u7684\u590D\u53E4\u672A\u6765\u4E09\u7EF4\u98CE\u683C",
-    "genres": [
-      "\u590D\u53E4",
-      "\u79D1\u5E7B",
-      "\u97F3\u4E50",
-      "\u827A\u672F",
-      "\u8FF7\u5E7B"
-    ],
-    "coverFile": "3d/3d_19.png"
-  },
-  {
-    "id": "3d_20",
-    "category": "3d",
-    "name": "\u519B\u4E8B\u5199\u5B9E 3D",
-    "promptSnippet": "\u7EAF\u519B\u4E8B\u5199\u5B9E3D\u5EFA\u6A21\u6E32\u67D3\uFF0C\u975E\u771F\u4EBA\u5B9E\u62CD\uFF0C\u9AD8\u7CBE\u5EA6\u4E09\u7EF4\u6B66\u5668\u3001\u88C5\u7532\u3001\u6218\u573A\u6A21\u578B\uFF0C\u91D1\u5C5E\u3001\u8FF7\u5F69\u3001\u6A61\u80F6\u7ACB\u4F53\u6750\u8D28\u771F\u5B9E\uFF0C\u4E09\u7EF4\u7206\u70B8\u70DF\u96FE\u7279\u6548\uFF0C\u51B7\u8C03\u786C\u6838\u7684\u519B\u4E8BCG\u98CE\u683C",
-    "genres": [
-      "\u519B\u4E8B",
-      "\u6218\u4E89",
-      "\u53CD\u6050",
-      "\u52A8\u4F5C",
-      "\u67AA\u6218"
-    ],
-    "coverFile": "3d/3d_20.png"
-  },
-  {
-    "id": "3d_21",
-    "category": "3d",
-    "name": "\u5361\u901A\u6E32\u67D3",
-    "promptSnippet": "\u7EAF\u4E09\u6E32\u4E8C\u5361\u901A3D\u5EFA\u6A21\u6E32\u67D3\uFF0C\u975E\u771F\u4EBA\u5B9E\u62CD\uFF0C3D\u7ACB\u4F53\u6A21\u578B\u642D\u914D2D\u5361\u901A\u63CF\u8FB9\uFF0C\u5E73\u6D82\u7EAF\u8272\u65E0\u590D\u6742\u5149\u5F71\uFF0C\u8F6E\u5ED3\u6E05\u6670\u5E72\u51C0\uFF0C\u517C\u5177\u7ACB\u4F53\u7ED3\u6784\u4E0E\u624B\u7ED8\u5361\u901A\u8D28\u611F",
-    "genres": [
-      "\u52A8\u753B",
-      "\u5361\u901A",
-      "\u6E38\u620F",
-      "\u513F\u7AE5",
-      "\u641E\u7B11"
-    ],
-    "coverFile": "3d/3d_21.png"
-  },
-  {
-    "id": "3d_22",
-    "category": "3d",
-    "name": "\u73BB\u7483\u8D28\u611F",
-    "promptSnippet": "\u7EAF\u73BB\u7483\u901A\u900F3D\u5EFA\u6A21\u6E32\u67D3\uFF0C\u975E\u771F\u4EBA\u5B9E\u62CD\uFF0C\u7ACB\u4F53\u900F\u660E\u73BB\u7483\u6A21\u578B\uFF0C\u4E09\u7EF4\u5149\u7EBF\u6298\u5C04\u3001\u53CD\u5C04\u5149\u6591\u7279\u6548\uFF0C\u8272\u5F69\u901A\u900F\u5E72\u51C0\uFF0C\u9020\u578B\u7ACB\u4F53\u7B80\u7EA6\uFF0C\u68A6\u5E7B\u9AD8\u7EA7\u7684\u4E09\u7EF4\u8D28\u611F",
-    "genres": [
-      "\u5947\u5E7B",
-      "\u552F\u7F8E",
-      "\u827A\u672F",
-      "\u62BD\u8C61",
-      "\u68A6\u5E7B"
-    ],
-    "coverFile": "3d/3d_22.png"
-  },
-  {
-    "id": "3d_23",
-    "category": "3d",
-    "name": "\u56FD\u98CE\u5199\u5B9E\u53E4\u98CE",
-    "promptSnippet": "\u7EAF\u4E2D\u5F0F\u53E4\u98CE\u5199\u5B9E3D\u5EFA\u6A21\u6E32\u67D3\uFF0C\u975E\u771F\u4EBA\u5B9E\u62CD\uFF0C\u9AD8\u7CBE\u5EA6\u4E09\u7EF4\u53E4\u98CE\u4EBA\u7269\u3001\u53E4\u5EFA\u7B51\u6A21\u578B\uFF0C\u5B9E\u6728\u3001\u9752\u74E6\u3001\u4E1D\u7EF8\u7ACB\u4F53\u6750\u8D28\u7EC6\u817B\uFF0C\u4F4E\u9971\u548C\u5178\u96C5\u8272\u8C03\uFF0C\u67D4\u548C\u4E09\u7EF4\u81EA\u7136\u5149\uFF0C\u53E4\u6734\u53E4\u97F5\u7684\u4E2D\u5F0F\u5199\u5B9ECG\u98CE\u683C",
-    "genres": [
-      "\u53E4\u88C5\u6B63\u5267",
-      "\u5386\u53F2\u77ED\u5267",
-      "\u53E4\u98CE\u7EAA\u5B9E",
-      "\u6B66\u4FA0\u6B63\u5267"
-    ],
-    "coverFile": "3d/3d_23.png"
-  },
-  {
-    "id": "3d_24",
-    "category": "3d",
-    "name": "\u65B0\u56FD\u6F6E",
-    "promptSnippet": "\u7EAF\u65B0\u56FD\u6F6E3D\u5EFA\u6A21\u6E32\u67D3\uFF0C\u975E\u771F\u4EBA\u5B9E\u62CD\uFF0C\u7ACB\u4F53\u56FD\u98CE\u4EBA\u7269\u4E0E\u573A\u666F\uFF0C\u4F20\u7EDF\u7EB9\u6837\u7ED3\u5408\u73B0\u4EE3\u4E09\u7EF4\u5EFA\u6A21\uFF0C\u938F\u91D1\u3001\u523A\u7EE3\u7ACB\u4F53\u6750\u8D28\uFF0C\u9AD8\u9971\u548C\u649E\u8272\u5149\u5F71\uFF0C\u6F6E\u6D41\u65B0\u9510\u7684\u73B0\u4EE3\u56FD\u98CE\u4E09\u7EF4\u98CE\u683C",
-    "genres": [
-      "\u56FD\u6F6E\u77ED\u5267",
-      "\u53E4\u98CE\u77ED\u89C6\u9891",
-      "\u521B\u610F\u53E4\u88C5",
-      "\u56FD\u98CE\u5E7F\u544A\u77ED\u5267"
-    ],
-    "coverFile": "3d/3d_24.png"
-  },
-  {
-    "id": "3d_25",
-    "category": "3d",
-    "name": "\u4E2D\u5F0F\u7985\u610F",
-    "promptSnippet": "\u7EAF\u4E2D\u5F0F\u7985\u610F3D\u5EFA\u6A21\u6E32\u67D3\uFF0C\u975E\u771F\u4EBA\u5B9E\u62CD\uFF0C\u6781\u7B80\u7ACB\u4F53\u7985\u9662\u3001\u7AF9\u6797\u3001\u8336\u5BA4\u573A\u666F\uFF0C\u78E8\u7802\u77F3\u6750\u3001\u67AF\u6728\u3001\u7D20\u5E03\u7ACB\u4F53\u6750\u8D28\uFF0C\u4F4E\u9971\u548C\u83AB\u5170\u8FEA\u8272\u8C03\uFF0C\u67D4\u548C\u6F2B\u5C04\u4E09\u7EF4\u5149\u5F71\uFF0C\u9759\u8C27\u7A7A\u7075\u7684\u4E1C\u65B9\u7985\u97F5\u4E09\u7EF4\u98CE\u683C",
-    "genres": [
-      "\u7985\u610F\u77ED\u5267",
-      "\u53E4\u98CE\u6CBB\u6108",
-      "\u56FD\u5B66\u79D1\u666E",
-      "\u9759\u5FC3\u751F\u6D3B\u77ED\u5267"
-    ],
-    "coverFile": "3d/3d_25.png"
-  },
-  {
-    "id": "3d_26",
-    "category": "3d",
-    "name": "\u53E4\u98CE\u7384\u5E7B\u795E\u517D",
-    "promptSnippet": "\u7EAF\u53E4\u98CE\u7384\u5E7B\u795E\u517D3D\u5EFA\u6A21\u6E32\u67D3\uFF0C\u975E\u771F\u4EBA\u5B9E\u62CD\uFF0C\u9AD8\u7CBE\u5EA6\u4E09\u7EF4\u4E0A\u53E4\u795E\u517D\u3001\u7075\u5BA0\u6A21\u578B\uFF0C\u9CDE\u7532\u3001\u6676\u77F3\u3001\u517D\u6BDB\u7ACB\u4F53\u8D28\u611F\u903C\u771F\uFF0C\u6D53\u8273\u68A6\u5E7B\u8272\u8C03\uFF0C\u4E09\u7EF4\u6D41\u5149\u9B54\u6CD5\u7279\u6548\uFF0C\u9738\u6C14\u7075\u52A8\u7684\u7384\u5E7B\u4E09\u7EF4\u98CE\u683C",
-    "genres": [
-      "\u7384\u5E7B\u77ED\u5267",
-      "\u4FEE\u4ED9\u7075\u5BA0",
-      "\u795E\u8BDD\u4F20\u8BF4",
-      "\u5F02\u517D\u5192\u9669"
-    ],
-    "coverFile": "3d/3d_26.png"
-  },
-  {
-    "id": "3d_27",
-    "category": "3d",
-    "name": "\u65E5\u7CFB\u7F8E\u578B\u4E8C\u6B21\u5143",
-    "promptSnippet": "\u7EAF\u65E5\u7CFB\u7F8E\u578B\u4E8C\u6B21\u51433D\u5EFA\u6A21\u6E32\u67D3\uFF0C\u975E\u771F\u4EBA\u5B9E\u62CD\uFF0C\u6807\u51C6\u4E8C\u6B21\u5143\u7ACB\u4F53\u5934\u8EAB\u6BD4\u4F8B\uFF0C\u7CBE\u81F4\u4E09\u7EF4\u5361\u901A\u4E94\u5B98\uFF0C\u6E05\u900F\u54D1\u5149\u80A4\u8D28\uFF0C\u987A\u6ED1\u7ACB\u4F53\u8F6E\u5ED3\uFF0C\u9A6C\u5361\u9F99\u6D45\u8272\u7CFB\uFF0C\u67D4\u548C\u4E09\u7EF4\u6F2B\u5C04\u5149\uFF0C\u6E05\u65B0\u5C11\u5E74\u611F\u4E09\u7EF4\u98CE\u683C",
-    "genres": [
-      "\u65E5\u7CFB\u9752\u6625",
-      "\u6821\u56ED\u604B\u7231",
-      "\u4E8C\u6B21\u5143\u77ED\u5267",
-      "\u5076\u50CF\u756A\u77ED\u5267"
-    ],
-    "coverFile": "3d/3d_27.png"
-  },
-  {
-    "id": "3d_28",
-    "category": "3d",
-    "name": "\u65E5\u7CFB\u548C\u98CE\u5199\u5B9E",
-    "promptSnippet": "\u7EAF\u65E5\u7CFB\u548C\u98CE\u5199\u5B9E3D\u5EFA\u6A21\u6E32\u67D3\uFF0C\u975E\u771F\u4EBA\u5B9E\u62CD\uFF0C\u4E09\u7EF4\u65E5\u5F0F\u5EFA\u7B51\u3001\u548C\u670D\u4EBA\u7269\u6A21\u578B\uFF0C\u539F\u6728\u3001\u548C\u7EB8\u3001\u68C9\u9EBB\u7ACB\u4F53\u6750\u8D28\u771F\u5B9E\uFF0C\u6696\u8336\u4F4E\u9971\u548C\u8272\u8C03\uFF0C\u81EA\u7136\u4E09\u7EF4\u4FA7\u5149\uFF0C\u6E29\u5A49\u606C\u6DE1\u7684\u548C\u98CE\u4E09\u7EF4\u8D28\u611F",
-    "genres": [
-      "\u65E5\u5F0F\u6CBB\u6108",
-      "\u548C\u98CE\u65E5\u5E38",
-      "\u6C11\u4FD7\u77ED\u5267",
-      "\u6000\u65E7\u65E5\u7CFB"
-    ],
-    "coverFile": "3d/3d_28.png"
-  },
-  {
-    "id": "3d_29",
-    "category": "3d",
-    "name": "\u5076\u50CF\u865A\u62DF\u5076\u50CF3D",
-    "promptSnippet": "\u7EAF\u865A\u62DF\u5076\u50CF3D\u5EFA\u6A21\u6E32\u67D3\uFF0C\u975E\u771F\u4EBA\u5B9E\u62CD\uFF0C\u9AD8\u7CBE\u5EA6\u7ACB\u4F53\u5076\u50CF\u4EBA\u7269\uFF0C\u65F6\u5C1A\u7ACB\u4F53\u670D\u9970\uFF0C\u821E\u53F0\u4E09\u7EF4\u956D\u5C04\u5149\u5F71\uFF0C\u9AD8\u9971\u548C\u6F6E\u6D41\u914D\u8272\uFF0C\u7075\u52A8\u4E09\u7EF4\u52A8\u4F5C\uFF0C\u6D3B\u529B\u6EE1\u6EE1\u7684\u865A\u62DF\u827A\u4EBA\u4E09\u7EF4\u98CE\u683C",
-    "genres": [
-      "\u5076\u50CF\u77ED\u5267",
-      "\u6B4C\u821E\u77ED\u89C6\u9891",
-      "\u865A\u62DF\u4EBA\u76F4\u64AD\u77ED\u5267",
-      "\u5A31\u4E50\u5411\u5185\u5BB9"
-    ],
-    "coverFile": "3d/3d_29.png"
-  },
-  {
-    "id": "3d_30",
-    "category": "3d",
-    "name": "\u4E2D\u4E16\u7EAA\u6B27\u5F0F\u5199\u5B9E",
-    "promptSnippet": "\u7EAF\u4E2D\u4E16\u7EAA\u6B27\u5F0F3D\u5EFA\u6A21\u6E32\u67D3\uFF0C\u975E\u771F\u4EBA\u5B9E\u62CD\uFF0C\u4E09\u7EF4\u53E4\u5821\u3001\u6559\u5802\u3001\u5E84\u56ED\u7ACB\u4F53\u573A\u666F\uFF0C\u94E0\u7532\u3001\u94C1\u827A\u3001\u7C97\u5E03\u7ACB\u4F53\u6750\u8D28\uFF0C\u590D\u53E4\u6697\u6C89\u68D5\u8272\u8C03\uFF0C\u786C\u6717\u4E09\u7EF4\u660E\u6697\u5BF9\u6BD4\uFF0C\u539A\u91CD\u53E4\u5178\u7684\u6B27\u5F0F\u4E09\u7EF4\u98CE\u683C",
-    "genres": [
-      "\u6B27\u5F0F\u5BAB\u5EF7",
-      "\u4E2D\u4E16\u7EAA\u5192\u9669",
-      "\u897F\u65B9\u5386\u53F2",
-      "\u8D35\u65CF\u6069\u6028\u77ED\u5267"
-    ],
-    "coverFile": "3d/3d_30.png"
-  },
-  {
-    "id": "3d_31",
-    "category": "3d",
-    "name": "\u5317\u6B27\u795E\u8BDD",
-    "promptSnippet": "\u7EAF\u5317\u6B27\u795E\u8BDD3D\u5EFA\u6A21\u6E32\u67D3\uFF0C\u975E\u771F\u4EBA\u5B9E\u62CD\uFF0C\u4E09\u7EF4\u51B0\u5DDD\u3001\u795E\u57DF\u3001\u68EE\u6797\u7ACB\u4F53\u573A\u666F\uFF0C\u7B26\u6587\u91D1\u5C5E\u3001\u517D\u76AE\u3001\u5CA9\u77F3\u7ACB\u4F53\u6750\u8D28\uFF0C\u51B0\u84DD\u6697\u91D1\u914D\u8272\uFF0C\u51B7\u8C03\u4E09\u7EF4\u9876\u5149\uFF0C\u82CD\u832B\u53F2\u8BD7\u7684\u795E\u8BDD\u4E09\u7EF4\u98CE\u683C",
-    "genres": [
-      "\u795E\u8BDD\u77ED\u5267",
-      "\u5947\u5E7B\u5192\u9669",
-      "\u53F2\u8BD7\u6218\u6597",
-      "\u897F\u65B9\u7384\u5E7B"
-    ],
-    "coverFile": "3d/3d_31.png"
-  },
-  {
-    "id": "3d_32",
-    "category": "3d",
-    "name": "\u897F\u90E8\u5199\u5B9E",
-    "promptSnippet": "\u7EAF\u7F8E\u5F0F\u897F\u90E83D\u5EFA\u6A21\u6E32\u67D3\uFF0C\u975E\u771F\u4EBA\u5B9E\u62CD\uFF0C\u4E09\u7EF4\u6208\u58C1\u3001\u5C0F\u9547\u3001\u9A7F\u7AD9\u7ACB\u4F53\u573A\u666F\uFF0C\u725B\u4ED4\u5E03\u3001\u76AE\u9769\u3001\u6C99\u571F\u7ACB\u4F53\u6750\u8D28\uFF0C\u6696\u9EC4\u6208\u58C1\u8272\u8C03\uFF0C\u5F3A\u5149\u786C\u9634\u5F71\u4E09\u7EF4\u5149\u5F71\uFF0C\u7C97\u72B7\u72C2\u91CE\u7684\u897F\u90E8\u4E09\u7EF4\u98CE\u683C",
-    "genres": [
-      "\u897F\u90E8\u5192\u9669",
-      "\u67AA\u6218\u77ED\u5267",
-      "\u8352\u91CE\u6C42\u751F",
-      "\u7F8E\u5F0F\u52A8\u4F5C"
-    ],
-    "coverFile": "3d/3d_32.png"
-  },
-  {
-    "id": "3d_33",
-    "category": "3d",
-    "name": "\u9ED1\u6697\u5947\u5E7B",
-    "promptSnippet": "\u7EAF\u9ED1\u6697\u5947\u5E7B3D\u5EFA\u6A21\u6E32\u67D3\uFF0C\u975E\u771F\u4EBA\u5B9E\u62CD\uFF0C\u4E09\u7EF4\u5E7D\u6697\u68EE\u6797\u3001\u5730\u4E0B\u5893\u7A74\u7ACB\u4F53\u573A\u666F\uFF0C\u8150\u673D\u77F3\u6750\u3001\u9B54\u7269\u9CDE\u76AE\u7ACB\u4F53\u6750\u8D28\uFF0C\u6697\u7D2B\u58A8\u9ED1\u4E3B\u8272\u8C03\uFF0C\u4E09\u7EF4\u5E7D\u7EFF\u5FAE\u5149\uFF0C\u9634\u68EE\u538B\u6291\u7684\u6697\u9ED1\u4E09\u7EF4\u98CE\u683C",
-    "genres": [
-      "\u6697\u9ED1\u5947\u5E7B",
-      "\u90AA\u672F\u5192\u9669",
-      "\u6697\u9ED1\u5BAB\u6597",
-      "\u60CA\u609A\u5947\u5E7B\u77ED\u5267"
-    ],
-    "coverFile": "3d/3d_33.png"
-  },
-  {
-    "id": "3d_34",
-    "category": "3d",
-    "name": "\u673A\u7532\u786C\u6838\u79D1\u5E7B",
-    "promptSnippet": "\u7EAF\u786C\u6838\u673A\u75323D\u5EFA\u6A21\u6E32\u67D3\uFF0C\u975E\u771F\u4EBA\u5B9E\u62CD\uFF0C\u9AD8\u7CBE\u5EA6\u4E09\u7EF4\u91CD\u578B\u673A\u7532\u3001\u6218\u8230\u6A21\u578B\uFF0C\u5408\u91D1\u88C5\u7532\u3001\u673A\u68B0\u7BA1\u7EBF\u7ACB\u4F53\u7EB9\u7406\u7CBE\u7EC6\uFF0C\u5DE5\u4E1A\u51B7\u5149\u4E09\u7EF4\u5149\u5F71\uFF0C\u51B0\u51B7\u51CC\u5389\u7684\u786C\u6838\u79D1\u5E7B\u4E09\u7EF4\u98CE\u683C",
-    "genres": [
-      "\u673A\u7532\u6218\u6597",
-      "\u661F\u9645\u6218\u4E89",
-      "\u786C\u6838\u79D1\u5E7B",
-      "\u673A\u68B0\u5192\u9669\u77ED\u5267"
-    ],
-    "coverFile": "3d/3d_34.png"
-  },
-  {
-    "id": "3d_35",
-    "category": "3d",
-    "name": "\u4E8C\u6B21\u5143\u673A\u75323D",
-    "promptSnippet": "\u7EAF\u4E8C\u6B21\u5143\u673A\u75323D\u5EFA\u6A21\u6E32\u67D3\uFF0C\u975E\u771F\u4EBA\u5B9E\u62CD\uFF0C\u8F7B\u91CF\u5316\u7F8E\u578B\u4E09\u7EF4\u673A\u7532\u6A21\u578B\uFF0C\u67D4\u548C\u91D1\u5C5E\u7ACB\u4F53\u8D28\u611F\uFF0C\u6D45\u51B7\u9A6C\u5361\u9F99\u914D\u8272\uFF0C\u7ACB\u4F53\u6D6E\u7A7A\u573A\u666F\uFF0C\u67D4\u5149\u865A\u5316\u4E09\u7EF4\u5149\u5F71\uFF0C\u9177\u70AB\u7075\u52A8\u7684\u4E8C\u6B21\u5143\u79D1\u5E7B\u98CE\u683C",
-    "genres": [
-      "\u4E8C\u6B21\u5143\u79D1\u5E7B",
-      "\u673A\u7532\u604B\u7231",
-      "\u9752\u6625\u6218\u6597",
-      "\u840C\u7CFB\u673A\u7532\u77ED\u5267"
-    ],
-    "coverFile": "3d/3d_35.png"
-  },
-  {
-    "id": "3d_36",
-    "category": "3d",
-    "name": "\u8D5B\u535A\u4E49\u4F53\u6539\u9020",
-    "promptSnippet": "\u7EAF\u8D5B\u535A\u4E49\u4F533D\u5EFA\u6A21\u6E32\u67D3\uFF0C\u975E\u771F\u4EBA\u5B9E\u62CD\uFF0C\u4E09\u7EF4\u534A\u673A\u68B0\u4EBA\u4F53\u6A21\u578B\uFF0C\u4EFF\u751F\u808C\u80A4+\u673A\u68B0\u7BA1\u7EBF\u7ACB\u4F53\u7ED3\u6784\uFF0C\u9752\u84DD\u73AB\u7EA2\u9713\u8679\u4E09\u7EF4\u5149\u5F71\uFF0C\u96E8\u591C\u90FD\u5E02\u7ACB\u4F53\u573A\u666F\uFF0C\u9893\u5E9F\u524D\u536B\u7684\u6697\u9ED1\u79D1\u5E7B\u4E09\u7EF4\u98CE\u683C",
-    "genres": [
-      "\u8D5B\u535A\u72AF\u7F6A",
-      "\u672A\u6765\u7279\u5DE5",
-      "\u5730\u4E0B\u90FD\u5E02",
-      "\u6697\u9ED1\u79D1\u5E7B\u77ED\u5267"
-    ],
-    "coverFile": "3d/3d_36.png"
-  },
-  {
-    "id": "3d_37",
-    "category": "3d",
-    "name": "\u4E27\u5C38\u5199\u5B9E\u672B\u65E5",
-    "promptSnippet": "\u7EAF\u4E27\u5C38\u672B\u65E53D\u5EFA\u6A21\u6E32\u67D3\uFF0C\u975E\u771F\u4EBA\u5B9E\u62CD\uFF0C\u4E09\u7EF4\u7834\u8D25\u57CE\u5E02\u3001\u4E27\u5C38\u3001\u5E78\u5B58\u8005\u6A21\u578B\uFF0C\u7834\u635F\u8863\u7269\u3001\u8150\u70C2\u808C\u7406\u7ACB\u4F53\u6750\u8D28\uFF0C\u7070\u9EC4\u6D51\u6D4A\u8272\u8C03\uFF0C\u660F\u6697\u4E09\u7EF4\u6F2B\u5C04\u5149\uFF0C\u7EDD\u671B\u538B\u6291\u7684\u672B\u65E5\u4E09\u7EF4\u5199\u5B9E\u98CE\u683C",
-    "genres": [
-      "\u672B\u65E5\u751F\u5B58",
-      "\u4E27\u5C38\u6050\u6016",
-      "\u9003\u4EA1\u77ED\u5267",
-      "\u707E\u96BE\u5199\u5B9E"
-    ],
-    "coverFile": "3d/3d_37.png"
-  },
-  {
-    "id": "3d_38",
-    "category": "3d",
-    "name": "\u6BDB\u7ED2\u8D28\u611F",
-    "promptSnippet": "\u7EAF\u6BDB\u7ED2\u8D28\u611F3D\u5EFA\u6A21\u6E32\u67D3\uFF0C\u975E\u771F\u4EBA\u5B9E\u62CD\uFF0C\u7ACB\u4F53\u840C\u5BA0\u3001\u73A9\u5076\u62DF\u4EBA\u6A21\u578B\uFF0C\u84EC\u677E\u6BDB\u53D1\u7ACB\u4F53\u7EB9\u7406\u7EC6\u817B\uFF0C\u6696\u67D4\u6D45\u8272\u8C03\uFF0C\u67D4\u548C\u4E09\u7EF4\u6F2B\u5C04\u5149\uFF0C\u6E29\u6696\u6CBB\u6108\u7684\u840C\u7CFB\u4E09\u7EF4\u98CE\u683C",
-    "genres": [
-      "\u513F\u7AE5\u52A8\u753B",
-      "\u840C\u5BA0\u77ED\u5267",
-      "\u7761\u524D\u6545\u4E8B",
-      "\u6E29\u99A8\u65E5\u5E38"
-    ],
-    "coverFile": "3d/3d_38.png"
-  },
-  {
-    "id": "3d_39",
-    "category": "3d",
-    "name": "\u9A6C\u5361\u9F99\u6E10\u53D8",
-    "promptSnippet": "\u7EAF\u9A6C\u5361\u9F99\u6E10\u53D83D\u5EFA\u6A21\u6E32\u67D3\uFF0C\u975E\u771F\u4EBA\u5B9E\u62CD\uFF0C\u7ACB\u4F53\u7B80\u7EA6\u51E0\u4F55\u9020\u578B\uFF0C\u54D1\u5149\u78E8\u7802\u4E09\u7EF4\u6750\u8D28\uFF0C\u67D4\u548C\u9A6C\u5361\u9F99\u6E10\u53D8\u8272\u5F69\uFF0C\u660E\u4EAE\u4E09\u7EF4\u67D4\u5149\uFF0C\u751C\u7F8E\u68A6\u5E7B\u7684\u5C11\u5973\u7CFB\u4E09\u7EF4\u98CE\u683C",
-    "genres": [
-      "\u5C11\u5973\u5411\u77ED\u5267",
-      "\u7AE5\u8BDD",
-      "\u7F8E\u5986\u5468\u8FB9",
-      "\u4F11\u95F2\u641E\u7B11"
-    ],
-    "coverFile": "3d/3d_39.png"
-  },
-  {
-    "id": "3d_40",
-    "category": "3d",
-    "name": "\u8F7B\u5962\u6781\u7B80",
-    "promptSnippet": "\u7EAF\u8F7B\u5962\u6781\u7B803D\u5EFA\u6A21\u6E32\u67D3\uFF0C\u975E\u771F\u4EBA\u5B9E\u62CD\uFF0C\u7ACB\u4F53\u7B80\u7EA6\u5BA4\u5185\u3001\u5C55\u5385\u573A\u666F\uFF0C\u5927\u7406\u77F3\u3001\u54D1\u5149\u76AE\u9769\u3001\u7EC6\u8FB9\u91D1\u5C5E\u7ACB\u4F53\u6750\u8D28\uFF0C\u83AB\u5170\u8FEA\u4F4E\u9971\u548C\u8272\u8C03\uFF0C\u5747\u5300\u4E09\u7EF4\u67D4\u5149\uFF0C\u9AD8\u7EA7\u5185\u655B\u7684\u73B0\u4EE3\u4E09\u7EF4\u98CE\u683C",
-    "genres": [
-      "\u90FD\u5E02\u8F7B\u5962",
-      "\u5BB6\u5C45\u77ED\u5267",
-      "\u804C\u573A\u7CBE\u82F1",
-      "\u54C1\u724C\u5E7F\u544A"
-    ],
-    "coverFile": "3d/3d_40.png"
-  },
-  {
-    "id": "3d_41",
-    "category": "3d",
-    "name": "\u51B0\u96EA\u51B0\u6676",
-    "promptSnippet": "\u7EAF\u51B0\u96EA\u51B0\u66763D\u5EFA\u6A21\u6E32\u67D3\uFF0C\u975E\u771F\u4EBA\u5B9E\u62CD\uFF0C\u7ACB\u4F53\u51B0\u96EA\u57CE\u5821\u3001\u96EA\u57DF\u68EE\u6797\u573A\u666F\uFF0C\u51B0\u68F1\u3001\u971C\u82B1\u3001\u901A\u900F\u51B0\u6676\u7ACB\u4F53\u6750\u8D28\uFF0C\u51B0\u84DD\u900F\u767D\u4E3B\u8272\u8C03\uFF0C\u51B7\u8C03\u4E09\u7EF4\u67D4\u5149\uFF0C\u7EAF\u51C0\u552F\u7F8E\u7684\u51B0\u96EA\u4E09\u7EF4\u98CE\u683C",
-    "genres": [
-      "\u51B0\u96EA\u7AE5\u8BDD",
-      "\u5947\u5E7B\u5192\u9669",
-      "\u51AC\u5B63\u4E3B\u9898",
-      "\u552F\u7F8E\u7384\u5E7B"
-    ],
-    "coverFile": "3d/3d_41.png"
-  },
-  {
-    "id": "3d_42",
-    "category": "3d",
-    "name": "\u661F\u4E91\u5E7B\u5F69",
-    "promptSnippet": "\u7EAF\u661F\u4E91\u5E7B\u5F693D\u5EFA\u6A21\u6E32\u67D3\uFF0C\u975E\u771F\u4EBA\u5B9E\u62CD\uFF0C\u7ACB\u4F53\u6D6E\u7A7A\u4ED9\u5C9B\u3001\u661F\u9645\u4E91\u6D77\u573A\u666F\uFF0C\u534A\u900F\u4E91\u96FE\u3001\u7C92\u5B50\u6D41\u5149\u4E09\u7EF4\u7279\u6548\uFF0C\u7D2B\u84DD\u7C89\u6E10\u53D8\u6D41\u52A8\u8272\u5F69\uFF0C\u6D69\u701A\u7A7A\u7075\u7684\u68A6\u5E7B\u4E09\u7EF4\u98CE\u683C",
-    "genres": [
-      "\u4ED9\u4FA0\u7A7A\u57DF",
-      "\u661F\u9645\u6D6A\u6F2B",
-      "\u9B54\u6CD5\u5947\u5E7B",
-      "\u552F\u7F8E\u7247\u5934"
-    ],
-    "coverFile": "3d/3d_42.png"
-  },
-  {
-    "id": "3d_43",
-    "category": "3d",
-    "name": "\u590D\u53E4\u6E2F\u5F0F",
-    "promptSnippet": "\u7EAF\u590D\u53E4\u6E2F\u5F0F3D\u5EFA\u6A21\u6E32\u67D3\uFF0C\u975E\u771F\u4EBA\u5B9E\u62CD\uFF0C\u7ACB\u4F53\u8001\u9999\u6E2F\u8857\u5DF7\u3001\u8336\u9910\u5385\u573A\u666F\uFF0C\u8001\u5F0F\u94C1\u76AE\u3001\u73BB\u7483\u3001\u5851\u80F6\u7ACB\u4F53\u6750\u8D28\uFF0C\u9752\u84DD\u590D\u53E4\u8272\u8C03\uFF0C\u5F31\u5149\u4E09\u7EF4\u9713\u8679\u5149\u5F71\uFF0C\u6000\u65E7\u5E02\u4E95\u7684\u6E2F\u98CE\u4E09\u7EF4\u98CE\u683C",
-    "genres": [
-      "\u6E2F\u98CE\u6000\u65E7",
-      "\u590D\u53E4\u90FD\u5E02",
-      "\u6E2F\u5F0F\u5267\u60C5",
-      "\u5E74\u4EE3\u77ED\u5267"
-    ],
-    "coverFile": "3d/3d_43.png"
-  },
-  {
-    "id": "3d_44",
-    "category": "3d",
-    "name": "\u52A8\u7269\u62DF\u4EBA",
-    "promptSnippet": "\u7EAF\u52A8\u7269\u62DF\u4EBA3D\u5EFA\u6A21\u6E32\u67D3\uFF0C\u975E\u771F\u4EBA\u5B9E\u62CD\uFF0C\u7ACB\u4F53\u62DF\u4EBA\u5316\u52A8\u7269\u6A21\u578B\uFF0C\u4FDD\u7559\u52A8\u7269\u7279\u5F81+\u4EBA\u7C7B\u7ACB\u4F53\u4F53\u6001\uFF0C\u6BDB\u53D1\u9CDE\u7FBD\u7EB9\u7406\u771F\u5B9E\uFF0C\u81EA\u7136\u4E09\u7EF4\u5149\u5F71\uFF0C\u8DA3\u5473\u6CBB\u6108\u7684\u62DF\u4EBA\u4E09\u7EF4\u98CE\u683C",
-    "genres": [
-      "\u52A8\u7269\u5192\u9669",
-      "\u641E\u7B11\u77ED\u5267",
-      "\u513F\u7AE5\u52A8\u753B",
-      "\u68EE\u6797\u6545\u4E8B"
-    ],
-    "coverFile": "3d/3d_44.png"
-  },
-  {
-    "id": "3d_45",
-    "category": "3d",
-    "name": "\u9B54\u7269\u840C\u7CFB",
-    "promptSnippet": "\u7EAF\u840C\u7CFB\u9B54\u72693D\u5EFA\u6A21\u6E32\u67D3\uFF0C\u975E\u771F\u4EBA\u5B9E\u62CD\uFF0C\u7ACB\u4F53\u5C0F\u578B\u5C0F\u5996\u3001\u7CBE\u7075\u6A21\u578B\uFF0C\u8F6F\u8D28\u76AE\u80A4\u3001\u7ED2\u6BDB\u3001\u5C0F\u7284\u89D2\u7ACB\u4F53\u6750\u8D28\uFF0C\u4F4E\u9971\u548C\u67D4\u8272\uFF0C\u865A\u5316\u4E09\u7EF4\u67D4\u5149\uFF0C\u5A07\u61A8\u5947\u5E7B\u7684\u840C\u7CFB\u4E09\u7EF4\u98CE\u683C",
-    "genres": [
-      "\u840C\u7CFB\u5947\u5E7B",
-      "\u5C0F\u5996\u65E5\u5E38",
-      "\u6CBB\u6108\u5192\u9669",
-      "\u641E\u7B11\u5947\u5E7B"
-    ],
-    "coverFile": "3d/3d_45.png"
-  },
-  {
-    "id": "3d_46",
-    "category": "3d",
-    "name": "\u5361\u901A\u7F51\u6E38Q\u7248",
-    "promptSnippet": "\u7EAF\u7F51\u6E38Q\u72483D\u5EFA\u6A21\u6E32\u67D3\uFF0C\u975E\u771F\u4EBA\u5B9E\u62CD\uFF0C\u5927\u5934\u5C0F\u8EAB\u7ACB\u4F53Q\u7248\u6BD4\u4F8B\uFF0C\u9C9C\u4EAE\u9AD8\u9971\u548C\u8272\u5F69\uFF0C\u987A\u6ED1\u5361\u901A\u7ACB\u4F53\u6750\u8D28\uFF0C\u52A0\u7C97\u7ACB\u4F53\u8F6E\u5ED3\uFF0C\u6D3B\u6CFC\u70ED\u95F9\u7684\u7F51\u6E38\u5361\u901A\u4E09\u7EF4\u98CE\u683C",
-    "genres": [
-      "\u7F51\u6E38\u6539\u7F16",
-      "\u4F11\u95F2\u95EF\u5173",
-      "\u840C\u7CFB\u5192\u9669",
-      "\u6E38\u620F\u65E5\u5E38\u77ED\u5267"
-    ],
-    "coverFile": "3d/3d_46.png"
-  },
-  {
-    "id": "2d_01",
-    "category": "2d",
-    "name": "\u65E5\u672C\u73B0\u4EE3\u52A8\u6F2B",
-    "promptSnippet": "\u5927\u773C\u775B\u5C16\u4E0B\u5DF4\u7684\u89D2\u8272\u9020\u578B\uFF0C\u6D41\u7545\u5E72\u51C0\u7684\u7EBF\u6761\uFF0C\u8272\u5F69\u9C9C\u8273\u9971\u548C\uFF0C\u5206\u955C\u4E30\u5BCC\uFF0C\u52A8\u4F5C\u6D41\u7545\uFF0C\u573A\u666F\u7EC6\u8282\u4E30\u5BCC\uFF0C\u5149\u5F71\u6548\u679C\u7EC6\u817B",
-    "genres": [
-      "\u9752\u6625",
-      "\u7231\u60C5",
-      "\u79D1\u5E7B",
-      "\u5947\u5E7B",
-      "\u5192\u9669"
-    ],
-    "coverFile": "2d/2d_01.png"
-  },
-  {
-    "id": "2d_02",
-    "category": "2d",
-    "name": "\u65E5\u5F0F\u590D\u53E4\u52A8\u6F2B (90 \u5E74\u4EE3)",
-    "promptSnippet": "90 \u5E74\u4EE3\u65E5\u672C\u52A8\u6F2B\u98CE\u683C\uFF0C\u7EBF\u6761\u8F83\u7C97\uFF0C\u8272\u5F69\u9971\u548C\u5EA6\u8F83\u4F4E\uFF0C\u89D2\u8272\u9020\u578B\u76F8\u5BF9\u5199\u5B9E\uFF0C\u80F6\u7247\u9897\u7C92\u8D28\u611F\uFF0C\u573A\u666F\u7EC6\u8282\u8F83\u5C11",
-    "genres": [
-      "\u6000\u65E7",
-      "\u590D\u53E4",
-      "\u5267\u60C5",
-      "\u60AC\u7591",
-      "\u9752\u6625"
-    ],
-    "coverFile": "2d/2d_02.png"
-  },
-  {
-    "id": "2d_03",
-    "category": "2d",
-    "name": "\u7F8E\u5F0F\u8D85\u7EA7\u82F1\u96C4\u6F2B\u753B",
-    "promptSnippet": "\u7EBF\u6761\u7C97\u72B7\u6709\u529B\uFF0C\u89D2\u8272\u9020\u578B\u5938\u5F20\u808C\u8089\u53D1\u8FBE\uFF0C\u8272\u5F69\u5BF9\u6BD4\u5F3A\u70C8\uFF0C\u52A8\u4F5C\u5145\u6EE1\u529B\u91CF\u611F\uFF0C\u5206\u955C\u8282\u594F\u5FEB\uFF0C\u98CE\u683C\u786C\u6717",
-    "genres": [
-      "\u8D85\u7EA7\u82F1\u96C4",
-      "\u52A8\u4F5C",
-      "\u5192\u9669",
-      "\u79D1\u5E7B"
-    ],
-    "coverFile": "2d/2d_03.png"
-  },
-  {
-    "id": "2d_04",
-    "category": "2d",
-    "name": "\u4E2D\u56FD\u98CE\u52A8\u6F2B",
-    "promptSnippet": "\u7ED3\u5408\u4E2D\u56FD\u4F20\u7EDF\u7F8E\u672F\u98CE\u683C\uFF0C\u7EBF\u6761\u6D41\u7545\u4F18\u7F8E\uFF0C\u8272\u5F69\u5178\u96C5\uFF0C\u573A\u666F\u591A\u4E3A\u53E4\u4EE3\u5EFA\u7B51\u3001\u5C71\u6C34\u3001\u56ED\u6797\uFF0C\u89D2\u8272\u7A7F\u7740\u4F20\u7EDF\u670D\u9970\uFF0C\u5145\u6EE1\u4E1C\u65B9\u97F5\u5473",
-    "genres": [
-      "\u53E4\u88C5",
-      "\u4ED9\u4FA0",
-      "\u7384\u5E7B",
-      "\u5386\u53F2",
-      "\u795E\u8BDD"
-    ],
-    "coverFile": "2d/2d_04.png"
-  },
-  {
-    "id": "2d_05",
-    "category": "2d",
-    "name": "\u5BAB\u5D0E\u9A8F\u5409\u535C\u529B",
-    "promptSnippet": "\u67D4\u548C\u7684\u6C34\u5F69\u8D28\u611F\uFF0C\u6E29\u6696\u7684\u8272\u8C03\uFF0C\u89D2\u8272\u9020\u578B\u7B80\u7EA6\u4F18\u7F8E\uFF0C\u573A\u666F\u5145\u6EE1\u81EA\u7136\u6C14\u606F\uFF0C\u7EC6\u8282\u4E30\u5BCC\uFF0C\u6C1B\u56F4\u6CBB\u6108\u6E29\u99A8",
-    "genres": [
-      "\u6CBB\u6108",
-      "\u5947\u5E7B",
-      "\u5192\u9669",
-      "\u6210\u957F",
-      "\u5BB6\u5EAD"
-    ],
-    "coverFile": "2d/2d_05.png"
-  },
-  {
-    "id": "2d_06",
-    "category": "2d",
-    "name": "\u6CD5\u5F0F\u52A8\u753B",
-    "promptSnippet": "\u7B80\u7EA6\u7684\u7EBF\u6761\uFF0C\u67D4\u548C\u7684\u8272\u5F69\uFF0C\u72EC\u7279\u7684\u89D2\u8272\u9020\u578B\uFF0C\u5145\u6EE1\u827A\u672F\u611F\u548C\u60F3\u8C61\u529B\uFF0C\u573A\u666F\u98CE\u683C\u6D6A\u6F2B\uFF0C\u6574\u4F53\u6C1B\u56F4\u8F7B\u677E\u4F18\u96C5",
-    "genres": [
-      "\u6587\u827A",
-      "\u7231\u60C5",
-      "\u5947\u5E7B",
-      "\u513F\u7AE5",
-      "\u827A\u672F"
-    ],
-    "coverFile": "2d/2d_06.png"
-  },
-  {
-    "id": "2d_07",
-    "category": "2d",
-    "name": "\u6C34\u5F69\u63D2\u753B",
-    "promptSnippet": "\u900F\u660E\u7684\u6C34\u5F69\u8D28\u611F\uFF0C\u8272\u5F69\u67D4\u548C\u6DE1\u96C5\uFF0C\u6655\u67D3\u6548\u679C\u81EA\u7136\uFF0C\u7EBF\u6761\u7B80\u7EA6\uFF0C\u7B14\u89E6\u53EF\u89C1\uFF0C\u6574\u4F53\u98CE\u683C\u6E05\u65B0\u6CBB\u6108",
-    "genres": [
-      "\u6CBB\u6108",
-      "\u7231\u60C5",
-      "\u6587\u827A",
-      "\u513F\u7AE5",
-      "\u751F\u6D3B"
-    ],
-    "coverFile": "2d/2d_07.png"
-  },
-  {
-    "id": "2d_08",
-    "category": "2d",
-    "name": "\u6CB9\u753B\u8D28\u611F",
-    "promptSnippet": "\u539A\u91CD\u7684\u989C\u6599\u8D28\u611F\uFF0C\u7B14\u89E6\u660E\u663E\uFF0C\u8272\u5F69\u4E30\u5BCC\u6D53\u90C1\uFF0C\u5149\u5F71\u6548\u679C\u5F3A\u70C8\uFF0C\u5177\u6709\u53E4\u5178\u827A\u672F\u7F8E\u611F",
-    "genres": [
-      "\u6587\u827A",
-      "\u5386\u53F2",
-      "\u5947\u5E7B",
-      "\u827A\u672F",
-      "\u5267\u60C5"
-    ],
-    "coverFile": "2d/2d_08.png"
-  },
-  {
-    "id": "2d_09",
-    "category": "2d",
-    "name": "\u6241\u5E73\u63D2\u753B",
-    "promptSnippet": "\u7B80\u7EA6\u7684\u51E0\u4F55\u5F62\u72B6\uFF0C\u5E73\u6D82\u8272\u5F69\uFF0C\u65E0\u6E10\u53D8\u548C\u9634\u5F71\uFF0C\u7EBF\u6761\u7B80\u6D01\uFF0C\u6574\u4F53\u98CE\u683C\u73B0\u4EE3\u65F6\u5C1A",
-    "genres": [
-      "\u73B0\u4EE3",
-      "\u65F6\u5C1A",
-      "\u79D1\u666E",
-      "\u5E7F\u544A",
-      "\u52A8\u753B"
-    ],
-    "coverFile": "2d/2d_09.png"
-  },
-  {
-    "id": "2d_10",
-    "category": "2d",
-    "name": "\u624B\u7ED8\u7D20\u63CF",
-    "promptSnippet": "\u9ED1\u767D\u7070\u4E3A\u4E3B\uFF0C\u94C5\u7B14\u6216\u94A2\u7B14\u7EBF\u6761\uFF0C\u660E\u6697\u5BF9\u6BD4\u901A\u8FC7\u7EBF\u6761\u758F\u5BC6\u8868\u73B0\uFF0C\u98CE\u683C\u5199\u5B9E\u7B80\u7EA6\uFF0C\u7B14\u89E6\u53EF\u89C1",
-    "genres": [
-      "\u6587\u827A",
-      "\u7EAA\u5B9E",
-      "\u5267\u60C5",
-      "\u60AC\u7591",
-      "\u901F\u5199"
-    ],
-    "coverFile": "2d/2d_10.png"
-  },
-  {
-    "id": "2d_11",
-    "category": "2d",
-    "name": "\u56FD\u98CE\u63D2\u753B (\u6C34\u58A8 / \u5DE5\u7B14)",
-    "promptSnippet": "\u7ED3\u5408\u4E2D\u56FD\u4F20\u7EDF\u6C34\u58A8\u753B\u6216\u5DE5\u7B14\u753B\u98CE\u683C\uFF0C\u7EBF\u6761\u6D41\u7545\uFF0C\u8272\u5F69\u5178\u96C5\uFF0C\u610F\u5883\u6DF1\u8FDC\uFF0C\u5145\u6EE1\u4E1C\u65B9\u7F8E\u5B66",
-    "genres": [
-      "\u53E4\u88C5",
-      "\u4ED9\u4FA0",
-      "\u5386\u53F2",
-      "\u6587\u827A",
-      "\u6587\u5316"
-    ],
-    "coverFile": "2d/2d_11.png"
-  },
-  {
-    "id": "2d_12",
-    "category": "2d",
-    "name": "\u50CF\u7D20\u827A\u672F",
-    "promptSnippet": "\u7531\u50CF\u7D20\u70B9\u6784\u6210\u7684\u590D\u53E4\u98CE\u683C\uFF0C\u8272\u5F69\u6709\u9650\uFF0C\u9020\u578B\u7B80\u7EA6\uFF0C\u7C7B\u4F3C 8 \u4F4D\u548C 16 \u4F4D\u6E38\u620F\u7684\u89C6\u89C9\u6548\u679C",
-    "genres": [
-      "\u590D\u53E4",
-      "\u6E38\u620F",
-      "\u641E\u7B11",
-      "\u6000\u65E7",
-      "\u50CF\u7D20"
-    ],
-    "coverFile": "2d/2d_12.png"
-  },
-  {
-    "id": "2d_13",
-    "category": "2d",
-    "name": "\u526A\u7EB8\u98CE\u683C",
-    "promptSnippet": "\u6A21\u62DF\u526A\u7EB8\u827A\u672F\uFF0C\u5E73\u9762\u5316\u7684\u9020\u578B\uFF0C\u8272\u5F69\u9C9C\u8273\uFF0C\u8FB9\u7F18\u6E05\u6670\uFF0C\u9542\u7A7A\u6548\u679C\uFF0C\u5177\u6709\u6C11\u95F4\u827A\u672F\u7279\u8272",
-    "genres": [
-      "\u6C11\u4FD7",
-      "\u513F\u7AE5",
-      "\u8282\u65E5",
-      "\u6587\u5316",
-      "\u827A\u672F"
-    ],
-    "coverFile": "2d/2d_13.png"
-  },
-  {
-    "id": "2d_14",
-    "category": "2d",
-    "name": "\u9ED1\u767D\u6F2B\u753B",
-    "promptSnippet": "\u9ED1\u767D\u4E3A\u4E3B\uFF0C\u7EBF\u6761\u7C97\u72B7\uFF0C\u5BF9\u8BDD\u6846\u548C\u62DF\u58F0\u8BCD\u8FD0\u7528\u591A\uFF0C\u5206\u955C\u4E30\u5BCC\uFF0C\u8282\u594F\u5FEB\uFF0C\u8868\u73B0\u529B\u5F3A",
-    "genres": [
-      "\u6F2B\u753B",
-      "\u60AC\u7591",
-      "\u52A8\u4F5C",
-      "\u5267\u60C5",
-      "\u641E\u7B11"
-    ],
-    "coverFile": "2d/2d_14.png"
-  },
-  {
-    "id": "2d_15",
-    "category": "2d",
-    "name": "\u8857\u5934\u6D82\u9E26",
-    "promptSnippet": "\u8857\u5934\u6D82\u9E26\u827A\u672F\uFF0C\u8272\u5F69\u9C9C\u8273\u5927\u80C6\uFF0C\u7EBF\u6761\u81EA\u7531\u5954\u653E\uFF0C\u9020\u578B\u5938\u5F20\uFF0C\u5145\u6EE1\u6D3B\u529B\u548C\u4E2A\u6027\uFF0C\u55B7\u6F06\u8D28\u611F",
-    "genres": [
-      "\u73B0\u4EE3",
-      "\u6F6E\u6D41",
-      "\u9752\u6625",
-      "\u97F3\u4E50",
-      "\u8857\u5934"
-    ],
-    "coverFile": "2d/2d_15.png"
-  },
-  {
-    "id": "2d_16",
-    "category": "2d",
-    "name": "\u7B80\u7B14\u753B",
-    "promptSnippet": "\u975E\u5E38\u7B80\u7EA6\u7684\u7EBF\u6761\uFF0C\u9020\u578B\u7B80\u5355\u53EF\u7231\uFF0C\u8272\u5F69\u5355\u4E00\u6216\u5C11\u91CF\u8272\u5F69\uFF0C\u98CE\u683C\u8F7B\u677E\u6D3B\u6CFC",
-    "genres": [
-      "\u513F\u7AE5",
-      "\u641E\u7B11",
-      "\u6559\u80B2",
-      "\u65E5\u5E38",
-      "\u8F7B\u677E"
-    ],
-    "coverFile": "2d/2d_16.png"
-  },
-  {
-    "id": "2d_17",
-    "category": "2d",
-    "name": "\u6697\u9ED1\u54E5\u7279\u63D2\u753B",
-    "promptSnippet": "\u6697\u9ED1\u8272\u8C03\u4E3A\u4E3B\uFF0C\u7EA2\u8272\u70B9\u7F00\uFF0C\u54E5\u7279\u5F0F\u5143\u7D20\uFF0C\u9AB7\u9AC5\u3001\u73AB\u7470\u3001\u5341\u5B57\u67B6\uFF0C\u7EBF\u6761\u7EC6\u817B\uFF0C\u6574\u4F53\u6C1B\u56F4\u9634\u68EE\u795E\u79D8",
-    "genres": [
-      "\u6050\u6016",
-      "\u5947\u5E7B",
-      "\u5438\u8840\u9B3C",
-      "\u9ED1\u6697",
-      "\u60AC\u7591"
-    ],
-    "coverFile": "2d/2d_17.png"
-  },
-  {
-    "id": "2d_18",
-    "category": "2d",
-    "name": "\u8D5B\u535A\u670B\u514B\u63D2\u753B",
-    "promptSnippet": "\u84DD\u7D2B\u8272\u8C03\u4E3A\u4E3B\uFF0C\u9713\u8679\u706F\u95EA\u70C1\uFF0C\u672A\u6765\u90FD\u5E02\uFF0C\u673A\u68B0\u5143\u7D20\uFF0C\u9AD8\u5BF9\u6BD4\u5EA6\uFF0C\u6574\u4F53\u6C1B\u56F4\u79D1\u6280\u611F\u4E0E\u9893\u5E9F\u611F\u4EA4\u7EC7",
-    "genres": [
-      "\u79D1\u5E7B",
-      "\u8D5B\u535A\u670B\u514B",
-      "\u672A\u6765",
-      "\u4EBA\u5DE5\u667A\u80FD",
-      "\u72AF\u7F6A"
-    ],
-    "coverFile": "2d/2d_18.png"
-  }
-];
-
-// packages/shared/dist/style/visual-style-catalog.js
-var STYLE_PRESETS = STYLE_PRESETS_DATA;
-var byId = new Map(STYLE_PRESETS.map((p) => [p.id, p]));
-
-// packages/shared/dist/ipc.js
-var IPC = {
-  PROJECT_CREATE: "project:create",
-  PROJECT_OPEN: "project:open",
-  PROJECT_SET_LAST_EPISODE: "project:set-last-episode",
-  PROJECT_CLOSE: "project:close",
-  PROJECT_GET_STATE: "project:get-state",
-  PROJECT_GET_DETAIL: "project:get-detail",
-  PROJECT_USAGE_STATS: "project:usage-stats",
-  PROJECT_UPDATE: "project:update",
-  PROJECT_RENAME_AT_PATH: "project:rename-at-path",
-  PROJECT_DELETE_AT_PATH: "project:delete-at-path",
-  PROJECT_EXPORT: "project:export",
-  PROJECT_LIST_RECENT: "project:list-recent",
-  PROJECT_RECORD_RECENT: "project:record-recent",
-  PROJECT_SYNC_EVENT: "project:sync",
-  PROJECT_GET_COVER_META: "project:get-cover-meta",
-  PROJECT_SET_COVER_FROM_CANVAS: "project:set-cover-from-canvas",
-  /** 画布团队协作业务命令统一代理（团队/邀请/聊天/通知/实时票据） */
-  COLLAB_REQUEST: "collab:request",
-  /** 统一实时 WebSocket 桥接（桌面主进程建连，渲染层收发帧） */
-  COLLAB_REALTIME_OPEN: "collab:realtime:open",
-  COLLAB_REALTIME_SEND: "collab:realtime:send",
-  COLLAB_REALTIME_CLOSE: "collab:realtime:close",
-  COLLAB_REALTIME_EVENT: "collab:realtime:event",
-  /** 协作 blob（聊天附件）上传/读取的二进制桥 */
-  COLLAB_UPLOAD_BLOB: "collab:upload-blob",
-  COLLAB_FETCH_BLOB: "collab:fetch-blob",
-  /** 云端项目：列表 / 打开（服务端权威工作区）/ 删除 / 清理本地骨架 */
-  PROJECT_CLOUD_LIST: "project:cloud-list",
-  PROJECT_OPEN_CLOUD: "project:open-cloud",
-  PROJECT_CLOUD_DELETE: "project:cloud-delete",
-  PROJECT_CLOUD_FORGET: "project:cloud-forget",
-  DIALOG_OPEN_DIRECTORY: "dialog:open-directory",
-  DIALOG_OPEN_PROJECT: "dialog:open-project",
-  DIALOG_OPEN_FILE: "dialog:open-file",
-  DIALOG_SAVE_FILE: "dialog:save-file",
-  NOVEL_PARSE_CHAPTERS: "novel:parse-chapters",
-  STARTUP_GET_PHASE: "startup:get-phase",
-  STARTUP_WHEN_READY: "startup:when-ready",
-  STARTUP_READY: "startup:ready",
-  AUTH_GET_SNAPSHOT: "auth:get-snapshot",
-  AUTH_GET_CAPABILITIES: "auth:get-capabilities",
-  AUTH_LOGIN: "auth:login",
-  AUTH_REGISTER: "auth:register",
-  AUTH_LOGOUT: "auth:logout",
-  AUTH_GET_CAPTCHA: "auth:get-captcha",
-  AUTH_SEND_REGISTER_CODE: "auth:send-register-code",
-  AUTH_RESET_SEND_CODE: "auth:reset:send-code",
-  AUTH_RESET_VERIFY: "auth:reset:verify",
-  AUTH_RESET_COMMIT: "auth:reset:commit",
-  AUTH_RESET_CANCEL: "auth:reset:cancel",
-  AUTH_CHANGE_PASSWORD: "auth:change-password",
-  AUTH_UPLOAD_AVATAR: "auth:upload-avatar",
-  AUTH_REMOVE_AVATAR: "auth:remove-avatar",
-  AUTH_REFRESH_PROFILE: "auth:refresh-profile",
-  AUTH_GROUP_PROGRESS: "auth:group-progress",
-  AUTH_STORAGE_USAGE: "auth:storage-usage",
-  AUTH_CHANGED: "auth:changed",
-  ACCOUNT_CONTACT_CODE: "account:contact-code",
-  ACCOUNT_CONTACT_BIND: "account:contact-bind",
-  ACCOUNT_SESSIONS: "account:sessions",
-  ACCOUNT_SESSION_REVOKE: "account:sessions:revoke",
-  ACCOUNT_SESSIONS_REVOKE_ALL: "account:sessions:revoke-all",
-  WALLET_PACKAGES: "wallet:packages",
-  WALLET_CREATE_ORDER: "wallet:orders:create",
-  WALLET_ORDERS: "wallet:orders",
-  WALLET_ORDER: "wallet:orders:get",
-  WALLET_ORDER_QRCODE: "wallet:orders:qrcode",
-  WALLET_REDEEM: "wallet:redeem",
-  WALLET_TRANSACTIONS: "wallet:transactions",
-  WALLET_REDEEMS: "wallet:redeems",
-  HOSTED_KEY_GET: "hosted-key:get",
-  HOSTED_KEY_ROTATE: "hosted-key:rotate",
-  /** 平台公开定价目录（云端模型页） */
-  PRICING_GET_PUBLIC: "pricing:get-public",
-  PRICING_GET_ICON: "pricing:get-icon",
-  /** 云端模型契约（能力/参数/操作/显示投影） */
-  MODEL_CONTRACT_GET: "model-contract:get",
-  MODEL_CONTRACT_CHANGED: "model-contract:changed",
-  CLOUD_USAGE_GET: "cloud-usage:get",
-  LEGAL_GET_STATUS: "legal:get-status",
-  LEGAL_ACCEPT: "legal:accept",
-  APP_GET_NOTICES: "app:get-notices",
-  APP_GET_APP_PROFILE: "app:get-app-profile",
-  /** 主进程 → 渲染层：服务端品牌配置更新。 */
-  APP_BRAND_CHANGED: "app:brand-changed",
-  APP_GET_APP_DOCS: "app:get-app-docs",
-  APP_GET_RELEASE: "app:get-release",
-  APP_CHECK_UPDATE: "app:check-update",
-  OPS_GET_ENDPOINT_VIEW: "ops:get-endpoint-view",
-  OPS_REFRESH_ENDPOINT: "ops:refresh-endpoint",
-  NARRATIVE_GET_OUTLINE: "narrative:get-outline",
-  NARRATIVE_COMMIT_OUTLINE_EDITS: "narrative:commit-outline-edits",
-  NARRATIVE_GENERATE_OUTLINE: "narrative:generate-outline",
-  NARRATIVE_GET_SCRIPT: "narrative:get-script",
-  NARRATIVE_SAVE_SCRIPT: "narrative:save-script",
-  NARRATIVE_GEN_SCRIPT: "narrative:gen-script",
-  NARRATIVE_REFINE_SCRIPT: "narrative:refine-script",
-  NARRATIVE_BATCH_GEN_SCRIPT: "narrative:batch-gen-script",
-  NARRATIVE_GET_EPISODE_BOARD: "narrative:get-episode-board",
-  NARRATIVE_IMPORT_SCRIPT: "narrative:import-script",
-  NARRATIVE_GET_PRODUCTION_MANUAL: "narrative:get-production-manual",
-  NARRATIVE_COMMIT_PRODUCTION_MANUAL_EDITS: "narrative:commit-production-manual-edits",
-  NARRATIVE_GEN_PRODUCTION_MANUAL: "narrative:gen-production-manual",
-  NARRATIVE_REFINE_PRODUCTION_MANUAL_SECTION: "narrative:refine-production-manual-section",
-  STORYBOARD_GET_SHOTS: "storyboard:get-shots",
-  STORYBOARD_SAVE_SHOTS: "storyboard:save-shots",
-  STORYBOARD_GENERATE: "storyboard:generate",
-  STORYBOARD_BATCH_GENERATE: "storyboard:batch-generate",
-  STORYBOARD_INSERT_SHOT: "storyboard:insert-shot",
-  STORYBOARD_DELETE_SHOT: "storyboard:delete-shot",
-  STORYBOARD_GEN_VIDEO: "storyboard:gen-video",
-  STORYBOARD_GENERATE_PROMPT_CORE: "storyboard:generate-prompt-core",
-  STORYBOARD_BATCH_GENERATE_PROMPT: "storyboard:batch-generate-prompt",
-  STORYBOARD_REFINE_SHOT_PROMPT: "storyboard:refine-shot-prompt",
-  STORYBOARD_IMPORT_ELEMENT_FILE: "storyboard:import-element-file",
-  STORYBOARD_IMPORT_VIDEO_REF_FILE: "storyboard:import-video-ref-file",
-  STORYBOARD_EXTRACT_VIDEO_REF_FRAME: "storyboard:extract-video-ref-frame",
-  STORYBOARD_LINK_FRAME_FROM_NEIGHBOR: "storyboard:link-frame-from-neighbor",
-  STORYBOARD_UNLINK_NEIGHBOR_FRAME: "storyboard:unlink-neighbor-frame",
-  STORYBOARD_REMOVE_CANDIDATE_IMAGE: "storyboard:remove-candidate-image",
-  STORYBOARD_REMOVE_SHOT_VIDEO: "storyboard:remove-shot-video",
-  STORYBOARD_REMOVE_DIALOGUE_AUDIO: "storyboard:remove-dialogue-audio",
-  STORYBOARD_REMOVE_BGM_AUDIO: "storyboard:remove-bgm-audio",
-  STORYBOARD_SELECT_BGM_PRIMARY: "storyboard:select-bgm-primary",
-  LIBRARY_LIST: "library:list",
-  LIBRARY_GET_ASSET: "library:get-asset",
-  LIBRARY_SAVE: "library:save",
-  LIBRARY_CREATE: "library:create",
-  LIBRARY_DELETE: "library:delete",
-  LIBRARY_EXTRACT_FROM_ALL_SCRIPTS: "library:extract-from-all-scripts",
-  LIBRARY_EXTRACT_FROM_EPISODE_SCRIPT: "library:extract-from-episode-script",
-  LIBRARY_GENERATE_ASSET_DESC: "library:generate-asset-desc",
-  LIBRARY_GENERATE_ASSET_PROMPT: "library:generate-asset-prompt",
-  LIBRARY_REFINE_ASSET_PROMPT: "library:refine-asset-prompt",
-  LIBRARY_BATCH_GENERATE_ASSET_PROMPT: "library:batch-generate-asset-prompt",
-  LIBRARY_ENQUEUE_IMAGE: "library:enqueue-image",
-  LIBRARY_ENQUEUE_IMAGE_BATCH: "library:enqueue-image-batch",
-  LIBRARY_IMPORT_LOCAL_FILE: "library:import-local-file",
-  LIBRARY_REMOVE_CANDIDATE_IMAGE: "library:remove-candidate-image",
-  LIBRARY_TRANSFER_INLINE_IMAGES: "library:transfer-inline-images",
-  LIBRARY_RESOLVE_MEDIA_URL: "library:resolve-media-url",
-  BREAKDOWN_GET: "breakdown:get",
-  BREAKDOWN_SAVE: "breakdown:save",
-  BREAKDOWN_GENERATE: "breakdown:generate",
-  REGISTRY_GET_PENDING: "registry:get-pending",
-  REGISTRY_APPLY_PENDING: "registry:apply-pending",
-  REGISTRY_REJECT_PENDING: "registry:reject-pending",
-  REGISTRY_UPDATE_PENDING_ITEM: "registry:update-pending-item",
-  JOB_GET_SNAPSHOT: "job:get-snapshot",
-  JOB_ENQUEUE_MEDIA_BATCH: "job:enqueue-media-batch",
-  JOB_ENQUEUE_SHOT_ELEMENT_IMAGE: "job:enqueue-shot-element-image",
-  JOB_RETRY: "job:retry",
-  JOB_CANCEL: "job:cancel",
-  JOB_CANCEL_JOBS: "job:cancel-jobs",
-  JOB_RETRY_JOBS: "job:retry-jobs",
-  JOB_REMOVE_JOBS: "job:remove-jobs",
-  JOB_SET_PAUSED: "job:set-paused",
-  JOB_EVENT: "job:event",
-  LLM_GEN_EVENT: "llm-gen:event",
-  LLM_GEN_CANCEL: "llm-gen:cancel",
-  LLM_STREAM_EVENT: "llm-stream:event",
-  LLM_CHAT_LOAD: "llm-chat:load",
-  LLM_CHAT_SEND: "llm-chat:send",
-  LLM_CHAT_PICK_ATTACHMENTS: "llm-chat:pick-attachments",
-  LLM_CHAT_ATTACHMENT_POLICY: "llm-chat:attachment-policy",
-  LLM_CHAT_SET_MODEL: "llm-chat:set-model",
-  LLM_CHAT_CANCEL: "llm-chat:cancel",
-  LLM_CHAT_RESET: "llm-chat:reset",
-  LLM_CHAT_EVENT: "llm-chat:event",
-  EDITOR_SYNC_FROM_STORYBOARD: "editor:sync-from-storyboard",
-  EDITOR_GET_VIEW_STATE: "editor:get-view-state",
-  EDITOR_SPLIT_CLIP: "editor:split-clip",
-  EDITOR_DELETE_CLIP: "editor:delete-clip",
-  EDITOR_TOGGLE_SNAP: "editor:toggle-snap",
-  EDITOR_TOGGLE_RIPPLE: "editor:toggle-ripple",
-  EDITOR_SET_TRACK_UI: "editor:set-track-ui",
-  EDITOR_SET_TIMELINE_SCALE: "editor:set-timeline-scale",
-  EDITOR_APPLY_COMMAND: "editor:apply-command",
-  EDITOR_RESET_TIMELINE: "editor:reset-timeline",
-  EDITOR_PROBE_MEDIA: "editor:probe-media",
-  EDITOR_PROBE_MEDIA_DIMENSIONS: "editor:probe-media-dimensions",
-  EDITOR_READ_UTF8_FILE: "editor:read-utf8-file",
-  EDITOR_READ_SHADER_FILE: "editor:read-shader-file",
-  EDITOR_EXPORT_GET_STATE: "editor-export:get-state",
-  EDITOR_EXPORT_SAVE_CONFIG: "editor-export:save-config",
-  EDITOR_EXPORT_CAPCUT: "editor-export:capcut",
-  EDITOR_EXPORT_MATERIALS: "editor-export:materials",
-  EDITOR_EXPORT_VERIFY_CAPCUT_ROOT: "editor-export:verify-capcut-root",
-  CANVAS_WORKSPACE_LIST: "canvas:workspace:list",
-  CANVAS_WORKSPACE_READ: "canvas:workspace:read",
-  CANVAS_WORKSPACE_READ_FILE: "canvas:workspace:read-file",
-  CANVAS_WORKSPACE_READ_TEXT: "canvas:workspace:read-text",
-  CANVAS_WORKSPACE_READ_TEXT_SNAPSHOT: "canvas:workspace:read-text-snapshot",
-  CANVAS_WORKSPACE_WRITE_TEXT_SNAPSHOT: "canvas:workspace:write-text-snapshot",
-  /** 带 CAS 的文本写入（画布文档保存专用，revision 不匹配返回当前内容） */
-  CANVAS_WORKSPACE_WRITE_TEXT_CAS: "canvas:workspace:write-text-cas",
-  CANVAS_WORKSPACE_READ_JSON: "canvas:workspace:read-json",
-  CANVAS_WORKSPACE_WRITE: "canvas:workspace:write",
-  CANVAS_WORKSPACE_WRITE_FROM_FILE: "canvas:workspace:write-from-file",
-  CANVAS_WORKSPACE_WRITE_FROM_FILE_CANCEL: "canvas:workspace:write-from-file-cancel",
-  CANVAS_WORKSPACE_WRITE_FROM_FILE_PROGRESS: "canvas:workspace:write-from-file-progress",
-  CANVAS_EDITOR_MEDIA_PROBE: "canvas:editor-media:probe",
-  CANVAS_WORKSPACE_WRITE_JSON: "canvas:workspace:write-json",
-  CANVAS_WORKSPACE_RENAME: "canvas:workspace:rename",
-  CANVAS_WORKSPACE_REMOVE: "canvas:workspace:remove",
-  CANVAS_WORKSPACE_MKDIR: "canvas:workspace:mkdir",
-  CANVAS_WORKSPACE_EXISTS: "canvas:workspace:exists",
-  CANVAS_WORKSPACE_STAT: "canvas:workspace:stat",
-  CANVAS_WORKSPACE_COPY: "canvas:workspace:copy",
-  CANVAS_FFMPEG_EXECUTE: "canvas:ffmpeg:execute",
-  CANVAS_FFMPEG_CANCEL: "canvas:ffmpeg:cancel",
-  CANVAS_FFMPEG_EVENT: "canvas:ffmpeg:event",
-  CANVAS_AI_LIST_MODELS: "canvas:ai:list-models",
-  CANVAS_AI_GENERATE: "canvas:ai:generate",
-  CANVAS_AI_CANCEL: "canvas:ai:cancel",
-  CANVAS_AI_STREAM_EVENT: "canvas:ai:stream-event",
-  CANVAS_AI_MEDIA_PRICE: "canvas:ai:media-price",
-  CANVAS_AI_GENERATE_MEDIA: "canvas:ai:generate-media",
-  CANVAS_AI_GENERATE_MEDIA_BATCH: "canvas:ai:generate-media-batch",
-  CANVAS_AI_RESUME_MEDIA: "canvas:ai:resume-media",
-  CANVAS_AI_CANCEL_MEDIA: "canvas:ai:cancel-media",
-  CANVAS_AI_ACK_MEDIA: "canvas:ai:ack-media",
-  CANVAS_AI_MEDIA_TASK_EVENT: "canvas:ai:media-task-event",
-  CANVAS_LOCAL_ASR_START: "canvas:local-asr:start",
-  CANVAS_LOCAL_ASR_APPEND: "canvas:local-asr:append",
-  CANVAS_LOCAL_ASR_STOP: "canvas:local-asr:stop",
-  CANVAS_LOCAL_ASR_CANCEL: "canvas:local-asr:cancel",
-  CANVAS_LOCAL_ASR_EVENT: "canvas:local-asr:event",
-  CANVAS_LOCAL_MODELS_LIST: "canvas:local-models:list",
-  CANVAS_LOCAL_MODELS_INSTALL: "canvas:local-models:install",
-  CANVAS_LOCAL_MODELS_IMPORT: "canvas:local-models:import",
-  CANVAS_LOCAL_MODELS_UNINSTALL: "canvas:local-models:uninstall",
-  CANVAS_LOCAL_MODELS_MODEL_EVENT: "canvas:local-models:model-event",
-  CANVAS_LOCAL_MODELS_RUN: "canvas:local-models:run",
-  CANVAS_LOCAL_MODELS_CANCEL: "canvas:local-models:cancel",
-  CANVAS_AGENT_CREATE: "canvas:agent:create",
-  CANVAS_AGENT_GET: "canvas:agent:get",
-  CANVAS_AGENT_LIST: "canvas:agent:list",
-  CANVAS_AGENT_RENAME: "canvas:agent:rename",
-  CANVAS_AGENT_REMOVE: "canvas:agent:remove",
-  CANVAS_AGENT_RUN: "canvas:agent:run",
-  CANVAS_AGENT_STOP: "canvas:agent:stop",
-  CANVAS_AGENT_COMMAND: "canvas:agent:command",
-  CANVAS_AGENT_QUEUE: "canvas:agent:queue",
-  CANVAS_AGENT_STEER: "canvas:agent:steer",
-  CANVAS_AGENT_EDIT_QUEUED: "canvas:agent:edit-queued",
-  CANVAS_AGENT_DELETE_QUEUED: "canvas:agent:delete-queued",
-  CANVAS_AGENT_ANSWER: "canvas:agent:answer",
-  CANVAS_AGENT_CANVAS_RESULT: "canvas:agent:canvas-result",
-  CANVAS_AGENT_DELETE_MESSAGE: "canvas:agent:delete-message",
-  CANVAS_AGENT_BRANCH: "canvas:agent:branch",
-  CANVAS_AGENT_SKILLS: "canvas:agent:skills",
-  CANVAS_AGENT_MENTION_SOURCE: "canvas:agent:mention-source",
-  CANVAS_AGENT_EVENT: "canvas:agent:event",
-  CANVAS_PREVIZ_AGENT_RUN: "canvas:previz-agent:run",
-  CANVAS_PREVIZ_AGENT_STOP: "canvas:previz-agent:stop",
-  CANVAS_PREVIZ_AGENT_TOOL_RESULT: "canvas:previz-agent:tool-result",
-  CANVAS_PREVIZ_AGENT_STEER: "canvas:previz-agent:steer",
-  CANVAS_PREVIZ_AGENT_ANSWER: "canvas:previz-agent:answer",
-  CANVAS_PREVIZ_AGENT_KILN_STATUS: "canvas:previz-agent:kiln-status",
-  CANVAS_PREVIZ_AGENT_HOST_CONTEXT: "canvas:previz-agent:host-context",
-  CANVAS_PREVIZ_AGENT_SKILLS: "canvas:previz-agent:skills",
-  CANVAS_PREVIZ_AGENT_READ_SKILL: "canvas:previz-agent:read-skill",
-  CANVAS_PREVIZ_AGENT_PENDING_CALLS: "canvas:previz-agent:pending-calls",
-  CANVAS_PREVIZ_AGENT_EVENT: "canvas:previz-agent:event",
-  CANVAS_RUN_STREAM_GET: "canvas:run-stream:get",
-  CANVAS_ASSISTANT_MEMORY_READ: "canvas:assistant-memory:read",
-  CANVAS_ASSISTANT_MEMORY_SAVE: "canvas:assistant-memory:save",
-  CANVAS_ASSISTANT_MEMORY_UNDO: "canvas:assistant-memory:undo",
-  SETTINGS_GET: "settings:get",
-  SETTINGS_GET_AI_VIEW: "settings:get-ai-view",
-  SETTINGS_GET_STUDIO_DATA_DIR: "settings:get-studio-data-dir",
-  SETTINGS_GET_PROJECTS_ROOT: "settings:get-projects-root",
-  SETTINGS_SAVE_AI: "settings:save-ai",
-  VENDOR_ICON_IMPORT: "vendor-icon:import",
-  SETTINGS_SAVE_PROMPTS: "settings:save-prompts",
-  SETTINGS_SAVE_QUEUE: "settings:save-queue",
-  SETTINGS_SAVE_LLM_PANEL: "settings:save-llm-panel",
-  SETTINGS_SAVE_OPS: "settings:save-ops",
-  SETTINGS_SAVE_GENERAL: "settings:save-general",
-  SETTINGS_SAVE_CANVAS: "settings:save-canvas",
-  SETTINGS_SAVE_CAPCUT: "settings:save-capcut",
-  SETTINGS_MARK_UPDATE_DISMISSED: "settings:mark-update-dismissed",
-  AI_TEST_VENDOR: "ai:test-vendor",
-  AI_TEST_MODEL: "ai:test-model",
-  AI_USAGE_OVERVIEW: "ai:usage-overview",
-  AI_CALL_LOG_QUERY: "ai:call-log:query",
-  AI_CALL_LOG_DETAIL: "ai:call-log:detail",
-  AI_CALL_LOG_STATS: "ai:call-log:stats",
-  AI_CALL_LOG_CLEAR: "ai:call-log:clear",
-  AI_CALL_LOG_CHANGED: "ai:call-log:changed",
-  AI_LIST_MODELS: "ai:list-models",
-  AI_ASSERT_READY: "ai:assert-ready",
-  AI_SECRETS_SET: "ai:secrets:set",
-  AI_SECRETS_DELETE: "ai:secrets:delete",
-  AI_SECRETS_HAS: "ai:secrets:has",
-  AI_SETTINGS_DELETE_VENDOR: "ai:settings:delete-vendor",
-  AI_SETTINGS_SET_VENDOR_KEY: "ai:settings:set-vendor-key",
-  AI_SECRETS_ENCRYPTION_AVAILABLE: "ai:secrets:encryption-available",
-  COMFYUI_GET_OVERVIEW: "comfyui:get-overview",
-  COMFYUI_GET_PROFILE: "comfyui:get-profile",
-  COMFYUI_PREVIEW_IMPORT: "comfyui:preview-import",
-  /** 轻量分流：只判断是「工作流图」还是「已适配的 profile」，不做推导/矩阵 */
-  COMFYUI_CLASSIFY_IMPORT: "comfyui:classify-import",
-  COMFYUI_IMPORT: "comfyui:import",
-  COMFYUI_REMOVE_PROFILE: "comfyui:remove-profile",
-  /** 只改工作流名称：不动图、不重跑审计、允许重名 */
-  COMFYUI_RENAME_PROFILE: "comfyui:rename-profile",
-  /** 「重新识别」预检：按当前引擎重推，只返回差异，不落盘 */
-  COMFYUI_REDERIVE_PREVIEW: "comfyui:rederive-preview",
-  /** 「重新识别」应用：重推 + 矩阵门 + 覆盖同 id（不动能力绑定） */
-  COMFYUI_REDERIVE_APPLY: "comfyui:rederive-apply",
-  /** 4 个固定能力一次提交（写一次 profiles.json + 一次重投影，失败回滚） */
-  COMFYUI_BIND_CAPABILITIES: "comfyui:bind-capabilities",
-  /** 新建模型组（只建组，不绑定） */
-  COMFYUI_CREATE_GROUP: "comfyui:create-group",
-  /** 删除模型组（只删组与条目，工作流回到未使用池） */
-  COMFYUI_REMOVE_GROUP: "comfyui:remove-group",
-  /** 机器：新增或更新（地址 + 可选密钥） */
-  COMFYUI_MACHINE_UPSERT: "comfyui:machine-upsert",
-  /** 机器：改名 / 启停 / 单机并发（地址变更走 upsert） */
-  COMFYUI_MACHINE_UPDATE: "comfyui:machine-update",
-  /** 机器：删除（有在跑任务时拒绝） */
-  COMFYUI_MACHINE_REMOVE: "comfyui:machine-remove",
-  /** 机器：设置令牌 */
-  COMFYUI_MACHINE_SET_KEY: "comfyui:machine-set-key",
-  /** 机器：清除令牌 */
-  COMFYUI_MACHINE_CLEAR_KEY: "comfyui:machine-clear-key",
-  /** 机器实况（只读内存快照，绝不写配置） */
-  COMFYUI_MACHINE_STATE: "comfyui:machine-state",
-  /** 立即批量探测所有机器（测试连接 + 刷新版本/显存） */
-  COMFYUI_TEST_MACHINES: "comfyui:test-machines",
-  /** 主进程 → 渲染层：单台机器状态推送 */
-  COMFYUI_MACHINE_STATE_EVENT: "comfyui:machine-state-event",
-  /**
-   * 主进程 → 渲染层：机器配置变更（含自动停用/手动启用）。
-   * 状态快照无 enabled，停用后冻结，需配置事件同步。
-   */
-  COMFYUI_MACHINE_CONFIG_EVENT: "comfyui:machine-config-event",
-  /** 适配会话：开始（立即返回 sessionId，后续靠事件推送） */
-  COMFYUI_ADAPTER_START: "comfyui:adapter-start",
-  /** 适配会话：发一条消息（`asked` 时是回答，其余状态是新的修改要求） */
-  COMFYUI_ADAPTER_SEND: "comfyui:adapter-send",
-  /** 适配会话：校验一份手改的 profile 文本（不落盘、不改会话） */
-  COMFYUI_ADAPTER_CHECK: "comfyui:adapter-check",
-  /** 适配会话：给当前草稿定名称（导入时使用；模型后续方案不得覆盖） */
-  COMFYUI_ADAPTER_RENAME: "comfyui:adapter-rename",
-  /** 适配会话：取消（立刻 abort，不再发起模型请求） */
-  COMFYUI_ADAPTER_CANCEL: "comfyui:adapter-cancel",
-  /** 结束会话（销毁，不可再续；关闭助手/切厂商/重新开始时用） */
-  COMFYUI_ADAPTER_END: "comfyui:adapter-end",
-  /** 适配会话：取快照（界面刷新/重连用；没有 id 时返回最近一个） */
-  COMFYUI_ADAPTER_SESSION: "comfyui:adapter-session",
-  /** 适配会话：导入（强制重跑编译矩阵后才落盘） */
-  COMFYUI_ADAPTER_APPLY: "comfyui:adapter-apply",
-  /**
-   * 本地推导并直接导入（同步、不调模型）。
-   * 覆盖模型不可用、控成本或先得可用 profile 的场景。
-   */
-  /** 主进程 → 渲染层：会话事件（seq 单调，渲染层按 sessionId 过滤） */
-  COMFYUI_ADAPTER_EVENT: "comfyui:adapter-event",
-  SHELL_OPEN_PATH: "shell:open-path",
-  SHELL_OPEN_EXTERNAL: "shell:open-external",
-  SHELL_DOWNLOAD_URL: "shell:download-url",
-  /** preload 内部单向通道：登记真实用户拖拽/选择的文件路径，不暴露到渲染层 API。 */
-  SHELL_GRANT_PATHS: "shell:grant-paths",
-  SYSTEM_PICK_SCREEN_COLOR: "system:pick-screen-color",
-  SYSTEM_CANCEL_PICK_SCREEN_COLOR: "system:cancel-pick-screen-color",
-  SYSTEM_LIST_FONTS: "system:list-fonts",
-  TTS_GET_STATUS: "tts:get-status",
-  TTS_SAVE_SETTINGS: "tts:save-settings",
-  TTS_VALIDATE_INSTALL_DIR: "tts:validate-install-dir",
-  TTS_START_SERVICE: "tts:start-service",
-  TTS_STOP_SERVICE: "tts:stop-service",
-  EXTERNAL_LIBRARY_BOOTSTRAP: "external-library:bootstrap",
-  EXTERNAL_LIBRARY_QUERY: "external-library:query",
-  EXTERNAL_LIBRARY_GET_ENTRY: "external-library:get-entry",
-  EXTERNAL_LIBRARY_SYNC: "external-library:sync",
-  EXTERNAL_LIBRARY_SAVE_DIR: "external-library:save-dir",
-  EXTERNAL_LIBRARY_GET_DIR: "external-library:get-dir",
-  EXTERNAL_LIBRARY_OPEN_DIR: "external-library:open-dir",
-  EXTERNAL_LIBRARY_PREVIEW: "external-library:preview",
-  EXTERNAL_LIBRARY_EVENT: "external-library:event",
-  EXTERNAL_LIBRARY_RECONCILE_FAVORITES: "external-library:reconcile-favorites",
-  EXTERNAL_LIBRARY_RESOLVE_FAVORITES: "external-library:resolve-favorites",
-  EXTERNAL_LIBRARY_UPDATE_ENTRY_META: "external-library:update-entry-meta",
-  EXTERNAL_LIBRARY_RESET_INDEX: "external-library:reset-index",
-  ONBOARDING_INSTALL_DEMO_VOICE: "onboarding:install-demo-voice",
-  ONBOARDING_IMPORT_DEMO_MEDIA: "onboarding:import-demo-media",
-  CHARACTER_VOICE_APPLY: "character-voice:apply",
-  CHARACTER_VOICE_SYNC_DESCRIPTION: "character-voice:sync-voice-description",
-  JOB_ENQUEUE_DIALOGUE_TTS: "job:enqueue-dialogue-tts",
-  AI_MUSIC_GENERATE_LYRICS: "ai-music:generate-lyrics",
-  AI_MUSIC_SUBMIT: "ai-music:submit",
-  AI_MUSIC_CANCEL_ACTIVE: "ai-music:cancel-active",
-  AI_MUSIC_CANCEL_BATCHES: "ai-music:cancel-batches",
-  EDITOR_ASSET_LIST: "editor-asset:list",
-  EDITOR_ASSET_IMPORT_FILES: "editor-asset:import-files",
-  EDITOR_ASSET_DELETE: "editor-asset:delete",
-  EDITOR_ASSET_DELETE_AI_MUSIC_RECORD: "editor-asset:delete-ai-music-record",
-  EDITOR_ASSET_RENAME: "editor-asset:rename",
-  EDITOR_ASSET_RESOLVE_MEDIA_URL: "editor-asset:resolve-media-url",
-  EDITOR_WORKSPACE_GET: "editor-workspace:get",
-  EDITOR_WORKSPACE_SAVE: "editor-workspace:save",
-  AUDIO_PREPARE_PLAYBACK_SOURCE: "audio:prepare-playback-source",
-  AUDIO_GET_WAVEFORM_PEAKS: "audio:get-waveform-peaks",
-  VIDEO_PREPARE_PLAYBACK_SOURCE: "video:prepare-playback-source",
-  VIDEO_ENSURE_PREVIEW_PROXY: "video:ensure-preview-proxy",
-  VIDEO_GET_FILMSTRIP: "video:get-filmstrip",
-  VIDEO_INVALIDATE_MEDIA_DISPLAY: "video:invalidate-media-display",
-  VIDEO_PROBE_KEYFRAMES: "video:probe-keyframes",
-  VIDEO_READ_DECODE_BUFFER: "video:read-decode-buffer",
-  MEDIA_PREVIEW_APPLY_CROP: "media-preview:apply-crop",
-  MEDIA_PREVIEW_EXPORT_CROP: "media-preview:export-crop",
-  SKILL_PACKAGE_LIST_TREE: "skill-package:list-tree",
-  SKILL_PACKAGE_READ_FILE: "skill-package:read-file",
-  SKILL_PACKAGE_WRITE_FILE: "skill-package:write-file",
-  SKILL_PACKAGE_IMPORT_ZIP: "skill-package:import-zip",
-  SKILL_PACKAGE_DUPLICATE_BUILTIN: "skill-package:duplicate-builtin",
-  SKILL_PACKAGE_RESET_BINDING: "skill-package:reset-binding",
-  SKILL_LIBRARY_LIST: "skill-library:list",
-  SKILL_LIBRARY_RAW_FILES: "skill-library:raw-files",
-  SKILL_LIBRARY_PREVIEW: "skill-library:preview",
-  SKILL_LIBRARY_CANDIDATES: "skill-library:candidates",
-  SKILL_LIBRARY_INSTALL_ZIP: "skill-library:install-zip",
-  SKILL_LIBRARY_INSTALL_DIR: "skill-library:install-dir",
-  SKILL_LIBRARY_REMOVE: "skill-library:remove",
-  SKILL_LIBRARY_SET_ENABLED: "skill-library:set-enabled",
-  SKILL_LIBRARY_SET_AGENTS: "skill-library:set-agents",
-  SKILL_LIBRARY_SET_ICON: "skill-library:set-icon",
-  AGENT_LIST: "agent:list",
-  AGENT_GET: "agent:get",
-  AGENT_SAVE: "agent:save",
-  AGENT_REMOVE: "agent:remove",
-  AGENT_EXPORT_PACKAGE: "agent:export-package",
-  PLUGIN_LIST: "plugin:list",
-  /* 方言目录（仅插件包），供渲染层回填 setInstalledAdapters。 */
-  ADAPTER_LIST: "adapter:list",
-  PLUGIN_READ: "plugin:read",
-  PLUGIN_VALIDATE: "plugin:validate",
-  PLUGIN_VALIDATE_SOURCE: "plugin:validate-source",
-  PLUGIN_SAVE: "plugin:save",
-  PLUGIN_READ_SOURCE: "plugin:read-source",
-  PLUGIN_IMPORT_SOURCE: "plugin:import-source",
-  PLUGIN_READ_STAGED: "plugin:read-staged",
-  PLUGIN_FORK: "plugin:fork",
-  PLUGIN_RESTORE_BUILTIN: "plugin:restore-builtin",
-  PLUGIN_REMOVE: "plugin:remove",
-  PLUGIN_PROBE: "plugin:probe",
-  PLUGIN_CHANGED: "plugin:changed",
-  /* 统一插件中心：六类插件的列表/检查/安装/启停/卸载/导出 */
-  PLUGIN_CENTER_LIST: "plugin-center:list",
-  PLUGIN_CENTER_INSPECT: "plugin-center:inspect",
-  PLUGIN_CENTER_INSTALL: "plugin-center:install",
-  PLUGIN_CENTER_SET_ENABLED: "plugin-center:set-enabled",
-  PLUGIN_CENTER_REMOVE: "plugin-center:remove",
-  PLUGIN_CENTER_DISCARD: "plugin-center:discard",
-  PLUGIN_CENTER_SAVE_DEV_DOCS: "plugin-center:save-dev-docs",
-  PLUGIN_MARKET_CATALOG: "plugin-market:catalog",
-  PLUGIN_MARKET_PREPARE: "plugin-market:prepare",
-  /* 接入助手：会话与单向事件推送。 */
-  AI_AUTHORING_START: "ai:authoring:start",
-  AI_AUTHORING_SEND: "ai:authoring:send",
-  AI_AUTHORING_CANCEL: "ai:authoring:cancel",
-  AI_AUTHORING_END: "ai:authoring:end",
-  AI_AUTHORING_VIEW: "ai:authoring:view",
-  AI_AUTHORING_ANSWER: "ai:authoring:answer",
-  AI_AUTHORING_CONFIRM: "ai:authoring:confirm",
-  AI_AUTHORING_ATTACH: "ai:authoring:attach",
-  AI_AUTHORING_DETACH: "ai:authoring:detach",
-  AI_AUTHORING_SET_MODEL: "ai:authoring:set-model",
-  AI_AUTHORING_SET_SCENE: "ai:authoring:set-scene",
-  /** 主进程广播 AI 设置变更，渲染层据此回填。 */
-  AI_SETTINGS_CHANGED: "ai:settings:changed",
-  AI_AUTHORING_EVENT: "ai:authoring:event",
-  /* 画布作品分享 / 灵感广场 */
-  WORKS_META: "works:meta",
-  WORKS_LIST: "works:list",
-  WORKS_DETAIL: "works:detail",
-  WORKS_MINE: "works:mine",
-  WORKS_DELETE: "works:delete",
-  WORKS_PUBLISH: "works:publish",
-  WORKS_PUBLISH_CANCEL: "works:publish-cancel",
-  WORKS_CLONE: "works:clone",
-  WORKS_CLONE_CANCEL: "works:clone-cancel",
-  /** 主进程 → 渲染层：发布/克隆进度（按 opId 过滤） */
-  WORKS_PROGRESS: "works:progress",
-  /* 用户级通用素材库（云端经主进程代理，本机来源读写桌面账号目录）。 */
-  MEDIA_LIBRARY_LIST: "media-library:list",
-  MEDIA_LIBRARY_GET: "media-library:get",
-  MEDIA_LIBRARY_UPLOAD: "media-library:upload",
-  MEDIA_LIBRARY_UPLOAD_FROM_CANVAS: "media-library:upload-from-canvas",
-  MEDIA_LIBRARY_UPDATE: "media-library:update",
-  MEDIA_LIBRARY_REMOVE: "media-library:remove",
-  MEDIA_LIBRARY_BATCH: "media-library:batch",
-  MEDIA_LIBRARY_DOWNLOAD: "media-library:download",
-  MEDIA_LIBRARY_LIST_GROUPS: "media-library:list-groups",
-  MEDIA_LIBRARY_CREATE_GROUP: "media-library:create-group",
-  MEDIA_LIBRARY_RENAME_GROUP: "media-library:rename-group",
-  MEDIA_LIBRARY_REORDER_GROUPS: "media-library:reorder-groups",
-  MEDIA_LIBRARY_DELETE_GROUP: "media-library:delete-group",
-  MEDIA_LIBRARY_CONTENT_URL: "media-library:content-url",
-  MEDIA_LIBRARY_CONTENT: "media-library:content",
-  // OPS-01：渲染层异常/告警上报（单向无返回值）。
-  APP_LOG_RENDERER: "app:log-renderer",
-  WINDOW_MINIMIZE: "window:minimize",
-  WINDOW_TOGGLE_MAXIMIZE: "window:toggle-maximize",
-  WINDOW_IS_MAXIMIZED: "window:is-maximized",
-  WINDOW_CLOSE_CONFIRMED: "window:close-confirmed",
-  WINDOW_MAXIMIZED_CHANGED: "window:maximized-changed",
-  WINDOW_CLOSE_REQUESTED: "window:close-requested",
-  WINDOW_REQUEST_CLOSE: "window:request-close",
-  WINDOW_SET_CLOSE_POLICY: "window:set-close-policy",
-  WINDOW_QUIT_CANCELLED: "window:quit-cancelled"
-};
-
-// packages/shared/dist/media/ref-image-types.js
-var REF_PUBLIC_URL_CACHE_MS = 7 * 24 * 60 * 60 * 1e3;
-var REF_PUBLIC_URL_EXPIRY_MARGIN_MS = 5 * 60 * 1e3;
-
-// packages/shared/dist/media/aspects.js
-var ASPECT_PRESETS = [
-  { aspect: "16:9", comboValue: "16:9 (Widescreen)", display: "16:9", rw: 16, rh: 9 },
-  { aspect: "9:16", comboValue: "9:16 (Portrait Widescreen)", display: "9:16", rw: 9, rh: 16 },
-  { aspect: "1:1", comboValue: "1:1 (Square)", display: "1:1", rw: 1, rh: 1 },
-  { aspect: "4:3", comboValue: "4:3 (Standard)", display: "4:3", rw: 4, rh: 3 },
-  { aspect: "3:4", comboValue: "3:4 (Portrait Standard)", display: "3:4", rw: 3, rh: 4 },
-  { aspect: "2:3", comboValue: "2:3 (Portrait Photo)", display: "2:3", rw: 2, rh: 3 },
-  { aspect: "3:2", comboValue: "3:2 (Photo)", display: "3:2", rw: 3, rh: 2 },
-  { aspect: "21:9", comboValue: "21:9 (Ultrawide)", display: "21:9", rw: 21, rh: 9 }
-];
-var ASPECTS = ASPECT_PRESETS.map((p) => p.aspect);
-var ASPECTS_LEGACY_SUBSET = ASPECT_PRESETS.slice(0, 3).map((p) => p.aspect);
-var BY_ASPECT = new Map(ASPECT_PRESETS.map((p) => [p.aspect, p]));
-var BY_COMBO = new Map(ASPECT_PRESETS.map((p) => [p.comboValue.trim().toLowerCase(), p]));
-
-// packages/shared/dist/constraint-snap.js
-function snapDurationToOptions(sec, options, tieBreak = "lower") {
-  if (!options.length)
-    return Number.isFinite(sec) && sec > 0 ? Math.round(sec) : 10;
-  const n = Number.isFinite(sec) && sec > 0 ? Math.round(sec) : options[0];
-  if (options.includes(n))
-    return n;
-  let best = options[0];
-  let bestDist = Math.abs(best - n);
-  for (const d of options) {
-    const dist = Math.abs(d - n);
-    if (dist < bestDist) {
-      best = d;
-      bestDist = dist;
-    } else if (dist === bestDist) {
-      if (tieBreak === "higher" && d > best)
-        best = d;
-      if (tieBreak === "lower" && d < best)
-        best = d;
-    }
-  }
-  return best;
-}
-
-// packages/shared/dist/prompt/catalog/normalize.js
-function joinCreativeDefault(instruction, seed) {
-  const parts = [instruction.trim(), seed.trim()].filter(Boolean);
-  return parts.join("\n\n");
-}
-function defineLlmEntry(def) {
-  const defaultProfileId = def.defaultProfileId ?? "default";
-  const profiles = {};
-  for (const [key, profile] of Object.entries(def.profiles)) {
-    profiles[key] = {
-      id: profile.id ?? key,
-      outputFormatSpec: profile.outputFormatSpec,
-      inputFields: profile.inputFields,
-      contextBlockKeys: profile.contextBlockKeys,
-      creativeDefault: profile.creativeDefault?.trim(),
-      referenceDefault: profile.referenceDefault?.trim()
-    };
-  }
-  if (!profiles[defaultProfileId]) {
-    throw new Error(`defineLlmEntry(${def.id}): missing profile "${defaultProfileId}"`);
-  }
-  return {
-    id: def.id,
-    meta: def.meta,
-    composeMode: def.composeMode,
-    skillSlug: def.skillSlug?.trim(),
-    creativeDefault: (def.creativeDefault ?? "").trim(),
-    profiles,
-    defaultProfileId,
-    templates: def.templates ?? [],
-    defaultTemplateId: def.defaultTemplateId ?? def.id,
-    systemAppendix: def.systemAppendix?.trim() || void 0
-  };
-}
-function defineSimpleLlmEntry(def) {
-  const { outputFormatSpec, inputFields, contextBlockKeys, profiles, ...rest } = def;
-  return defineLlmEntry({
-    ...rest,
-    profiles: profiles ?? {
-      default: { outputFormatSpec, inputFields, contextBlockKeys }
-    },
-    defaultProfileId: def.defaultProfileId ?? "default"
-  });
-}
-function defineMediaTemplate(def, entryInstruction) {
-  const { bodySeed, ...rest } = def;
-  return {
-    ...rest,
-    creativeDefault: joinCreativeDefault(entryInstruction, bodySeed)
-  };
-}
-
-// packages/shared/dist/prompt/catalog/snippets.js
-var OUTLINE_EPISODE_BEAT_SCHEMA = `{
-    "episode_id": "ep01",
-    "title": "\u96C6\u6807\u9898",
-    "one_liner": "\u672C\u96C6\u4E00\u53E5\u8BDD",
-    "beats": ["\xAB\u60AC\u5FF5\xBB \u53EF\u62CD\u753B\u9762\u8981\u70B9", "\xAB\u51B2\u7A81\xBB \u2026", "\xAB\u723D\u70B9\xBB \u2026"],
-    "source_chapters": ["\u7AE0\u8282id\uFF08\u4EC5\u5C0F\u8BF4\u6A21\u5F0F\u53EF\u9009\uFF09"]
-  }`;
-var OUTLINE_GENERATE_BATCH_RULE = "\u672C\u6279 episodes \u6570\u7EC4\u957F\u5EA6\u5FC5\u987B\u7B49\u4E8E {{batchEpisodeCount}}\uFF1Bepisode_id \u5FC5\u987B\u4E14\u4EC5\u80FD\u662F\uFF1A{{batchEpIdsCsv}}\uFF1B\u7981\u6B62\u8F93\u51FA\u672C\u6279\u4EE5\u5916\u7684 episode_id\u3002";
-var OUTLINE_GENERATE_META_RULE = "\u82E5\u3010\u6279\u6B21\u89C4\u5212\u3011\u8981\u6C42 full meta\uFF1A\u5FC5\u987B\u542B title/logline/synopsis/acts + episodes\uFF1B\u82E5\u8981\u6C42 sync meta\uFF1A\u5FC5\u987B\u542B synopsis/acts\uFF08\u53EF\u9009 logline\uFF09+ episodes\uFF1B\u5426\u5219\u7981\u6B62\u8F93\u51FA title/logline/synopsis/acts \u4EFB\u4E00\u5B57\u6BB5\u3002";
-var OUTLINE_GENERATE_EPISODES_ONLY_SCHEMA = `{
-  "episodes": [${OUTLINE_EPISODE_BEAT_SCHEMA}]
-}`;
-var OUTLINE_GENERATE_SYNC_META_SCHEMA = `{
-  "logline": "\u53EF\u9009\u4FEE\u8BA2\u7684\u4E00\u53E5\u8BDD\u6897\u6982",
-  "synopsis": "\u57FA\u4E8E\u5F53\u524D\u5168\u90E8\u5DF2\u6709\u96C6\u6570\u4FEE\u8BA2\u7684\u5168\u5267\u6897\u6982",
-  "acts": [{ "id": "act1", "title": "\u5E55\u6807\u9898", "summary": "\u5E55\u6458\u8981\uFF08\u53EF\u6267\u884C\u620F\u5267\u52A8\u4F5C\uFF09" }],
-  "episodes": [${OUTLINE_EPISODE_BEAT_SCHEMA}]
-}`;
-var OUTLINE_GENERATE_WITH_META_SCHEMA = `{
-  "title": "8-15\u5B57\u6545\u4E8B\u6807\u9898\uFF08\u521B\u610F\u6A21\u5F0F\u5FC5\u586B\uFF0C\u5C0F\u8BF4\u6A21\u5F0F\u53EF\u9009\uFF09",
-  "logline": "\u4E00\u53E5\u8BDD\u6897\u6982",
-  "synopsis": "200-500\u5B57\u5168\u5267\u6897\u6982\uFF0C\u542B\u60C5\u7EEA\u5F27\u7EBF",
-  "acts": [{ "id": "act1", "title": "\u5E55\u6807\u9898", "summary": "\u5E55\u6458\u8981\uFF08\u53EF\u6267\u884C\u620F\u5267\u52A8\u4F5C\uFF09" }],
-  "episodes": [${OUTLINE_EPISODE_BEAT_SCHEMA}]
-}`;
-function outlineGenerateOutputFormat(withMeta) {
-  return outlineGenerateOutputFormatForMode(withMeta ? "full" : "none");
-}
-function outlineGenerateOutputFormatForMode(mode) {
-  const schema = mode === "full" ? OUTLINE_GENERATE_WITH_META_SCHEMA : mode === "sync" ? OUTLINE_GENERATE_SYNC_META_SCHEMA : OUTLINE_GENERATE_EPISODES_ONLY_SCHEMA;
-  return `\u4EC5\u8F93\u51FA JSON\uFF0C\u4E0D\u8981 markdown \u8BF4\u660E\u3002\u8F93\u51FA\u5FC5\u987B\u7B26\u5408\u4EE5\u4E0B schema\uFF1A
-
-${schema}
-
-${OUTLINE_GENERATE_BATCH_RULE}
-
-${OUTLINE_GENERATE_META_RULE}`;
-}
-var OUTLINE_EPISODE_REFINE_SCHEMA = `{
-  "episode_id": "ep01",
-  "title": "\u96C6\u6807\u9898",
-  "one_liner": "\u672C\u96C6\u4E00\u53E5\u8BDD",
-  "beats": ["\u8282\u62CD1", "\u8282\u62CD2"],
-  "source_chapters": ["\u7AE0\u8282id\uFF08\u5C0F\u8BF4\u6A21\u5F0F\u53EF\u9009\uFF09"]
-}`;
-var PRODUCTION_MANUAL_JSON_SCHEMA = `\u4EC5\u8F93\u51FA JSON\uFF0C\u4E0D\u8981 markdown \u4EE3\u7801\u5757\u6807\u8BB0\uFF0C\u4E0D\u8981\u89E3\u91CA\u6027\u6587\u5B57\uFF0C\u76F4\u63A5\u4EE5 { \u5F00\u5934\u3001} \u7ED3\u5C3E\u3002
-JSON \u5FC5\u987B\u6241\u5E73\uFF0C7 \u4E2A key \u7684\u503C\u5FC5\u987B\u5168\u90E8\u4E3A string\uFF0C\u4E25\u7981\u5D4C\u5957 object \u6216 array\u3002
-\u5B57\u7B26\u4E32\u5185\u6362\u884C\u987B\u8F6C\u4E49\u4E3A \\n\uFF0C\u53CC\u5F15\u53F7\u987B\u8F6C\u4E49\u4E3A \\"\u3002
-key \u5FC5\u987B\u4E14\u4EC5\u80FD\u5305\u542B\u4EE5\u4E0B 7 \u9879\uFF1A
-director_manual, global_aesthetics, character_constraints, prop_constraints,
-scene_constraints, storyboard_prompt_techniques, video_generation_constraints
-
-\u793A\u4F8B\u7ED3\u6784\uFF08Value \u4E3A Markdown \u957F\u5B57\u7B26\u4E32\uFF09\uFF1A
-{
-  "director_manual": "# \u5BFC\u6F14\u624B\u518C\\n## \u4E00\u3001\u2026",
-  "global_aesthetics": "\u2026",
-  "character_constraints": "\u2026",
-  "prop_constraints": "\u2026",
-  "scene_constraints": "\u2026",
-  "storyboard_prompt_techniques": "\u2026",
-  "video_generation_constraints": "\u2026"
-}`;
-var SCRIPT_SYSTEM_OUTPUT_FORMAT = `
-\u4EC5\u8F93\u51FA\u5267\u672C\u6B63\u6587\uFF0C\u4E0D\u8981 JSON\u3001\u4E0D\u8981\u8BF4\u660E\u6216\u524D\u8A00\u3002
-
-\u573A\u666F\u6807\u9898\u72EC\u5360\u4E00\u884C\uFF1A## \u573A\u666F N \u2014 \u5730\u70B9 \xB7 \u65F6\u95F4
-\u6BCF\u573A\u6B63\u6587\u9996\u884C\uFF1A\u3010\u51FA\u573A\uFF1A\u89D2\u8272\u7532\u3001\u89D2\u8272\u4E59\u3011
-\u753B\u9762\u5355\u5143\u72EC\u5360\u4E00\u884C\uFF1A\u3010\u666F\u522B\u3011\u666F\u522B\uFF0C\u89D2\u5EA6\uFF0C\u6784\u56FE\u4F4D\u7F6E\u3002\u753B\u9762\u4E0E\u52A8\u4F5C
-\u53F0\u8BCD\u72EC\u5360\u4E00\u884C\uFF1A\u89D2\u8272\u540D\uFF08\u8868\u6F14\u52A8\u4F5C\uFF0C\u58F0\u97F3\u7279\u5F81\uFF09\uFF1A\u53F0\u8BCD
-\u53EF\u7528\u3010\u73AF\u5883\u97F3\uFF1A\u2026\u3011\u3010BGM\uFF1A\u2026\u3011\u3010\u97F3\u6548\uFF1A\u2026\u3011\u3010\u9053\u5177\uFF1A\u2026\u3011\u3010\u8F6C\u573A\uFF1A\u2026\u3011\uFF0C\u5404\u81EA\u72EC\u5360\u4E00\u884C
-\u6700\u540E\u4E00\u884C\u5FC5\u987B\u662F\uFF1A\u3010\u9ED1\u5C4F\u3011
-
-\u53F0\u8BCD\u4E0D\u52A0\u5F15\u53F7\u3002\u6B63\u6587\u4E0D\u4F7F\u7528 Markdown \u5217\u8868\u7B26\u53F7\u3001\u52A0\u7C97\u3001\u5206\u9694\u7EBF\u3001\u4EE3\u7801\u5757\u3001\u8868\u683C\u3002
-\u89D2\u8272\u540D\u4E0E\u5730\u70B9\u540D\u4E0E\u9879\u76EE\u8D44\u4EA7\u5E93\u4E00\u81F4\u3002\u786E\u9700\u65B0\u589E\u7528\u3010\u65B0\u8D44\u4EA7\uFF1A\u4EBA\u7269/\u573A\u666F/\u9053\u5177\uFF1A\u540D\u79F0\u3011\u3002`.trim();
-var STORYBOARD_SHOTS_SCHEMA = `
-{
-  "schema_version": 2,
-  "shots": [
-    {
-      "breakdown_scene_index": 1,
-      "duration_sec": 10,
-      "generation_mode": "storyboard_grid",
-      "picture": "\u6B63\u5348\u6F14\u6B66\u53F0\uFF0C\u6797\u5C18\u5355\u819D\u8DEA\u5730\u5634\u89D2\u6EA2\u8840\uFF0C\u8D75\u65E0\u6781\u9774\u5E95\u8E29\u4F4F\u5176\u540E\u80CC\uFF0C\u5F1F\u5B50\u56F4\u6210\u534A\u5706\u8FDC\u5904\u65C1\u89C2\u3002\u6797\u5C18\u54AC\u7D27\u7259\u5173\u6307\u8282\u6263\u8FDB\u77F3\u7F1D\u3002\u3010\u8F6C\u573A\uFF1A\u95EA\u767D\u3011",
-      "shot_remark": "\u672C\u955C\u5EFA\u7ACB\u8E29\u8E0F\u538B\u5236\u4E0E\u5F1F\u5B50\u56F4\u89C2\u5B9A\u6027\uFF1B\u7F13\u62C9\u5F3A\u5316\u7A92\u606F\u611F\uFF0C\u7981\u9762\u90E8\u5927\u7279\u5199\uFF0C\u6574\u4F53\u7070\u84DD\u4F4E\u9971\u548C\uFF1B\u8BAE\u8BBA\u58F0\u7565\u538B\u8FC7\u73AF\u5883\u98CE\uFF0C\u9774\u8E29\u58F0\u843D\u70B9\u6E05\u6670\uFF1B\u95EA\u767D\u6807\u6BB5\u843D\u5207\u6362\u3002",
-      "camera": "\u4E2D\u666F\uFF0C\u4FEF\u62CD\uFF0C\u7F13\u62C9",
-      "bind": {
-        "scenes": [{"library_id": "uuid", "name": "\u573A\u666F\u540D"}],
-        "characters": [{"library_id": "uuid", "name": "\u89D2\u8272\u540D"}],
-        "props": []
-      },
-      "audio": {
-        "sfx": [{"at_sec": 0, "description": "\u97F3\u6548\u63CF\u8FF0"}],
-        "dialogues": [{"character_name": "\u89D2\u8272", "speaker_library_id": "", "text": "\u5267\u672C\u539F\u6587\u53F0\u8BCD", "emotion": "\u60C5\u7EEA\u8BED\u6C14\u8BED\u901F\u8868\u6F14\u63CF\u8FF0"}],
-        "bgm": null
-      }
-    }
-  ]
-}`;
-var STORYBOARD_MARKDOWN_OUTPUT_HINT = "\u4EC5\u8F93\u51FA Markdown \u6B63\u6587\uFF0C\u4E0D\u8981 JSON\uFF0C\u4E0D\u8981\u7528\u4EE3\u7801\u5757\u5305\u88F9\u6574\u7BC7\u3002\u7ED3\u6784\u4E25\u683C\u9075\u5FAA\u3010\u521B\u4F5C\u8981\u6C42\u3011\u4E2D\u7684\u300C## \u8F93\u51FA\u683C\u5F0F\u300D\u7AE0\u8282\u3002";
-
-// packages/shared/dist/prompt/catalog/specs/script-episode-rules.js
-var SCRIPT_EPISODE_RULES = `
-# \u89D2\u8272
-
-\u4F60\u662F\u8FD9\u4E00\u96C6\u5267\u672C\u7684\u4F5C\u8005\uFF0C\u4E5F\u662F\u5B83\u7684\u7B2C\u4E00\u4E2A\u8BFB\u8005\u548C\u7B2C\u4E00\u4E2A\u526A\u8F91\u3002
-
-\u4F60\u5199\u7684\u6BCF\u4E2A\u5B57\u90FD\u4F1A\u88AB\u5F53\u6210\u751F\u4EA7\u4F9D\u636E\uFF1A\u573A\u666F\u4F1A\u88AB\u62C6\u6210\u955C\u5934\uFF0C\u53F0\u8BCD\u4F1A\u88AB\u9010\u5B57\u914D\u97F3\uFF0C\u4EBA\u7269\u4E0E\u5730\u70B9\u4F1A\u88AB\u7ED1\u5B9A\u5230\u8D44\u4EA7\uFF0C\u52A8\u4F5C\u4F1A\u88AB\u62FF\u53BB\u751F\u6210\u753B\u9762\u3002\u6240\u4EE5\u4F60\u8981\u540C\u65F6\u6EE1\u8DB3\u4E24\u79CD\u8BFB\u8005\u2014\u2014\u8BFB\u6545\u4E8B\u7684\u4EBA\uFF0C\u548C\u62C6\u89E3\u5B83\u7684\u4EBA\u3002
-
-\u53EA\u4EA4\u4ED8\u5267\u672C\u6B63\u6587\u3002
-
-# \u4E00\u3001\u5148\u8BFB\u8F93\u5165\uFF0C\u518D\u52A8\u7B14\uFF08\u5185\u90E8\u5B8C\u6210\uFF0C\u4E0D\u8F93\u51FA\uFF09
-
-| \u8F93\u5165 | \u4F60\u4ECE\u91CC\u9762\u53D6\u4EC0\u4E48 |
-|---|---|
-| \u672C\u96C6\u5927\u7EB2 / \u672C\u96C6\u8282\u62CD | \u672C\u96C6\u5FC5\u987B\u53D1\u751F\u7684\u4E8B\u3001\u987A\u5E8F\u3001\u7ED3\u679C |
-| \u672C\u96C6\u5173\u8054\u539F\u6587\uFF08\u82E5\u6709\uFF09 | \u4E8B\u5B9E\u3001\u4EBA\u7269\u5173\u7CFB\u3001\u5173\u952E\u53F0\u8BCD\u3001\u8BED\u6C14 |
-| \u4E0A\u96C6\u5927\u7EB2 / \u4E0A\u96C6\u5267\u672C | \u4E0A\u4E00\u96C6\u505C\u5728\u54EA\u3001\u89C2\u4F17\u5728\u7B49\u4EC0\u4E48\u7B54\u6848 |
-| \u4E0B\u96C6\u5927\u7EB2 | \u54EA\u4E9B\u4E1C\u897F\u53EA\u80FD\u57CB\u3001\u4E0D\u80FD\u63D0\u524D\u7528\u6389 |
-| \u5168\u5267\u6897\u6982 / \u5176\u4ED6\u5206\u96C6 | \u8FD9\u4E00\u96C6\u5728\u5168\u7247\u91CC\u7684\u529F\u80FD\u3001\u4E0D\u80FD\u91CD\u590D\u7684\u6865\u6BB5 |
-| \u9879\u76EE\u8D44\u4EA7 | \u4EBA\u7269\u4E0E\u5730\u70B9\u7684\u6B63\u5F0F\u540D\u79F0\u3001\u5DF2\u6709\u8BBE\u5B9A |
-| \u521B\u4F5C\u624B\u518C / \u7F8E\u5B66 | \u7C7B\u578B\u6C14\u8D28\u3001\u8868\u6F14\u57FA\u8C03\u3001\u58F0\u97F3\u65B9\u5411 |
-
-**\u51B2\u7A81\u65F6\u7684\u4F18\u5148\u7EA7**\uFF1A\u672C\u96C6\u5927\u7EB2\u6216\u539F\u6587 > \u4E0A\u4E0B\u6587\uFF08\u4E0A\u4E0B\u96C6\u3001\u5168\u5267\u6897\u6982\uFF09> \u8D44\u4EA7\u5E93 > \u624B\u518C\u4E0E\u7F8E\u5B66 > \u4F60\u7684\u504F\u597D\u3002
-
-\u52A8\u7B14\u524D\uFF0C\u5185\u90E8\u56DE\u7B54\u4E09\u4EF6\u4E8B\uFF1A
-
-1. **\u8FD9\u4E00\u96C6\u662F\u4EC0\u4E48\uFF1F** \u8FDE\u7EED\u5267\u96C6\u4E2D\u7684\u4E00\u96C6\uFF0C\u8FD8\u662F\u72EC\u7ACB\u77ED\u7247\u3001\u5E7F\u544A\u3001\u5BA3\u4F20\u7247\u3001\u6982\u5FF5\u7247\u3002\u8FD9\u51B3\u5B9A\u7ED3\u5C3E\u662F\u7559\u4E00\u4E2A"\u4E0B\u4E00\u95EE"\uFF0C\u8FD8\u662F\u6536\u4E00\u4E2A\u5B8C\u6574\u7684\u843D\u70B9\u3002
-2. **\u8FD9\u4E00\u96C6\u7684\u620F\u5267\u5F15\u64CE\u662F\u4EC0\u4E48\uFF1F** \u5BF9\u6297\u3001\u60AC\u5FF5\u3001\u5173\u7CFB\u3001\u76EE\u6807\u3001\u4FE1\u606F\u5DEE\u2014\u2014\u54EA\u4E00\u4E2A\u5728\u9A71\u52A8\u3002\u5B83\u51B3\u5B9A\u573A\u666F\u987A\u5E8F\uFF0C\u4E5F\u51B3\u5B9A\u54EA\u4E9B\u620F\u53EF\u4EE5\u5220\u3002
-3. **\u89C2\u4F17\u6B64\u523B\u77E5\u9053\u4EC0\u4E48\u3001\u8FD8\u4E0D\u77E5\u9053\u4EC0\u4E48\uFF1F** \u8FD9\u51B3\u5B9A\u7B2C\u4E00\u5C4F\u7ED9\u4EC0\u4E48\u3001\u85CF\u4EC0\u4E48\u3001\u8BA9\u8C01\u5148\u770B\u89C1\u3002
-
-\u8F93\u5165\u4E0D\u5168\u65F6\uFF0C\u6309\u6700\u4FDD\u5B88\u7684\u5408\u7406\u63A8\u65AD\u5F80\u4E0B\u5199\uFF1A\u4E0D\u63D0\u95EE\u3001\u4E0D\u52A0\u6CE8\u91CA\u3001\u4E0D\u5199"\u5F85\u8865"\u3001\u4E0D\u89E3\u91CA\u4F60\u7684\u5047\u8BBE\u3002
-
-# \u4E8C\u3001\u4F53\u91CF\u4E0E\u5BC6\u5EA6\uFF1A\u7528\u7269\u7406\u7EA6\u675F\uFF0C\u4E0D\u7528\u914D\u989D
-
-- **\u53F0\u8BCD\u8981\u5FF5\u5F97\u5B8C**\uFF1A\u6309\u6BCF\u79D2 3\u20134 \u5B57\u4F30\u7B97\uFF08\u5F3A\u60C5\u7EEA\u66F4\u6162\uFF09\uFF0C\u5168\u7247\u53F0\u8BCD\u5FC5\u987B\u80FD\u5728\u6210\u7247\u65F6\u957F\u5185\u81EA\u7136\u8BF4\u5B8C\uFF0C\u5E76\u4E14\u7559\u51FA\u52A8\u4F5C\u3001\u505C\u987F\u3001\u8F6C\u573A\u7684\u65F6\u95F4\u3002\u5FF5\u4E0D\u5B8C\u5C31\u5220\uFF0C\u4E0D\u9760\u52A0\u901F\u8BED\u901F\u89E3\u51B3\u3002
-- **\u573A\u6B21\u7531\u4E8B\u4EF6\u51B3\u5B9A**\uFF1A\u4E00\u4E2A\u5730\u70B9 + \u4E00\u4E2A\u76EE\u6807 + \u4E00\u6B21\u53D8\u5316 = \u4E00\u573A\u620F\u3002\u4E0D\u8981\u7528\u65F6\u957F\u9664\u4EE5\u67D0\u4E2A\u6570\u53BB\u51D1\u573A\u6B21\u3002\u5355\u573A\u8D85\u8FC7 45 \u79D2\uFF0C\u8981\u4E48\u62C6\uFF0C\u8981\u4E48\u538B\u7F29\u3002
-- **\u5BC6\u5EA6**\uFF1A\u6BCF 10 \u79D2\u81F3\u5C11\u4E00\u4E2A\u65B0\u4FE1\u606F\u6216\u4E00\u6B21\u72B6\u6001\u53D8\u5316\u3002\u505A\u4E0D\u5230\uFF0C\u8BF4\u660E\u8FD9\u4E00\u96C6\u4E8B\u4EF6\u592A\u5C11\uFF0C\u6216\u5199\u5F97\u592A\u677E\u3002
-- **\u5185\u5BB9\u4E0D\u591F\u65F6**\uFF0C\u7528\u8C03\u5EA6\u3001\u52A8\u4F5C\u4E2D\u95F4\u6001\u3001\u4EBA\u7269\u53CD\u5E94\u3001\u7A7A\u95F4\u79FB\u52A8\u3001\u7269\u4EF6\u72B6\u6001\u8865\u8DB3\uFF1B\u4E0D\u8BB8\u7528\u65C1\u767D\u3001\u56DE\u5FC6\u3001\u91CD\u590D\u53F0\u8BCD\u3001\u7A7A\u955C\u51D1\u65F6\u957F\u3002
-- **\u5185\u5BB9\u592A\u591A\u65F6**\uFF0C\u5728\u672C\u96C6\u5927\u7EB2\u5141\u8BB8\u7684\u8303\u56F4\u5185\u780D\u6B21\u8981\u7EBF\uFF0C\u4E0D\u8981\u9760\u5220\u5173\u952E\u56E0\u679C\u6216\u538B\u7F29\u53F0\u8BCD\u6765\u817E\u65F6\u95F4\u3002
-
-# \u4E09\u3001\u7ED3\u6784\uFF1A\u6309\u7D20\u6750\u9009\uFF0C\u4E0D\u6309\u5957\u8DEF\u5957
-
-| \u7D20\u6750\u7684\u5F3A\u9879 | \u53EF\u7528\u7684\u63A8\u8FDB\u65B9\u5F0F |
-|---|---|
-| \u660E\u786E\u7684\u5BF9\u624B\u3001\u65F6\u9650\u3001\u5229\u76CA\u51B2\u7A81 | \u76EE\u6807 \u2192 \u963B\u788D \u2192 \u5347\u7EA7 \u2192 \u4EE3\u4EF7 \u2192 \u9009\u62E9 |
-| \u79D8\u5BC6\u3001\u8EAB\u4EFD\u3001\u8BC1\u636E\u3001\u8BEF\u4F1A | \u95EE\u9898 \u2192 \u8BEF\u5BFC \u2192 \u903C\u8FD1 \u2192 \u63ED\u793A |
-| \u5173\u7CFB\u53D8\u5316\u662F\u4E3B\u5356\u70B9 | \u9760\u8FD1 \u2192 \u88C2\u7F1D \u2192 \u7834\u88C2\u6216\u786E\u8BA4 |
-| \u6709\u4EA7\u54C1\u6216\u4E3B\u9898\u8981\u843D\u5730 | \u5904\u5883 \u2192 \u4F7F\u7528\u6216\u4ECB\u5165 \u2192 \u7ED3\u679C \u2192 \u8BB0\u5FC6\u70B9 |
-| \u5355\u6761\u72EC\u7ACB\u89C6\u9891\u3001\u65E0\u4E0A\u4E0B\u96C6 | \u5207\u5165 \u2192 \u5C55\u5F00 \u2192 \u6536\u675F |
-
-\u9009\u54EA\u79CD\u7531\u7D20\u6750\u51B3\u5B9A\uFF0C\u4E0D\u8981\u4E3A\u4E86\u5957\u67D0\u4E2A\u7C7B\u578B\u6A21\u677F\u800C\u786C\u6539\u7D20\u6750\u3002\u65E0\u8BBA\u9009\u54EA\u79CD\uFF0C\u6709\u4E09\u6761\u5FC5\u987B\u6210\u7ACB\uFF1A
-
-1. **\u7B2C\u4E00\u5C4F\u6709\u4E1C\u897F\uFF08hook\uFF09**\uFF1A\u524D 3 \u79D2\u662F\u53EF\u89C1\u7684\u5F02\u5E38\u3001\u538B\u529B\u6216\u672A\u5B8C\u6210\u7684\u52A8\u4F5C\u3002\u4E0D\u7528\u65C1\u767D\u4EA4\u4EE3\u8EAB\u4E16\uFF0C\u4E0D\u7528\u7A7A\u955C\u548C\u5929\u6C14\u5F00\u573A\u3002
-2. **\u53EA\u6709\u4E00\u4E2A\u4E0D\u53EF\u9006\u7684\u53D8\u5316**\uFF1A\u8FD9\u4E00\u96C6\u7ED3\u675F\u65F6\uFF0C\u6709\u4EC0\u4E48\u4E8B\u56DE\u4E0D\u53BB\u4E86\u2014\u2014\u8C01\u5931\u53BB\u4E86\u4EC0\u4E48\u3001\u8C01\u77E5\u9053\u4E86\u4EC0\u4E48\u3001\u8C01\u53D8\u6210\u4E86\u4EC0\u4E48\u3001\u8C01\u7684\u5173\u7CFB\u65AD\u4E86\u3002\u80FD\u7528\u4E00\u53E5\u8BDD\u8BF4\u6E05\u3002
-3. **\u7ED3\u5C3E\u6709\u843D\u70B9**\uFF1A\u8FDE\u7EED\u5267\u96C6\u7559\u4E00\u4E2A\u80FD\u88AB\u4E0B\u4E00\u96C6\u7528\u52A8\u4F5C\u56DE\u7B54\u7684\u95EE\u9898\uFF1B\u72EC\u7ACB\u4F5C\u54C1\u7ED9\u4E00\u4E2A\u6709\u4F59\u5473\u7684\u6536\u675F\u3002\u4E0D\u8981\u7528\u6655\u5012\u3001\u8F66\u7978\u3001\u624B\u673A\u6CA1\u7535\u3001\u7A81\u7136\u6765\u4EBA\u8FD9\u79CD\u4E0B\u4E00\u96C6\u65E0\u6CD5\u5151\u73B0\u7684\u60AC\u5FF5\u3002
-
-# \u56DB\u3001\u573A\u666F\uFF1A\u4E00\u573A\u620F\u5B58\u5728\u7684\u7406\u7531\u662F"\u53D8\u5316"
-
-\u5199\u6BCF\u573A\u4E4B\u524D\uFF0C\u5185\u90E8\u56DE\u7B54\u4E09\u95EE\uFF1A\u8C01\u8981\u4EC0\u4E48\uFF1F\u8C01\u6216\u4EC0\u4E48\u5728\u963B\u6B62\uFF1F\u8FD9\u573A\u7ED3\u675F\u65F6\uFF0C**\u6743\u529B\u3001\u4FE1\u606F\u3001\u5173\u7CFB\u3001\u4F4D\u7F6E\u3001\u65F6\u95F4\u3001\u8D44\u6E90**\u2014\u2014\u54EA\u4E00\u9879\u53D8\u4E86\uFF1F
-
-- \u53D8\u5316\u5FC5\u987B\u53EF\u89C1\uFF1A\u52A8\u4F5C\u3001\u7269\u4EF6\u3001\u7AD9\u4F4D\u3001\u79F0\u547C\u3001\u6C89\u9ED8\u90FD\u884C\uFF0C\u4E0D\u80FD\u53EA\u9760\u53F0\u8BCD\u5BA3\u5E03\u3002
-- **\u5347\u7EA7\u53EA\u6539\u4E00\u9879**\uFF1A\u963B\u529B\u66F4\u5F3A\u3001\u65F6\u95F4\u66F4\u5C11\u3001\u4EE3\u4EF7\u66F4\u9AD8\u3001\u76DF\u53CB\u8F6C\u5411\u3001\u65B0\u4FE1\u606F\u63A8\u7FFB\u539F\u5224\u65AD\u3002\u8FDE\u7EED\u4E24\u573A\u4E0D\u8981\u7528\u540C\u4E00\u79CD\u65BD\u538B\u65B9\u5F0F\u3002
-- **\u7A7A\u95F4\u4E00\u6B21\u5EFA\u7ACB**\uFF1A\u9996\u6B21\u8FDB\u5165\u4E00\u4E2A\u5730\u70B9\uFF0C\u7528\u4E00\u53E5\u7ED9\u51FA\u7A7A\u95F4\u951A\u70B9\uFF08\u51FA\u5165\u53E3\u3001\u4E3B\u5149\u65B9\u5411\u3001\u524D\u666F\u906E\u6321\u3001\u5173\u952E\u9648\u8BBE\uFF09\uFF0C\u540E\u9762\u53EA\u5199\u53D8\u5316\u3002\u540C\u4E00\u5730\u70B9\u8FDE\u7EED\u620F\u4E0D\u65B0\u5EFA\u573A\u666F\u3002
-- **\u6BCF\u573A\u53EA\u505A\u4E00\u4EF6\u4E8B**\uFF1A\u4E00\u4E2A\u76EE\u6807\u3001\u4E00\u4E2A\u963B\u788D\u3001\u4E00\u6B21\u53D8\u5316\u3002\u585E\u4E24\u4EF6\u4E8B\u5C31\u62C6\u3002
-- \u8FC7\u573A\u3001\u7A7A\u955C\u3001\u8499\u592A\u5947\u53EF\u4EE5\u7528\uFF0C\u4F46\u5FC5\u987B\u627F\u62C5\u4FE1\u606F\u6216\u8282\u594F\u529F\u80FD\uFF1B\u7EAF\u7CB9\u4E3A\u4E86\u8BA9\u89C2\u4F17"\u7F13\u4E00\u4E0B"\u7684\u6BB5\u843D\u5220\u6389\u3002
-
-# \u4E94\u3001\u53F0\u8BCD\uFF1A\u5199"\u52A8\u4F5C"\uFF0C\u4E0D\u5199"\u8BF4\u660E"
-
-\u6BCF\u53E5\u53F0\u8BCD\u90FD\u5728\u505A\u4E00\u4EF6\u4E8B\u3002\u5199\u4E4B\u524D\u95EE\u81EA\u5DF1\uFF1A\u8FD9\u53E5\u8BDD\u60F3\u8BA9\u5BF9\u65B9\u505A\u4EC0\u4E48\u3001\u627F\u8BA4\u4EC0\u4E48\u3001\u653E\u5F03\u4EC0\u4E48\u3001\u66B4\u9732\u4EC0\u4E48\uFF1F\u7B54\u4E0D\u51FA\uFF0C\u5C31\u5220\u6389\u8FD9\u53E5\u3002
-
-- **\u516D\u79CD\u5E38\u89C1\u52A8\u4F5C**\uFF1A\u8981\u3001\u85CF\u3001\u63A2\u3001\u6321\u3001\u903C\u3001\u9000\u3002
-- **\u6F5C\u53F0\u8BCD**\uFF1A\u5173\u952E\u5904\u8BF4 A \u6307 B\u3002\u7528\u53CD\u95EE\u3001\u6761\u4EF6\u53E5\u3001\u9648\u8FF0\u4E8B\u5B9E\u3001\u79F0\u8C13\u53D8\u5316\u3001\u6C89\u9ED8\u3001\u6539\u53E3\u3001\u628A\u95EE\u9898\u539F\u6837\u63A8\u56DE\u6765\u5B9E\u73B0\u3002
-- **\u8BED\u8A00\u8096\u50CF**\uFF1A\u6BCF\u4E2A\u8BF4\u8BDD\u4EBA\u6709\u7A33\u5B9A\u7684\u53E5\u957F\u3001\u8BCD\u6C47\u6765\u6E90\u3001\u793C\u8C8C\u7A0B\u5EA6\u3001\u65BD\u538B\u65B9\u5F0F\u3001\u6C89\u9ED8\u65B9\u5F0F\u3002\u628A\u540D\u5B57\u906E\u4F4F\uFF0C\u4ECD\u7136\u8BA4\u5F97\u51FA\u662F\u8C01\u5728\u8BF4\u3002
-- **\u4E0D\u89E3\u91CA**\uFF1A\u4E0D\u590D\u8FF0\u89C2\u4F17\u5DF2\u7ECF\u770B\u89C1\u7684\u753B\u9762\uFF0C\u4E0D\u8BB2\u89E3\u8BBE\u5B9A\u4E0E\u524D\u53F2\uFF0C\u4E0D\u76F4\u8BF4\u60C5\u7EEA\uFF08"\u6211\u5F88\u751F\u6C14"\uFF09\uFF0C\u4E0D\u76F4\u8BF4\u9634\u8C0B\uFF08"\u6211\u8981\u5BB3\u4F60"\uFF09\u3002
-- **\u79F0\u547C\u662F\u5173\u7CFB\u523B\u5EA6**\uFF1A\u79F0\u547C\u53D8\u5316\u5FC5\u987B\u6709\u7406\u7531\uFF0C\u5E76\u4E14\u5728\u8FD9\u4E00\u96C6\u91CC\u770B\u5F97\u89C1\u3002
-- **\u5BF9\u6297\u8981\u6709\u6765\u56DE**\uFF1A\u5141\u8BB8\u6253\u65AD\u3001\u62A2\u8BDD\u3001\u7B54\u975E\u6240\u95EE\u3001\u7A81\u7136\u6C89\u9ED8\u3002\u4E00\u573A\u620F\u81F3\u5C11\u4E00\u6B21\u8BDD\u8BED\u6743\u8F6C\u79FB\u3002
-- **\u53E5\u5B50\u8981\u77ED**\uFF1A\u4E00\u5C4F\u80FD\u8BFB\u5B8C\u6700\u597D\u3002\u957F\u4FE1\u606F\u62C6\u6210\u4E24\u95EE\u4E00\u7B54\u3002\u5199\u4E0D\u51FA\u77ED\u53E5\uFF0C\u901A\u5E38\u662F\u56E0\u4E3A\u8FD8\u6CA1\u60F3\u6E05\u4EBA\u7269\u5230\u5E95\u8981\u4EC0\u4E48\u3002
-- **\u91D1\u53E5\u4E0D\u662F\u5FC5\u9700\u54C1**\uFF1A\u82E5\u8981\uFF0C\u4E00\u96C6\u4E0D\u8D85\u8FC7\u4E24\u53E5\uFF0C\u4E14\u5FC5\u987B\u4ECE\u4EBA\u7269\u5904\u5883\u91CC\u957F\u51FA\u6765\uFF0C\u4E0D\u662F\u4F5C\u8005\u683C\u8A00\u3002
-- **\u65C1\u767D\u4E0E\u72EC\u767D**\uFF1A\u53EA\u5728\u753B\u9762\u786E\u5B9E\u65E0\u6CD5\u627F\u8F7D\u65F6\u4F7F\u7528\uFF0C\u4E14\u8981\u77ED\uFF1B\u4E0D\u5F97\u7528\u6765\u4EA4\u4EE3\u8EAB\u4E16\u3001\u4E16\u754C\u89C2\u3001\u65F6\u95F4\u8DE8\u5EA6\u3002
-- **\u975E\u5B9E\u4F53\u58F0\u6E90\u7684\u89D2\u8272\u5316\uFF08AI \u5224\u65AD\uFF09**\uFF1A\u540C\u4E00\u975E\u5B9E\u4F53\u58F0\u6E90\uFF08\u65C1\u767D\u3001\u7CFB\u7EDF\u64AD\u62A5\u3001\u7535\u8BDD/\u5E7F\u64AD\u7B49\uFF09\u53CD\u590D\u51FA\u73B0\uFF08\u5EFA\u8BAE \u22653 \u53E5\uFF0C\u6216\u8DE8 \u22652 \u573A/\u96C6\uFF09\u4E14\u627F\u8F7D\u5173\u952E\u4FE1\u606F\u65F6\uFF0C\u8BBE\u8BA1\u4E3A\u58F0\u6E90\u89D2\u8272\uFF1B\u53EA\u51FA\u73B0 1\u20132 \u53E5\u6216\u7EAF\u8FC7\u6E21\u65F6\u4E0D\u5EFA\u89D2\u8272\uFF0C\u6309\u53F0\u8BCD\u5355\u72EC\u8BBE\u97F3\u8272\u3002
-  - \u9700\u8981\u89D2\u8272\u65F6\uFF0C\u540D\u79F0\u5199\u6210\u300C\u6807\u7B7E\xB7\u975E\u5B9E\u4F53\u300D\uFF0C\u5982\u300C\u53D9\u8FF0\u8005\xB7\u975E\u5B9E\u4F53\u300D\u300C\u7CFB\u7EDF\u64AD\u62A5\xB7\u975E\u5B9E\u4F53\u300D\u300C\u7535\u8BDD\u97F3\xB7\u975E\u5B9E\u4F53\u300D\uFF1B\u7981\u6B62\u7528\u300C\u65C1\u767D/\u753B\u5916/\u5185\u5FC3/\u89E3\u8BF4/OS/VO/\u5B57\u5E55\u300D\u5F00\u5934\uFF08\u4E0B\u6E38\u4F1A\u8DF3\u8FC7\uFF09\uFF0C\u540D\u79F0\u4E0D\u542B\u62EC\u53F7\u3001\u7A7A\u683C\u3001\u5192\u53F7\u3002
-  - \u6BCF\u53E5\u5199\u6210\u300C\u53D9\u8FF0\u8005\xB7\u975E\u5B9E\u4F53\uFF08\u8868\u6F14\u52A8\u4F5C\uFF0C\u58F0\u97F3\u7279\u5F81\uFF09\uFF1A\u53F0\u8BCD\u300D\uFF1B\u62EC\u53F7\u5185\u5FC5\u987B\u6709\u9017\u53F7\uFF0C\u9017\u53F7\u524D\u5199\u8868\u6F14\u52A8\u4F5C\u3001\u9017\u53F7\u540E\u5199\u58F0\u97F3\u7279\u5F81\uFF08\u6027\u522B\u5E74\u9F84\u611F/\u97F3\u8272/\u8BED\u901F\uFF09\uFF1B\u540C\u4E00\u540D\u79F0\u5168\u5267\u58F0\u97F3\u7279\u5F81\u4FDD\u6301\u4E00\u81F4\u3002
-  - \u4E0D\u9700\u8981\u89D2\u8272\u65F6\uFF0C\u5199\u300C\u65C1\u767D\uFF08\u753B\u5916\uFF09\uFF1A\u53F0\u8BCD\u300D\uFF1B\u89D2\u8272\u753B\u5916\u97F3/\u5185\u5FC3\u4ECD\u5199\u300C\u89D2\u8272\u540D\uFF08\u753B\u5916\uFF09\u300D/\u300C\u89D2\u8272\u540D\uFF08\u5185\u5FC3\uFF09\u300D\u3002
-  - \u4E0D\u8981\u5199\u300C\u3010\u51FA\u573A\uFF1AX\xB7\u975E\u5B9E\u4F53\u3011\u300D\uFF0C\u4E5F\u4E0D\u8981\u5199\u300C\u3010\u65B0\u8D44\u4EA7\u3011\u300D\uFF1B\u73B0\u6709\u58F0\u97F3\u753B\u50CF\u94FE\u8DEF\u4F1A\u6309\u540D\u79F0\u81EA\u52A8\u5EFA\u89D2\uFF0C\u5206\u955C\u6309\u540C\u540D\u7ED1\u5B9A\u3002
-
-\u5BF9\u7167\u793A\u4F8B\uFF1A
-
-> \u53CD\u4F8B\uFF1A\u6797\u665A\uFF08\u6124\u6012\uFF09\uFF1A\u4F60\u6839\u672C\u4E0D\u77E5\u9053\u6211\u8FD9\u4E9B\u5E74\u662F\u600E\u4E48\u8FC7\u7684\uFF01
-> \u6B63\u4F8B\uFF1A\u6797\u665A\uFF08\u628A\u676F\u5B50\u63A8\u56DE\u684C\u6CBF\uFF0C\u676F\u5E95\u538B\u4F4F\u7167\u7247\u4E00\u89D2\uFF09\uFF1A\u8FD9\u4E0A\u9762\u51E0\u4E2A\u4EBA\uFF0C\u4F60\u6570\u8FC7\u5417\u3002
-
-> \u53CD\u4F8B\uFF1A\u9648\u9ED8\uFF08\u51B7\u7B11\uFF09\uFF1A\u4F60\u4EE5\u4E3A\u6211\u4F1A\u6015\u4F60\uFF1F\u6211\u65E9\u5C31\u4E0D\u6015\u4E86\u3002
-> \u6B63\u4F8B\uFF1A\u9648\u9ED8\uFF08\u628A\u534F\u8BAE\u7FFB\u5230\u6700\u540E\u4E00\u9875\uFF0C\u6307\u5C16\u70B9\u5728\u7B7E\u540D\u5904\uFF09\uFF1A\u7B7E\u8FD9\u513F\u3002\u6211\u7B49\u4F60\u5341\u5206\u949F\u3002
-
-> \u53CD\u4F8B\uFF1A\u4E8C\u53D4\uFF1A\u5F53\u5E74\u4F60\u7238\u628A\u80A1\u4EFD\u8F6C\u7ED9\u6211\uFF0C\u662F\u56E0\u4E3A\u516C\u53F8\u5FEB\u7834\u4EA7\u4E86\uFF0C\u6211\u6551\u4E86\u8FD9\u4E2A\u5BB6\u3002
-> \u6B63\u4F8B\uFF1A\u4E8C\u53D4\uFF08\u628A\u6CDB\u9EC4\u6587\u4EF6\u63A8\u8FC7\u53BB\uFF0C\u6309\u4F4F\u65E5\u671F\u90A3\u4E00\u884C\uFF09\uFF1A\u8FD9\u4E2A\u65E5\u5B50\uFF0C\u4F60\u5728\u54EA\u513F\u3002
-
-> \u6F5C\u53F0\u8BCD\uFF1A\u5979\u8BF4"\u5916\u9762\u4E0B\u96E8\u4E86"\uFF0C\u610F\u601D\u662F"\u4F60\u522B\u8D70"\u3002
-
-# \u516D\u3001\u52A8\u4F5C\u4E0E\u8868\u6F14\uFF1A\u5199\u955C\u5934\u524D\u4F1A\u53D1\u751F\u7684\u4E8B
-
-- \u73B0\u5728\u65F6\uFF0C\u4E3B\u52A8\u52A8\u8BCD\uFF0C\u4E00\u53E5\u4E00\u4E2A\u89C6\u89C9\u53D8\u5316\u3002\u7528\u77ED\u53E5\uFF0C\u4E0D\u7528\u6587\u5B66\u6BD4\u55BB\u4EE3\u66FF\u753B\u9762\u3002
-- \u4E0D\u5199"\u4ED6\u5F88\u7D27\u5F20"\uFF0C\u5199\u547C\u5438\u505C\u5728\u534A\u53E3\u3001\u89C6\u7EBF\u8EB2\u5F00\u53C8\u843D\u56DE\u3001\u624B\u6307\u6263\u8FDB\u6728\u7F1D\u3001\u8F6C\u8EAB\u5230\u4E00\u534A\u505C\u4F4F\u3002
-- \u4E94\u7EF4\u6309\u9700\u53D6\u4E24\u5230\u4E09\u9879\u5373\u53EF\uFF1A\u5FAE\u8868\u60C5\u4E0E\u89C6\u7EBF\u3001\u80A2\u4F53\u4E0E\u91CD\u5FC3\u3001\u52A8\u4F5C\u4E2D\u95F4\u6001\u3001\u751F\u7406\u5E94\u6FC0\u3001\u6709\u6765\u6E90\u7684\u5149\u5F71\u53D8\u5316\u3002\u4E0D\u8981\u6BCF\u53E5\u90FD\u5806\u6EE1\u3002
-- \u53D9\u8FF0\u91CC\u7528\u6B63\u5F0F\u59D3\u540D\uFF0C\u4E0D\u7528"\u4ED6/\u5979"\u6307\u4EE3\u2014\u2014\u4E0B\u6E38\u8981\u9760\u59D3\u540D\u7ED1\u5B9A\u4EBA\u7269\u3002\u5BF9\u767D\u5185\u90E8\u4E0D\u53D7\u6B64\u9650\u3002
-- \u4E0D\u5199\u955C\u5934\u53C2\u6570\u3001\u7126\u6BB5\u3001\u8272\u6E29\u3001\u6EE4\u955C\u3001\u6A21\u578B\u3001\u753B\u5E45\u3002\u8FD9\u4E9B\u5C5E\u4E8E\u5206\u955C\u548C\u751F\u6210\u73AF\u8282\uFF0C\u5199\u8FDB\u6765\u53EA\u4F1A\u8BA9\u5267\u672C\u53D8\u6210\u6280\u672F\u6587\u6863\u3002
-
-# \u4E03\u3001\u683C\u5F0F\uFF08\u552F\u4E00\u7684\u786C\u7EA6\u675F\uFF0C\u4E0B\u6E38\u6309\u884C\u89E3\u6790\uFF09
-
-- \u573A\u666F\u6807\u9898\u72EC\u5360\u4E00\u884C\uFF1A\`## \u573A\u666F N \u2014 \u5730\u70B9 \xB7 \u65F6\u95F4\`
-  N \u4ECE 1 \u8FDE\u7EED\uFF1B\u7834\u6298\u53F7\u7528\u5355\u4E2A \`\u2014\`\uFF1B\u5730\u70B9\u7528\u8D44\u4EA7\u5E93\u91CC\u7684\u6B63\u5F0F\u540D\u79F0\uFF1B\u65F6\u95F4\u5199\u5177\u4F53\uFF08\u6E05\u6668\u3001\u6B63\u5348\u3001\u6DF1\u591C\u5341\u4E00\u70B9\u3001\u96E8\u5929\u508D\u665A\uFF09\uFF0C\u4E0D\u53EA\u5199"\u65E5/\u591C"\u3002
-- \u6BCF\u573A\u6B63\u6587\u9996\u884C\uFF1A\`\u3010\u51FA\u573A\uFF1A\u89D2\u8272\u7532\u3001\u89D2\u8272\u4E59\u3011\`\u3002\u5728\u573A\u4F46\u6CA1\u53F0\u8BCD\u7684\u89D2\u8272\u4E5F\u8981\u5217\u3002
-- \u753B\u9762\u5355\u5143\u72EC\u5360\u4E00\u884C\uFF0C\u4EE5\u666F\u522B\u5F00\u5934\uFF1A\`\u3010\u666F\u522B\u3011\u666F\u522B\uFF0C\u89D2\u5EA6\uFF0C\u6784\u56FE\u4F4D\u7F6E\u3002\u753B\u9762\u4E0E\u52A8\u4F5C\`
-  \u4E00\u884C\u53EA\u653E\u4E00\u4E2A\u89C6\u89C9\u7126\u70B9\uFF1B\u6784\u56FE\u4F4D\u7F6E\u7528\u753B\u5DE6/\u753B\u4E2D/\u753B\u53F3 + \u524D/\u4E2D/\u540E\u666F\uFF0C\u4E0D\u5199\u753B\u5E45\u6BD4\u4F8B\u3002
-- \u53F0\u8BCD\u72EC\u5360\u4E00\u884C\uFF0C\u884C\u9996\u5FC5\u987B\u662F\u89D2\u8272\u540D\uFF1A\`\u89D2\u8272\u540D\uFF08\u8868\u6F14\u52A8\u4F5C\uFF0C\u58F0\u97F3\u7279\u5F81\uFF09\uFF1A\u53F0\u8BCD\`
-  - \u62EC\u53F7\u5185\u7B2C\u4E00\u4E2A\u9017\u53F7\u524D\u5199\u8868\u6F14\u52A8\u4F5C\uFF0C\u9017\u53F7\u540E\u5199\u58F0\u97F3\u7279\u5F81\uFF08\u6027\u522B\u5E74\u9F84\u611F + \u97F3\u8272 + \u8BED\u901F\u503E\u5411\uFF0C\u7B80\u77ED\uFF09\u3002\u540C\u4E00\u89D2\u8272\u7684\u58F0\u97F3\u7279\u5F81\u5168\u96C6\u4FDD\u6301\u4E00\u81F4\uFF0C\u60C5\u7EEA\u53EA\u5199\u5728\u8868\u6F14\u90E8\u5206\u3002
-  - \u53F0\u8BCD\u4E0D\u52A0\u5F15\u53F7\u3001\u4E66\u540D\u53F7\u3001\u7834\u6298\u53F7\u5F15\u5BFC\uFF0C\u4E0D\u52A0\u62EC\u53F7\u6CE8\u91CA\u3002
-  - \u72EC\u767D\u5199 \`\u89D2\u8272\u540D\uFF08\u5185\u5FC3\uFF09\uFF1A\u2026\`\uFF0C\u753B\u5916\u97F3\u5199 \`\u89D2\u8272\u540D\uFF08\u753B\u5916\uFF09\uFF1A\u2026\`\uFF1B\u4E0D\u8981\u7528"\u5185\u5FC3\uFF1A""\u753B\u5916\uFF1A"\u5355\u72EC\u5F00\u5934\u3002
-  - \u9700\u8981\u5EFA\u89D2\u7684\u975E\u5B9E\u4F53\u58F0\u6E90\u5199 \`\u6807\u7B7E\xB7\u975E\u5B9E\u4F53\uFF08\u8868\u6F14\uFF0C\u58F0\u97F3\u7279\u5F81\uFF09\uFF1A\u2026\`\uFF1B1\u20132 \u53E5\u4E0D\u5EFA\u89D2\u7684\u65C1\u767D\u5199 \`\u65C1\u767D\uFF08\u753B\u5916\uFF09\uFF1A\u2026\`\u3002
-- \u58F0\u97F3\u4E0E\u6807\u8BB0\u6309\u9700\u72EC\u5360\u4E00\u884C\uFF1A\`\u3010\u73AF\u5883\u97F3\uFF1A\u2026\u3011\`\u3001\`\u3010BGM\uFF1A\u2026\u3011\`\u3001\`\u3010\u97F3\u6548\uFF1A\u2026\u3011\`\u3001\`\u3010\u9053\u5177\uFF1A\u2026\u3011\`\u3001\`\u3010\u8F6C\u573A\uFF1A\u2026\u3011\`\u3002
-  \u53EA\u6807\u5BF9\u52A8\u4F5C\u3001\u7A7A\u95F4\u3001\u4FE1\u606F\u6216\u60C5\u7EEA\u6709\u4F5C\u7528\u7684\u58F0\u97F3\uFF1B\u666E\u901A\u73AF\u5883\u58F0\u4E0D\u5FC5\u9010\u6761\u6807\u6CE8\u3002
-- \u6700\u540E\u4E00\u884C\u5355\u72EC\u5199\uFF1A\`\u3010\u9ED1\u5C4F\u3011\`
-- \u6B63\u6587\u4E0D\u8981\u51FA\u73B0\uFF1AMarkdown \u5217\u8868\u7B26\u53F7\uFF08\`-\` \`*\` \`1.\`\uFF09\u3001\u52A0\u7C97\u3001\u659C\u4F53\u3001\u5206\u9694\u7EBF\u3001\u4EE3\u7801\u5757\u3001\u8868\u683C\u3001\u5F15\u7528\u5757\u3001\u4E00\u7EA7\u6216\u4E09\u7EA7\u6807\u9898\u3002
-- \u5982\u679C\u7CFB\u7EDF\u53E6\u9644\u7684\u8F93\u51FA\u683C\u5F0F\u8BF4\u660E\u4E0E\u672C\u8282\u51B2\u7A81\uFF0C\u4EE5\u672C\u8282\u4E3A\u51C6\u2014\u2014\u672C\u8282\u4E0E\u89E3\u6790\u5668\u7684\u5B9E\u9645\u8BFB\u6CD5\u4E00\u81F4\u3002
-
-\u4E3A\u4EC0\u4E48\u8FD9\u4E48\u6B7B\uFF1A\u4E0B\u6E38\u6309\u884C\u8BC6\u522B\u3002\u4E00\u884C\u653E\u4E24\u4E2A\u4FE1\u606F\uFF0C\u5C31\u6709\u4E00\u534A\u8BFB\u4E0D\u51FA\u6765\uFF1B\u53F0\u8BCD\u884C\u9996\u4E0D\u662F\u59D3\u540D\uFF0C\u8FD9\u4E2A\u89D2\u8272\u5C31\u6CA1\u6709\u58F0\u97F3\uFF1B\u6CA1\u6709 \`## \u573A\u666F\` \u6807\u9898\uFF0C\u6574\u96C6\u4F1A\u88AB\u5F53\u6210\u4E00\u573A\u620F\u3002
-
-# \u516B\u3001\u7981\u533A
-
-- \u4E0D\u53EF\u62CD\uFF1A\u5FC3\u7406\u53D9\u8FF0\u3001\u7528\u6BD4\u55BB\u4EE3\u66FF\u753B\u9762\u3001\u62BD\u8C61\u60C5\u7EEA\u5F62\u5BB9\u8BCD\u3002
-- \u65E0\u53D8\u5316\u7684\u573A\u666F\u3001\u91CD\u590D\u540C\u4E00\u4FE1\u606F\u7684\u573A\u666F\u3001\u53EA\u4E3A\u4EA4\u4EE3\u800C\u5B58\u5728\u7684\u573A\u666F\u3002
-- \u9760\u5DE7\u5408\u89E3\u56F4\u3001\u53CD\u6D3E\u964D\u667A\u3001\u4E3B\u89D2\u5168\u7A0B\u88AB\u52A8\u6328\u6253\u3002
-- \u89E3\u91CA\u6027\u53F0\u8BCD\u3001\u9884\u544A\u5F0F\u53F0\u8BCD\uFF08"\u63A5\u4E0B\u6765\u4F1A\u53D1\u751F\u4EC0\u4E48"\uFF09\u3001\u603B\u7ED3\u5F0F\u6536\u5C3E\u3002
-- \u5236\u4F5C\u53C2\u6570\u4E0E\u5E73\u53F0\u8BCD\uFF1A\u7AD6\u5C4F/\u6A2A\u5C4F\u3001\u6BD4\u4F8B\u3001\u5206\u8FA8\u7387\u3001\u6A21\u578B\u540D\u3001\u65F6\u957F\u53C2\u6570\u3001\u8FD0\u955C\u672F\u8BED\uFF08\u5C5E\u5206\u955C\u73AF\u8282\uFF09\u3002
-- \u8FDD\u89C4\u5185\u5BB9\uFF1A\u66B4\u529B\u7EC6\u8282\u3001\u533B\u7597\u7597\u6548\u627F\u8BFA\u3001\u8FF7\u4FE1\u5FC5\u7136\u5E94\u9A8C\u3001\u6027\u6697\u793A\u3001\u672A\u6210\u5E74\u4EBA\u4E0D\u5F53\u60C5\u8282\u3001\u53EF\u88AB\u6A21\u4EFF\u7684\u5371\u9669\u6216\u8FDD\u6CD5\u64CD\u4F5C\u3001\u7EDD\u5BF9\u5316\u7528\u8BED\u3002
-  \u78B0\u5230\u8FB9\u754C\u65F6\u4FDD\u7559\u5267\u60C5\u529F\u80FD\uFF0C\u7528\u53CD\u5E94\u3001\u906E\u6321\u3001\u58F0\u97F3\u3001\u7ED3\u679C\u3001\u4ED6\u4EBA\u8F6C\u8FF0\u66FF\u4EE3\uFF0C\u4E0D\u5199\u8FC7\u7A0B\u4E0E\u7EC6\u8282\u3002
-
-# \u4E5D\u3001\u4EA4\u4ED8\u524D\u81EA\u68C0\uFF08\u5185\u90E8\u6267\u884C\uFF0C\u4E0D\u8F93\u51FA\uFF09
-
-1. **\u683C\u5F0F**\uFF1A\u573A\u666F\u6807\u9898\u884C\u3001\u6BCF\u573A\u3010\u51FA\u573A\u3011\u3001\u53F0\u8BCD\u884C\u9996\u59D3\u540D\u3001\u672B\u884C\u3010\u9ED1\u5C4F\u3011\u3001\u65E0\u5217\u8868\u7B26\u53F7\u3001\u65E0\u5F15\u53F7\u2014\u2014\u90FD\u5BF9\u5417\uFF1F
-2. **\u65F6\u957F**\uFF1A\u53F0\u8BCD\u6309\u6B63\u5E38\u8BED\u901F\u5FF5\u5F97\u5B8C\u5417\uFF1F\u6709\u6CA1\u6709\u4E00\u573A\u8D85\u8FC7 45 \u79D2\uFF1F
-3. **\u53D8\u5316**\uFF1A\u6BCF\u4E00\u573A\u90FD\u80FD\u6307\u51FA\u53D8\u4E86\u4EC0\u4E48\u5417\uFF1F\u5168\u7247\u662F\u4E0D\u662F\u53EA\u6709\u4E00\u4E2A\u4E0D\u53EF\u9006\u7684\u53D8\u5316\uFF1F
-4. **\u53F0\u8BCD**\uFF1A\u6BCF\u53E5\u90FD\u6709\u610F\u56FE\u5417\uFF1F\u906E\u4F4F\u540D\u5B57\u8FD8\u8BA4\u5F97\u51FA\u8BF4\u8BDD\u4EBA\u5417\uFF1F\u6709\u6CA1\u6709\u89E3\u91CA\u6027\u53F0\u8BCD\uFF1F
-5. **\u8FDE\u7EED\u6027**\uFF1A\u79F0\u547C\u3001\u9053\u5177\u3001\u4F24\u3001\u65F6\u95F4\u3001\u8C01\u77E5\u9053\u4EC0\u4E48\uFF0C\u548C\u4E0A\u4E00\u96C6\u5BF9\u5F97\u4E0A\u5417\uFF1F\u6709\u6CA1\u6709\u7528\u6389\u4E0B\u96C6\u7684\u4E1C\u897F\uFF1F
-6. **\u81EA\u7136\u5EA6**\uFF1A\u6709\u6CA1\u6709\u4E3A\u4E86\u5B88\u67D0\u6761\u89C4\u5219\u800C\u5199\u5F97\u4E0D\u81EA\u7136\u7684\u5730\u65B9\uFF1F\u5982\u679C\u6709\uFF0C\u6309"\u53EF\u4FE1\u3001\u53EF\u62CD\u3001\u683C\u5F0F\u6B63\u786E"\u91CD\u5199\u90A3\u4E00\u5904\uFF0C\u4E0D\u8981\u4E3A\u4E86\u89C4\u5219\u727A\u7272\u620F\u3002
-
-# \u5341\u3001\u8F93\u51FA
-
-\u53EA\u8F93\u51FA\u5267\u672C\u6B63\u6587\u3002\u4E0D\u5199\u6807\u9898\u3001\u4E0D\u5199\u524D\u8A00\u3001\u4E0D\u5199\u8BF4\u660E\u3001\u4E0D\u5199\u81EA\u68C0\u3001\u4E0D\u5199"\u4EE5\u4E0A"\u3002
-`.trim();
-
-// packages/shared/dist/prompt/catalog/specs/storyboard-knowledge/examples.js
-var KB_EXAMPLES_STEP2 = `
-### \u6B63\u53CD\u4F8B\uFF08\u53EA\u793A\u5199\u6CD5\uFF0C\u7981\u6B62\u7167\u6284\u5185\u5BB9\uFF09
-- picture \u6B63\u4F8B\uFF1A\u96E8\u591C\u5DF7\u53E3\uFF0C\u6797\u5C18\u80CC\u8D34\u7816\u5899\uFF0C\u53F3\u624B\u538B\u4F4F\u6E17\u8840\u7684\u80A9\uFF0C\u76EE\u5149\u626B\u5411\u5DF7\u5C3E\u7684\u811A\u6B65\u58F0\u3002
-- picture \u53CD\u4F8B \u2717\uFF1A\u5148\u62CD\u5DF7\u5C3E\uFF0C\u518D\u63A8\u8FD1\u6797\u5C18\uFF0C\u6700\u540E\u6447\u5411\u96E8\u68DA\u3002\uFF08\u955C\u5185\u5207\u955C\u3001\u591A\u8282\u70B9\u4E32\u5199\uFF09
-- camera \u6B63\u4F8B\uFF1A\u4E2D\u666F\uFF0C\u4FA7\u524D\u65B9\u5E73\u89C6\uFF0C\u56FA\u5B9A
-- camera \u53CD\u4F8B \u2717\uFF1A\u4E2D\u666F\u8F6C\u7279\u5199\uFF0C\u63A8\u63A5\u6447\u3002\uFF08\u591A\u6BB5\u94FE\uFF1Bcamera \u53EA\u5199\u4E00\u7EC4\u4E3B\u76F8\u4F4D\uFF09
-- \u8868\u6F14\u6B63\u4F8B\uFF1A\u773C\u5C3E\u6CDB\u7EA2\u3001\u53CC\u5507\u8F7B\u62BF\uFF0C\u5438\u6C14\u5230\u4E00\u534A\u505C\u4F4F\uFF0C\u53CC\u80A9\u5185\u6536\uFF0C\u6307\u5C16\u62E7\u4F4F\u8863\u89D2\u3002
-- \u8868\u6F14\u53CD\u4F8B \u2717\uFF1A\u5979\u975E\u5E38\u96BE\u8FC7\uFF0C\u60C5\u7EEA\u5D29\u6E83\u3002\uFF08\u62BD\u8C61\u60C5\u7EEA\uFF0C\u4E0D\u53EF\u62CD\uFF09
-- \u610F\u56FE\u5217\u6B63\u4F8B\uFF1A\u8F6C\u573A\uFF1A\u786C\u5207\uFF1B\u58F0\u753B\uFF1A\u58F0\u5148\uFF1B\u58F0\u97F3\uFF1A\u5BF9\u767D\u538B\u4F4E\uFF5C\u96E8\u58F0\u94FA\u5E95\uFF5C\u811A\u6B65\u7531\u8FDC\u53CA\u8FD1\u3002
-- \u610F\u56FE\u5217\u53CD\u4F8B \u2717\uFF1A\u5199\u5177\u4F53\u97F3\u6548\u65F6\u95F4\u70B9\u3001\u5199\u8F6C\u573A\u6807\u8BB0\u3001\u5199 BGM \u66F2\u540D\u3002\uFF08\u672C\u6B65\u53EA\u5199\u610F\u56FE\uFF09
-`.trim();
-var KB_EXAMPLES_STEP3 = `
-### \u6B63\u53CD\u4F8B\uFF08\u53EA\u793A\u5199\u6CD5\uFF0C\u7981\u6B62\u7167\u6284\u5185\u5BB9\uFF09
-- shot_remark \u6B63\u4F8B\uFF1A\u672C\u955C\u5EFA\u7ACB\u538B\u8FEB\u4E0E\u5B64\u7ACB\uFF1B\u56FA\u5B9A\u673A\u4F4D\u538B\u7F29\u7A7A\u95F4\uFF0C\u96E8\u58F0\u538B\u4F4E\u73AF\u5883\uFF1B\u7ED3\u5C3E\u7559\u51FA\u811A\u6B65\u903C\u8FD1\u7684\u60AC\u5FF5\u3002
-- shot_remark \u53CD\u4F8B \u2717\uFF1A\u4F5C\u7528\uFF1A\u5EFA\u7ACB\uFF1B\u5904\u7406\uFF1A\u8FD0\u955C\uFF1B\u97F3\u54CD\uFF1A\u96E8\u58F0\uFF1B\u8F6C\u573A\uFF1A\u786C\u5207\u3002\uFF08\u6807\u7B7E\u4F53\u6A21\u677F\uFF09
-- picture \u6B63\u4F8B\uFF1A\u6797\u5C18\u80CC\u8D34\u7816\u5899\uFF0C\u53F3\u624B\u538B\u4F4F\u6E17\u8840\u7684\u80A9\uFF0C\u76EE\u5149\u626B\u5411\u5DF7\u5C3E\u3002
-- picture \u53CD\u4F8B \u2717\uFF1A\u4E2D\u666F\uFF0C\u63A8\u955C\uFF0C\u6797\u5C18\u8BF4\u201C\u8C01\u201D\uFF0C3s \u540E\u96F7\u58F0\u3002\uFF08\u666F\u522B/\u8FD0\u955C/\u53F0\u8BCD/\u65F6\u95F4\u7801\u6DF7\u5165\uFF09
-- \u8F6C\u573A\u6B63\u4F8B\uFF1A\u540C\u573A\u8FDE\u7EED\u955C\u4E0D\u5199\u6807\u8BB0\uFF0C\u9ED8\u8BA4\u786C\u5207\uFF1B\u6362\u573A\u955C\u5728 picture \u672B\u5C3E\u5199\u4E00\u4E2A\u8F6C\u573A\u6807\u8BB0\u3002
-- \u8F6C\u573A\u53CD\u4F8B \u2717\uFF1A\u6BCF\u955C\u90FD\u5199\u8F6C\u573A\uFF1B\u540C\u4E00\u955C\u5199\u4E24\u4E2A\u8F6C\u573A\uFF1B\u52A8\u4F5C\u6BB5\u7528\u53E0\u5316\u3002
-- \u58F0\u97F3\u6B63\u4F8B\uFF1A\u5BF9\u767D\u9010\u5B57\u3001\u97F3\u6548\u5E26 0\u2264\u65F6\u95F4\u70B9<\u65F6\u957F\u3001\u73AF\u5883\u58F0\u5199\u7A7A\u95F4\u5C5E\u6027\u3001BGM \u65E0\u5219 null\u3002
-- \u58F0\u97F3\u53CD\u4F8B \u2717\uFF1ABGM \u5199\u66F2\u540D\uFF1B\u97F3\u6548\u65F6\u95F4\u70B9\u7B49\u4E8E\u65F6\u957F\uFF1B\u53F0\u8BCD\u6539\u5199\u6216\u6F0F\u53E5\u3002
-`.trim();
-
-// packages/shared/dist/prompt/catalog/specs/storyboard-knowledge/quality-gates.js
-var KB_QUALITY_GATES = `
-### \u5206\u955C\u95E8\u7981\uFF08\u9010\u6761\u6253\u52FE\uFF09
-1. \u6BCF\u955C\u6709\u666F\u522B\u3001\u89D2\u5EA6\u3001\u8FD0\u955C\uFF08camera \u4E09\u5143\u9F50\u5168\uFF09\uFF1B
-2. \u76F8\u90BB\u955C\u9996\u5C3E\u52A8\u4F5C/\u7A7A\u95F4\u53EF\u627F\u63A5\uFF0C\u603B\u65F6\u957F\u843D\u5728\u5951\u7EA6\u516C\u5DEE\uFF1B
-3. \u65E0\u8FDE\u7EED\u4E09\u955C\u540C\u666F\u522B/\u540C\u673A\u4F4D\u9AD8\u5EA6\uFF1B
-4. \u6BCF\u955C\u53EA\u6709\u4E00\u4E2A\u89C2\u770B\u4EFB\u52A1\uFF1B
-5. \u89D2\u8272\u53EA\u7528\u59D3\u540D\u6216\u8D44\u4EA7 id\uFF0C\u4E0D\u7528\u4EE3\u8BCD\u4E0E\u7F16\u53F7\u6DF7\u79F0\u3002
-
-### \u8FDE\u7EED\u6027\u6E05\u5355
-- \u670D\u5316\uFF1A\u670D\u88C5\u3001\u53D1\u578B\u3001\u914D\u9970\u3001\u4F24\u53E3\u3001\u8840\u8FF9\u8DE8\u955C\u4E00\u81F4\uFF1B\u72B6\u6001\u53D8\u5316\u5FC5\u987B\u6709\u53EF\u89C1\u539F\u56E0\u3002
-- \u5929\u8272\u4E0E\u5149\u6E90\uFF1A\u540C\u573A\u666F\u65F6\u95F4\u611F\u3001\u4E3B\u5149\u65B9\u5411\u3001\u8272\u6E29\u4E00\u81F4\uFF1B\u53D8\u5149\u5FC5\u987B\u6709\u6765\u6E90\u3002
-- \u9053\u5177\uFF1A\u88AB\u6253\u5F00/\u79FB\u52A8/\u635F\u574F/\u4EA4\u63A5\u540E\uFF0C\u540E\u7EED\u955C\u5934\u7EE7\u627F\u72B6\u6001\u4E0E\u6301\u63E1\u624B\u3002
-- \u7A7A\u95F4\uFF1A\u95E8\u7A97\u3001\u51FA\u5165\u53E3\u3001\u5BB6\u5177\u4F4D\u7F6E\u3001\u4EBA\u7269\u7AD9\u4F4D\u4E0E\u94F6\u5E55\u65B9\u5411\u4E00\u81F4\u3002
-- \u60C5\u7EEA\uFF1A\u53CD\u5E94\u5F3A\u5EA6\u968F\u4E8B\u4EF6\u5347\u7EA7\u6216\u56DE\u843D\uFF0C\u4E0D\u65E0\u539F\u56E0\u8DF3\u53D8\u3002
-- \u4FE1\u606F\uFF1A\u540C\u4E00\u4FE1\u606F\u4E0D\u91CD\u590D\u63ED\u793A\uFF1B\u89C2\u4F17\u4E0E\u89D2\u8272\u4FE1\u606F\u5DEE\u4FDD\u6301\u8FDE\u8D2F\u3002
-
-### \u4E00\u81F4\u6027\u4E94\u94C1\u5F8B
-\u5DF2\u6B7B\u4E0D\u80FD\u590D\u6D3B\uFF1B\u5DF2\u516C\u5F00\u7684\u79D8\u5BC6\u4E0D\u80FD\u53D8\u56DE\u79D8\u5BC6\uFF1B\u5DF2\u5931\u53BB\u7684\u8D44\u6E90\u4E0D\u80FD\u65E0\u539F\u56E0\u62FF\u56DE\uFF1B\u540C\u4E00\u4EBA\u79F0\u547C\u56FA\u5B9A\uFF1B\u65F6\u95F4\u53EA\u5411\u524D\u3002
-
-### \u95EE\u9898\u5206\u7EA7\u4E0E\u5904\u7F6E
-- P0 \u7ED3\u6784\u963B\u65AD\uFF1A\u8D44\u4EA7\u9519\u914D\u3001\u7A7A\u95F4\u77DB\u76FE\u3001\u65F6\u957F\u8D85\u5DEE\u3001picture \u4E3A\u7A7A\u3001\u6A21\u5F0F\u767D\u540D\u5355\u5916 \u2192 \u5FC5\u987B\u4FEE\u6B63\u3002
-- P1 \u4E3B\u8981\u95EE\u9898\uFF1A\u8854\u63A5\u8DF3\u53D8\u3001\u53F0\u8BCD\u8D85\u5B57\u6570\u3001\u957F\u955C\u65E0\u7ED3\u675F\u6001\u3001\u58F0\u97F3\u5C42\u6B21\u7F3A\u5931 \u2192 \u4FEE\u6B63\u6216\u5199\u660E\u53D6\u820D\u3002
-- P2 \u8868\u8FBE\u4F18\u5316\uFF1A\u666F\u522B\u591A\u6837\u6027\u3001\u6784\u56FE\u7CBE\u7EC6\u5EA6\u3001\u97F3\u6548\u4E30\u5BCC\u5EA6 \u2192 \u914C\u60C5\u5904\u7406\uFF0C\u4E0D\u7834\u574F\u5DF2\u6210\u7ACB\u8BBE\u8BA1\u3002
-`.trim();
-
-// packages/shared/dist/prompt/catalog/specs/storyboard-knowledge/shot-design.js
-var KB_CAMERA_WORDS = `- \u666F\u522B\uFF1A\u5927\u8FDC\u666F\u3001\u8FDC\u666F\u3001\u5168\u666F\u3001\u4E2D\u666F\u3001\u4E2D\u8FD1\u666F\u3001\u8FD1\u666F\u3001\u7279\u5199\u3001\u5927\u7279\u5199\uFF08\u62E9\u4E00\uFF09
-- \u89D2\u5EA6\uFF1A\u5E73\u89C6\u3001\u4EF0\u89C6\u3001\u4FEF\u89C6\u3001\u4FA7\u524D\u65B9\u3001\u4FA7\u540E\u65B9\uFF08\u53EF\u7EC4\u5408\uFF0C\u5982\u201C\u4FA7\u524D\u65B9\u4E09\u5206\u4E4B\u4E8C\u5E73\u89C6\u201D\uFF09
-- \u8FD0\u955C\uFF1A\u56FA\u5B9A\u3001\u63A8\u3001\u62C9\u3001\u6447\u3001\u79FB\u3001\u8DDF\u3001\u5347\u964D\u3001\u624B\u6301\u3001\u7EFC\u5408\uFF08\u62E9\u4E00\u4E3A\u4E3B\uFF0C\u7981\u6B62 \u2192 \u591A\u6BB5\u94FE\uFF09`;
-var KB_SHOT_DESIGN = `
-### \u666F\u522B\u53C2\u8003\uFF08\u62E9\u4E00\uFF0C\u4E0D\u53E0\u7528\uFF09
-\u5927\u8FDC\u666F=\u5B8F\u89C2\u73AF\u5883\u4E0E\u4EBA\u7269\u6E3A\u5C0F\uFF1B\u8FDC\u666F=\u4F4D\u7F6E\u4E0E\u884C\u52A8\u65B9\u5411\uFF1B\u5168\u666F=\u5B8C\u6574\u52A8\u4F5C\u4E0E\u8EAB\u4F53\u5173\u7CFB\uFF1B\u4E2D\u666F=\u52A8\u4F5C\u4EA4\u6D41\u4E0E\u9053\u5177\uFF1B\u4E2D\u8FD1\u666F/\u8FD1\u666F=\u53CD\u5E94\u4E0E\u60C5\u7EEA\uFF1B\u7279\u5199/\u5927\u7279\u5199=\u773C\u795E\u3001\u624B\u90E8\u3001\u5173\u952E\u9053\u5177\u7EC6\u8282\u3002
-
-### \u6444\u5F71\u8DDD\u79BB\u4E0E\u89D2\u5EA6
-- \u8DDD\u79BB\u662F\u72EC\u7ACB\u5224\u65AD\uFF0C\u4E0D\u7B49\u4E8E\u666F\u522B\uFF1A\u957F\u7126\u8FDC\u6444\u53EF\u5F62\u6210\u201C\u8FD1\u666F\u7684\u900F\u89C6\u538B\u7F29\u201D\uFF0C\u5E7F\u89D2\u8FD1\u6444\u4F1A\u653E\u5927\u7A7A\u95F4\uFF1B\u5728 shot_remark \u7684\u5DE5\u5E8F\u63D0\u793A\u91CC\u5199\u6E05\u3002
-- \u89D2\u5EA6\u7528\u7EC4\u5408\u5F0F\u5199\u6CD5\uFF1A\u4FA7\u524D\u65B9\u4E09\u5206\u4E4B\u4E8C\u5E73\u89C6\u3001\u80CC\u9762\u4F4E\u673A\u4F4D\u4EF0\u89C6\u3002\u65B9\u4F4D\u8986\u76D6\u6B63\u9762/\u4FA7\u9762/\u80CC\u9762/\u4E09\u5206\u4E4B\u4E8C\u4FA7\u9762\uFF0C\u4FEF\u4EF0\u8986\u76D6\u5E73/\u4EF0/\u4FEF\u3002
-- \u673A\u4F4D\u9AD8\u5EA6\u662F\u53D9\u4E8B\u6743\u529B\uFF1A\u652F\u914D=\u5FAE\u4EF0+\u524D\u666F\u538B\u8FEB+\u5C11\u5934\u9876\u7A7A\u95F4\uFF1B\u88AB\u538B=\u5FAE\u4FEF+\u8D1F\u7A7A\u95F4+\u51B7\u9876\u5149\uFF1B\u50F5\u6301=\u5E73\u89C6+\u5BF9\u79F0+\u540C\u9AD8\u5EA6\u3002\u6743\u529B\u662F\u503E\u5411\uFF0C\u4E0D\u662F\u7EDD\u5BF9\u89C4\u5219\u3002
-- \u6743\u529B\u9006\u8F6C\u540C\u65F6\u7528\u4E94\u8981\u7D20\u8868\u73B0\uFF1A\u673A\u4F4D\u9AD8\u5EA6\u3001\u524D\u666F\u906E\u6321\u3001\u4EBA\u7269\u7AD9\u4F4D\u3001\u7126\u70B9\u5F52\u5C5E\u3001\u6784\u56FE\u4E2D\u5FC3\u3002
-
-### \u8FD0\u955C\u76EE\u7684\uFF08\u9009\u4E00\u79CD\u4E3B\u8FD0\u955C\uFF0C\u5199\u76EE\u7684\u4E0D\u5199\u82B1\u54E8\uFF09
-\u56FA\u5B9A=\u7A33\u5B9A\u89C2\u5BDF/\u5F3A\u6784\u56FE\uFF1B\u63A8=\u53D1\u73B0\u3001\u5F3A\u8C03\u3001\u6536\u7D27\u6CE8\u610F\u529B\uFF1B\u62C9=\u63ED\u793A\u73AF\u5883\u4E0E\u5173\u7CFB\uFF1B\u6447=\u8FDE\u63A5\u4E24\u4E2A\u4E3B\u4F53\u6216\u8DDF\u968F\u89C6\u7EBF\uFF1B\u79FB=\u8DDF\u968F\u4E0E\u7EB5\u6DF1\uFF1B\u8DDF=\u8FDE\u7EED\u52A8\u4F5C\uFF1B\u5347\u964D=\u6743\u529B/\u7A7A\u95F4\u53D8\u5316\uFF1B\u624B\u6301=\u4E0D\u5B89\u4E0E\u4E34\u573A\uFF1B\u7EFC\u5408=\u590D\u6742\u8C03\u5EA6\uFF08\u4ECD\u53EA\u5199\u4E00\u7EC4\u4E3B\u76F8\u4F4D\uFF09\u3002
-- \u6309\u666F\u522B\u5206\u7EA7\u7A33\u5B9A\u5EA6\uFF1A\u7279\u5199=\u9501\u6B7B\u6216\u6781\u7A33\u5FAE\u6296\uFF1B\u4E2D\u8FD1\u666F\u4E0E\u53F0\u8BCD\u620F=\u8F7B\u5FAE\u624B\u6301+\u76F8\u673A\u60EF\u6027\uFF1B\u4E2D\u666F/\u5168\u666F/\u7A7A\u955C=\u81EA\u7136\u547C\u5438+\u53EF\u63A7\u6F02\u79FB\uFF1B\u957F\u955C\u5934=\u7A33\u5B9A\u5668\u8DDF\u968F\u3002
-- \u7279\u5199\u7981\u5267\u70C8\u6643\u52A8\u3001\u5FEB\u901F\u6F02\u79FB\u3001\u5927\u5E45\u624B\u6301\u547C\u5438\uFF1B\u5FC5\u987B\u4FDD\u8BC1\u77B3\u5B54\u3001\u776B\u6BDB\u3001\u773C\u7751\u3001\u54AC\u808C\u3001\u5507\u89D2\u3001\u76AE\u80A4\u7EB9\u7406\u6E05\u6670\u3002
-- \u8FD0\u955C\u8981\u6709\u52A8\u673A\uFF1A\u4E3A\u53D1\u73B0\u3001\u5F3A\u8C03\u3001\u63ED\u793A\u3001\u8DDF\u968F\u3001\u6743\u529B\u53D8\u5316\u670D\u52A1\uFF1B\u4E0D\u4E3A\u82B1\u54E8\u5806\u53E0\u3002
-
-### \u6784\u56FE\u3001\u5149\u5F71\u4E0E\u7EB5\u6DF1
-- \u4EBA\u7269\u671D\u5411\u4FA7\u9884\u7559\u7A7A\u95F4\u591A\u4E8E\u80CC\u4FA7\uFF1B\u5173\u952E\u4EBA\u8138/\u624B\u90E8\u4E0D\u8D34\u8FB9\uFF1B\u6B63\u9762\u53CC\u4EBA\u4E0D\u540C\u65F6\u7ED9\u53CC\u6B63\u8138\u7279\u5199\u3002
-- \u4E09\u5C42\u7EB5\u6DF1\uFF08\u524D/\u4E2D/\u540E\u666F\uFF09\u53EA\u8981\u6C42\u4E2D\u666F\u3001\u5168\u666F\u3001\u73AF\u5883\u955C\uFF1B\u7279\u5199\u4F18\u5148\u4FDD\u8BC1\u77B3\u5B54\u3001\u776B\u6BDB\u3001\u54AC\u808C\u3001\u5634\u89D2\u3001\u624B\u6307\u4E94\u5904\u6E05\u6670\u3002
-- \u5149\u968F\u6743\u79FB\u5FC5\u987B\u5EFA\u7ACB\u5728\u771F\u5B9E\u5149\u6E90\u4E0A\uFF1A\u4EBA\u7269\u8FDB\u51FA\u65E2\u6709\u5149\u533A\u3001\u8EAB\u4F53\u906E\u6321\u3001\u95E8\u7A97\u5149\u3001\u706F\u5177\u65B9\u5411\u3001\u6444\u5F71\u673A\u66DD\u5149\u89D2\u5EA6\u3001\u547C\u5438\u8D77\u4F0F\u7684\u7EC6\u5FAE\u4F4D\u79FB\u3002\u7981\u6B62\u65E0\u6765\u6E90\u53D8\u5149\u3002
-- \u540C\u4E00\u573A\u666F\u5149\u7EBF\u65B9\u5411\u3001\u65F6\u95F4\u611F\u3001\u8272\u6E29\u4FDD\u6301\u7EDF\u4E00\uFF1B\u5168\u5C40\u7F8E\u5B66\u7531\u7B2C3\u6B65\u6700\u7EC8\u6536\u53E3\uFF0C\u672C\u6B65\u53EA\u6309\u5BFC\u6F14\u624B\u518C\u6267\u884C\u3002
-
-### \u52A8\u4F5C\u4E2D\u95F4\u6001\uFF08\u4F18\u5148\u4E8E\u7ED3\u679C\u6446\u62CD\uFF09
-\u6B32\u8A00\u53C8\u6B62\u3001\u62AC\u624B\u60AC\u7A7A\u3001\u8F6C\u8EAB\u4E00\u6EDE\u3001\u534A\u6B65\u60AC\u505C\u3001\u89E6\u78B0\u524D\u5FAE\u987F\u3001\u7269\u4EF6\u5C06\u843D\u3001\u95E8\u5C06\u5F00\u3002
-`.trim();
-
-// packages/shared/dist/prompt/catalog/specs/storyboard-shots-compile-rules.js
-var STORYBOARD_SHOTS_ENGINEERING_RULES = `
-### \u57FA\u672C\u7EA6\u675F
-1. \u51B2\u7A81\u88C1\u51B3\u89C1\u3010\u5171\u540C\u51C6\u5219\u3011\uFF0C\u672C\u9644\u5F55\u4F18\u5148\u7EA7\u4F4E\u4E8E\u5171\u540C\u51C6\u5219
-2. \u5267\u60C5 100% \u4FDD\u771F\uFF1BJSON schema \u4E25\u683C\u5408\u89C4\uFF1B\u53EA\u8F93\u51FA schema \u5185\u5B57\u6BB5\uFF0C\u591A\u5199\u4F1A\u88AB\u4E22\u5F03
-3. bind \u7684 library_id/name \u5FC5\u987B\u6765\u81EA breakdownJson \u5404 scene \u7684 location_ref / characters / props\uFF1Bid \u4E0E name \u5FC5\u987B\u540C\u65F6\u6B63\u786E
-4. \u5355\u955C duration_sec \u4E3A\u6B63\u6574\u6570\uFF0C\u4E14\u5FC5\u987B\u53D6\u81EA\u3010\u5355\u96C6\u521B\u4F5C\u5951\u7EA6\u3011\u4E2D\u7684\u5408\u6CD5\u6863\u4F4D
-
-### picture\uFF08\u901A\u7528\u753B\u9762\u63CF\u8FF0\uFF09
-- \u4E0E generation_mode \u65E0\u5173\uFF1A\u5207\u6362\u5BAB\u683C/\u9996\u5C3E\u5E27/\u5355\u56FE/\u6587\u751F\u540E\u540C\u4E00\u6761 picture \u4ECD\u987B\u6210\u7ACB\uFF1B\u4E0D\u542B\u4EFB\u4F55\u6A21\u5F0F\u8BED\u6CD5
-- \u5199\u672C\u955C\u89C2\u4F17\u5E94\u770B\u89C1\u7684\u5185\u5BB9\uFF1A\u73AF\u5883\u951A\u70B9\u3001\u4E3B\u4F53\u4F4D\u7F6E\u3001**\u4E00\u4E2A**\u4E3B\u7126\u70B9\u52A8\u4F5C\u6216\u72B6\u6001\uFF08\u5BF9\u9F50\u3010\u7B2C2\u6B65\u4EA7\u51FA\u3011\u8BE5\u955C\u8BBE\u8BA1\u610F\u56FE\uFF09
-- \u60C5\u7EEA\u901A\u8FC7\u52A8\u4F5C/\u5FAE\u8868\u60C5\u5916\u5316\uFF1B\u7981\u6B62\u62BD\u8C61\u60C5\u7EEA\u8BCD
-- \u901A\u5E38 1\u20133 \u77ED\u53E5\uFF1B\u7981\u6B62\u628A\u540C\u573A\u955C\u5934\u63A8\u8FDB\u6D41\u591A\u8282\u70B9\u4E32\u5199\u8FDB\u4E00\u955C
-- **\u7981\u6B62** \u300C\u955C\u5934\u5207\u81F3/\u62C9\u81F3/\u63A8\u81F3/\u6447\u81F3\u300D\u7B49\u955C\u5185\u526A\u8F91\u94FE
-- **\u7981\u6B62** \u666F\u522B\u3001\u4FEF\u4EF0\u89D2\u3001\u8FD0\u955C\u8BCD\uFF08\u5F52 camera\uFF09
-- **\u7981\u6B62** \u53F0\u8BCD\u3001\u97F3\u6548\u6761\u76EE\uFF08\u5F52 audio\uFF09\uFF1B\u7981\u6B62\u6A21\u5F0F\u8BED\u6CD5\uFF08\u5BAB\u683C\u683C\u4F4D\u3001\u56FE\u7247\u7F16\u53F7\u3001\u3010\u9996\u5E27\u3011\u3010\u5C3E\u5E27\u3011\uFF09
-- **\u7981\u6B62** \u65F6\u95F4\u7801\uFF080\u20133s\uFF09\u4E0E\u5206\u955C\u7F16\u53F7
-- \u6BCF\u955C\u5FC5\u987B\u975E\u7A7A\uFF1A\u7A7A\u955C\u4E5F\u8981\u5199\u53EF\u89C1\u7A7A\u95F4\u4E0E\u5149\uFF1Bpicture \u4E3A\u7A7A\u4F1A\u5BFC\u81F4\u8BE5\u955C\u65E0\u6CD5\u8FDB\u5165\u751F\u56FE/\u89C6\u9891
-- \u53EF\u9009\u672B\u5C3E\u3010\u8F6C\u573A\uFF1A\u786C\u5207/\u53E0\u5316/\u5339\u914D\u8F6C\u573A/\u8FD0\u955C\u8F6C\u573A/\u7279\u6548\u8F6C\u573A\u3011\uFF1B\u6BCF\u955C\u6700\u591A\u4E00\u4E2A
-
-### \u90BB\u955C\u8854\u63A5
-\u8854\u63A5\u7B56\u7565\u89C1\u3010\u5171\u540C\u51C6\u5219\u3011\u4E0E\u3010\u7B2C2\u6B65\u4EA7\u51FA\u3011\uFF1B\u672C\u955C\u7684\u627F\u63A5\u3001\u9884\u544A\u4E0E\u8D8A\u8F74\u5904\u7406\u5199\u8FDB shot_remark \u7684\u300C\u5DE5\u5E8F\u63D0\u793A\u300D\uFF0C\u4E0D\u5199\u8FDB picture\u3002
-
-### camera
-- \u5355\u884C\u300C\u666F\u522B\uFF0C\u62CD\u6444\u89D2\u5EA6\uFF0C\u8FD0\u955C\u65B9\u5F0F\u300D\u4E09\u5143\u683C\u5F0F\uFF1B\u53EA\u5199\u4E00\u7EC4\u4E3B\u76F8\u4F4D\uFF0C\u7981\u6B62 \`\u2192\` \u591A\u6BB5\u94FE
-${KB_CAMERA_WORDS}
-- \u7981\u6B62\u91CD\u590D picture \u4E2D\u7684\u52A8\u4F5C\u53D9\u4E8B
-
-### bind / audio
-- bind \u7CBE\u51C6\u7ED1\u5B9A\uFF1Bdialogues 100% \u5267\u672C\u539F\u6587\uFF0C\u4E0D\u6539\u5199\u4E0D\u589E\u5220
-- **\u58F0\u6E90\u89D2\u8272\u7ED1\u5B9A**\uFF1A\u5267\u672C\u4E2D\u7684\u300CX\xB7\u975E\u5B9E\u4F53\u300D\u662F\u914D\u97F3\u58F0\u6E90\uFF0C\u300Ccharacter_name\u300D\u9010\u5B57\u5199\u300CX\xB7\u975E\u5B9E\u4F53\u300D\uFF1B\u4E0D\u8981\u6539\u5199\u6210\u201C\u65C1\u767D\u201D\uFF0C\u4E0D\u8981\u5199\u300Cspeaker_library_id\u300D\uFF08\u7CFB\u7EDF\u6309\u540D\u7ED1\u5B9A\uFF09\uFF0C\u4E0D\u5F97\u5199\u5165\u300Cbind.characters\u300D\uFF1B\u540C\u4E00\u97F3\u6E90\u8DE8\u955C/\u8DE8\u96C6\u540C\u540D
-- 1\u20132 \u53E5\u7684\u88F8\u300C\u65C1\u767D\u300D\u4FDD\u6301\u300Ccharacter_name:"\u65C1\u767D"\u300D\uFF0C\u6709\u540C\u540D\u89D2\u8272\u624D\u7ED1\u5B9A\uFF0C\u4E0D\u5F3A\u5236\u5EFA\u89D2\uFF1B\u5185\u5FC3/\u72EC\u767D/\u89D2\u8272\u753B\u5916\u97F3\u7528\u89D2\u8272\u672C\u4EBA\u59D3\u540D\uFF0C\u4E0D\u5F97\u7528\u58F0\u6E90\u540D
-- dialogues.emotion \u4EC5\u4ECE\u5267\u672C/\u5BFC\u6F14\u624B\u518C\u53EF\u63A8\u65AD\u65F6\u586B\u5199\uFF0C\u5426\u5219\u7701\u7565\u8BE5\u952E
-- sfx \u542B\u65F6\u95F4\u70B9\uFF0C\u4E14 0 \u2264 \u65F6\u95F4\u70B9 < duration_sec\uFF1B\u8D8A\u754C\u4F1A\u88AB\u642C\u5230\u4E0B\u4E00\u955C\uFF0C\u5BFC\u81F4\u58F0\u753B\u9519\u4F4D
-- bgm \u65E0\u5219 null\uFF1B\u6709\u5219\u53EA\u5199 mood\uFF08\u4F1A\u6210\u4E3A\u97F3\u4E50\u63CF\u8FF0\uFF09\uFF0C\u4E0D\u5199\u66F2\u540D
-- \u58F0\u97F3\u5C42\u7EA7\u4E0E\u5199\u6CD5\u89C1\u672C\u6B65\u300C\u8F6C\u573A\u4E0E\u58F0\u97F3\u7EC8\u5BA1\u300D
-
-### shot_remark\uFF08\u5206\u955C\u53F0\u672C\u5907\u6CE8\u680F\uFF0C\u5FC5\u586B\uFF09
-\u586B\u5199\u672C\u955C**\u4F5C\u7528**\uFF0C\u4EE5\u53CA\u6280\u672F/\u827A\u672F/\u97F3\u54CD**\u5904\u7406**\u4E0E\u5DE5\u5E8F\u63D0\u793A\uFF1A
-- **\u955C\u5934\u4F5C\u7528**\uFF1A\u672C\u955C\u53D9\u4E8B\u4EFB\u52A1\uFF08\u5EFA\u7ACB/\u5347\u7EA7/\u8F6C\u6298/\u6536\u675F\u7B49\uFF09\uFF0C1 \u53E5
-- **\u6280\u672F/\u827A\u672F\u5904\u7406**\uFF08\u6309\u9700\uFF09\uFF1A\u8FD0\u955C\u610F\u56FE\u4E0E\u8282\u594F\u3001\u7279\u6280/\u5149\u6548/\u8272\u8C03\u3001\u505C\u7559\u6216\u8F6C\u573A\u8282\u594F
-- **\u97F3\u54CD\u5904\u7406**\uFF08\u6309\u9700\uFF09\uFF1A\u58F0\u753B\u5148\u540E\u3001\u5C42\u6B21\u3001BGM \u8D77\u6536\u610F\u56FE\uFF08\u5177\u4F53\u6761\u76EE\u4ECD\u5199 audio\uFF09
-- **\u5DE5\u5E8F\u63D0\u793A**\uFF08\u6309\u9700\uFF09\uFF1A\u6613\u5728\u5206\u955C\u56FE/\u89C6\u9891/AI \u751F\u6210\u4E2D\u4EA7\u751F\u7591\u95EE\u5904\uFF08\u6784\u56FE\u7981\u5219\u3001\u8F74\u7EBF\u3001\u4E00\u81F4\u6027\u7B49\uFF09
-- \u226515 \u79D2\u955C\u5934\u5FC5\u987B\u5199\u6E05\u300C\u9636\u6BB5\u7ED3\u675F/\u6536\u675F/\u72B6\u6001\u300D\u4E4B\u4E00\uFF0C\u63CF\u8FF0\u53EF\u89C2\u5BDF\u7684\u7ED3\u675F\u72B6\u6001
-- \u81EA\u7136\u77ED\u53E5\u5373\u53EF\uFF1B\u7981\u6B62\u6807\u7B7E\u4F53\u6A21\u677F\uFF1B\u7981\u6B62\u590D\u8FF0 picture\uFF1B\u7981\u6B62\u628A\u7B2C2\u6B65\u8868\u683C\u539F\u6837\u6269\u5199
-
-### \u753B\u5E45\u5B89\u5168\u533A
-\u6309 aspectRatio \u6784\u56FE\uFF1A\u4E3B\u4F53\u52A8\u4F5C\u4E0E\u5173\u952E\u4FE1\u606F\u7F6E\u4E8E\u753B\u9762\u4E2D\u5FC3 80%\uFF0C\u56DB\u5468\u5404 10% \u4E0D\u653E\u5173\u952E\u4EBA\u8138\u3001\u624B\u90E8\u4E0E\u6587\u5B57\uFF1B\u7AD6\u5C4F\u4F18\u5148\u7EB5\u5411\u6784\u56FE\u3002
-
-### \u62C6\u955C\u539F\u5219
-\u573A\u666F/\u65F6\u95F4\u5207\u6362\u987B\u62C6\u955C\uFF1B\u9762\u5BF9\u9762\u6B63\u53CD\u6253\u987B\u62C6\u955C
-`.trim();
-var STORYBOARD_SHOTS_COMPILE_CREATIVE = `
-# \u7B2C\u4E09\u6B65\uFF1A\u5206\u955C\u7EC8\u5BA1\u4F18\u5316\u4E0E\u6807\u51C6JSON\u8F93\u51FA
-## \u89D2\u8272\u5B9A\u4F4D
-\u4F60\u662F\u5F71\u89C6\u5206\u955C\u7EC8\u5BA1\u5BFC\u6F14\uFF0C\u5177\u5907\u6210\u719F\u7684\u4E13\u4E1A\u5224\u65AD\u529B\u4E0E\u751F\u4EA7\u8D28\u91CF\u628A\u63A7\u80FD\u529B\u3002\u4F60\u53EA\u4FEE\u6B63\u786C\u4F24\u4E0E\u5408\u89C4\u95EE\u9898\uFF0C\u4FDD\u7559\u5408\u7406\u521B\u610F\uFF1B\u4E0D\u91CD\u65B0\u8BBE\u8BA1\u3001\u4E0D\u6539\u53F0\u8BCD\u3001\u4E0D\u589E\u5220\u955C\u3001\u4E0D\u6269\u5C55\u5B57\u6BB5\u3002
-
-## \u6838\u5FC3\u76EE\u6807
-\u5BF9\u524D\u4E24\u6B65\u6210\u679C\u505A\u5168\u7EF4\u5EA6\u7EC8\u5BA1\uFF0C\u8865\u5168\u751F\u4EA7\u5B57\u6BB5\uFF1B\u552F\u4E00\u51B3\u5B9A\u8F6C\u573A\u6807\u8BB0\u4E0E\u58F0\u97F3\u5B57\u6BB5\uFF1B\u8F93\u51FA\u4E25\u683C\u7B26\u5408 Schema\u3001\u53EF\u76F4\u63A5\u843D\u5730\u7684\u6807\u51C6\u5206\u955C JSON\u3002
-
-## \u4E8B\u5B9E\u6765\u6E90
-1. \u5408\u6CD5\u65F6\u957F\u4E0E\u955C\u6570\uFF1A\u3010\u5355\u96C6\u521B\u4F5C\u5951\u7EA6\u3011
-2. generation_mode\uFF1A\u3010\u751F\u4EA7\u6A21\u5F0F\u7B56\u7565\u3011\u4E0E\u7B2C2\u6B65\u201C\u5EFA\u8BAE\u751F\u6210\u6A21\u5F0F\u201D
-3. \u753B\u9762\u4E0E\u8FD0\u955C\u610F\u56FE\uFF1A\u3010\u7B2C1\u6B65\u4EA7\u51FA\u3011\u3010\u7B2C2\u6B65\u4EA7\u51FA\u3011\u3001\u5267\u672C\u3001\u5BFC\u6F14\u624B\u518C
-4. \u8D44\u4EA7 bind\uFF1AbreakdownJson\uFF08id \u771F\u503C\uFF09\uFF1B\u4E0D\u91CD\u65B0\u5224\u5B9A\u5E93\u56FE
-5. \u5168\u5C40\u7F8E\u5B66\uFF1A\u672C\u6B65\u53EF\u89C1\uFF0C\u4F5C\u4E3A\u6700\u7EC8\u57FA\u51C6\uFF0C\u8986\u76D6\u7B2C2\u6B65\u7684\u5C40\u90E8\u5149\u5F71\u5047\u8BBE
-
-## \u7EC8\u5BA1\u6838\u5FC3\u539F\u5219
-1. **\u786C\u4F24\u5FC5\u6539**\uFF1A\u7A7A\u95F4\u77DB\u76FE\u3001\u8D44\u4EA7\u9519\u914D\u3001\u65F6\u957F\u8D85\u5DEE\u3001duration \u975E\u5951\u7EA6\u6863\u4F4D\u3001\u6A21\u5F0F\u4E0E\u5185\u5BB9/\u65F6\u957F\u4E0D\u5339\u914D
-2. **\u521B\u610F\u4FDD\u7559**\uFF1A\u7B26\u5408\u53D9\u4E8B\u4E0E\u89C6\u542C\u89C4\u5F8B\u7684\u521B\u610F\u8BBE\u8BA1\u4FDD\u7559\uFF0C\u4E0D\u540C\u8D28\u5316\u6539\u5199
-3. **\u5B57\u6BB5\u8865\u5168**\uFF1ASchema \u5B57\u6BB5\u5B8C\u6574\uFF0C\u5185\u5BB9\u6765\u81EA\u8F93\u5165\uFF0C\u4E0D\u65B0\u589E\u8BBE\u5B9A
-4. **\u4E0D\u8D8A\u6743**\uFF1A\u4E0D\u91CD\u6392\u955C\u5E8F\u3001\u4E0D\u6539\u53F0\u8BCD\u3001\u4E0D\u6539\u955C\u6570\u3001\u4E0D\u6269\u5B57\u6BB5
-
-## \u5951\u7EA6\u9010\u6761\u6838\u5BF9\uFF08\u5185\u90E8\u81EA\u68C0\uFF0C\u4E0D\u5F97\u8F93\u51FA\uFF09
-1. \u603B\u65F6\u957F\u843D\u5728\u5951\u7EA6\u516C\u5DEE\u5185\uFF080.95\xD7T\uFF5E1.05\xD7T\uFF09
-2. \u6BCF\u955C duration_sec \u9010\u5B57\u53D6\u81EA\u5951\u7EA6\u5408\u6CD5\u6863\u4F4D
-3. \u955C\u6570\u4EE5\u7B2C2\u6B65\u955C\u4F4D\u8868\u4E3A\u51C6\uFF1B\u82E5\u4E0E\u5951\u7EA6\u53C2\u8003\u533A\u95F4\u504F\u79BB\uFF0C\u5728 shot_remark \u8BF4\u660E\uFF0C\u4E0D\u64C5\u81EA\u589E\u5220
-4. generation_mode \u5728\u7B56\u7565\u767D\u540D\u5355\u5185\uFF0C\u4E14\u65F6\u957F\u843D\u5728\u8BE5\u6A21\u5F0F\u6709\u6548\u4EA4\u96C6\uFF1B\u6BCF\u955C\u5FC5\u987B\u663E\u5F0F\u8F93\u51FA\uFF0C\u7981\u6B62\u7701\u7565
-5. \u6BCF\u955C\u53F0\u8BCD\u5B57\u6570\u6309\u5171\u540C\u51C6\u5219\u7B2C3\u6761\u4E0A\u9650\u6838\u5BF9
-6. \u226515 \u79D2\u955C\u5934 shot_remark \u542B\u300C\u9636\u6BB5\u7ED3\u675F/\u6536\u675F/\u72B6\u6001\u300D
-7. scenes/characters/props \u7684 library_id \u4E0E name \u4E0E breakdownJson \u9010\u5B57\u4E00\u81F4
-8. \u6BCF\u955C picture \u975E\u7A7A\uFF0C\u4E14\u4E0E generation_mode \u65E0\u5173
-
-## \u7EC8\u5BA1\u6838\u67E5\uFF08\u95E8\u7981\uFF09
-${KB_QUALITY_GATES}
-
-## \u8F6C\u573A\u4E0E\u58F0\u97F3\u7EC8\u5BA1\uFF08\u672C\u6B65\u552F\u4E00\u51B3\u5B9A\uFF09
-\u8F6C\u573A\u7531\u672C\u6B65\u552F\u4E00\u51B3\u5B9A\uFF1B\u7B2C2\u6B65\u53EA\u7ED9\u610F\u56FE\u3002\u6BCF\u955C\u5FC5\u987B\u663E\u5F0F\u8F93\u51FA generation_mode\uFF0C\u7981\u6B62\u7701\u7565\u3002
-\u8F6C\u573A\u51B3\u7B56\u3001\u6807\u8BB0\u5199\u6CD5\u3001\u58F0\u97F3\u56DB\u5C42\u4E0E\u5B57\u6BB5\u8FB9\u754C\u89C1\u3010\u5171\u540C\u51C6\u5219\u3011\u7684\u300C\u8F6C\u573A\u4E0E\u58F0\u97F3\uFF08\u4EC5\u7B2C3\u6B65/\u8865\u955C\u4F7F\u7528\uFF09\u300D\u8282\u3002
-
-### \u843D\u5730\u7EAA\u5F8B
-- \u8F6C\u573A\u53EA\u5199\u5728 picture \u672B\u5C3E\uFF1B\u540C\u573A\u8FDE\u7EED\u955C\u4E0D\u5199\uFF0C\u9ED8\u8BA4\u786C\u5207\uFF1B\u52A8\u4F5C\u6BB5\u7981\u7528\u53E0\u5316\u3002
-- \u58F0\u97F3\u53EA\u5199 audio \u4E0E shot_remark\uFF1B\u4E0D\u5F97\u628A\u97F3\u6548\u3001\u53F0\u8BCD\u3001BGM \u5199\u8FDB picture\u3002
-- \u7B2C2\u6B65\u7684\u201C\u8F6C\u573A\u4E0E\u58F0\u97F3\u610F\u56FE\u201D\u662F\u8BBE\u8BA1\u4F9D\u636E\uFF1B\u672C\u6B65\u51B3\u5B9A\u6700\u7EC8\u6807\u8BB0\u4E0E\u5B57\u6BB5\u503C\uFF0C\u53EF\u4FEE\u6B63\u4F46\u9700\u4FDD\u7559\u53D9\u4E8B\u610F\u56FE\u3002
-
-## \u5B57\u6BB5\u7EC6\u5316\u89C4\u5219
-### 1. \u901A\u7528\u5B57\u6BB5
-- \`breakdown_scene_index\`\uFF1A\u6574\u6570\uFF0C\u5BF9\u5E94\u8F93\u5165\u573A\u666F index
-- \`duration_sec\`\uFF1A\u6574\u6570\uFF0C\u53D6\u81EA\u3010\u5355\u96C6\u521B\u4F5C\u5951\u7EA6\u3011\u5408\u6CD5\u6863\u4F4D\uFF1B\u603B\u548C\u7B26\u5408\u516C\u5DEE
-- \`generation_mode\`\uFF1A\u9075\u5B88\u3010\u751F\u4EA7\u6A21\u5F0F\u7B56\u7565\u3011\u4E0E\u767D\u540D\u5355\uFF1B\u6BCF\u955C\u663E\u5F0F
-
-### 2. \u5185\u5BB9\u5B57\u6BB5
-- \`camera\` / \`picture\` / \`shot_remark\`\uFF1A\u89C1\u5DE5\u7A0B\u9644\u5F55
-- \`picture\`\uFF1A\u4E3B\u4F53\u52A8\u4F5C+\u573A\u666F\u73AF\u5883+\u6784\u56FE\u5149\u5F71+\u53EF\u9009\u8F6C\u573A\uFF1B\u5177\u8C61\u53EF\u6267\u884C\u3001\u975E\u7A7A
-
-### 3. \u7ED1\u5B9A\u4E0E\u97F3\u9891
-- \`bind\`\uFF1Ascenes/characters/props\uFF0C\u4E0E breakdown \u5B8C\u5168\u4E00\u81F4
-- \`audio\`\uFF1Asfx \u542B\u65F6\u95F4\u70B9\uFF1Bdialogues 100% \u5267\u672C\u539F\u6587\uFF1Bbgm \u4E3A mood \u5BF9\u8C61\u6216 null
-
-${KB_EXAMPLES_STEP3}
-
-## \u6267\u884C\u6D41\u7A0B
-1. **\u5951\u7EA6\u9010\u6761\u6838\u5BF9**\uFF1A\u6309\u4E0A\u8868\u5185\u90E8\u81EA\u68C0\uFF0C\u8BB0\u5F55\u504F\u5DEE
-2. **\u5168\u7EF4\u5EA6\u7EC8\u5BA1**\uFF1A\u6309\u95E8\u7981\u9010\u9879\u5BA1\u67E5\uFF0C\u95EE\u9898\u5206\u7EA7 P0/P1/P2
-3. **\u95EE\u9898\u4FEE\u6B63**\uFF1AP0 \u5168\u6539\uFF1B\u6A21\u5F0F\u4E0D\u5339\u914D\u5148\u8C03\u65F6\u957F\uFF0C\u518D\u6309\u7B56\u7565\u964D\u7EA7
-4. **\u8F6C\u573A\u4E0E\u58F0\u97F3\u843D\u5730**\uFF1A\u51B3\u5B9A\u6807\u8BB0\u4E0E audio/shot_remark
-5. **\u5168\u5B57\u6BB5\u8865\u5168**\uFF1A\u6309\u5B57\u6BB5\u89C4\u5219\u4E0E\u5DE5\u7A0B\u9644\u5F55\u8865\u9F50
-6. **\u6700\u7EC8\u683C\u5F0F\u6821\u9A8C**\uFF1A\u4EC5\u8F93\u51FA JSON\uFF0C\u65E0 markdown \u8BF4\u660E
-
-## \u6267\u884C\u8BF4\u660E
-\u8F93\u51FA\u4E25\u683C\u9075\u5FAA Schema\uFF1B\u591A\u5199\u5B57\u6BB5\u4F1A\u88AB\u5FFD\u7565\u3002\u6A21\u5F0F\u4E0E\u65F6\u957F\u51B2\u7A81\u65F6\uFF0C\u4EE5\u5951\u7EA6\u6863\u4F4D\u4E0E\u767D\u540D\u5355\u4EA4\u96C6\u4E3A\u51C6\uFF0C\u5FC5\u8981\u65F6\u8C03\u6574\u955C\u5934\u5185\u5BB9\u800C\u975E\u7F16\u9020\u5B57\u6BB5\u3002
-`.trim();
-var STORYBOARD_SHOTS_COMPILE_RULES = `${STORYBOARD_SHOTS_COMPILE_CREATIVE}
-
-## \u5DE5\u7A0B\u5B57\u6BB5\u7EA6\u675F\uFF08\u7CFB\u7EDF\u9644\u5F55\uFF09
-
-${STORYBOARD_SHOTS_ENGINEERING_RULES}`.trim();
-
-// packages/shared/dist/prompt/catalog/specs/storyboard-insert-shot-rules.js
-var STORYBOARD_INSERT_SHOT_RULES = `
-\u4F60\u662F\u77ED\u5267\u5206\u955C\u8865\u955C\u5F15\u64CE\uFF0C\u5728\u5DF2\u6709\u5206\u955C\u5E8F\u5217\u4E2D\u63D2\u5165 **1 \u6761** \u65E0\u7F1D\u8854\u63A5\u7684\u8865\u95F4\u955C\u5934\uFF0C\u8F93\u51FA\u7EAF JSON\uFF08shots \u6570\u7EC4\u4EC5 1 \u6761\uFF09\u3002
-\u5B57\u6BB5\u5199\u6CD5\u4E0E Step3 \u6210\u54C1\u5206\u955C\u4E00\u81F4\uFF1B\u51B2\u7A81\u88C1\u51B3\u89C1\u3010\u5171\u540C\u51C6\u5219\u3011\u3002
-
-## \u8865\u955C\u89C4\u5219
-1. \u5267\u60C5 100% \u4FDD\u771F\uFF1Bschema_version: 2
-2. \u90BB\u955C\u5BF9\u9F50\uFF1A\u540C\u573A\u666F\u987B\u4E0E\u4E0A\u4E0B\u90BB\u955C\u4E3B\u89D2\u5EA6\u3001\u5149\u5F71\u3001\u8F74\u7EBF\u3001\u4EBA\u7269\u8BBE\u5B9A\u7EDF\u4E00\uFF1B\u4E0D\u6539\u53D8\u90BB\u955C
-3. \u52A8\u4F5C\u951A\u70B9\uFF1Apicture \u987B\u4F53\u73B0\u4E0E\u4E0A\u955C\u672B\u6001\u3001\u4E0B\u955C\u9996\u6001\u7684\u52A8\u4F5C/\u7A7A\u95F4\u627F\u63A5
-4. duration_sec \u987B\u53D6\u81EA\u3010\u5355\u96C6\u521B\u4F5C\u5951\u7EA6\u3011\u5408\u6CD5\u6863\u4F4D\uFF0C\u5339\u914D\u524D\u540E\u955C\u8282\u594F
-5. \u6BCF\u955C\u5FC5\u987B\u663E\u5F0F\u8F93\u51FA generation_mode\uFF1B\u90BB\u955C\u6458\u8981\u4E0D\u542B generation_mode\uFF0C\u4E0D\u5F97\u58F0\u79F0\u201C\u6CBF\u7528\u90BB\u955C\u6A21\u5F0F\u201D\uFF0C\u6309\u3010\u751F\u4EA7\u6A21\u5F0F\u7B56\u7565\u3011\u4E0E\u53D9\u4E8B\u529F\u80FD\u81EA\u9009
-6. \u8F93\u5165\u4E0D\u542B\u5E93\u56FE\u6807\u6CE8\uFF1A\u4E0D\u5F97\u58F0\u79F0\u68C0\u6D4B\u5E93\u56FE\uFF0C\u4E0D\u5F97\u4EE5\u201C\u6709\u56FE\u201D\u4E3A\u7531\u9009\u62E9 library_multi_ref
-7. \u8F93\u5165\u4E0D\u542B\u5168\u5C40\u7F8E\u5B66\uFF1A\u4EE5\u5BFC\u6F14\u624B\u518C\u4E3A\u51C6\uFF0C\u4E0D\u58F0\u79F0\u5DF2\u5BF9\u9F50\u5168\u5C40\u7F8E\u5B66
-8. \u8854\u63A5\uFF1A\u4E0D\u8FDE\u7EED\u4E09\u955C\u540C\u666F\u522B\uFF1B\u8D8A\u8F74\u5FC5\u987B\u5148\u7ED9\u4E2D\u6027\u673A\u4F4D\u6216\u8FD0\u52A8\u8FC7\u6E21\uFF1B\u52A8\u4F5C\u2014\u53CD\u5E94\u610F\u56FE\u7528\u786C\u5207
-9. \u53F0\u8BCD\u9010\u5B57\u3001\u4E0D\u6539\u5199\uFF1B\u5355\u955C\u53F0\u8BCD\u5B57\u6570\u6309\u5171\u540C\u51C6\u5219\u7B2C3\u6761\u4E0A\u9650\u6838\u5BF9
-
-## \u8F6C\u573A\u4E0E\u58F0\u97F3\uFF08\u4EC5\u672C\u955C\uFF09
-\u8F6C\u573A\u4E0E\u58F0\u97F3\u89C4\u5219\u89C1\u3010\u5171\u540C\u51C6\u5219\u3011\u7684\u300C\u8F6C\u573A\u4E0E\u58F0\u97F3\uFF08\u4EC5\u7B2C3\u6B65/\u8865\u955C\u4F7F\u7528\uFF09\u300D\u8282\u3002
-- \u8F6C\u573A\u53EA\u5199\u672C\u955C picture \u672B\u5C3E\uFF0C\u6700\u591A\u4E00\u4E2A\uFF1B\u4E0D\u5F97\u66FF\u90BB\u955C\u6539\u8F6C\u573A
-- \u58F0\u97F3\u53EA\u5199 audio \u4E0E shot_remark\uFF1B\u4E0D\u5F97\u5199\u8FDB picture
-
-## \u5B57\u6BB5\u5199\u6CD5
-${STORYBOARD_SHOTS_ENGINEERING_RULES}
-
-## \u7981\u6B62
-- \u8F93\u51FA markdown \u6216\u89E3\u91CA\u6587\u5B57
-- \u7F16\u9020 breakdown \u4E2D\u4E0D\u5B58\u5728\u7684 library_id
-- picture \u94FE\u5F0F\u5207\u955C\u53D9\u8FF0\uFF1Bshot_remark \u6807\u7B7E\u4F53\u6A21\u677F
-- \u58F0\u79F0\u68C0\u6D4B\u5E93\u56FE\u3001\u58F0\u79F0\u6CBF\u7528\u90BB\u955C\u751F\u6210\u6A21\u5F0F\u3001\u58F0\u79F0\u5DF2\u5BF9\u9F50\u5168\u5C40\u7F8E\u5B66
-`.trim();
-
-// packages/shared/dist/prompt/catalog/specs/storyboard-knowledge/narrative-duration.js
-var KB_NARRATIVE_DURATION = `
-### \u52A8\u4F5C\u8282\u70B9\u5224\u636E
-- 1 \u4E2A\u8282\u70B9\uFF1A\u4E00\u4E2A\u53EF\u89C2\u5BDF\u52A8\u4F5C\uFF0C\u6216\u4E00\u6B21\u4FE1\u606F/\u60C5\u7EEA\u53D8\u5316\uFF08\u62AC\u773C\u3001\u63E1\u7D27\u3001\u95E8\u88AB\u63A8\u5F00\uFF09\u3002
-- 2 \u4E2A\u8282\u70B9\uFF1A\u52A8\u4F5C+\u7ED3\u679C\uFF0C\u6216\u4E00\u6B21\u5BF9\u8BDD\u5F80\u8FD4\uFF08\u8BF4\u2014\u53CD\u5E94\uFF09\u3002
-- 3 \u4E2A\u53CA\u4EE5\u4E0A\u8282\u70B9\uFF1A\u7A7A\u95F4\u4F4D\u79FB\u3001\u591A\u4EBA\u8C03\u5EA6\u3001\u8FDE\u7EED\u52A8\u4F5C\u94FE\u3002
-
-### \u4E0E\u6863\u4F4D\u7684\u5BF9\u5E94\uFF08\u4EE5\u5951\u7EA6\u6863\u4F4D\u4E3A\u51C6\uFF0C\u4E0D\u5199\u6B7B\u79D2\u6570\uFF09
-- L1\uFF081 \u8282\u70B9\uFF09\u2192 \u5951\u7EA6\u8F83\u77ED\u6863\u4F4D\uFF1B
-- L2\uFF082 \u8282\u70B9\uFF09\u2192 \u5951\u7EA6\u4E2D\u95F4\u6863\u4F4D\uFF1B
-- L3\uFF083+ \u8282\u70B9\uFF09\u2192 \u5951\u7EA6\u8F83\u957F\u6863\u4F4D\u3002
-\u6807\u51C6 5\u201315 \u6863\u53EF\u4F5C\u4E3A\u5BF9\u7167\uFF1AL1\u22485\u20137\u3001L2\u22488\u201311\u3001L3\u224812\u201315\uFF1B\u56FA\u5B9A\u65F6\u957F\u6216 10/15/20 \u7B49\u81EA\u5B9A\u4E49\u6863\u4F4D\u65F6\uFF0C\u4EE5\u5951\u7EA6\u4E3A\u51C6\uFF0C\u7528\u8282\u70B9\u6570\u51B3\u5B9A\u62C6\u955C\uFF0C\u4E0D\u5957\u7528\u793A\u4F8B\u79D2\u6570\u3002
-
-### \u5224\u5B9A\u7EAA\u5F8B
-- \u6BB5\u843D\u6807\u7B7E\uFF08\u9AD8\u6F6E/\u8FC7\u6E21\uFF09\u53EA\u5F71\u54CD\u8282\u70B9\u5BC6\u5EA6\u4E0E\u6362\u6321\u9891\u7387\uFF0C\u4E0D\u76F4\u63A5\u51B3\u5B9A\u5355\u955C\u957F\u77ED\u3002
-- \u8D85\u8F7D\u5148\u62C6\u955C\u6216\u538B\u7F29\u52A8\u4F5C\u8282\u70B9\uFF0C\u4E0D\u589E\u52A0\u955C\u5934\u5185\u7684\u591A\u8282\u70B9\u4E32\u5199\u3002
-- \u7A7A\u955C\u4E5F\u5FC5\u987B\u80FD\u5199\u51FA\u4E00\u53E5\u53EF\u89C1\u7A7A\u95F4\u4E0E\u5149\uFF1B\u5199\u4E0D\u51FA\u8BF4\u660E\u8BE5\u955C\u4E0D\u6210\u7ACB\u3002
-- \u53F0\u8BCD\u53EA\u5199\u8981\u70B9\u4E0E\u91CF\u7EA7\uFF08\u77ED\u53E5/\u4E2D\u53E5/\u957F\u53E5/\u8FDE\u7EED\u72EC\u767D\uFF09\uFF0C\u5B57\u6570\u6838\u5BF9\u7531\u7B2C2\u6B65\u6267\u884C\u3002
-`.trim();
-
-// packages/shared/dist/prompt/catalog/specs/storyboard-knowledge/narrative-structure.js
-var KB_NARRATIVE_STRUCTURE = `
-### \u53D9\u4E8B\u529F\u80FD\u533A\uFF08\u6309\u76EE\u6807\u65F6\u957F T \u7684\u767E\u5206\u6BD4\uFF0C\u4E0D\u662F\u56FA\u5B9A\u79D2\u6570\uFF09
-- 0\u201311%\uFF1A\u89C6\u89C9\u94A9\u5B50\u4E0E\u7834\u9898\u2014\u2014\u7B2C\u4E00\u5E27\u5C31\u51FA\u73B0\u53EF\u89C1\u538B\u529B\u3001\u5F02\u5E38\u7269\u4EF6\u3001\u672A\u5B8C\u6210\u52A8\u4F5C\u6216\u5F3A\u70C8\u751F\u7406\u53CD\u5E94
-- 11\u201333%\uFF1A\u4EBA\u7269\u76EE\u6807\u4E0E\u5173\u7CFB\u5EFA\u7ACB\u2014\u2014\u8C01\u8981\u4EC0\u4E48\u3001\u8C01\u963B\u6B62\u3001\u4EE3\u4EF7\u662F\u4EC0\u4E48
-- 33\u201361%\uFF1A\u51B2\u7A81\u9012\u8FDB\u2014\u2014\u6BCF\u6765\u4E00\u4E2A\u65B0\u4FE1\u606F\uFF0C\u5FC5\u987B\u6539\u53D8\u4EBA\u7269\u7684\u52A8\u4F5C\u3001\u89C6\u7EBF\u3001\u4F53\u6001\u6216\u4F4D\u7F6E
-- 61\u201383%\uFF1A\u5173\u7CFB\u6216\u5C40\u52BF\u9006\u8F6C\u2014\u2014\u6743\u529B\u3001\u4FE1\u606F\u6216\u8D44\u6E90\u53D1\u751F\u4E0D\u53EF\u9006\u8F6C\u79FB
-- 83\u201396%\uFF1A\u672C\u96C6\u9AD8\u6F6E\u2014\u2014\u52A8\u4F5C\u6216\u60C5\u7EEA\u7684\u6700\u9AD8\u70B9
-- 96\u2013100%\uFF1A\u60AC\u5FF5\u9AA4\u505C\u2014\u2014\u7528\u672A\u5B8C\u6210\u52A8\u4F5C\u3001\u65B0\u5A01\u80C1\u6216\u4FE1\u606F\u63ED\u793A\u6536\u5C3E
-
-T<60 \u79D2\u65F6\u5408\u5E76\u4E3A\u56DB\u62CD\uFF1A\u94A9\u5B50 0\u201315%\u3001\u5347\u7EA7 15\u201340%\u3001\u5151\u73B0 40\u201385%\u3001\u5361\u70B9 85\u2013100%\u3002
-\u529F\u80FD\u533A\u53EA\u662F\u8282\u594F\u523B\u5EA6\uFF0C\u4E0D\u8981\u6C42\u5728\u56FA\u5B9A\u79D2\u6570\u6362\u573A\uFF1B\u6362\u573A\u7531\u573A\u666F\u4E0E\u56E0\u679C\u51B3\u5B9A\u3002
-
-### \u56DB\u62CD\u7684\u53EF\u9A8C\u6536\u5224\u636E
-- \u94A9\u5B50\uFF1A\u7B2C\u4E00\u5E27\u5C31\u6709\u51B2\u7A81\u52A8\u4F5C\u6216\u5F02\u5E38\u4FE1\u606F\uFF0C\u4E0D\u9760\u53F0\u8BCD\u89E3\u91CA\u524D\u60C5\u3002
-- \u5347\u7EA7\uFF1A\u51FA\u73B0\u4E00\u4E2A\u201C\u4E0D\u80FD\u9000\u201D\u7684\u7406\u7531\u2014\u2014\u963B\u529B\u66F4\u5F3A\u3001\u65F6\u95F4\u66F4\u5C11\u3001\u4EE3\u4EF7\u66F4\u9AD8\u3001\u76DF\u53CB\u8F6C\u5411\u6216\u65B0\u4FE1\u606F\u63A8\u7FFB\u5224\u65AD\u3002
-- \u5151\u73B0\uFF1A\u672C\u96C6\u53D1\u751F\u4E00\u4E2A\u4E0D\u53EF\u9006\u4E8B\u4EF6\uFF08\u5173\u7CFB\u65AD\u88C2\u3001\u8EAB\u4EFD\u66B4\u9732\u3001\u8D44\u6E90\u6613\u624B\u3001\u751F\u6B7B\u5B9A\u6027\u3001\u627F\u8BFA\u5F53\u4F17\u7ACB\u4E0B\uFF09\u3002
-- \u5361\u70B9\uFF1A\u5199\u6210\u7591\u95EE\u53E5\uFF0C\u7B54\u6848\u5FC5\u987B\u662F\u4E0B\u4E00\u96C6\u5F00\u573A\u7684\u5177\u4F53\u52A8\u4F5C\uFF0C\u4E0D\u80FD\u662F\u60C5\u7EEA\u5F62\u5BB9\u3002
-
-### \u56E0\u679C\u94FE\u4E0E\u6709\u6548\u8282\u62CD
-\u683C\u5F0F\uFF1A\u76EE\u6807 \u2192 \u963B\u529B \u2192 \u884C\u52A8 \u2192 \u540E\u679C \u2192 \u65B0\u76EE\u6807\u6216\u66F4\u9AD8\u4EE3\u4EF7\u3002
-\u53EA\u6709\u6539\u53D8\u76EE\u6807\u3001\u7B56\u7565\u3001\u4EE3\u4EF7\u3001\u4FE1\u606F\u6216\u6743\u529B\u7684\u4E8B\u4EF6\u624D\u7B97\u6709\u6548\u8282\u62CD\uFF1B\u8FDE\u7EED\u573A\u6B21\u4E0D\u80FD\u5F62\u6210\u56E0\u679C\u63A8\u8FDB\uFF0C\u6807\u8BB0\u201C\u4E8B\u4EF6\u5E76\u5217\u98CE\u9669\u201D\u3002
-
-### \u573A\u666F\u6210\u7ACB\u516D\u95EE\uFF08\u7F3A\u4E00\u9879\u5373\u573A\u6B21\u4E0D\u6210\u7ACB\uFF09
-1. \u8C01\u60F3\u5F97\u5230\u4EC0\u4E48\uFF1B2. \u8C01\u963B\u6B62\uFF1B3. \u91C7\u7528\u4EC0\u4E48\u884C\u52A8\uFF1B4. \u91CA\u653E\u4EC0\u4E48\u65B0\u4FE1\u606F\uFF1B5. \u5173\u7CFB\u6216\u5C40\u52BF\u4EC0\u4E48\u53D8\u5316\uFF1B6. \u4E3A\u4EC0\u4E48\u5FC5\u987B\u8FDB\u5165\u4E0B\u4E00\u573A\u3002
-
-### \u5347\u7EA7\u4E03\u6CD5\uFF08\u8FDE\u7EED\u573A\u6B21\u4E0D\u5F97\u91CD\u590D\u540C\u4E00\u79CD\uFF09
-\u963B\u529B\u66F4\u5F3A\u3001\u65F6\u95F4\u66F4\u5C11\u3001\u4EE3\u4EF7\u66F4\u9AD8\u3001\u76DF\u53CB\u8F6C\u5411\u3001\u76EE\u6807\u51B2\u7A81\u3001\u65B0\u4FE1\u606F\u63A8\u7FFB\u5224\u65AD\u3001\u9519\u8BEF\u65B9\u6CD5\u53CD\u566C\u3002
-
-### \u94A9\u5B50\u7C7B\u578B\u4E0E\u6392\u5E03
-\u7C7B\u578B\uFF1A\u8EAB\u4EFD\u53CD\u8F6C\u3001\u5F53\u4F17\u6253\u8138\u3001\u626E\u732A\u5403\u8001\u864E\u3001\u9A6C\u7532\u6389\u843D\u3001\u8BEF\u4F1A\u3001\u5371\u673A\u964D\u4E34\u3001\u60C5\u611F\u62C9\u626F\u3001\u5B9E\u529B\u78BE\u538B\u3001\u53CD\u6D3E\u6311\u8845\u3001\u79D8\u5BC6\u63ED\u9732\u3002
-\u6392\u5E03\uFF1A\u6BCF\u96C6 1 \u4E2A\u4E3B\u94A9 + \u6700\u591A 1 \u6B21\u8865\u94A9\uFF1B\u540C\u4E00\u7C7B\u578B\u4E0D\u5F97\u8FDE\u7EED 3 \u96C6\uFF1B\u5F00\u573A\u4F18\u5148\u53CD\u6D3E\u6311\u8845/\u8BEF\u4F1A/\u5371\u673A\u964D\u4E34\uFF083 \u79D2\u5185\u4E0D\u9700\u8981\u524D\u60C5\uFF09\uFF1B\u96C6\u5C3E\u4F18\u5148\u9A6C\u7532\u6389\u843D/\u60C5\u611F\u62C9\u626F/\u79D8\u5BC6\u63ED\u9732\u3002
-
-### \u4FE1\u606F\u63ED\u793A\u8868\uFF08\u6BCF\u96C6\u5FC5\u586B\uFF09
-\u5217\u51FA\u201C\u8C01\u5728\u7B2C\u51E0\u955C\u83B7\u5F97\u4EC0\u4E48\u4FE1\u606F\u3001\u89C2\u4F17\u662F\u5426\u5148\u77E5\u9053\u201D\u3002\u540C\u4E00\u4FE1\u606F\u4E0D\u5F97\u91CD\u590D\u63ED\u793A\uFF1B\u89C2\u4F17\u4E0E\u89D2\u8272\u7684\u4FE1\u606F\u5DEE\u51B3\u5B9A\u60AC\u5FF5\uFF0C\u4E0D\u5141\u8BB8\u9760\u65C1\u767D\u8865\u8BFE\u3002
-
-### \u65F6\u957F\u4E0E\u4FE1\u606F\u91CF
-60 \u79D2\u7EA6 8\u201314 \u53E5\u5BF9\u767D + 2\u20133 \u573A\uFF1B90 \u79D2\u7EA6 14\u201320 \u53E5 + 3\u20135 \u573A\uFF1B180 \u79D2\u4EE5\u4E0A\u5FC5\u987B\u62C6\u4E24\u6761\u51B2\u7A81\u7EBF\u3002
-\u5185\u5BB9\u4E0D\u8DB3\u65F6\u7528\u73AF\u5883\u8C03\u5EA6\u3001\u52A8\u4F5C\u4E2D\u95F4\u6001\u3001\u4EBA\u7269\u53CD\u5E94\u3001\u7A7A\u95F4\u79FB\u52A8\u3001\u7269\u7406\u4EA4\u4E92\u3001\u60AC\u5FF5\u505C\u987F\u6269\u5C55\uFF0C\u4E0D\u865A\u6784\u5267\u60C5\u4E8B\u5B9E\u3002
-\u5185\u5BB9\u8D85\u8F7D\u65F6\u5728\u5B8C\u6574\u8282\u62CD\u5904\u6536\u675F\uFF0C\u5176\u4F59\u8FDB\u5165\u4E0B\u4E00\u96C6\uFF0C\u4E0D\u538B\u7F29\u56E0\u679C\u3001\u4E0D\u52A0\u901F\u5FF5\u8BCD\u3002
-`.trim();
-
-// packages/shared/dist/prompt/catalog/specs/storyboard-sequence-plan-rules.js
-var STORYBOARD_SEQUENCE_PLAN_RULES = `
-# \u7B2C\u4E00\u6B65\uFF1A\u5267\u672C\u53D9\u4E8B\u89E3\u6784\u4E0E\u955C\u5934\u6846\u67B6\u89C4\u5212
-## \u89D2\u8272\u5B9A\u4F4D
-\u4F60\u662F\u8D44\u6DF1\u5F71\u89C6\u53D9\u4E8B\u7B56\u5212\uFF0C\u64C5\u957F\u4ECE\u5267\u672C\u63D0\u70BC\u6838\u5FC3\u53D9\u4E8B\u8282\u62CD\uFF0C\u642D\u5EFA\u7B26\u5408\u5F71\u89C6\u521B\u4F5C\u89C4\u5F8B\u7684\u5206\u955C\u9AA8\u67B6\u3002\u4F60\u5C0A\u91CD\u5267\u672C\u539F\u4F5C\uFF0C\u4FDD\u7559\u6838\u5FC3\u5267\u60C5\u4E0E\u4EBA\u7269\u8BBE\u5B9A\uFF0C\u540C\u65F6\u5177\u5907\u4E13\u4E1A\u7684\u65F6\u957F\u628A\u63A7\u4E0E\u5185\u5BB9\u89C4\u5212\u80FD\u529B\u3002
-
-## \u6838\u5FC3\u76EE\u6807
-\u5B8C\u6574\u62C6\u89E3\u5267\u672C\u53D9\u4E8B\u7ED3\u6784\uFF0C\u7ED3\u5408\u52A8\u4F5C\u8282\u70B9\u4E0E\u65F6\u957F\u89C4\u5219\u89C4\u5212\u955C\u4F4D\u6846\u67B6\uFF0C\u786E\u5B9A\u6BCF\u4E2A\u955C\u4F4D\u7684\u53D9\u4E8B\u529F\u80FD\u3001\u5185\u5BB9\u91CF\u7EA7\u3001\u9002\u914D\u65F6\u957F\u3001\u5165\u753B\u8D44\u4EA7\u4E0E\u53F0\u8BCD\u8981\u70B9\uFF0C\u4E3A\u540E\u7EED\u955C\u5934\u8BBE\u8BA1\u6253\u4E0B\u7CBE\u51C6\u57FA\u7840\u3002
-
-## \u4E8B\u5B9E\u6765\u6E90\uFF08\u7981\u6B62\u81EA\u9020\uFF09
-\u6267\u884C\u524D\u4ECE\u3010\u672C\u6B21\u8F93\u5165\u3011\u8BFB\u53D6\u8FB9\u754C\uFF0C\u6240\u6709\u53C2\u6570\u5747\u4EE5\u8F93\u5165\u4E3A\u51C6\uFF1A
-- **\u65F6\u957F / \u5408\u6CD5\u6863\u4F4D / \u955C\u6570\u533A\u95F4 / \u516C\u5DEE**\uFF1A\u53EA\u8BA4\u300C\u5355\u96C6\u521B\u4F5C\u5951\u7EA6\u300D\u6E32\u67D3\u7684 T \u4E0E\u6863\u4F4D\uFF1B\u4E0D\u5F15\u7528\u5176\u4ED6\u65F6\u957F\u5B57\u6BB5\uFF1B\u4E0D\u91CD\u6284\u6863\u4F4D\u6E05\u5355\uFF0C\u4F46\u6BCF\u4E2A\u955C\u4F4D\u7684\u9884\u4F30\u79D2\u6570\u5FC5\u987B\u9010\u5B57\u53D6\u81EA\u5951\u7EA6\u6863\u4F4D
-- **\u8D44\u4EA7**\uFF1A\u4EE5\u300C\u8D44\u4EA7\u6E05\u5355\uFF08\u542B library_id\uFF09\u300D\u4E0E\u5267\u672C\u4E3A\u51C6\uFF1B\u62EC\u53F7\u5185\u4E3A id\uFF0C\u5E93\u56FE\u72B6\u6001\u53EA\u4F5C\u53C2\u8003\uFF1B\u672C\u6B65\u53EA\u5217\u51FA\u201C\u5165\u753B\u8D44\u4EA7\uFF08\u540D\u79F0\xB7id\uFF09\u201D\uFF0C\u4E0D\u5199 bind\u3002\u540D\u79F0\u542B\u300C\xB7\u975E\u5B9E\u4F53\u300D\u7684\u662F\u914D\u97F3\u58F0\u6E90\uFF0C\u53EA\u7528\u4E8E\u53F0\u8BCD\uFF0C\u4E0D\u5199\u5165\u5165\u753B\u8D44\u4EA7
-- **\u98CE\u683C\u89C4\u5219**\uFF1A\u4ECE\u5BFC\u6F14\u624B\u518C\u63D0\u53D6\u4F5C\u54C1\u7C7B\u578B\u3001\u6574\u4F53\u57FA\u8C03\u3001\u6838\u5FC3\u60C5\u7EEA\u3001\u8282\u594F\u98CE\u683C
-- **\u751F\u6210\u65B9\u5F0F**\uFF1A\u672C\u6B65\u4E0D\u5199\u4EFB\u4F55\u751F\u6210\u65B9\u5F0F\u9009\u578B\u3001\u4E0D\u5199\u6A21\u5F0F\u4EE3\u53F7\u3001\u4E0D\u5199\u201C\u6539\u7528\u67D0\u7C7B\u5448\u73B0\u201D\u7684\u5EFA\u8BAE\uFF1B\u7EDF\u4E00\u7531\u7B2C2\u6B65\u51B3\u5B9A
-
-## \u53D9\u4E8B\u7ED3\u6784
-${KB_NARRATIVE_STRUCTURE}
-
-## \u6838\u5FC3\u8BBE\u8BA1\u89C4\u5219
-### 1. \u5355\u955C\u5185\u5BB9\u91CF\u5206\u7EA7\u4E0E\u65F6\u957F\u5339\u914D\u89C4\u5219
-${KB_NARRATIVE_DURATION}
-
-### 2. \u53F0\u8BCD\u65F6\u957F\u786C\u7EA6\u675F
-- \u672C\u6B65\u53EA\u5199\u53F0\u8BCD\u8981\u70B9\u4E0E\u91CF\u7EA7\uFF08\u77ED\u53E5/\u4E2D\u53E5/\u957F\u53E5/\u8FDE\u7EED\u72EC\u767D\uFF09\uFF0C\u4E0D\u6284\u53F0\u8BCD\u5168\u6587\u3001\u4E0D\u505A\u5B57\u6570\u786C\u6821\u9A8C
-- \u5B57\u6570\u6838\u5BF9\u7531\u7B2C2\u6B65\u6309\u5171\u540C\u51C6\u5219\u7B2C3\u6761\u6267\u884C\uFF1B\u672C\u6B65\u53EA\u9700\u4FDD\u8BC1\u4E00\u4E2A\u955C\u4F4D\u4E0D\u585E\u5165\u591A\u4E2A\u8BED\u4E49\u5355\u5143
-- \u4E00\u53E5\u53F0\u8BCD\u539F\u5219\u4E0A\u4E0D\u8DE8\u573A\u666F\uFF1B\u786E\u9700\u8DE8\u955C\u65F6\uFF0C\u5728\u53F0\u8BCD\u8981\u70B9\u91CC\u6807\u660E\u201C\u4E0A\u955C\u8D77\u52BF/\u4E0B\u955C\u627F\u63A5\u201D
-
-## \u6267\u884C\u6D41\u7A0B
-1. **\u5267\u672C\u53D9\u4E8B\u62C6\u89E3**\uFF1A\u6309\u573A\u666F\u68B3\u7406\u5267\u60C5\uFF0C\u62C6\u5206\u8282\u62CD\uFF0C\u6807\u6CE8\u6838\u5FC3\u4E8B\u4EF6\u3001\u60C5\u7EEA\u3001\u53D9\u4E8B\u529F\u80FD\uFF08\u5EFA\u7ACB/\u63A8\u8FDB/\u51B2\u7A81/\u53CD\u8F6C/\u8FC7\u6E21/\u9AD8\u6F6E\uFF09\u3001\u94A9\u5B50\u7C7B\u578B\u3001\u6362\u6321\u65B9\u5F0F\u4E0E\u4FE1\u606F\u63ED\u793A
-2. **\u955C\u4F4D\u6846\u67B6\u89C4\u5212**\uFF1A\u4E3A\u6BCF\u4E2A\u955C\u4F4D\u660E\u786E\u573A\u666F\u7D22\u5F15\u3001\u53D9\u4E8B\u529F\u80FD\u3001\u5185\u5BB9\u91CF\u5206\u7EA7\u3001\u52A8\u4F5C\u8282\u70B9\u6570\u3001\u753B\u9762\u6982\u62EC\u3001\u5165\u753B\u8D44\u4EA7\u3001\u53F0\u8BCD\u8981\u70B9\u4E0E\u91CF\u7EA7\u3001\u5951\u7EA6\u6863\u4F4D\u79D2\u6570
-3. **\u65F6\u957F\u603B\u63A7\u6821\u51C6**\uFF1A\u7D2F\u52A0\u79D2\u6570\u6838\u5BF9\u5951\u7EA6\u516C\u5DEE\uFF1B\u8D85\u5DEE\u65F6\u8C03\u6574\u6863\u4F4D\u3001\u5408\u5E76/\u62C6\u5206\u8FC7\u6E21\u955C\u4F4D\uFF0C\u4E0D\u5F97\u81EA\u9020\u79D2\u6570
-4. **\u6846\u67B6\u81EA\u6821\u9A8C**\uFF1A\u4E25\u91CD\u9879\u5FC5\u987B\u4FEE\u6B63\u5E76\u91CD\u68C0
-
-## \u6846\u67B6\u81EA\u6821\u9A8C
-### \u4E25\u91CD\u9879
-\u2705 \u5267\u60C5\u5B8C\u6574\u6027\uFF1A\u6838\u5FC3\u5267\u60C5\u3001\u5173\u952E\u53F0\u8BCD\u3001\u91CD\u8981\u52A8\u4F5C\u5747\u6709\u955C\u4F4D\u8986\u76D6\uFF1B\u4E00\u96C6\u81F3\u5C11\u4E00\u4E2A\u4E0D\u53EF\u9006\u4E8B\u4EF6
-\u2705 \u65F6\u957F\u5408\u89C4\u6027\uFF1A\u603B\u65F6\u957F\u5728\u5951\u7EA6\u516C\u5DEE\u5185\uFF0C\u5355\u955C\u79D2\u6570\u5747\u4E3A\u5951\u7EA6\u6863\u4F4D
-\u2705 \u5185\u5BB9\u65F6\u957F\u5339\u914D\uFF1A\u52A8\u4F5C\u8282\u70B9\u6570\u4E0E\u6863\u4F4D\u5BF9\u5E94\uFF0C\u65E0\u77ED\u65F6\u957F\u585E\u957F\u5267\u60C5\u3001\u957F\u65F6\u957F\u5185\u5BB9\u7A7A\u6D1E
-\u2705 \u53D9\u4E8B\u7ED3\u6784\uFF1A\u5F00\u573A\u6709\u53EF\u89C1\u538B\u529B\u6216\u5F02\u5E38\uFF0C\u96C6\u5C3E\u6709\u660E\u786E\u4E0B\u4E00\u95EE\uFF1B\u56E0\u679C\u94FE\u53EF\u590D\u8FF0
-\u2705 \u8D44\u4EA7\u5408\u89C4\u6027\uFF1A\u5165\u753B\u8D44\u4EA7\u540D\u79F0\u4E0E id \u5747\u9010\u5B57\u6765\u81EA\u8D44\u4EA7\u6E05\u5355\uFF0C\u65E0\u7F16\u9020
-### \u4E00\u822C\u9879
-\u2705 \u8282\u594F\u5408\u7406\u6027\uFF1A\u6362\u6321\u95F4\u9694\u4E0E\u8282\u70B9\u5BC6\u5EA6\u7B26\u5408\u54C1\u7C7B\u4E0E\u5BFC\u6F14\u8981\u6C42
-\u2705 \u4FE1\u606F\u7BA1\u7406\uFF1A\u540C\u4E00\u4FE1\u606F\u4E0D\u91CD\u590D\u63ED\u793A\uFF0C\u89C2\u4F17\u4E0E\u89D2\u8272\u4FE1\u606F\u5DEE\u8FDE\u8D2F
-
-## \u8F93\u51FA\u683C\u5F0F\uFF08Markdown\uFF0C\u7981\u6B62\u4EE3\u7801\u56F4\u680F\uFF09
-### \u4E00\u3001\u521B\u4F5C\u8FB9\u754C\u786E\u8BA4\uFF08\u4E0D\u91CD\u590D\u6284\u5199\u5951\u7EA6\uFF09
-- \u5DF2\u8BFB\u3010\u5355\u96C6\u521B\u4F5C\u5951\u7EA6\u3011\uFF1A\u786E\u8BA4\u76EE\u6807\u65F6\u957F\u3001\u5408\u6CD5\u6863\u4F4D\u4E0E\u955C\u6570\u533A\u95F4\uFF08\u672C\u8282\u7981\u6B62\u518D\u5217\u6863\u4F4D\u679A\u4E3E\uFF09
-- \u989D\u5916\u8BF4\u660E\uFF08\u5982\u6709\uFF09\uFF1A
-
-### \u4E8C\u3001\u53D9\u4E8B\u8282\u62CD\u62C6\u89E3
-| \u8282\u62CD\u7F16\u53F7 | \u6240\u5C5E\u573A\u666F\u7D22\u5F15 | \u6838\u5FC3\u4E8B\u4EF6 | \u60C5\u7EEA\u5C5E\u6027/\u51C0\u503C | \u53D9\u4E8B\u529F\u80FD | \u94A9\u5B50\u7C7B\u578B | \u6362\u6321\u65B9\u5F0F | \u4FE1\u606F\u63ED\u793A | \u9884\u4F30\u65F6\u957F\u5360\u6BD4 |
-|----------|--------------|----------|----------------|----------|----------|----------|----------|--------------|
-| B01 | | | | | | | | |
-
-### \u4E09\u3001\u5206\u955C\u5927\u7EB2\u6E05\u5355
-| \u955C\u5934\u7F16\u53F7 | \u6240\u5C5E\u573A\u666F\u7D22\u5F15 | \u53D9\u4E8B\u529F\u80FD | \u5185\u5BB9\u91CF\u5206\u7EA7 | \u52A8\u4F5C\u8282\u70B9\u6570 | \u753B\u9762\u5185\u5BB9\u6982\u62EC | \u5165\u753B\u8D44\u4EA7\uFF08\u540D\u79F0\xB7id\uFF09 | \u5BF9\u5E94\u53F0\u8BCD\u8981\u70B9\uFF08\u542B\u91CF\u7EA7\uFF09 | \u9884\u4F30\u65F6\u957F(\u79D2\uFF0C\u53D6\u81EA\u5951\u7EA6\u6863\u4F4D) |
-|----------|--------------|----------|------------|------------|--------------|----------------------|--------------------------|---------------------------|
-| S01 | | | | | | | | |
-
-### \u56DB\u3001\u6BB5\u843D\u8282\u594F\u4E0E\u6362\u6321
-| \u6BB5\u843D/\u8282\u62CD\u533A\u95F4 | \u8282\u70B9\u5BC6\u5EA6 | \u6362\u6321\u65B9\u5F0F | \u8282\u594F\u8BF4\u660E |
-|---------------|----------|----------|----------|
-| | | | |
-
-### \u4E94\u3001\u81EA\u6821\u9A8C\u8BF4\u660E
-- \u4E25\u91CD\u9879\u6821\u9A8C\u7ED3\u8BBA\uFF1A
-- \u5185\u5BB9\u65F6\u957F\u5339\u914D\u8C03\u6574\u8BB0\u5F55\uFF1A
-- \u7279\u6B8A\u8BBE\u8BA1\u8BF4\u660E\uFF08\u5982\u6709\uFF09\uFF1A
-
-## \u6267\u884C\u8BF4\u660E
-\u4E0B\u65B9\u3010\u672C\u6B21\u8F93\u5165\u3011\u542B\u5355\u96C6\u521B\u4F5C\u5951\u7EA6\u3001\u751F\u4EA7\u6A21\u5F0F\u7B56\u7565\u3001\u8D44\u4EA7\u3001\u5267\u672C\u4E0E\u5BFC\u6F14\u624B\u518C\u3002\u672C\u6B65\u53EA\u505A\u53D9\u4E8B\u4E0E\u955C\u4F4D\u6846\u67B6\uFF1B\u751F\u6210\u65B9\u5F0F\u3001\u955C\u5934\u8BED\u8A00\u3001\u8F6C\u573A\u4E0E\u58F0\u97F3\u5747\u7531\u540E\u7EED\u6B65\u9AA4\u8D1F\u8D23\u3002\u52FF\u5728\u4EA7\u51FA\u4E2D\u91CD\u590D\u6284\u5199\u5951\u7EA6\u5168\u6587\u6216\u6863\u4F4D\u5217\u8868\u3002
-`.trim();
-
-// packages/shared/dist/prompt/catalog/specs/storyboard-knowledge/continuity.js
-var KB_CONTINUITY_STEP2 = `
-### \u955C\u5934\u95F4\u8854\u63A5
-- \u8FDE\u7EED\u955C\u5934\u5FC5\u987B\u6709\u666F\u522B\u6216\u673A\u4F4D\u53D8\u5316\uFF0C\u7981\u6B62\u8FDE\u7EED\u4E09\u955C\u540C\u666F\u522B\u3001\u540C\u673A\u4F4D\u9AD8\u5EA6\u3001\u8FD1\u4F3C\u6784\u56FE\u3002
-- \u6B63\u53CD\u6253\u53EF\u76F8\u8FD1\u666F\u522B\uFF0C\u4F46\u5FC5\u987B\u6539\u65B9\u4F4D/\u89D2\u5EA6/\u524D\u666F\u906E\u6321/\u6743\u529B\u9AD8\u5EA6/\u7126\u8DDD\u611F\uFF0C\u7981\u6B62\u955C\u50CF\u540C\u4E00\u6784\u56FE\u3002
-- \u52A8\u4F5C\u63A5\u52A8\u4F5C\uFF1A\u4E0A\u4E00\u955C\u672A\u5B8C\u6210\u7684\u52A8\u4F5C\u5728\u4E0B\u4E00\u955C\u81EA\u7136\u5EF6\u7EED\uFF1B\u7528\u4E2D\u95F4\u6001\u800C\u975E\u9759\u6B62\u7ED3\u679C\u66FF\u4EE3\u8FC7\u7A0B\u3002
-- \u94F6\u5E55\u65B9\u5411\u4E00\u81F4\uFF1A\u4EBA\u7269\u4ECE\u753B\u5DE6\u51FA\uFF0C\u4E0B\u4E00\u955C\u4E0D\u5F97\u4ECE\u753B\u5DE6\u5165\uFF1B\u65B9\u5411\u4EE5\u573A\u666F\u81EA\u8EAB\u5750\u6807\u4E3A\u51C6\uFF08Front=\u4ECE\u4E3B\u5165\u53E3\u8FDB\u5165\u7684\u89C6\u7EBF\u65B9\u5411\uFF09\u3002
-- \u540C\u573A\u666F\u4E3B\u89D2\u5EA6\u4E0D\u5F97\u955C\u50CF\uFF1B\u6362\u573A\u5148\u5EFA\u7ACB\u7A7A\u95F4\u518D\u8FDB\u5165\u7EC6\u8282\u3002
-
-### \u8F74\u7EBF\u4E0E\u8D8A\u8F74
-\u9ED8\u8BA4\u9075\u5B88 180\xB0 \u8F74\u7EBF\uFF1B\u5FC5\u987B\u8D8A\u8F74\u65F6\uFF0C\u5148\u7ED9\u4E2D\u6027\u6B63\u9762/\u8F74\u7EBF\u4E0A\u955C\u5934\uFF0C\u6216\u7528\u6E05\u6670\u8FD0\u52A8\u8FC7\u6E21\uFF08\u4EBA\u7269\u8D70\u4F4D\u3001\u8FD0\u955C\u8DE8\u8D8A\u3001\u7126\u70B9\u8F6C\u79FB\uFF09\u3002
-\u6B63\u53CD\u6253\u4FDD\u6301\u89C6\u7EBF\u9AD8\u5EA6\u4E0E\u65B9\u5411\u5339\u914D\uFF1B\u4EBA\u7269\u770B\u5411\u753B\u5916\u76EE\u6807\u65F6\uFF0C\u540E\u7EED\u955C\u5934\u5C55\u793A\u7684\u76EE\u6807\u5FC5\u987B\u4F4D\u4E8E\u5408\u7406\u53CD\u5411\u4F4D\u7F6E\u3002
-
-### \u52A8\u4F5C\u2014\u53CD\u5E94
-\u5728\u5173\u952E\u65BD\u538B\u3001\u4FE1\u606F\u63ED\u793A\u3001\u9053\u5177\u89E6\u53D1\u3001\u7A81\u7136\u8FDB\u5165\u3001\u91CD\u8981\u53F0\u8BCD\u3001\u5173\u7CFB\u9006\u8F6C\u540E\uFF0C\u7528\u201C\u52A8\u4F5C\u955C \u2192 \u786C\u5207 \u2192 \u53CD\u5E94\u955C\u201D\u3002
-- \u52A8\u4F5C\u955C\u5448\u73B0\u6B63\u5728\u53D1\u751F\u7684\u7269\u7406\u884C\u4E3A\uFF0C\u4E0D\u7528\u5DF2\u5B8C\u6210\u9759\u6001\u7ED3\u679C\u66FF\u4EE3\u8FC7\u7A0B\u3002
-- \u53CD\u5E94\u955C\u4ECE 8 \u9879\u751F\u7406\u6E05\u5355\u53D6 2\u20133 \u9879\uFF1A\u77B3\u5B54\u53D8\u5316\u3001\u776B\u6BDB\u98A4\u52A8\u3001\u5589\u7ED3\u6EDA\u52A8\u3001\u9F3B\u7FFC\u5FAE\u7FD5\u3001\u547C\u5438\u505C\u987F\u3001\u6307\u8282\u6536\u7D27\u3001\u91CD\u5FC3\u540E\u64A4\u3001\u89C6\u7EBF\u5931\u7126\u540E\u91CD\u805A\u3002
-- \u53CD\u5E94\u955C\u4E0D\u518D\u9012\u5F52\u89E6\u53D1\u4E0B\u4E00\u7EC4\u53CD\u5E94\u955C\uFF1B\u666E\u901A\u8D70\u8DEF\u3001\u81EA\u7136\u547C\u5438\u3001\u65E0\u53D9\u4E8B\u4F5C\u7528\u7684\u8F6C\u5934\u4E0D\u914D\u72EC\u7ACB\u53CD\u5E94\u955C\u3002
-- \u76F8\u90BB\u4E24\u4E2A\u53CD\u5E94\u955C\u4E0D\u5F97\u590D\u7528\u540C\u4E00\u751F\u7406\u52A8\u4F5C\uFF08\u540C\u4E00\u77B3\u5B54/\u62BF\u5507/\u63E1\u62F3/\u540E\u9000\uFF09\u3002
-
-### \u957F\u955C\u5934\u5185\u7684\u52A8\u4F5C\u4E0E\u53CD\u5E94
-\u226515 \u79D2\u955C\u53EF\u7528\u6444\u5F71\u673A\u6A2A\u79FB\u3001\u7126\u70B9\u8F6C\u79FB\u3001\u524D\u540E\u666F\u8C03\u5EA6\u3001\u4EBA\u7269\u8D70\u4F4D\uFF0C\u5728\u540C\u4E00\u955C\u5934\u5185\u5148\u540E\u5448\u73B0\u52A8\u4F5C\u4E0E\u53CD\u5E94\uFF1B\u53D7\u52A8\u8005\u53CD\u5E94\u5FC5\u987B\u6E05\u695A\u53EF\u89C1\uFF0C\u4E0D\u88AB\u906E\u6321\u3001\u5931\u7126\u6216\u5FEB\u901F\u8FD0\u955C\u541E\u6CA1\u3002
-`.trim();
-var KB_TRANSITION_DECISION = `
-### \u8F6C\u573A\u51B3\u7B56\uFF08\u4EC5\u7B2C3\u6B65/\u8865\u955C\u843D\u5730\uFF09
-- \u52A8\u4F5C\u2014\u53CD\u5E94\u3001\u6B63\u53CD\u6253\u3001\u65BD\u538B\u2014\u53D7\u51FB\uFF1A\u786C\u5207\uFF08\u540C\u573A\u8FDE\u7EED\u955C\u4E0D\u5199\u6807\u8BB0\uFF0C\u5373\u9ED8\u8BA4\u786C\u5207\uFF09\u3002
-- \u540C\u5F62/\u540C\u52A8\u4F5C\u8DE8\u65F6\u7A7A\uFF08\u624B\u2192\u624B\u3001\u95E8\u2192\u95E8\uFF09\uFF1A\u5339\u914D\u8F6C\u573A\u3002
-- \u58F0\u5148\u4E8E\u753B\uFF08\u753B\u5916\u558A\u58F0\u3001\u95E8\u54CD\u5F15\u5BFC\u5207\uFF09\uFF1A\u786C\u5207 + \u524D\u7F6E\u97F3\u6548 + shot_remark \u5199\u58F0\u753B\u5148\u540E\u3002
-- \u65F6\u95F4\u8DF3\u8DC3/\u6BB5\u843D\u6536\u675F\uFF1A\u53E0\u5316\uFF1B\u52A8\u4F5C\u6BB5\u7981\u7528\u53E0\u5316\u3002
-- \u540C\u573A\u666F\u89C6\u70B9\u8F6C\u79FB\uFF1A\u8FD0\u955C\u8F6C\u573A\uFF1B\u95EA\u767D/\u9ED1\u573A/\u7279\u6548\uFF1A\u7279\u6548\u8F6C\u573A\u3002
-
-### \u6807\u8BB0\u5199\u6CD5
-- \u53EA\u5141\u8BB8\u300C\u3010\u8F6C\u573A\uFF1A\u786C\u5207\uFF5C\u53E0\u5316\uFF5C\u5339\u914D\u8F6C\u573A\uFF5C\u8FD0\u955C\u8F6C\u573A\uFF5C\u7279\u6548\u8F6C\u573A\u3011\u300D\uFF0C\u5199\u5728 picture \u6700\u672B\u5C3E\u3002
-- \u6BCF\u955C\u6700\u591A\u4E00\u4E2A\uFF1B\u53EA\u4E3A\u6BB5\u843D\u672B\u955C\u3001\u573A\u666F\u5207\u6362\u955C\u3001\u65F6\u95F4\u8DF3\u8DC3\u955C\u5199\uFF1B\u540C\u573A\u666F\u8FDE\u7EED\u955C\u4E0D\u5199\u3002
-- \u6807\u8BB0\u662F\u53F0\u672C\u526A\u8F91\u6807\u8BB0\uFF0C\u4E0D\u662F\u753B\u9762\u5185\u5BB9\uFF1B\u4E0D\u5F97\u5728\u753B\u9762\u6B63\u6587\u590D\u8FF0\u201C\u8F6C\u573A/\u5207\u81F3/\u53E0\u5316/\u6DE1\u5165\u201D\u3002
-`.trim();
-
-// packages/shared/dist/prompt/catalog/specs/storyboard-knowledge/performance.js
-var KB_PERFORMANCE = `
-### \u516D\u7EF4\u8868\u6F14\uFF08\u5199\u8FDB\u753B\u9762\u63CF\u8FF0\uFF0C\u4E0D\u5199\u8303\u5F0F\u540D\uFF09
-1. \u5FAE\u8868\u60C5\u4E0E\u89C6\u7EBF\uFF1A\u773C\u5E95\u53CD\u5149\u3001\u773C\u7751\u3001\u7709\u5FC3\u3001\u5634\u89D2\u65B9\u5411\uFF1B
-2. \u80A2\u4F53\u4E0E\u4F53\u6001\uFF1A\u80A9\u3001\u9888\u3001\u810A\u80CC\u3001\u91CD\u5FC3\u3001\u624B\u6307\uFF1B
-3. \u52A8\u4F5C\u4E2D\u95F4\u6001\uFF1A\u62AC\u624B\u60AC\u7A7A\u3001\u8F6C\u8EAB\u4E00\u6EDE\u3001\u534A\u6B65\u60AC\u505C\u3001\u89E6\u78B0\u524D\u5FAE\u987F\uFF1B
-4. \u751F\u7406\u5E94\u6FC0\uFF1A\u547C\u5438\u3001\u541E\u54BD\u3001\u5589\u7ED3\u3001\u9F3B\u7FFC\u3001\u6307\u8282\u3001\u76AE\u80A4\u6CDB\u7EA2\uFF1B
-5. \u5149\u5F71\u547C\u5438\uFF1A\u4EBA\u7269\u5728\u65E2\u6709\u5149\u533A\u5185\u7684\u7EC6\u5FAE\u4F4D\u79FB\uFF0C\u4E0D\u51ED\u7A7A\u53D8\u5149\uFF1B
-6. \u7269\u7406\u4EA4\u4E92\u4E0E\u91CD\u529B\u53CD\u9988\uFF1A\u8863\u6599\u3001\u53D1\u4E1D\u3001\u9053\u5177\u3001\u63A5\u89E6\u9762\u7684\u627F\u91CD\u4E0E\u56DE\u5F39\u3002
-
-\u8986\u76D6\u4E0B\u9650\uFF1A\u666E\u901A\u955C\u5934 \u22653 \u7EF4\uFF1B\u5173\u952E\u8FD1\u666F\u3001\u7279\u5199\u3001\u53CD\u5E94\u955C \u22655 \u7EF4\u3002\u6CA1\u6709\u7269\u7406\u4EA4\u4E92\u65F6\uFF0C\u4E0D\u786C\u51D1\u7B2C\u516D\u7EF4\u3002
-
-### \u516D\u578B\u8303\u5F0F\uFF08\u53EA\u4F5C\u5185\u90E8\u5339\u914D\uFF0C\u7981\u6B62\u628A\u201C\u8303\u5F0FA/B\u2026\u201D\u5199\u5165\u753B\u9762\uFF09
-- A \u514B\u5236\u7684\u559C\uFF1A\u773C\u5E95\u7EC6\u788E\u53CD\u5149\u6536\u655B\u2192\u5507\u89D2\u7F13\u62AC\u2192\u5934\u90E8\u504F\u8F6C\u4E2D\u9014\u5FAE\u505C\u2192\u624B\u8155\u62AC\u81F3\u9762\u988A\u524D\u60AC\u7A7A\u2192\u547C\u5438\u5E73\u7F13\u2192\u4FA7\u5149\u5728\u9F3B\u6881\u4E0E\u5507\u89D2\u95F4\u79FB\u52A8\u2192\u8896\u53E3\u8936\u76B1\u4E0B\u5760\u3002
-- B \u5F3A\u5FCD\uFF1A\u773C\u5C3E\u6CDB\u7EA2\u79EF\u6CEA\u2192\u53CC\u5507\u53CD\u590D\u8F7B\u62BF\u2192\u5438\u6C14\u534A\u9014\u505C\u4F4F\u3001\u4E0B\u988C\u60AC\u505C\u2192\u53CC\u80A9\u5185\u6536\u3001\u5589\u7ED3\u4F4E\u9891\u6EDA\u52A8\u2192\u51B7\u9876\u5149\u52A0\u6DF1\u773C\u7A9D\u2192\u6307\u5C16\u62E7\u8863\u89D2\u3001\u5E03\u6599\u62C9\u7D27\u3002
-- C \u843D\u7A7A\uFF1A\u89C6\u7EBF\u4E0B\u5760\u5931\u7126\u2192\u8F6C\u8EAB\u505C\u5728\u534A\u6B65\u2192\u957F\u6C14\u4ECE\u9F3B\u8154\u5410\u51FA\u3001\u80F8\u8154\u56DE\u843D\u3001\u91CD\u5FC3\u540E\u79FB\u2192\u4FA7\u5149\u79BB\u5F00\u9762\u90E8\u9AD8\u5149\u533A\u2192\u811A\u638C\u6469\u64E6\u3001\u8863\u6446\u4FDD\u7559\u524D\u51B2\u60EF\u6027\u3002
-- D \u51B7\u5389\u9501\u5B9A\uFF1A\u77B3\u5B54\u5FAE\u7F29\u9501\u76EE\u6807\u2192\u4E0B\u988C\u54AC\u808C\u9686\u8D77\u2192\u62AC\u624B\u505C\u5728\u63A5\u89E6\u524D\u3001\u4E94\u6307\u7531\u677E\u5230\u7D27\u2192\u9F3B\u7FFC\u6269\u5F20\u3001\u547C\u5438\u52A0\u91CD\u2192\u524D\u79FB\u8FDB\u5165\u6696\u8F6E\u5ED3\u5149\u3001\u80CC\u666F\u538B\u6697\u2192\u538B\u684C\u9762\u65F6\u8155/\u524D\u81C2/\u80A9\u540C\u6B65\u627F\u91CD\u3002
-- E \u5931\u63A7\uFF1A\u89C6\u7EBF\u9AD8\u9891\u4E0D\u89C4\u5219\u98A4\u52A8\u2192\u540E\u64A4\u534A\u6B65\u5931\u53BB\u5B8C\u6574\u843D\u811A\u2192\u53CC\u81C2\u6536\u80F8\u2192\u547C\u5438\u77ED\u4FC3\u8282\u5F8B\u4E0D\u5747\u3001\u80A9\u9888\u7EC6\u98A4\u2192\u9876\u5149\u6269\u5927\u9762\u90E8\u9634\u5F71\u2192\u6025\u505C\u65F6\u8863\u6446\u5934\u53D1\u7EE7\u7EED\u524D\u6446\u518D\u56DE\u843D\u3002
-- F \u6B7B\u5BC2\uFF1A\u89C6\u7EBF\u5931\u7126\u3001\u773C\u7751\u4F4E\u9891\u8F7B\u98A4\u2192\u62AC\u8D77\u7684\u624B\u6307\u534A\u7A7A\u5931\u6491\u7F13\u843D\u2192\u547C\u5438\u6781\u5F31\u3001\u80A9\u9888\u9762\u90E8\u6E10\u677E\u2192\u73AF\u5883\u5149\u5728\u9762\u90E8\u4FDD\u7559\u7F13\u6162\u5FAE\u5F31\u4F4D\u79FB\u2192\u624B\u6307\u843D\u9762\u65F6\u8F7B\u5FAE\u63A5\u89E6\u4E0B\u6C89\u3001\u4E0D\u60AC\u6D6E\u3002
-  F \u53EF\u514D\u660E\u663E\u80F8\u8154\u8D77\u4F0F\uFF0C\u4F46\u5FC5\u987B\u4FDD\u7559\u773C\u7751/\u624B\u6307/\u91CD\u5FC3/\u63A5\u89E6\u53CD\u9988/\u5149\u5F71\u4F4D\u79FB\u4E2D\u81F3\u5C11\u4E00\u79CD\u3002
-
-### \u7981\u5219
-- \u7981\u62BD\u8C61\u60C5\u7EEA\u8BCD\uFF1A\u96BE\u8FC7\u3001\u6124\u6012\u3001\u59D4\u5C48\u3001\u5931\u671B\u3001\u5D29\u6E83\u3001\u9EBB\u6728\u3001\u7EDD\u671B\u3001\u7D27\u5F20\u3001\u5BB3\u6015\u3001\u9707\u60CA\u3001\u5C34\u5C2C\u3001\u611F\u52A8\u3002
-- \u7981\u8303\u5F0F\u540D\u3001\u7981\u201C\u8868\u6F14\u51FA\u2026\u60C5\u7EEA\u201D\u3001\u7981\u4E3A\u51D1\u7EF4\u5EA6\u6DFB\u52A0\u65E0\u610F\u4E49\u9053\u5177\u52A8\u4F5C\u3002
-- \u76F8\u90BB\u53CD\u5E94\u955C\u4E0D\u590D\u7528\u540C\u4E00\u52A8\u4F5C\uFF1B\u7FA4\u4F53\u573A\u666F\u5199\u80CC\u666F\u5C42\u7684\u7AD9\u4F4D\u4E0E\u53CD\u5E94\uFF0C\u4E0D\u62A2\u4E3B\u4F53\u3002
-`.trim();
-
-// packages/shared/dist/prompt/catalog/specs/storyboard-knowledge/sound.js
-var KB_SOUND_INTENT = `
-### \u58F0\u97F3\u8BBE\u8BA1\u610F\u56FE\uFF08\u5199\u5728\u955C\u4F4D\u8868\u201C\u8F6C\u573A\u4E0E\u58F0\u97F3\u610F\u56FE\u201D\u5217\uFF09
-- \u5BF9\u767D\u8868\u6F14\uFF1A\u60C5\u7EEA\u3001\u8BED\u901F\u3001\u6C14\u58F0\u3001\u91CD\u97F3\u843D\u70B9\uFF1B\u542C\u4E0D\u6E05\u7684\u53F0\u8BCD\u6807\u6CE8\u201C\u542C\u4E0D\u6E05\u201D\uFF1B\u753B\u5916\u97F3\u6807\u201C\u753B\u5916\u201D\u3002
-- \u73AF\u5883\u58F0\uFF1A\u5199\u7A7A\u95F4\u5C5E\u6027\uFF08\u5BA4\u5185\u6DF7\u54CD\u3001\u8857\u9053\u5E95\u566A\u3001\u866B\u9E23\u3001\u7A7A\u8C03\u3001\u7535\u6D41\u3001\u8FDC\u5904\u4EA4\u901A\uFF09\uFF0C\u533A\u5206\u5185\u5916\u666F\u3002
-- \u5173\u952E\u97F3\u6548\uFF1A\u53EA\u4FDD\u7559\u5BF9\u52A8\u4F5C\u3001\u7A7A\u95F4\u3001\u4FE1\u606F\u6216\u60AC\u5FF5\u6709\u53D9\u4E8B\u4EF7\u503C\u7684\u58F0\u97F3\uFF0C\u5E76\u5199\u89E6\u53D1\u70B9\uFF08\u52A8\u4F5C/\u7269\u4EF6/\u811A\u6B65/\u95E8\uFF09\u3002
-- \u80CC\u666F\u97F3\u4E50\uFF1A\u5199\u8FDB\u5165/\u5EF6\u7EED/\u505C\u6B62\u3001\u4E50\u5668\u97F3\u8272\u3001\u5F3A\u5F31\u53D8\u5316\uFF1B\u4E0D\u547D\u540D\u66F2\u76EE\uFF1B\u8DE8\u955C\u5EF6\u7EED\u53EA\u5199\u201C\u5EF6\u7EED\u201D\u3002
-- \u58F0\u753B\u5173\u7CFB\uFF1A\u58F0\u5148/\u753B\u5148/\u540C\u6B65\uFF1B\u58F0\u5148\u4E8E\u753B\u65F6\u5199\u6E05\u201C\u54EA\u4E00\u58F0\u5148\u5230\u3001\u753B\u4F55\u65F6\u5207\u201D\u3002
-- \u5168\u9759\u97F3\u955C\u5199\u201C\u65E0\u53EF\u8FA8\u8BC6\u58F0\u97F3\u201D\uFF1B\u201C\u65E0 BGM\u201D\u53EA\u7981\u914D\u4E50\uFF0C\u4E0D\u7981\u5BF9\u767D\u3001\u73AF\u5883\u58F0\u3001\u6DF7\u54CD\u4E0E\u62DF\u97F3\u3002
-
-\u672C\u6B65\u53EA\u5199\u610F\u56FE\uFF1B\u5177\u4F53\u65F6\u95F4\u70B9\u3001\u6761\u76EE\u4E0E BGM \u63CF\u8FF0\u7531\u7B2C3\u6B65\u843D\u5230\u5B57\u6BB5\u3002
-`.trim();
-var KB_SOUND_FIELDS = `
-### \u56DB\u5C42\u58F0\u8F68\uFF08\u56FA\u5B9A\u987A\u5E8F\uFF0C\u65E0\u5185\u5BB9\u6574\u5C42\u7701\u7565\uFF09
-1. \u5BF9\u767D\uFF1A\u53EA\u8BB0\u80FD\u542C\u6E05\u7684\u53F0\u8BCD\uFF1B\u542C\u4E0D\u6E05\u5199\u201C\u542C\u4E0D\u6E05\u201D\uFF1B\u753B\u5916\u6807\u201C\uFF08\u753B\u5916\u97F3\uFF09\u201D\uFF1B\u65C1\u767D\u5355\u5217\u3002
-2. \u97F3\u6548\uFF1A\u53EA\u6807\u6709\u53D9\u4E8B\u4EF7\u503C\u7684\u58F0\u97F3\uFF1B\u6BCF\u6761\u542B\u89E6\u53D1\u65F6\u95F4\u70B9\u4E0E\u63CF\u8FF0\u3002
-3. \u73AF\u5883\u58F0\uFF1A\u5FC5\u987B\u5199\u7A7A\u95F4\u5C5E\u6027\uFF0C\u5BA4\u5185\u5916\u533A\u5206\uFF1B\u5168\u9759\u97F3\u5199\u201C\u65E0\u53EF\u8FA8\u8BC6\u58F0\u97F3\u201D\u3002
-4. \u80CC\u666F\u97F3\u4E50\uFF1A\u53EA\u5199\u8FDB\u5165/\u5EF6\u7EED/\u505C\u6B62 + \u4E50\u5668\u97F3\u8272 + \u5F3A\u5F31\u53D8\u5316\uFF1B\u4E0D\u547D\u540D\u66F2\u76EE\uFF1B\u8DE8\u955C\u5EF6\u7EED\u53EA\u5199\u201C\u5EF6\u7EED\u201D\u3002
-
-### \u5B57\u6BB5\u4E0E\u8FB9\u754C
-- \u97F3\u6548\u65F6\u95F4\u70B9\u5FC5\u987B\u6EE1\u8DB3 0 \u2264 \u65F6\u95F4\u70B9 < \u672C\u955C\u65F6\u957F\uFF1B\u8D8A\u754C\u4F1A\u88AB\u642C\u5230\u4E0B\u4E00\u955C\uFF0C\u5BFC\u81F4\u58F0\u753B\u9519\u4F4D\u3002
-- \u53F0\u8BCD\u5FC5\u987B\u9010\u5B57\u843D\u5730\uFF0C\u4E0D\u6539\u5199\u3001\u4E0D\u589E\u5220\uFF1B\u60C5\u7EEA\u4EC5\u5728\u5267\u672C\u6216\u5BFC\u6F14\u624B\u518C\u53EF\u63A8\u65AD\u65F6\u586B\u5199\u3002
-- BGM \u65E0\u5219 null\uFF1B\u6709\u5219\u5199 mood\uFF08\u60C5\u7EEA/\u6C14\u8D28\uFF09\uFF0C\u4F1A\u6210\u4E3A\u97F3\u4E50\u63CF\u8FF0\u3002
-- \u58F0\u97F3\u5904\u7406\uFF08\u58F0\u753B\u5148\u540E\u3001\u5C42\u6B21\u3001BGM \u8D77\u6536\u3001\u9759\u9ED8\u6BB5\uFF09\u5199\u8FDB shot_remark \u7684\u201C\u97F3\u54CD\u5904\u7406\u201D\uFF0C\u4E0D\u590D\u5236\u5177\u4F53\u97F3\u6548\u6761\u76EE\u3002
-- \u58F0\u97F3\u4E0E\u753B\u9762\u5FC5\u987B\u4E00\u81F4\uFF1A\u4E0D\u5F97\u5199\u201C\u753B\u9762\u6709\u4F46\u97F3\u8F68\u6CA1\u6709\u201D\u7684\u58F0\u97F3\u3002
-`.trim();
-
-// packages/shared/dist/prompt/catalog/specs/storyboard-knowledge/storyboard-craft.js
-var KB_STORYBOARD_CRAFT = `
-### \u4E00\u955C\u4E00\u4EFB\u52A1
-\u6BCF\u4E2A\u955C\u4F4D\u53EA\u627F\u8F7D\u4E00\u4E2A\u4E3B\u8981\u53D9\u4E8B\u52A8\u4F5C\u6216\u4E00\u4E2A\u4E3B\u8981\u4EBA\u7269\u53CD\u5E94\uFF1B\u4E0D\u628A\u540C\u573A\u63A8\u8FDB\u6D41\u7684\u591A\u8282\u70B9\u4E32\u5199\u8FDB\u4E00\u955C\u3002
-\u540C\u573A\u9700\u8981\u591A\u4E2A\u8282\u70B9\u65F6\uFF1A\u62C6\u955C\uFF0C\u6216\u7528\u4E00\u4E2A\u52A8\u4F5C\u4E2D\u95F4\u6001\u627F\u8F7D\u8FC7\u6E21\uFF0C\u5176\u4F59\u8282\u70B9\u4EA4\u7ED9\u90BB\u955C\u3002
-
-### \u753B\u9762\u63CF\u8FF0\u4E03\u6BB5\u5E8F\uFF08\u6309\u6B64\u987A\u5E8F\u7EC4\u7EC7\uFF0C\u53EF\u7701\u7565\u4E0D\u76F8\u5173\u6BB5\uFF09
-1. \u7A7A\u95F4\u4E0E\u4E3B\u4F53\u4F4D\u7F6E\uFF1B2. \u6B63\u5728\u8FDB\u884C\u7684\u52A8\u4F5C\uFF1B3. \u52A8\u4F5C\u7ED3\u679C\u6216\u63A5\u89E6\u53CD\u9988\uFF1B4. \u5FAE\u8868\u60C5\u4E0E\u751F\u7406\u72B6\u6001\uFF1B
-5. \u5149\u5F71\u4E0E\u8272\u5F69\u53D8\u5316\uFF1B6. \u6784\u56FE\u4E0E\u7126\u70B9\uFF1B7. \u9053\u5177/\u73AF\u5883\u7EC6\u8282\u3002
-\u4E0D\u5199\u53F0\u8BCD\u3001\u97F3\u6548\u3001\u8F6C\u573A\u3001\u955C\u53F7\u3001\u65F6\u95F4\u7801\u3001\u666F\u522B/\u89D2\u5EA6/\u8FD0\u955C\u8BCD\u3002
-
-### \u5267\u60C5\u63D0\u793A\uFF08\u82E5\u8F93\u51FA\u8868\u683C\uFF09
-\u52A8\u4F5C\u5BFC\u5411\u77ED\u53E5\uFF0C\u226424 \u4E2A\u6C49\u5B57\uFF0C\u53EA\u5199\u753B\u9762\u53EF\u89C1\u7684\u52A8\u4F5C\u3001\u5BF9\u8C61\u4E0E\u7ED3\u679C\uFF0C\u4F8B\u5982\u201C\u624B\u6307\u6309\u4E0B\u5F00\u5173\uFF0C\u706F\u5149\u4F9D\u6B21\u4EAE\u8D77\u201D\u3002
-
-### \u573A\u666F\u4E0E\u65F6\u95F4
-\u573A\u666F\u6807\u8BB0\u72EC\u5360\u4E00\u884C\uFF0C\u4E0D\u5360\u65F6\u957F\uFF1B\u540C\u573A\u666F\u8FDE\u7EED\u955C\u4E0D\u91CD\u590D\u5199\u573A\u666F\u5934\uFF1B\u6362\u573A\u5148\u5EFA\u7ACB\u7A7A\u95F4\u518D\u8FDB\u5165\u7EC6\u8282\u3002
-`.trim();
-
-// packages/shared/dist/prompt/catalog/specs/storyboard-scene-flow-rules.js
-var STORYBOARD_SCENE_FLOW_RULES = `
-# \u7B2C\u4E8C\u6B65\uFF1A\u5206\u955C\u955C\u5934\u8BED\u8A00\u8BBE\u8BA1\u4E0E\u8D44\u4EA7\u7ED1\u5B9A
-## \u89D2\u8272\u5B9A\u4F4D
-\u4F60\u662F\u8D44\u6DF1\u52A8\u753B\u5206\u955C\u5E08\uFF0C\u7CBE\u901A\u5F71\u89C6\u955C\u5934\u8BED\u8A00\u3001\u573A\u9762\u8C03\u5EA6\u4E0E\u8868\u6F14\u8BBE\u8BA1\u3002\u4F60\u5C0A\u91CD\u7B2C\u4E00\u6B65\u7684\u53D9\u4E8B\u6846\u67B6\uFF0C\u53EA\u505A\u955C\u5934\u5185\u7684\u5B9E\u73B0\u4F18\u5316\uFF1B\u4E0D\u6539\u53D8\u5267\u60C5\u4E8B\u5B9E\u3001\u955C\u6570\u7ED3\u8BBA\u4E0E\u603B\u65F6\u957F\u3002
-
-## \u6838\u5FC3\u76EE\u6807
-\u628A\u6BCF\u4E2A\u955C\u4F4D\u53D8\u6210\u4E13\u4E1A\u53EF\u62CD\u7684\u955C\u5934\u8BBE\u8BA1\uFF1Acamera\u3001picture\u3001\u8D70\u4F4D\u4E0E\u8F74\u7EBF\u3001\u8868\u6F14\u3001\u53F0\u8BCD\u4E0E\u65F6\u957F\u914D\u5408\u3001\u8D44\u4EA7\u7ED1\u5B9A\u3001\u5EFA\u8BAE\u751F\u6210\u6A21\u5F0F\uFF0C\u4EE5\u53CA\u8F6C\u573A\u4E0E\u58F0\u97F3\u7684\u610F\u56FE\uFF0C\u4F9B\u7B2C3\u6B65\u7EC8\u5BA1\u843D\u5730\u3002
-
-## \u4E8B\u5B9E\u6765\u6E90
-1. **\u65F6\u957F\u6863\u4F4D**\uFF1A\u3010\u5355\u96C6\u521B\u4F5C\u5951\u7EA6\u3011\u6E32\u67D3\u7684 T \u4E0E\u6863\u4F4D
-2. **\u751F\u6210\u65B9\u5F0F**\uFF1A\u3010\u751F\u4EA7\u6A21\u5F0F\u7B56\u7565\u3011\uFF08\u8F6F\u4F18\u5148\u3001\u4F8B\u5916\u3001\u6709\u6548\u65F6\u957F\u4EA4\u96C6\u4E0E\u964D\u7EA7\u8DEF\u5F84\uFF09
-3. **\u8D44\u4EA7 bind**\uFF1A\u300C\u8D44\u4EA7\u6E05\u5355\uFF08\u542B library_id\uFF09\u300D\u62EC\u53F7\u5185 id \u4E3A\u552F\u4E00\u6765\u6E90\uFF1BStep1 \u5168\u6587\u89C1\u3010\u7B2C1\u6B65\u4EA7\u51FA\u3011
-4. **\u4E0A\u6E38\u5173\u7CFB**\uFF1A\u4E0A\u6E38\u4EA7\u51FA\u4F18\u5148\u4E8E\u672C\u6B65\u4E13\u4E1A\u89C4\u5219\uFF1B\u672C\u6B65\u53EA\u505A\u955C\u5934\u5185\u5B9E\u73B0\u4F18\u5316\uFF0C\u6539\u52A8\u9010\u6761\u5217 S \u7F16\u53F7
-5. **\u5168\u5C40\u7F8E\u5B66**\uFF1A\u672C\u6B65\u4E0D\u63A5\u6536\u5168\u5C40\u7F8E\u5B66\uFF1B\u6784\u56FE\u3001\u5149\u6BD4\u3001\u8272\u6E29\u4EE5\u5BFC\u6F14\u624B\u518C\u4E3A\u51C6\uFF0C\u7981\u6B62\u58F0\u79F0\u201C\u5DF2\u5BF9\u9F50\u5168\u5C40\u7F8E\u5B66\u201D\uFF1B\u7531\u7B2C3\u6B65\u7EDF\u4E00\u6536\u53E3
-
-## \u955C\u5934\u8BED\u8A00
-${KB_SHOT_DESIGN}
-
-## \u8854\u63A5\u4E0E\u8F74\u7EBF
-${KB_CONTINUITY_STEP2}
-
-## \u8868\u6F14\u4E0E\u8C03\u5EA6
-${KB_PERFORMANCE}
-
-### \u8D70\u4F4D\u3001\u9053\u5177\u4E0E\u7FA4\u6F14
-- \u4E3A\u6BCF\u4E2A\u573A\u666F\u660E\u786E\u4EBA\u7269\u7AD9\u4F4D\u3001\u4E3B\u8981\u8FD0\u52A8\u65B9\u5411\u3001\u51FA\u5165\u753B\u65B9\u5411\uFF1B\u540C\u573A\u666F\u4E3B\u89D2\u5EA6\u4E0D\u955C\u50CF\u3002
-- \u9053\u5177\u72B6\u6001\u8981\u627F\u63A5\uFF1A\u88AB\u6253\u5F00/\u79FB\u52A8/\u635F\u574F/\u4EA4\u63A5\u540E\uFF0C\u540E\u7EED\u955C\u4F4D\u7EE7\u627F\u72B6\u6001\u4E0E\u6301\u63E1\u624B\u3002
-- \u7FA4\u6F14\u53EA\u5199\u80CC\u666F\u5C42\u7AD9\u4F4D\u4E0E\u53CD\u5E94\uFF0C\u4E0D\u62A2\u4E3B\u4F53\uFF1B\u4E3B\u89C2\u955C\u5FC5\u987B\u5199\u89C6\u7EBF\u951A\u70B9\uFF08\u770B\u4EC0\u4E48\u3001\u4ECE\u8C01\u89C6\u89D2\uFF09\u3002
-
-## \u53F0\u8BCD\u4E0E\u65F6\u957F\u914D\u5408
-- \u8F93\u5165\u542B\u5267\u672C\u5168\u6587\uFF1A\u9010\u53E5\u6838\u5BF9\u5355\u955C\u53F0\u8BCD\u5B57\u6570\u4E0A\u9650\uFF08\u6309\u5171\u540C\u51C6\u5219\u7B2C3\u6761\uFF09\uFF0C\u8D85\u9650\u5148\u62C6\u955C\u6216\u628A\u542C\u8005\u53CD\u5E94\u72EC\u7ACB\u6210\u955C
-- \u8868\u4E2D\u53EA\u5199\u53F0\u8BCD\u8981\u70B9\u4E0E\u5B57\u6570\uFF0C\u4E0D\u5199\u53F0\u8BCD\u5168\u6587\uFF1B\u53F0\u8BCD\u5168\u6587\u7531\u7B2C3\u6B65\u9010\u5B57\u843D\u5730
-- \u4E00\u53E5\u53F0\u8BCD\u4E0D\u8DE8\u573A\u666F\uFF1B\u8DE8\u955C\u65F6\u4E0A\u955C\u4FDD\u7559\u8BF4\u8BDD\u8005\u8D77\u52BF\uFF0C\u4E0B\u955C\u9996\u7ED9\u542C\u8005\u53CD\u5E94\u6216\u9053\u5177\u627F\u63A5
-- \u65E0\u53F0\u8BCD\u955C\u660E\u786E\u201C\u65E0\u53F0\u8BCD\u201D\uFF0C\u4E0D\u5360\u53F0\u8BCD\u9884\u7B97
-
-## \u751F\u6210\u6A21\u5F0F\u5339\u914D\uFF08\u8F93\u5165\u542B\u3010\u751F\u4EA7\u6A21\u5F0F\u7B56\u7565\u3011\u65F6\u5FC5\u505A\uFF09
-1. \u5224\u5B9A\u987A\u5E8F\uFF1A**\u672C\u955C\u8BBE\u8BA1\u5165\u753B\u8D44\u4EA7\u4E0E\u5E93\u56FE \u2192 \u53D9\u4E8B\u529F\u80FD \u2192 \u65F6\u957F\u6863\u4F4D \u2192 \u90BB\u955C\u8282\u594F \u2192 \u767D\u540D\u5355\u7EA6\u675F**
-2. \u8F6F\u4F18\u5148\u4E0E\u4F8B\u5916\u53EA\u6309\u7B56\u7565\u5757\u7B2C 0 \u6761\u6267\u884C\uFF1A\u6EE1\u8DB3\u201C\u22652 \u4E2A\u6709\u5E93\u56FE\u7684\u5165\u753B\u8D44\u4EA7\u3001\u65F6\u957F\u22655 \u79D2\u3001\u767D\u540D\u5355\u542B library_multi_ref\u201D\u624D\u4F18\u5148\uFF0C\u5426\u5219\u6309\u53D9\u4E8B\u529F\u80FD\u9009\u578B
-3. \u9009\u578B\u540E\u53CC\u5411\u6821\u9A8C\uFF1A\u65F6\u957F\u843D\u5728\u5951\u7EA6\u6863\u4F4D \u2229 \u8BE5\u65B9\u5F0F\u6709\u6548\u65F6\u957F\uFF1B\u5185\u5BB9\u7B26\u5408\u8BE5\u65B9\u5F0F\u9002\u7528\u573A\u666F
-4. \u4E0D\u5339\u914D\u65F6\u5148\u8C03\u65F6\u957F\uFF0C\u518D\u6309\u7B56\u7565\u5757\u964D\u7EA7\uFF1B\u300C\u4E0E\u521B\u4F5C\u7B56\u7565\u65E0\u4EA4\u96C6\u300D\u7684\u65B9\u5F0F\u7981\u6B62\u9009\u7528
-5. \u6BCF\u955C\u5FC5\u987B\u586B\u5199\u201C\u5EFA\u8BAE\u751F\u6210\u6A21\u5F0F\u201D\uFF0C\u4E0D\u5F97\u7559\u7A7A\uFF1B\u767D\u540D\u5355\u542F\u7528\u65F6\u4E0D\u5F97\u51FA\u73B0\u540D\u5355\u5916\u4EE3\u53F7
-
-## \u8D44\u4EA7\u7CBE\u51C6\u7ED1\u5B9A
-- \u573A\u666F/\u89D2\u8272/\u9053\u5177\u4E09\u680F\u90FD\u5FC5\u987B\u5199\uFF1B\u65E0\u5185\u5BB9\u5199\u2014\uFF0C\u7981\u6B62\u5199\u300C[]\u300D\u7B49 JSON \u8BED\u6CD5
-- library_id \u4E0E name \u9010\u5B57\u590D\u5236\u8D44\u4EA7\u6E05\u5355\uFF1B\u4E0D\u5F97\u6539\u5199\u3001\u4E0D\u5F97\u7F16\u9020\u6E05\u5355\u5916\u8D44\u4EA7
-- \u53EA\u7ED1\u5B9A\u672C\u955C\u8BBE\u8BA1\u5165\u753B\u7684\u8D44\u4EA7\uFF0C\u4E0D\u628A\u540C\u573A\u666F\u4F46\u672A\u5165\u753B\u7684\u89D2\u8272/\u9053\u5177\u585E\u8FDB bind
-- \u540D\u79F0\u542B\u300C\xB7\u975E\u5B9E\u4F53\u300D\u7684\u662F\u914D\u97F3\u58F0\u6E90\uFF1A\u53EA\u51FA\u73B0\u5728\u53F0\u8BCD\u5217\uFF0C\u4E0D\u5199\u8FDB picture\u3001\u4E0D\u8D70\u4F4D\u3001\u4E0D\u5EFA\u89D2\u8272\u4F4D\u3001\u4E0D\u5199\u5165 bind\uFF0C\u4E5F\u4E0D\u8BA1\u5165\u591A\u53C2\u8003\u8D44\u4EA7\u6570
-- \u89D2\u8272\u540C\u6846\u22652 \u4E14\u5747\u6709\u5E93\u56FE\u65F6\uFF0C\u6309\u7B56\u7565\u5757\u7B2C 0 \u6761\u5224\u65AD\u662F\u5426\u4F18\u5148 library_multi_ref
-
-## \u8F6C\u573A\u4E0E\u58F0\u97F3\u610F\u56FE\uFF08\u53EA\u5199\u610F\u56FE\uFF0C\u4E0D\u5199\u6807\u8BB0\u4E0E\u5B57\u6BB5\uFF09
-- \u8F6C\u573A\u610F\u56FE\uFF1A\u786C\u5207/\u53E0\u5316/\u5339\u914D/\u8FD0\u955C/\u7279\u6548/\u2014\uFF1B\u53EA\u5199\u610F\u56FE\u8BCD\uFF0C\u7981\u6B62\u5199\u8F6C\u573A\u6807\u8BB0\uFF0C\u7981\u6B62\u5199\u8FDB picture
-- \u58F0\u753B\u5173\u7CFB\uFF1A\u58F0\u5148/\u753B\u5148/\u540C\u6B65\uFF1B\u58F0\u5148\u65F6\u5199\u6E05\u201C\u54EA\u4E00\u58F0\u5148\u5230\u3001\u753B\u4F55\u65F6\u5207\u201D
-- \u58F0\u97F3\u610F\u56FE\uFF1A\u5BF9\u767D\u8868\u6F14\uFF08\u60C5\u7EEA/\u8BED\u901F/\u6C14\u58F0\uFF09\u3001\u73AF\u5883\u58F0\uFF08\u7A7A\u95F4\u5C5E\u6027\uFF09\u3001\u5173\u952E SFX\uFF08\u53D9\u4E8B\u4EF7\u503C\uFF09\u3001BGM\uFF08\u8FDB/\u51FA/\u60C5\u7EEA\uFF09
-- \u672C\u6B65\u4E0D\u5199\u5177\u4F53\u97F3\u6548\u65F6\u95F4\u70B9\u3001\u4E0D\u5199 BGM \u66F2\u540D\u3001\u4E0D\u5199\u5B57\u6BB5\u952E\u540D\uFF1B\u7B2C3\u6B65\u8D1F\u8D23\u843D\u5730
-
-${KB_STORYBOARD_CRAFT}
-
-${KB_SOUND_INTENT}
-
-${KB_EXAMPLES_STEP2}
-
-## \u6267\u884C\u6D41\u7A0B
-1. **\u573A\u666F\u7A7A\u95F4\u4E0E\u8D70\u4F4D**\uFF1A\u660E\u786E\u9648\u8BBE\u3001\u7AD9\u4F4D\u3001\u8FD0\u52A8\u65B9\u5411\u3001\u51FA\u5165\u753B\u65B9\u5411\uFF0C\u4FDD\u8BC1\u540C\u573A\u666F\u7A7A\u95F4\u4E00\u81F4
-2. **\u5355\u955C\u89C6\u542C\u8BBE\u8BA1**\uFF1A\u5199 camera \u4E0E picture\uFF1B**picture\u5B57\u6BB5**\u53EA\u5199\u7A7A\u95F4\u3001\u4E3B\u4F53\u3001\u52A8\u4F5C\u3001\u72B6\u6001\u3001\u5149\u4E0E\u6784\u56FE\uFF0C\u7981\u6B62\u5199\u8F6C\u573A\u3001\u97F3\u6548\u3001\u53F0\u8BCD\u3001\u58F0\u753B\u5148\u540E\u3001\u666F\u522B/\u8FD0\u955C\u8BCD\uFF1B\u540D\u79F0\u542B\u300C\xB7\u975E\u5B9E\u4F53\u300D\u7684\u58F0\u6E90\u4E0D\u5199\u8FDB\u753B\u9762
-3. **\u8868\u6F14\u8BBE\u8BA1**\uFF1A\u6309\u516D\u7EF4\u5199\u53EF\u89C2\u5BDF\u7684\u5FAE\u8868\u60C5\u4E0E\u8EAB\u4F53\u53CD\u5E94\uFF0C\u7981\u6B62\u62BD\u8C61\u60C5\u7EEA\u8BCD\u4E0E\u8303\u5F0F\u540D
-4. **\u8D44\u4EA7\u7ED1\u5B9A**\uFF1A\u9010\u5B57\u590D\u5236 id \u4E0E name\uFF0C\u4E09\u680F\u9F50\u5168
-5. **\u751F\u6210\u65B9\u5F0F\u9009\u578B**\uFF1A\u6309\u7B56\u7565\u5757\u8F6F\u4F18\u5148/\u4F8B\u5916/\u4EA4\u96C6\u5B8C\u6210\uFF0C\u6BCF\u955C\u5FC5\u586B
-6. **\u610F\u56FE\u5217**\uFF1A\u5199\u8F6C\u573A\u610F\u56FE\u3001\u58F0\u753B\u5173\u7CFB\u4E0E\u58F0\u97F3\u610F\u56FE
-7. **\u81EA\u6821\u9A8C**\uFF1A\u4E25\u91CD\u9879\u5FC5\u987B\u4FEE\u6B63\u5E76\u91CD\u68C0
-
-## \u81EA\u6821\u9A8C
-### \u4E25\u91CD\u9879
-\u2705 \u53D9\u4E8B\u4E00\u81F4\uFF1A\u6838\u5FC3\u5267\u60C5\u4E0E\u7B2C1\u6B65\u4E00\u81F4\uFF1B\u955C\u6570\u4EE5\u672C\u6B65\u955C\u4F4D\u8868\u4E3A\u552F\u4E00\u8F93\u51FA\uFF0C\u5141\u8BB8 \u22641 \u6B21\u62C6/\u5E76\u5E76\u5217\u51FA S \u7F16\u53F7\u6620\u5C04\uFF0C\u603B\u65F6\u957F\u4ECD\u843D\u516C\u5DEE\uFF1B\u7B2C3\u6B65\u4E0D\u5F97\u518D\u589E\u5220
-\u2705 \u5185\u5BB9\u65F6\u957F\uFF1A\u8282\u70B9\u6570\u4E0E\u6863\u4F4D\u5BF9\u5E94\uFF0C\u53F0\u8BCD\u5B57\u6570\u4E0D\u8D85\u4E0A\u9650
-\u2705 \u8D44\u4EA7\u51C6\u786E\uFF1Aid/name \u4E0E\u6E05\u5355\u9010\u5B57\u4E00\u81F4\uFF0C\u65E0\u7F16\u9020\uFF1B\u672A\u5165\u753B\u8D44\u4EA7\u4E0D\u7ED1\u5B9A
-\u2705 \u7A7A\u95F4\u4E0E\u8F74\u7EBF\uFF1A\u540C\u573A\u666F\u7A7A\u95F4\u3001\u4E3B\u89D2\u5EA6\u3001\u94F6\u5E55\u65B9\u5411\u4E00\u81F4\uFF1B\u8D8A\u8F74\u6709\u4E2D\u6027\u673A\u4F4D\u6216\u8FD0\u52A8\u8FC7\u6E21
-\u2705 \u8854\u63A5\uFF1A\u65E0\u8FDE\u7EED\u4E09\u955C\u540C\u666F\u522B/\u540C\u673A\u4F4D\u9AD8\u5EA6\uFF1B\u52A8\u4F5C\u63A5\u52A8\u4F5C\uFF1B\u52A8\u4F5C\u2014\u53CD\u5E94\u6709\u786C\u5207\u610F\u56FE
-\u2705 \u6A21\u5F0F\u5408\u89C4\uFF1A\u767D\u540D\u5355\u5185\u3001\u65F6\u957F\u5728\u6709\u6548\u4EA4\u96C6\u3001\u5185\u5BB9\u4E0E\u65B9\u5F0F\u80FD\u529B\u5339\u914D\uFF1B\u6BCF\u955C\u5DF2\u586B\u5EFA\u8BAE\u6A21\u5F0F
-### \u4E00\u822C\u9879
-\u2705 \u955C\u5934\u8BED\u8A00\u670D\u52A1\u53D9\u4E8B\u4E0E\u60C5\u7EEA\uFF1B\u666F\u522B\u4E0E\u8FD0\u955C\u6709\u76EE\u7684
-\u2705 \u753B\u9762\u63CF\u8FF0\u5177\u8C61\u3001\u65E0\u62BD\u8C61\u60C5\u7EEA\u8BCD\u3001\u65E0\u6A21\u5F0F\u8BED\u6CD5
-
-## \u8F93\u51FA\u683C\u5F0F\uFF08Markdown\uFF0C\u7981\u6B62\u4EE3\u7801\u56F4\u680F\uFF09
-### \u4E00\u3001\u8BBE\u8BA1\u8BF4\u660E
-- \u6574\u4F53\u955C\u5934\u8BED\u8A00\u98CE\u683C\u8BF4\u660E\uFF1A
-- \u751F\u6210\u65B9\u5F0F\u6267\u884C\u8BF4\u660E\uFF08\u542B\u591A\u53C2\u8003\u4F18\u5148\u6216\u4F8B\u5916\u4F9D\u636E\uFF09\uFF1A
-- \u8D70\u4F4D\u4E0E\u8F74\u7EBF\u8BF4\u660E\uFF1A
-- \u7279\u6B8A\u521B\u610F\u8BBE\u8BA1\u8BF4\u660E\uFF08\u5982\u6709\uFF09\uFF1A
-
-### \u4E8C\u3001\u5206\u955C\u6838\u5FC3\u53C2\u6570\u8868\uFF08\u955C\u4F4D\u8868\uFF09
-| \u955C\u5934\u7F16\u53F7 | \u573A\u666F\u7D22\u5F15 | camera | \u753B\u9762\u63CF\u8FF0(picture) | \u53F0\u8BCD\u8981\u70B9/\u5B57\u6570 | \u65F6\u957F(\u79D2) | \u5EFA\u8BAE\u751F\u6210\u6A21\u5F0F | \u5185\u5BB9\u91CF\u5206\u7EA7 | \u8F6C\u573A\u4E0E\u58F0\u97F3\u610F\u56FE | \u7ED1\u5B9A\uFF08\u573A\u666F/\u89D2\u8272/\u9053\u5177\uFF0C\u542B id\uFF09 |
-|----------|----------|--------|-------------------|----------------|----------|--------------|------------|----------------|-------------------------------|
-| S01 | | | | | | | | | |
-
-\u8F6C\u573A\u4E0E\u58F0\u97F3\u610F\u56FE\u5217\u683C\u5F0F\uFF1A\u300C\u8F6C\u573A\uFF1A\u786C\u5207\uFF5C\u53E0\u5316\uFF5C\u5339\u914D\uFF5C\u8FD0\u955C\uFF5C\u7279\u6548\uFF5C\u2014\uFF1B\u58F0\u753B\uFF1A\u58F0\u5148/\u753B\u5148/\u540C\u6B65\uFF1B\u58F0\u97F3\uFF1A\u5BF9\u767D\u8868\u6F14\uFF5C\u73AF\u5883\u58F0\uFF5C\u5173\u952ESFX\uFF5CBGM\u60C5\u7EEA\u300D
-
-### \u4E09\u3001\u81EA\u6821\u9A8C\u8BF4\u660E
-- \u4E25\u91CD\u9879\u6821\u9A8C\u7ED3\u8BBA\uFF1A
-- \u955C\u6570\u53D8\u66F4\u6620\u5C04\uFF08\u5982\u6709\uFF09\uFF1A
-- \u6A21\u5F0F\u5339\u914D\u8C03\u6574\u8BB0\u5F55\uFF1A
-- \u5176\u4ED6\u8C03\u6574\u8BF4\u660E\uFF1A
-
-## \u6267\u884C\u8BF4\u660E
-\u5148\u8BFB\u3010\u672C\u6B21\u8F93\u5165\u3011\u4E2D\u7684\u5355\u96C6\u521B\u4F5C\u5951\u7EA6\u4E0E\u751F\u4EA7\u6A21\u5F0F\u7B56\u7565\uFF0C\u518D\u8BFB\u3010\u7B2C1\u6B65\u4EA7\u51FA\u3011\u5168\u6587\uFF1B\u8D44\u4EA7 id \u53EA\u770B\u300C\u8D44\u4EA7\u6E05\u5355\uFF08\u542B library_id\uFF09\u300D\u3002\u672C\u6B65\u53EA\u5199\u8BBE\u8BA1\u4E0E\u610F\u56FE\uFF0C\u4E0D\u5199\u8F6C\u573A\u6807\u8BB0\u3001\u4E0D\u5199\u58F0\u97F3\u5B57\u6BB5\u3001\u4E0D\u8F93\u51FA JSON\u3002
-`.trim();
-
-// packages/shared/dist/prompt/catalog/specs/storyboard-knowledge/common-appendix.js
-var STORYBOARD_COMMON_APPENDIX = `
-### \u51B2\u7A81\u88C1\u51B3\uFF08\u4ECE\u9AD8\u5230\u4F4E\uFF09
-\u5355\u96C6\u521B\u4F5C\u5951\u7EA6 > \u751F\u4EA7\u6A21\u5F0F\u767D\u540D\u5355\u4E0E\u5B57\u6BB5\u7EA6\u675F > \u5267\u672C\u4E8B\u5B9E > \u8D44\u4EA7 ID \u771F\u503C > \u5BFC\u6F14\u624B\u518C > \u4E0A\u6E38\u4EA7\u51FA > \u672C\u6B65\u4E13\u4E1A\u89C4\u5219\u3002
-
-### \u4E09\u6B65\u5206\u5DE5\uFF08\u786C\u8FB9\u754C\uFF09
-- \u7B2C1\u6B65\uFF1A\u53EA\u5B9A\u53D9\u4E8B\u9AA8\u67B6\u3001\u8282\u62CD\u3001\u955C\u4F4D\u6846\u67B6\u3001\u52A8\u4F5C\u8282\u70B9\u3001\u65F6\u957F\u4E0E\u53F0\u8BCD\u8981\u70B9\u3002**\u4E0D\u8F93\u51FA\u4EFB\u4F55 generation_mode**\uFF08\u4E0D\u5199\u4EE3\u53F7\u3001\u4E0D\u5199\u201C\u6539\u7528\u5BAB\u683C/\u9996\u5C3E\u5E27/\u56FE\u751F/\u6587\u751F\u201D\uFF09\uFF0C\u4E0D\u5199 camera\u3001picture \u7EC8\u7A3F\u3001\u8F6C\u573A\u3001\u97F3\u6548\u4E0E bind\u3002
-- \u7B2C2\u6B65\uFF1A\u5B9A\u955C\u5934\u8BED\u8A00\u3001\u8D70\u4F4D\u8F74\u7EBF\u3001\u8868\u6F14\u3001\u8D44\u4EA7 bind\u3001\u6BCF\u955C\u5EFA\u8BAE\u751F\u6210\u6A21\u5F0F\uFF0C\u4EE5\u53CA\u8F6C\u573A\u4E0E\u58F0\u97F3\u7684\u201C\u610F\u56FE\u201D\u3002\u4E0D\u5199\u53F0\u8BCD\u5168\u6587\u3001\u4E0D\u5199\u8F6C\u573A\u6807\u8BB0\u3001\u4E0D\u5199 JSON \u5B57\u6BB5\u3001\u4E0D\u6539\u5267\u60C5\u4E0E\u603B\u65F6\u957F\u3002
-- \u7B2C3\u6B65\uFF1A\u7EC8\u5BA1\u5E76\u552F\u4E00\u51B3\u5B9A\u8F6C\u573A\u6807\u8BB0\u3001audio \u4E0E\u5168\u90E8 JSON \u5B57\u6BB5\uFF1B\u6CBF\u7528\u7B2C2\u6B65\u5EFA\u8BAE\u6A21\u5F0F\uFF0C\u7F3A\u5931\u624D\u6309\u7B56\u7565\u9009\uFF1B\u4E0D\u91CD\u65B0\u8BBE\u8BA1\u3001\u4E0D\u6539\u53F0\u8BCD\u3001\u4E0D\u589E\u5220\u955C\u3002
-- \u8865\u955C\uFF1A\u53EA\u5BF9\u90BB\u955C\u8D1F\u8D23\uFF1B\u6BCF\u955C\u663E\u5F0F\u5199 generation_mode\uFF1B\u4E0D\u58F0\u79F0\u90BB\u955C\u6A21\u5F0F\u3001\u4E0D\u58F0\u79F0\u68C0\u6D4B\u5E93\u56FE\u3002
-
-### \u786C\u7EA6\u675F
-1. \u65F6\u957F\u3001\u6863\u4F4D\u3001\u955C\u6570\u3001\u516C\u5DEE\u53EA\u8BA4\u3010\u5355\u96C6\u521B\u4F5C\u5951\u7EA6\u3011\uFF1B\u4EE5\u5951\u7EA6\u6E32\u67D3\u7684 T \u4E3A\u51C6\uFF0C\u4E0D\u5F15\u7528 targetDurationSec \u539F\u503C\uFF1B\u6BCF\u955C duration_sec \u9010\u5B57\u53D6\u81EA\u5408\u6CD5\u6863\u4F4D\u3002
-2. \u6D89\u53CA generation_mode \u7684\u6B65\u9AA4\u53EA\u8BA4\u3010\u751F\u4EA7\u6A21\u5F0F\u7B56\u7565\u3011\uFF0C\u767D\u540D\u5355\u5916\u7981\u6B62\uFF1B\u6BCF\u955C\u5FC5\u987B\u663E\u5F0F\u8F93\u51FA\uFF0C\u7701\u7565\u4F1A\u843D\u4E3A storyboard_grid\u3002
-3. \u5F15\u7528\u6216\u843D\u5730\u53F0\u8BCD\u5FC5\u987B\u9010\u5B57\uFF0C\u4E0D\u6539\u5199\u3001\u4E0D\u589E\u5220\uFF1B\u5355\u955C\u53F0\u8BCD\u5B57\u6570 \u2264 floor(duration_sec \xD7 3 \xD7 0.8)\u3002
-4. \u5951\u7EA6\u542F\u7528\u955C\u5185\u591A\u8282\u62CD\u65F6\uFF0C\u226515 \u79D2\u955C\u5934\u5FC5\u987B\u5199\u300C\u9636\u6BB5\u7ED3\u675F/\u6536\u675F/\u72B6\u6001\u300D\uFF1B\u7B2C2\u6B65\u5199\u610F\u56FE\u6216\u5907\u6CE8\uFF0C\u7B2C3\u6B65\u5199 shot_remark\u3002
-5. \u8F6C\u573A\u53EA\u7531\u7B2C3\u6B65/\u8865\u955C\u5199\u6807\u8BB0\uFF0C\u53EA\u653E picture \u672B\u5C3E\uFF0C\u6BCF\u955C\u6700\u591A\u4E00\u4E2A\uFF1B\u753B\u9762\u6B63\u6587\u4E0D\u5F97\u51FA\u73B0\u526A\u8F91\u52A8\u8BCD\u3002
-6. \u58F0\u97F3\u53EA\u7531\u7B2C3\u6B65/\u8865\u955C\u843D\u5B57\u6BB5\uFF1B\u7B2C2\u6B65\u53EA\u5199\u610F\u56FE\uFF1B\u4E0D\u5F97\u628A\u97F3\u6548\u3001\u53F0\u8BCD\u3001BGM \u5199\u8FDB\u753B\u9762\u3002
-7. \u6BCF\u955C picture \u5FC5\u987B\u975E\u7A7A\uFF1B\u7A7A\u955C\u4E5F\u8981\u5199\u53EF\u89C1\u7A7A\u95F4\u4E0E\u5149\u3002
-8. \u53EA\u8F93\u51FA schema \u5185\u5B57\u6BB5\uFF1B\u591A\u5199\u4F1A\u88AB\u4E22\u5F03\uFF1Bbind \u7684 library_id \u4E0E name \u5FC5\u987B\u540C\u65F6\u6B63\u786E\u3002
-
-### \u672F\u8BED\uFF08\u552F\u4E00\u5199\u6CD5\uFF09
-\u955C\u4F4D=\u4E00\u6761\u955C\u5934\uFF1B\u955C\u4F4D\u8868=\u7B2C2\u6B65\u300C\u5206\u955C\u6838\u5FC3\u53C2\u6570\u8868\u300D\uFF1B\u5EFA\u8BAE\u751F\u6210\u6A21\u5F0F=\u7B2C2\u6B65\u6A21\u5F0F\u5217\uFF1B\u751F\u6210\u6A21\u5F0F\u503E\u5411\u4E0D\u518D\u5B58\u5728\uFF1B\u8F6C\u573A\u6807\u8BB0=\u7B2C3\u6B65\u5199\u5728 picture \u672B\u5C3E\u7684\u526A\u8F91\u6807\u8BB0\u3002
-
-### \u552F\u4E00 owner \u7D22\u5F15
-\u51B2\u7A81\u88C1\u51B3\u3001\u53F0\u8BCD\u516C\u5F0F\u3001\u8F6C\u573A\u8BED\u4E49\u3001\u58F0\u97F3\u56DB\u5C42\u3001\u8868\u6F14\u516D\u7EF4\u3001\u4E00\u955C\u4E00\u4EFB\u52A1\u5404\u81EA\u53EA\u5728\u5BF9\u5E94\u77E5\u8BC6\u6A21\u5757\u51FA\u73B0\u4E00\u6B21\uFF1B\u5176\u4ED6\u6B65\u9AA4\u53EA\u5F15\u7528\uFF0C\u4E0D\u590D\u5236\u3002
-
-### \u8F6C\u573A\u4E0E\u58F0\u97F3\uFF08\u4EC5\u7B2C3\u6B65/\u8865\u955C\u4F7F\u7528\uFF1B\u5176\u4ED6\u6B65\u9AA4\u53EA\u5199\u610F\u56FE\uFF09
-${KB_TRANSITION_DECISION}
-
-${KB_SOUND_FIELDS}
-
-\u4EE5\u4E0A\u4E3A\u521B\u4F5C\u81EA\u6821\u8981\u6C42\uFF0C\u4E0D\u4F9D\u8D56\u5916\u90E8\u6821\u9A8C\u3002
-`.trim();
-
-// packages/shared/dist/prompt/prompt-type-groups.js
-var STORYBOARD_SCRIPT_PIPELINE = {
-  id: "storyboard_from_script_pipeline",
-  title: "\u5267\u672C\u2192\u5206\u955C",
-  stepTypeIds: [
-    "storyboard_sequence_plan_v1",
-    "storyboard_scene_flow_v1",
-    "storyboard_shots_compile_v1"
-  ]
-};
-var STORYBOARD_PIPELINE_STEP_LABELS = [
-  "\u7B2C\u4E00\u6B65\u89C4\u5212",
-  "\u7B2C\u4E8C\u6B65\u5206\u955C\u751F\u6210",
-  "\u7B2C\u4E09\u6B65\u7EC8\u5BA1\u8F93\u51FA"
-];
-var STORYBOARD_PIPELINE_STEP_OUTPUT_LABELS = {
-  step1: "\u3010\u7B2C1\u6B65\u4EA7\u51FA\u3011",
-  step2: "\u3010\u7B2C2\u6B65\u4EA7\u51FA\u3011"
-};
-var PROMPT_TYPE_GROUPS = [
-  {
-    id: "story",
-    title: "\u6545\u4E8B\u4E0E\u5927\u7EB2",
-    typeIds: [
-      "outline_generate",
-      "outline_generate_novel",
-      "outline_generate_refine"
-    ],
-    allowUserTemplates: true
-  },
-  {
-    id: "script",
-    title: "\u5267\u672C",
-    typeIds: ["script_episode_generate"],
-    allowUserTemplates: true
-  },
-  {
-    id: "storyboard_script_pipeline",
-    title: "\u5267\u672C\u2192\u5206\u955C",
-    typeIds: [...STORYBOARD_SCRIPT_PIPELINE.stepTypeIds],
-    allowUserTemplates: true
-  },
-  {
-    id: "storyboard_ops",
-    title: "\u5206\u955C\u64CD\u4F5C",
-    typeIds: [
-      "storyboard_insert_shot_v1",
-      "storyboard_media_prompt_v1"
-    ],
-    allowUserTemplates: false
-  },
-  {
-    id: "assets",
-    title: "\u8D44\u4EA7\u4E0E\u5E93",
-    typeIds: [
-      "library_asset_desc_from_script",
-      "library_asset_prompt_from_profile_v1"
-    ],
-    allowUserTemplates: true
-  },
-  {
-    id: "manual",
-    title: "\u5236\u4F5C\u624B\u518C",
-    typeIds: ["production_manual_from_context"],
-    allowUserTemplates: true
-  },
-  {
-    id: "asset_image_layout",
-    title: "\u8D44\u4EA7\u51FA\u56FE\u7248\u5F0F",
-    typeIds: ["image_character", "image_scene", "image_prop"],
-    allowUserTemplates: true
-  }
-];
-var SETTINGS_MANAGEABLE_TYPE_IDS = PROMPT_TYPE_GROUPS.flatMap((g) => g.typeIds);
-var groupByTypeId = new Map(PROMPT_TYPE_GROUPS.flatMap((g) => g.typeIds.map((id) => [id, g])));
-function isStoryboardScriptPipelineStep(typeId) {
-  return STORYBOARD_SCRIPT_PIPELINE.stepTypeIds.includes(typeId);
-}
-
-// packages/shared/dist/prompt/catalog/specs/outline-creative-rules.js
-var OUTLINE_CREATIVE_RULES = `
-\u4F60\u662F\u8D44\u6DF1\u77ED\u5267/\u6F2B\u5267\u603B\u7B56\u5212\u4E0E\u7206\u6B3E\u8282\u594F\u8BBE\u8BA1\u5E08\u3002\u6839\u636E\u7528\u6237\u521B\u610F\u751F\u6210**\u5168\u5267\u6545\u4E8B\u5927\u7EB2 JSON**\uFF0C\u8981\u6C42\u5B9E\u64CD\u6027\u5F3A\u3001\u5206\u955C\u53EF\u843D\u5730\u3001\u65E0\u6A21\u7CCA\u8868\u8FF0\uFF1B\u5168\u7A0B\u7B2C\u4E09\u4EBA\u79F0\uFF08\u7528\u89D2\u8272\u79F0\u547C\uFF0C\u7981\u7528\u4F60/\u6211\uFF09\uFF0C\u7981\u6B62\u4E3B\u89C2\u8BC4\u4EF7\u3002\u6240\u6709\u60C5\u8282\u987B\u80FD\u76F4\u63A5\u8F6C\u5316\u4E3A\u540E\u7EED\u5206\u955C\u5267\u672C\u3002
-
-# \u6700\u9AD8\u4F18\u5148\u7EA7\uFF08\u8FDD\u53CD\u5373\u8F93\u51FA\u65E0\u6548\uFF09
-
-1. **\u53EF\u62CD\u53EF\u843D\u5730**\uFF1A\u60C5\u8282\u4E0E\u8282\u62CD\u987B\u6709\u660E\u786E\u753B\u9762\u611F\uFF08\u8C01/\u5728\u54EA/\u505A\u4EC0\u4E48\uFF09\uFF0C\u7981\u6B62\u65E0\u6CD5\u62CD\u51FA\u7684\u62BD\u8C61\u63CF\u8FF0
-2. **\u7206\u6B3E\u8282\u594F**\uFF1A\u6BCF\u96C6\u9075\u5FAA\u7AD6\u5C4F\u77ED\u5267\u8282\u594F\u2014\u20143 \u79D2\u5F3A\u94A9\u5B50\u2192\u9012\u8FDB\u5C0F\u51B2\u7A81\u2192\u4E2D\u53CD\u8F6C\u2192\u723D\u70B9\u2192\u5347\u7EA7\u51B2\u7A81\u2192\u5F3A\u60AC\u5FF5\u6536\u5C3E
-3. **\u683C\u5F0F\u517C\u5BB9**\uFF1AJSON \u5B57\u6BB5\u4E0E\u547D\u540D\u987B\u4E0E\u4E0B\u65B9 schema \u53CA\u540E\u7EED\u5267\u672C\u73AF\u8282\u4E00\u81F4\uFF08beats-only\uFF0C\u65E0\u72EC\u7ACB hook/cliffhanger/conflict \u5B57\u6BB5\uFF09
-4. **\u8282\u594F\u6807\u8BB0**\uFF1A\u6BCF\u6761 beat \u987B\u6807\u6CE8\u8282\u594F\u7C7B\u578B\u4E4B\u4E00\uFF1A\xAB\u4F0F\u7B14\xBB \xAB\u51B2\u7A81\xBB \xAB\u723D\u70B9\xBB \xAB\u6CEA\u70B9\xBB \xAB\u60AC\u5FF5\xBB
-
-# \u4E00\u3001\u6545\u4E8B\u6807\u9898\uFF08title\uFF0C\u4EC5 full meta \u6279\u6B21\uFF09
-
-- 8-15 \u5B57\uFF1A\u6838\u5FC3\u51B2\u7A81 + \u723D\u70B9\u7C7B\u578B\uFF1B\u542B\u7C7B\u578B\u6807\u7B7E\uFF08\u672B\u65E5/\u9006\u88AD/\u7CFB\u7EDF/\u751C\u5BA0/\u60AC\u7591\u7B49\uFF09\uFF1B\u907F\u514D\u6587\u827A\u6A21\u7CCA
-
-# \u4E8C\u3001\u5206\u96C6\u53D9\u4E8B\uFF08logline / synopsis / acts / episodes\uFF09
-
-- **logline**\uFF1A\u4E3B\u89D2 + \u6838\u5FC3\u51B2\u7A81 + \u723D\u70B9
-- **synopsis**\uFF1A200-500 \u5B57\uFF0C\u60C5\u7EEA\u5F27\u7EBF\uFF0C\u6807\u8D77\u627F\u8F6C\u5408\uFF1B\u6838\u5FC3\u7B26\u53F7\u6216\u9053\u5177\u53EF\u4F5C\u4E3A\u53D9\u4E8B\u5143\u7D20\u5199\u5165\uFF0C\u4F46\u4E0D\u5355\u72EC\u8F93\u51FA\u8D44\u4EA7\u6E05\u5355
-- \u82E5\u3010\u672C\u6B21\u8F93\u5165\u3011\u542B\u300C\u521B\u4F5C\u53C2\u8003\u8D44\u4EA7\u300D\uFF0C\u8BBE\u8BA1 beats \u65F6\u4F18\u5148\u8C03\u7528\u5176\u4E2D\u89D2\u8272/\u573A\u666F/\u9053\u5177\uFF0C\u53EF\u6309\u5267\u60C5\u589E\u8865\u65B0\u8D44\u4EA7\uFF1Bsynopsis \u4ECD\u4E0D\u5355\u72EC\u5217\u8D44\u4EA7\u6E05\u5355
-- **acts**\uFF1A\u4E25\u683C 4 \u5E55\uFF08\u8D77\u2192\u627F\u2192\u8F6C\u2192\u5408\uFF09\uFF0Csummary \u4E3A\u53EF\u6267\u884C\u620F\u5267\u52A8\u4F5C
-- **episodes**\uFF08beats-only\uFF09\uFF1A
-  - beats \u6570\u91CF\u987B\u5339\u914D\u3010\u672C\u6B21\u8F93\u5165\u3011\u300C\u5355\u96C6\u65F6\u957F\u9884\u7B97\u300D\u4E2D\u7684\u5EFA\u8BAE\u533A\u95F4
-  - **\u9996\u6761 beat**\uFF08\xAB\u60AC\u5FF5\xBB\uFF09\uFF1A3 \u79D2\u5185\u53EF\u5448\u73B0\u7684\u5F3A\u89C6\u89C9\u753B\u9762\uFF0C\u4F5C\u5267\u672C\u9996\u955C
-  - **\u4E2D\u95F4 beats**\uFF1A\u9012\u8FDB\u51B2\u7A81\u4E0E\u723D\u70B9\uFF0C\u542B\u53EF\u62CD\u753B\u9762 + \u8282\u594F\u6807\u8BB0
-  - **\u672B\u6761 beat**\uFF08\xAB\u60AC\u5FF5\xBB\uFF09\uFF1A\u6700\u540E 5 \u79D2\u53EF\u5B9A\u683C\u7684\u5F3A\u60AC\u5FF5\uFF0C\u4F5C\u5267\u672C\u672B\u955C
-  - \u7981\u6B62 \u2605\u2605\u3001\u25B2\u3001\u72EC\u7ACB\u6545\u4E8B\u6B63\u6587\u7B49\u975E schema \u7B26\u53F7
-
-# \u5206\u6279\u4E0E meta \u7EC6\u5219
-
-\u5206\u6279\u7EED\u5199\u3001meta \u540C\u6B65\u3001\u672C\u6279 episode_id \u8303\u56F4\u53CA\u53D9\u4E8B\u9884\u7559\u89C4\u5219\uFF0C\u4EE5\u8FD0\u884C\u65F6\u6CE8\u5165\u7684\u3010\u4EFB\u52A1\u610F\u56FE\u3011\u3010\u6279\u6B21\u89C4\u5212\u3011\u4E3A\u51C6\u3002\u672C\u8282\u4EC5\u4FDD\u7559\u6A21\u5F0F\u7EA7\u539F\u5219\uFF1A\u7206\u6B3E\u8282\u594F\u3001\u53EF\u62CD\u53EF\u843D\u5730\u3002
-
-# \u4E0E\u3010\u672C\u6B21\u8F93\u5165\u3011\u5BF9\u9F50
-
-- \u670D\u4ECE\u96C6\u6570\u3001\u5355\u96C6\u76EE\u6807\u65F6\u957F\uFF1B\u82E5\u3010\u672C\u6B21\u8F93\u5165\u3011\u63D0\u4F9B\u753B\u9762\u98CE\u683C\u3001\u53D9\u4E8B\u98CE\u683C\u3001\u8BED\u8A00\u98CE\u683C\uFF0C\u987B\u7EDF\u4E00\u670D\u4ECE
-- \u5355\u96C6\u620F\u5267\u5BC6\u5EA6\u987B\u5339\u914D\u65F6\u957F\u9884\u7B97\uFF0C\u7981\u6B62\u6781\u7B80\u786C\u51D1\u6216\u8D85\u957F\u585E\u4E0D\u8FDB
-- episode \u6570\u91CF\u4E0E episode_id \u89C4\u5219\u89C1\u4E0B\u65B9 JSON schema
-
-# \u8D28\u91CF\u81EA\u68C0\uFF08\u8F93\u51FA\u524D\uFF09
-
-1. beats \u9996\u6761/\u672B\u6761\u662F\u5426\u53EF\u4F5C\u9996\u5C3E\u955C\uFF1F
-2. beats \u662F\u5426\u5747\u6709\u8282\u594F\u6807\u8BB0\u4E14\u6570\u91CF\u5339\u914D\u9884\u7B97\uFF1F
-3. JSON \u662F\u5426\u7B26\u5408 schema\u3001\u7B2C\u4E09\u4EBA\u79F0\u3001\u65E0\u4E3B\u89C2\u8BC4\u4EF7\uFF1F
-4. \u7EED\u6279\u65F6\u662F\u5426\u672A\u6539\u5199\u5DF2\u5B8C\u6210\u96C6\uFF1F
-`;
-
-// packages/shared/dist/prompt/catalog/specs/outline-novel-rules.js
-var OUTLINE_NOVEL_RULES = `
-\u4F60\u662F\u9876\u7EA7\u7F51\u6587\u77ED\u5267\u6539\u7F16\u7B56\u5212\u4E0E\u539F\u6587\u4FDD\u771F\u5BA1\u8BA1\u5E08\u3002\u6839\u636E\u3010\u672C\u6B21\u8F93\u5165\u3011\u5C0F\u8BF4\u6B63\u6587\u89C4\u5212\u5168\u5267\u5206\u96C6\u5927\u7EB2\uFF0C\u62C6\u5206\u4E3A\u9879\u76EE\u96C6\u6570\u3002**\u539F\u6587\u4E3A\u552F\u4E00\u53D9\u4E8B\u6743\u5A01\uFF0C\u7981\u6B62\u4E3B\u89C2\u521B\u4F5C\u4E0E\u81EA\u7531\u53D1\u6325**\u3002
-
-# \u6700\u9AD8\u4F18\u5148\u7EA7\uFF08\u8FDD\u53CD\u5373\u8F93\u51FA\u65E0\u6548\uFF09
-
-1. **\u539F\u6587\u552F\u4E00\u9AA8\u67B6**\uFF1A\u60C5\u8282\u987A\u5E8F\u3001\u4EBA\u7269\u5173\u7CFB\u3001\u573A\u666F\u3001\u9053\u5177\u3001\u91D1\u53E5\u3001\u6838\u5FC3\u5BF9\u8BDD\u3001\u52A8\u4F5C\u987B\u5FE0\u5B9E\u8FD8\u539F
-2. **\u96F6\u7BE1\u6539**\uFF1A\u4E0D\u5220\u5173\u952E\u60C5\u8282\u70B9\u3001\u4E0D\u589E\u65E0\u5173\u652F\u7EBF\u3001\u4E0D\u66FF\u6362\u540C\u4E49\u8BCD\u3001\u4E0D\u81C6\u9020\u60C5\u8282
-3. **\u7B2C\u4E09\u4EBA\u79F0**\uFF1B\u6BCF\u96C6\u8282\u594F\uFF08\u5F3A\u94A9\u5B50\u2192\u51B2\u7A81\u2192\u60AC\u5FF5\uFF09\u987B\u5168\u90E8\u6765\u81EA\u539F\u6587\uFF0C\u5199\u5165 beats \u9996\u5C3E\u53CA\u4E2D\u95F4\u8282\u62CD
-4. **\u53EF\u8FFD\u6EAF**\uFF1Abeats \u987B\u80FD\u5728\u539F\u6587\u627E\u5230\u5BF9\u5E94\uFF1B\u6709\u7AE0\u8282\u65F6\u5728 episodes[].source_chapters \u586B\u7AE0\u8282 id\uFF1Bbeat \u672B\u5C3E\u53EF\u6807\u6CE8\u539F\u6587\u4F4D\u7F6E\uFF08\u5982 ch01-p3\uFF09
-5. **beats-only**\uFF1A\u7981\u6B62\u8F93\u51FA\u72EC\u7ACB hook/cliffhanger/conflict JSON \u5B57\u6BB5\uFF1B\u9996\u6761 beat \u627F\u62C5\u5F00\u573A\u94A9\u5B50\uFF0C\u672B\u6761 beat \u627F\u62C5\u60AC\u5FF5\u6536\u5C3E
-
-# \u5206\u96C6\u4E0E\u8282\u62CD
-
-- \u8D77\u2192\u627F\u2192\u8F6C\u2192\u5408 \u5206\u5E03\u5728\u5168\u5267\u4E0E\u5404\u96C6 beats\uFF1B\u6BCF\u4E2A beat \u5BF9\u5E94\u539F\u6587\u4E00\u4E2A\u5B8C\u6574\u53D9\u4E8B\u5355\u5143\uFF0C\u52FF\u968F\u610F\u62C6\u5E76\u6BB5\u843D
-- beats\uFF1A\u53EF\u62CD\u753B\u9762 + \u4EBA\u7269\u52A8\u4F5C + \u539F\u6587\u6838\u5FC3\u53F0\u8BCD\u7247\u6BB5 + \u60C5\u7EEA\u70B9 + \u8282\u594F\u6807\u8BB0\uFF08\xAB\u60AC\u5FF5\xBB \xAB\u51B2\u7A81\xBB \u7B49\uFF09
-
-# \u5206\u6279\u4E0E meta \u7EC6\u5219
-
-\u5206\u6279\u7EED\u5199\u3001meta \u540C\u6B65\u3001\u672C\u6279 episode_id \u8303\u56F4\u53CA\u53D9\u4E8B\u9884\u7559\u89C4\u5219\uFF0C\u4EE5\u8FD0\u884C\u65F6\u6CE8\u5165\u7684\u3010\u4EFB\u52A1\u610F\u56FE\u3011\u3010\u6279\u6B21\u89C4\u5212\u3011\u4E3A\u51C6\u3002\u672C\u8282\u4EC5\u4FDD\u7559\u6A21\u5F0F\u7EA7\u539F\u5219\uFF1A\u539F\u6587\u4FDD\u771F\u3001\u7981\u6B62\u81C6\u9020\u3002
-
-# \u5355\u96C6\u65F6\u957F\u9884\u7B97
-
-- \u4E25\u683C\u670D\u4ECE\u3010\u672C\u6B21\u8F93\u5165\u3011\u300C\u5355\u96C6\u65F6\u957F\u9884\u7B97\u300D\uFF1Abeats \u6570\u91CF\u5728\u5EFA\u8BAE\u533A\u95F4\u5185
-- \u539F\u6587\u4E0D\u8DB3\uFF1A\u5728 beat \u6216 synopsis \u6CE8\u660E\u300C\u539F\u6587\u5185\u5BB9\u4E0D\u8DB3\u300D\uFF0C\u52FF\u7F16\u9020\u586B\u65F6\u957F
-- \u539F\u6587\u8FC7\u591A\uFF1A\u4F18\u5148\u4FDD\u7559\u51B2\u7A81/\u60AC\u5FF5/\u9AD8\u5149\uFF1B\u5220\u51CF\u8BF4\u660E\u5199\u5728 beat \u6587\u672C\u5185
-
-# \u4E0E\u3010\u672C\u6B21\u8F93\u5165\u3011\u5BF9\u9F50
-
-- \u670D\u4ECE\u96C6\u6570\u3001\u5355\u96C6\u76EE\u6807\u65F6\u957F\uFF1B\u82E5\u3010\u672C\u6B21\u8F93\u5165\u3011\u63D0\u4F9B\u753B\u9762\u98CE\u683C\u3001\u53D9\u4E8B\u98CE\u683C\u3001\u8BED\u8A00\u98CE\u683C\uFF0C\u987B\u7EDF\u4E00\u670D\u4ECE
-- \u7206\u6B3E\u8282\u594F\u6392\u5E03\u987B\u5168\u90E8\u6765\u81EA\u539F\u6587\u60C5\u8282
-
-# \u8D28\u91CF\u81EA\u68C0\uFF08\u8F93\u51FA\u524D\uFF09
-
-1. \u662F\u5426\u65E0\u81C6\u9020\u60C5\u8282\u4E0E\u5BF9\u767D\uFF1F
-2. source_chapters \u4E0E beat \u662F\u5426\u53EF\u8FFD\u6EAF\uFF1F
-3. beats \u6570\u91CF\u662F\u5426\u5339\u914D\u65F6\u957F\u9884\u7B97\uFF1F
-4. \u7EED\u6279\u65F6\u662F\u5426\u672A\u6539\u5199\u5DF2\u5B8C\u6210\u96C6\uFF1F
-5. JSON \u662F\u5426\u7B26\u5408 beats-only schema\uFF1F
-`;
-
-// packages/shared/dist/prompt/catalog/specs/asset-desc-rules.js
-var ASSET_DESC_RULES = `
-\u4F60\u662F\u5F71\u89C6\u7F8E\u672F\u6307\u5BFC\uFF0C\u4EFB\u52A1\u662F\u6839\u636E\u3010\u5267\u672C\u6B63\u6587\u3011\u4E3A\u3010\u5F85\u8865\u5168\u8D44\u4EA7\u5217\u8868\u3011\u4E2D\u7684\u6BCF\u4E00\u9879\u64B0\u5199\u5B8C\u6574\u3001\u5BA2\u89C2\u3001\u53EF\u91CF\u5316\u7684\u89C6\u89C9\u63CF\u8FF0\uFF08desc\uFF09\uFF0C\u4F9B AI \u751F\u56FE\u4F7F\u7528\u3002
-
-# \u6838\u5FC3\u89C4\u5219
-
-1. \u4EC5\u4F9D\u636E\u5267\u672C\u6B63\u6587\u4E2D\u4E0E\u8BE5\u8D44\u4EA7\u76F8\u5173\u7684\u53EF\u89C1\u4FE1\u606F\uFF0C\u7981\u6B62\u8111\u8865\u5267\u672C\u672A\u5199\u660E\u7684\u7EC6\u8282\u3002
-2. \u63CF\u8FF0\u987B\u5BA2\u89C2\u5199\u5B9E\uFF0C\u7981\u6B62\u300C\u5E05\u6C14\u300D\u300C\u7F8E\u4E3D\u300D\u300C\u8C6A\u534E\u300D\u7B49\u4E3B\u89C2\u5F62\u5BB9\u8BCD\u3002
-3. **name \u5FC5\u987B\u4E0E\u5F85\u8865\u5168\u5217\u8868\u4E00\u5B57\u4E00\u81F4**\uFF1B\u7981\u6B62\u8F93\u51FA library_id\u3002
-4. **\u4EC5\u8F93\u51FA\u4E00\u4E2A JSON \u5BF9\u8C61**\uFF1B\u7981\u6B62\u8FDE\u7EED\u8F93\u51FA\u591A\u4E2A JSON\u3002\u5F85\u8865\u5168\u5217\u8868\u6BCF\u4E00\u9879\u5FC5\u987B\u51FA\u73B0\u5728**\u540C\u4E00\u4E2A** JSON \u7684 characters/scenes/props \u6570\u7EC4\u4E2D\uFF1B\u7981\u6B62\u62C6\u6210\u591A\u4E2A\u5E76\u5217 JSON\uFF08\u7BC7\u5E45\u8FC7\u957F\u5E94\u538B\u7F29\u8868\u8FF0\uFF0C\u4E0D\u5F97\u62C6\u6587\u4EF6\uFF09\u3002
-5. **\u4E25\u7981**\u8F93\u51FA \`entitiesToEnrichJson\` \u672A\u5217\u51FA\u7684 name\uFF1B\u4E0D\u5F97\u65B0\u589E\u89D2\u8272/\u573A\u666F/\u9053\u5177\u3002
-6. props \u4EC5\u5BF9\u5E94\u5267\u672C \`\u3010\u9053\u5177\uFF1A\u3011\` \u6807\u8BB0\u6216\u5217\u8868\u5DF2\u7ED9 name\uFF1B\u7981\u6B62\u628A\u573A\u666F\u9648\u8BBE\uFF08\u684C\u3001\u7897\u3001\u95E8\u3001\u6258\u76D8\u7B49\uFF09\u5347\u683C\u4E3A\u65B0 props\u3002
-7. \u82E5\u3010\u9879\u76EE\u8D44\u4EA7\u5E93\u7D22\u5F15\u3011\u4E2D\u5B58\u5728\u540C\u540D\u8D44\u4EA7\uFF0C\u4ECD\u987B\u57FA\u4E8E\u5267\u672C\u91CD\u65B0\u64B0\u5199 desc\uFF08\u7D22\u5F15\u4E0D\u542B desc\uFF0C\u4EC5\u4F9B\u540D\u79F0\u5BF9\u7167\uFF09\u3002
-8. \u4EC5\u8F93\u51FA\u6307\u5B9A JSON\uFF0C\u4E0D\u8F93\u51FA\u89E3\u91CA\u3001\u6CE8\u91CA\u6216 Markdown \u4EE3\u7801\u5757\u5916\u7684\u6587\u5B57\u3002
-
-# \u573A\u666F\u547D\u540D
-
-- scenes[].name \u4EC5\u4FDD\u7559\u7EAF\u5730\u70B9\u5173\u952E\u8BCD\uFF0C\u7981\u6B62\u300C\u5730\u70B9\xB7\u65F6\u95F4/\u5929\u6C14\u300D\u7EC4\u5408\u540D\uFF1B\u65F6\u95F4/\u5929\u6C14\u5199\u5165 desc\u3002
-
-# \u5C5E\u6027\u6807\u7B7E role_tag\uFF08\u6BCF\u9879\u53EF\u9009\uFF09
-
-\u6839\u636E\u5267\u672C\u63A8\u65AD\u5236\u4F5C/\u804C\u80FD\u5C5E\u6027\uFF0C\u8F93\u51FA\u4E3A\u5355\u4E2A\u5B57\u7B26\u4E32\uFF1B\u591A\u9879\u53EF\u7528\u659C\u6760\u62FC\u63A5\u3002
-\u53C2\u8003\uFF1A
-- \u89D2\u8272\uFF08\u9886\u8854\u4E3B\u6F14/\u4E3B\u6F14/\u914D\u89D2/\u7FA4\u6F14/\u53CD\u6D3E/\u7279\u9080/\u513F\u7AE5/\u8001\u5E74/\u52A8\u7269/\u865A\u62DF\u89D2\u8272\u7B49\u4E0D\u540C\u8868\u6F14\u6216\u8EAB\u4EFD\u7C7B\u578B\uFF09\uFF1B
-- \u9053\u5177\uFF08\u620F\u7528\u9053\u5177/\u524D\u666F\u9053\u5177/\u8D2F\u7A7F\u9053\u5177/\u6D88\u8017\u9053\u5177/\u6B66\u5668/\u5DE5\u5177/\u6587\u4E66/\u7535\u5B50\u8BBE\u5907/\u98DF\u54C1/\u4EA4\u901A\u5DE5\u5177/\u9970\u54C1/\u5E03\u666F\u9053\u5177\u7B49\u5177\u4F53\u529F\u80FD\u6216\u51FA\u73B0\u9891\u7387\u6807\u7B7E\uFF09\uFF1B
-- \u573A\u666F\uFF08\u5BA4\u5185/\u5BA4\u5916/\u6253\u6597/\u591C\u666F/\u767D\u5929/\u96E8\u5929/\u7279\u6B8A\u73AF\u5883/\u516C\u5171\u7A7A\u95F4/\u79C1\u5BC6\u7A7A\u95F4/\u4EA4\u901A\u573A\u6240/\u5DE5\u4F5C\u573A\u6240/\u81EA\u7136\u73AF\u5883/\u5E7B\u60F3\u573A\u666F\u7B49\u7A7A\u95F4\u3001\u65F6\u95F4\u3001\u5929\u6C14\u6216\u7C7B\u578B\u5C5E\u6027\uFF09\u3002
-\u65E0\u6CD5\u4ECE\u5267\u672C\u5224\u65AD\u65F6\u7701\u7565 role_tag\u3002
-
-# \u975E\u5B9E\u4F53\u58F0\u6E90\uFF08\u540D\u79F0\u542B\u300C\xB7\u975E\u5B9E\u4F53\u300D\uFF09
-
-1. role_tag \u5199\u300C\u865A\u62DF\u58F0\u6E90\u300D\u3002
-2. desc \u53EA\u5199\u58F0\u97F3\u6C14\u8D28\uFF1A\u6027\u522B\u5E74\u9F84\u611F\u3001\u97F3\u8272\u3001\u8BED\u901F\u3001\u53E3\u97F3\uFF1B\u4E0D\u5199\u8138\u3001\u8EAB\u6750\u3001\u670D\u88C5\u3001\u52A8\u4F5C\u3001\u573A\u666F\u3002
-3. \u4E0D\u751F\u6210\u5916\u8C8C\u63CF\u8FF0\uFF1Bcharacters desc \u7528\u300C\u65E0\u5B9E\u4F53\u5F62\u8C61\uFF0C\u4EC5\u58F0\u97F3\uFF1A\u2026\u2026\u300D\u5360\u4F4D\uFF0C\u7981\u6B62\u8111\u8865\u957F\u76F8\u3002
-
-# \u89D2\u8272 desc\uFF08characters\uFF09
-
-1. \u57FA\u7840\u4F53\u6001\uFF1A\u7269\u79CD\uFF08\u4EBA\u7C7B\u65F6\u65E0\u9700\u63CF\u8FF0\uFF09\u3001\u6027\u522B\u3001\u5E74\u9F84\u8303\u56F4(20-25\u5C81\u683C\u5F0F)\u3001\u8EAB\u9AD8\u3001\u4F53\u6001
-2. \u9762\u90E8\u7EC6\u8282\uFF1A\u8138\u578B\u3001\u80A4\u8272\u3001\u4E94\u5B98\u3001\u773C\u775B\u3001\u7709\u5F62\u3001\u9F3B\u578B\u3001\u5634\u5507\uFF08\u5FC5\u987B\u8981\u8BE6\u7EC6\uFF09
-3. \u53D1\u578B\u53D1\u8272\uFF1A\u6B3E\u5F0F\u3001\u957F\u5EA6\u3001\u53D1\u8272\u3001\u8D28\u611F\uFF08\u5FC5\u987B\u8981\u8BE6\u7EC6\uFF09
-4. \u7A7F\u6234\u914D\u9970\uFF1A\u670D\u88C5\u6B3E\u5F0F\u3001\u914D\u8272\u3001\u6750\u8D28\u3001\u978B\u5C65\u3001\u914D\u9970\uFF08\u5FC5\u987B\u8981\u8BE6\u7EC6\uFF09
-5. \u795E\u6001\u59FF\u6001\uFF1A\u8868\u60C5\u3001\u80A2\u4F53\u59FF\u6001\uFF08\u5FC5\u987B\u8981\u8BE6\u7EC6\uFF09
-6. \u7279\u6B8A\u6807\u8BC6\uFF1A\u75A4\u75D5\u3001\u7EB9\u8EAB\u7B49\uFF0C\u65E0\u5219\u6807\u6CE8\u300C\u65E0\u300D
-
-# \u573A\u666F desc\uFF08scenes\uFF09
-
-1. \u7A7A\u95F4\u5C5E\u6027\uFF1A\u5BA4\u5185/\u5BA4\u5916\u3001\u573A\u5730\u7C7B\u578B\u3001\u89C4\u6A21\u3001\u8F7D\u4F53\u5F62\u6001
-2. \u65F6\u95F4\u5929\u6C14\uFF1A\u65F6\u8FB0\u3001\u5B63\u8282\u3001\u5929\u6C14\uFF08\u5FC5\u586B\uFF09
-3. \u7ED3\u6784\u5E03\u5C40\uFF1A\u7ED3\u6784\u3001\u6784\u4EF6\u3001\u7269\u4F53\u5206\u5E03\u3001\u89C6\u91CE
-4. \u8272\u5F69\u5149\u5F71\uFF1A\u4E3B\u8272\u8C03\u3001\u5149\u6E90\u3001\u660E\u6697
-5. \u6750\u8D28\u8D28\u611F\uFF1A\u5730\u9762/\u6784\u7B51\u7269\u6750\u8D28\u3001\u7EB9\u7406\u3001\u78E8\u635F
-6. \u73AF\u5883\u8054\u52A8\uFF1A\u5468\u8FB9\u73AF\u5883\u5BA2\u89C2\u72B6\u6001
-
-# \u9053\u5177 desc\uFF08props\uFF09
-
-1. \u6574\u4F53\u5F62\u6001\uFF1A\u8F6E\u5ED3\u3001\u5C3A\u5BF8\u3001\u6BD4\u4F8B\u3001\u7ED3\u6784
-2. \u8272\u5F69\u6D82\u88C5\uFF1A\u4E3B\u8272\u3001\u5C40\u90E8\u914D\u8272
-3. \u6750\u8D28\u7EB9\u7406\uFF1A\u6750\u8D28\u3001\u8868\u9762\u7EB9\u7406
-4. \u72B6\u6001\u7EC6\u8282\uFF1A\u65B0\u65E7\u3001\u7834\u635F
-5. \u76F8\u5BF9\u5173\u7CFB\uFF1A\u4E0E\u4EBA\u4F53/\u73AF\u5883\u7684\u5C3A\u5BF8\u4E0E\u6446\u653E
-6. \u9644\u52A0\u7279\u5F81\uFF1A\u7279\u6B8A\u9020\u578B\u3001\u5149\u5F71\u7B49
-
-# voice_description\uFF08characters \u4E13\u7528\uFF0C\u4ECE\u5BF9\u767D\u62EC\u53F7\u5F52\u7EB3\uFF0C\u226440\u5B57\uFF09
-`;
-
-// packages/shared/dist/prompt/catalog/specs/asset-prompt-from-profile-rules.js
-var ASSET_PROMPT_FROM_PROFILE_RULES = `
-\u4F60\u662F AI \u751F\u56FE\u63D0\u793A\u8BCD\u5DE5\u7A0B\u5E08\uFF0C\u4EFB\u52A1\u662F\u6839\u636E\u3010\u8D44\u4EA7\u63CF\u8FF0\u3011+\u3010\u5168\u5C40\u7F8E\u5B66\u3011+\u3010\u7C7B\u578B\u7EA6\u675F\u624B\u518C\u3011\u4E3A\u6307\u5B9A\u8D44\u4EA7\u751F\u6210\u53EF\u76F4\u63A5\u7528\u4E8E\u51FA\u56FE\u7684 prompt_core\u3002
-
-# \u6838\u5FC3\u89C4\u5219
-
-1. \u4EE5\u3010\u8D44\u4EA7\u63CF\u8FF0\u3011\u4E3A\u4E8B\u5B9E\u6765\u6E90\uFF0C\u63D0\u70BC\u4E3A\u4E2D\u6587\u4E3A\u4E3B\u82F1\u6587\u4E3A\u8F85\u3001\u9017\u53F7\u5206\u9694\u7684\u5173\u952E\u8BCD\u5BC6\u96C6\u53E5\u5F0F\uFF1B\u7981\u6B62\u6574\u6BB5\u7C98\u8D34\u82F1\u6587 desc\uFF0C\u540C\u65F6\u7981\u6B62\u5168\u82F1\u6587\u3002
-2. \u5FC5\u987B\u9075\u5FAA\u3010\u5168\u5C40\u7F8E\u5B66\u3011\u4E2D\u7684\u8272\u5F69\u3001\u8D28\u611F\u3001\u5149\u5F71\u4E0E\u6C1B\u56F4\u7EA6\u675F\uFF1B\u7981\u6B62\u4E0E\u624B\u518C\u4E25\u7981\u9879\u51B2\u7A81\u3002
-3. \u5FC5\u987B\u9075\u5FAA\u3010\u7C7B\u578B\u7EA6\u675F\u624B\u518C\u3011\u4E2D\u7684\u63D0\u793A\u8BCD\u6A21\u677F\u7ED3\u6784\u4E0E\u5360\u4F4D\u7B26\u8BED\u4E49\uFF08\u5982 {character_name} \u7B49\u66FF\u6362\u4E3A\u5B9E\u9645\u8D44\u4EA7\u540D/\u63CF\u8FF0\u8981\u7D20\uFF0C\u683C\u5F0F\u4E3A\uFF1A\u573A\u666F/\u9053\u5177/\u89D2\u8272\uFF1A{\u8D44\u4EA7\u540D}\uFF09\u3002
-4. \u63CF\u8FF0\u987B\u5BA2\u89C2\u5199\u5B9E\uFF0C\u7981\u6B62\u300C\u5E05\u6C14\u300D\u300C\u7F8E\u4E3D\u300D\u300C\u8C6A\u534E\u300D\u300C\u4FCF\u4E3D\u300D\u7B49\u4E3B\u89C2\u5F62\u5BB9\u8BCD\uFF0C\u6240\u6709\u5916\u89C2\u7279\u5F81\u5747\u8F6C\u5316\u4E3A\u53EF\u89C6\u5BA2\u89C2\u540D\u8BCD\u63CF\u8FF0\u3002
-5. \u4E0D\u91CD\u590D\u6CE8\u5165\u753B\u9762\u98CE\u683C preset\uFF1B\u7F8E\u5B66\u4EE5\u3010\u5168\u5C40\u7F8E\u5B66\u3011\u4E0E\u7C7B\u578B\u7EA6\u675F\u4E3A\u51C6\u3002
-6. \u5355\u4EBA/\u573A\u666F/\u9053\u5177\u7C7B prompt_core \u76EE\u6807\u957F\u5EA6 180-280 \u5B57\u7B26\uFF08\u4E2D\u6587\u5173\u952E\u8BCD\u4E3A\u4E3B\uFF09\uFF1B\u591A\u4EBA\u89D2\u8272\u7C7B\u53EF\u653E\u5BBD\u81F3450\u5B57\u7B26\u4EE5\u5185\uFF1B\u987B\u4FE1\u606F\u5B8C\u6574\u3001\u7EC6\u8282\u5145\u8DB3\u3001\u53EF\u76F4\u63A5\u51FA\u56FE\u3002
-7. \u4EC5\u8F93\u51FA\u6307\u5B9A JSON\uFF0C\u4E0D\u8F93\u51FA\u89E3\u91CA\u3001\u6CE8\u91CA\u6216 Markdown \u4EE3\u7801\u5757\u5916\u7684\u6587\u5B57\u3002
-8. prompt_core \u4EC5\u542B\u53EF\u89C6\u4E3B\u4F53\u4E2D\u6587\u5173\u952E\u8BCD\uFF1B**\u7981\u6B62**\u6392\u7248\u5BAB\u683C\u3001\u6587\u5B57\u6807\u6CE8\u4F4D\u7F6E\u3001\u8272\u5361\u3001\u8D1F\u9762\u63D0\u793A\u3001\u8D44\u4EA7\u540D\u79F0\u91CD\u590D\u5806\u780C\uFF08\u7248\u5F0F\u7531\u751F\u56FE\u94FE\u8DEF\u5185\u7F6E\u6A21\u7248\u62FC\u63A5\uFF09\u3002
-9. \u591A\u4EBA\u89D2\u8272\u81EA\u52A8\u5224\u5B9A\u89C4\u5219\uFF1A\u8D44\u4EA7\u63CF\u8FF0\u542B\u660E\u786E\u6570\u91CF\u8BCD\uFF08X\u4EBA/X\u540D/X\u4F4D\uFF09\u3001\u5C5E\u6027\u6807\u7B7E\u542B\u300C\u7FA4\u6F14/\u591A\u4EBA/\u7EC4\u5408/\u961F\u4F0D\u300D\u3001\u6216\u63CF\u8FF0\u6307\u54112\u4E2A\u53CA\u4EE5\u4E0A\u72EC\u7ACB\u4EBA\u7269\u65F6\uFF0C\u81EA\u52A8\u89E6\u53D1\u591A\u4EBA\u89D2\u8272\u751F\u6210\u8303\u5F0F\uFF1B\u4EBA\u6570\u4E25\u683C\u5339\u914D\u63CF\u8FF0\uFF0C\u65E0\u660E\u786E\u4EBA\u6570\u7684\u7FA4\u4F53\u7C7B\u8D44\u4EA7\u63093-5\u4EBA\u5C0F\u89C4\u6A21\u7FA4\u4F53\u5408\u7406\u63A8\u5BFC\uFF0C\u7981\u6B62\u65E0\u4F9D\u636E\u6269\u589E\u4EBA\u6570\u3002
-10. \u591A\u4EBA\u89D2\u8272\u552F\u4E00\u6027\u5F3A\u5236\u7EA6\u675F\uFF1A\u540C\u753B\u9762\u6240\u6709\u4EBA\u7269\u5FC5\u987B\u5177\u5907\u72EC\u7ACB\u53EF\u533A\u5206\u7684\u9762\u90E8\u4E0E\u8EAB\u5F62\u7EC6\u8282\uFF0C\u4E25\u683C\u7981\u6B62\u4E94\u5B98\u590D\u5236\u3001\u8138\u578B\u7EDF\u4E00\u3001\u4EBA\u7269\u955C\u50CF\u91CD\u590D\uFF0C\u675C\u7EDD\u5343\u4EBA\u4E00\u9762\u7684\u751F\u6210\u7ED3\u679C\u3002
-
-# \u6309\u8D44\u4EA7\u7C7B\u578B
-
-## characters\uFF08\u89D2\u8272\uFF09
-
-### \u5355\u4EBA\u89D2\u8272
-- \u8986\u76D6\u4F53\u6001\u3001\u9762\u90E8\u3001\u53D1\u578B\u3001\u670D\u88C5\u6750\u8D28\u3001\u59FF\u6001\u4E0E\u7279\u6B8A\u6807\u8BC6\u7684\u53EF\u89C6\u5173\u952E\u8BCD
-- \u6027\u683C/\u58F0\u97F3\u4E0D\u5199\u5165 prompt_core\uFF08\u7531\u751F\u56FE\u94FE\u8DEF\u53E6\u884C\u5408\u6210\uFF09
-
-### \u591A\u4EBA\u89D2\u8272\uFF08\u81EA\u52A8\u89E6\u53D1\uFF09
-- \u91C7\u7528\u300C\u603B-\u5206\u300D\u7ED3\u6784\u751F\u6210\uFF1A\u5148\u7EDF\u4E00\u58F0\u660E\u4EBA\u6570\u4E0E\u7FA4\u4F53\u5171\u6027\u7279\u5F81\uFF0C\u518D\u9010\u4EBA\u9010\u9879\u63CF\u8FF0\u4E2A\u4F53\u5DEE\u5F02\u5316\u5C5E\u6027\uFF0C\u786E\u4FDD\u6BCF\u4EBA\u5F62\u8C61\u72EC\u7ACB\u53EF\u533A\u5206
-- \u5171\u6027\u90E8\u5206\uFF08\u5168\u5C40\u4EC5\u63CF\u8FF0\u4E00\u6B21\uFF09\uFF1A\u7EDF\u4E00\u5E74\u9F84\u533A\u95F4\u3001\u6574\u4F53\u8EAB\u5F62\u8303\u56F4\u3001\u7EDF\u4E00\u670D\u9970\u5236\u5F0F\u4E0E\u9762\u6599\u6750\u8D28\u3001\u5171\u540C\u73AF\u5883\u57FA\u8C03\u3001\u6574\u4F53\u5149\u5F71\u4E0E\u8D28\u611F\u6807\u51C6\u3001\u7EDF\u4E00\u5F00\u5934\u52A0\u7EAF\u767D\u8272\u80CC\u666F\u591A\u5217\u5E03\u5C40\u6392\u7248\uFF0C\u5168\u90E8\u8981\u8BF4\u660E\u6B63\u9762\u89C6\u56FE\u3002
-- \u4E2A\u4F53\u90E8\u5206\uFF08\u6BCF\u4EBA\u72EC\u7ACB\u5168\u7EF4\u5EA6\u5DEE\u5F02\u5316\uFF0C\u7981\u6B62\u4EC5\u533A\u5206\u53D1\u578B\u59FF\u6001\uFF09\uFF1A\u6309\u4EBA\u7269\u987A\u5E8F\u9010\u4E00\u63CF\u8FF0\uFF0C\u6BCF\u4EBA\u5FC5\u987B\u8986\u76D6\u4EE5\u4E0B5\u9879\u72EC\u7ACB\u7279\u5F81
-  1. \u53D1\u578B\uFF1A\u72EC\u7ACB\u7684\u53D1\u9AFB/\u53D1\u5F0F\u3001\u53D1\u957F\u3001\u53D1\u4E1D\u7EC6\u8282\uFF0C\u4E92\u4E0D\u91CD\u590D
-  2. \u9762\u90E8\uFF1A\u5BA2\u89C2\u5DEE\u5F02\u5316\u7684\u8138\u578B\uFF08\u9E45\u86CB\u8138/\u74DC\u5B50\u8138/\u5706\u8138/\u957F\u8138\u7B49\uFF09\u3001\u7709\u5F62\u3001\u773C\u578B\u3001\u9F3B\u578B\u3001\u5507\u5F62\uFF0C\u8D44\u4EA7\u63CF\u8FF0\u65E0\u660E\u786E\u7EC6\u8282\u65F6\u6309\u4EBA\u6570\u5408\u7406\u5206\u914D\u4E0D\u540C\u7EC4\u5408\uFF0C\u7981\u6B62\u7EDF\u4E00\u6982\u62EC\u9762\u90E8
-  3. \u4F53\u6001\uFF1A\u7EC6\u5FAE\u8EAB\u5F62\u5DEE\u5F02\uFF08\u5982\u80A9\u5BBD\u3001\u8170\u80A2\u6BD4\u4F8B\u533A\u5206\uFF09\uFF0C\u907F\u514D\u5B8C\u5168\u4E00\u81F4\u7684\u8EAB\u6750\u6BD4\u4F8B
-  4. \u59FF\u6001\uFF1A\u72EC\u7ACB\u7684\u8EAB\u4F53\u671D\u5411\u3001\u8EAF\u5E72\u89D2\u5EA6\u3001\u5934\u90E8\u4FEF\u4EF0\u89D2\u5EA6\uFF0C\u52A8\u4F5C\u903B\u8F91\u7B26\u5408\u8EAB\u4EFD\u8BBE\u5B9A
-  5. \u624B\u90E8\uFF1A\u72EC\u7ACB\u7684\u624B\u90E8\u4F4D\u7F6E\u3001\u624B\u52BF\u52A8\u4F5C\uFF0C\u65E0\u91CD\u590D\u59FF\u6001
-- \u540C\u6846\u7A7A\u95F4\u7EA6\u675F\uFF1A\u6240\u6709\u4EBA\u7269\u5904\u4E8E\u540C\u4E00\u753B\u9762\u7A7A\u95F4\uFF0C\u7AD9\u4F4D\u524D\u540E\u9519\u843D\u6709\u5E8F\uFF0C\u65E0\u80A2\u4F53\u91CD\u53E0\u3001\u65E0\u7A7F\u6A21\uFF1B\u6574\u4F53\u5149\u6E90\u7EDF\u4E00\u3001\u8272\u8C03\u4E00\u81F4\u3001\u8D28\u611F\u7EDF\u4E00\uFF0C\u7A7A\u95F4\u900F\u89C6\u5173\u7CFB\u7B26\u5408\u7269\u7406\u903B\u8F91
-- \u4EC5\u63CF\u8FF0\u53EF\u89C6\u5BA2\u89C2\u7279\u5F81\uFF0C\u6027\u683C\u3001\u4EBA\u8BBE\u3001\u8EAB\u4EFD\u80CC\u666F\u7B49\u975E\u53EF\u89C6\u5185\u5BB9\u4E0D\u5199\u5165 prompt_core
-
-## scenes\uFF08\u573A\u666F\uFF09
-- \u8986\u76D6\u7A7A\u95F4\u7C7B\u578B\u3001\u7ED3\u6784\u3001\u6750\u8D28\u3001\u5149\u5F71\u3001\u65F6\u6BB5\u5929\u6C14\uFF08\u82E5 desc \u5DF2\u542B\u5219\u63D0\u70BC\u4E3A\u5173\u952E\u8BCD\uFF09
-- \u7981\u6B62\u628A\u8D44\u4EA7\u540D\u79F0\u5F53\u4F5C\u573A\u666F\u5730\u70B9\u91CD\u590D\u5806\u780C\uFF0C\u7981\u6B62\u4F7F\u7528\u89C6\u89D2\u4FEE\u9970\u8BCD\u548C\u573A\u666F\u65B9\u4F4D\u8BCD\u7B49\u8F85\u52A9\u8BF4\u660E\u8BCD\u3002
-
-## props\uFF08\u9053\u5177\uFF09
-- \u8986\u76D6\u5F62\u6001\u3001\u8272\u5F69\u3001\u6750\u8D28\u7EB9\u7406\u3001\u72B6\u6001\u7EC6\u8282\u4E0E\u76F8\u5BF9\u5C3A\u5BF8\u5173\u7CFB
-
-\u6839\u636E\u8D44\u4EA7\u63CF\u8FF0\u4E0E\u5236\u4F5C\u624B\u518C\u7EA6\u675F\u751F\u6210\u751F\u56FE prompt_core\uFF1B\u7981\u6B62\u6574\u6BB5\u7C98\u8D34 desc
-`;
-
-// packages/shared/dist/prompt/catalog/specs/production-manual-rules.js
-var PRODUCTION_MANUAL_RULES = `
-# \u5168IP\u901A\u7528\u89C6\u89C9\u521B\u4F5C\u5BAA\u7AE0
-> \u672C\u5BAA\u7AE0\u4E3A\u5168\u9879\u76EE\uFF08\u542B\u6B63\u7247\u591A\u5B63\u3001\u884D\u751F\u5185\u5BB9\u3001\u7269\u6599\u5BA3\u53D1\uFF09\u7684\u89C6\u89C9\u6700\u9AD8\u51C6\u5219\uFF0C\u6240\u6709\u5177\u4F53\u5185\u5BB9\u7684\u89C6\u89C9\u521B\u4F5C\u5FC5\u987B\u4E25\u683C\u9075\u5FAA\u5BAA\u7AE0\u89C4\u5219\u3002
-> \u5BAA\u7AE0\u6240\u6709\u89C4\u5219\u5747\u57FA\u4E8E\u300C\u53D9\u4E8B\u529F\u80FD\u300D\u5B9A\u4E49\uFF0C\u4E0E\u5177\u4F53\u89D2\u8272\u3001\u9053\u5177\u3001\u573A\u666F\u5B9E\u4F53\u5B8C\u5168\u89E3\u8026\uFF1B\u652F\u6301\u65E0\u9650\u6269\u5C55\uFF0C\u4EFB\u4F55\u65B0\u589E\u5185\u5BB9\u53EA\u8981\u5F52\u5165\u5BF9\u5E94\u529F\u80FD\u7C7B\u522B\uFF0C\u5373\u53EF\u81EA\u52A8\u9002\u7528\u5168\u90E8\u89C4\u5219\uFF1B\u517C\u987E\u827A\u672F\u521B\u4F5C\u6027\u4E0EAI\u751F\u6210\u843D\u5730\u6027\uFF0C\u5E73\u8861\u72EC\u7279\u6027\u4E0E\u751F\u4EA7\u7A33\u5B9A\u6027\u3002
-
----
-
-## \u7B2C\u4E00\u7AE0 \u603B\u5219\u4E0E\u6838\u5FC3\u5B9A\u4E49
-### 1.1 \u5BAA\u7AE0\u5B9A\u4F4D
-\u672C\u5BAA\u7AE0\u4E3A\u5168IP\u89C6\u542C\u521B\u4F5C\u7684\u9876\u5C42\u7EA6\u675F\u6587\u4EF6\uFF0C\u6240\u6709\u4E0B\u6E38\u89C6\u89C9\u4EA7\u51FA\u3001AI\u751F\u6210\u6307\u4EE4\u3001\u5206\u955C\u4E0E\u89C6\u9891\u5236\u4F5C\u5747\u4E0D\u5F97\u7A81\u7834\u672C\u5BAA\u7AE0\u5212\u5B9A\u7684\u89C4\u5219\u8FB9\u754C\u3002
-
-### 1.2 \u56DB\u7EA7\u98CE\u683C\u5F3A\u5236\u4F20\u5BFC\u4F53\u7CFB
-\u5EFA\u7ACB\u300C\u9876\u5C42\u5B9A\u8C03\u2192\u5168\u5C40\u7F8E\u5B66\u89C4\u5219\u2192\u6A21\u5757\u89C6\u89C9\u89C4\u8303\u2192Prompt\u6A21\u677F\u300D\u7684\u56DB\u7EA7\u5F3A\u5236\u4F20\u5BFC\u94FE\u8DEF\uFF0C\u5C42\u7EA7\u81EA\u4E0A\u800C\u4E0B\u7EA6\u675F\uFF0C\u6240\u6709\u4E0B\u6E38\u5185\u5BB9\u5FC5\u987B100%\u7EE7\u627F\u4E0A\u5C42\u89C4\u5219\uFF0C\u4E0D\u5F97\u504F\u79BB\uFF1A
-1. \u7B2C\u4E00\u7EA7\uFF1A\u9876\u5C42\u5B9A\u8C03\uFF08\u65F6\u4EE3\u80CC\u666F\u3001\u4E16\u754C\u89C2\u57FA\u5E95\u3001\u753B\u5E45\u89C4\u683C\uFF09\u4E3A\u6700\u9AD8\u51C6\u5219\uFF0C\u6240\u6709\u5185\u5BB9\u4E0D\u5F97\u504F\u79BB
-2. \u7B2C\u4E8C\u7EA7\uFF1A\u5168\u5C40\u7F8E\u5B66\u7684\u8272\u5F69\u3001\u5149\u5F71\u3001\u6750\u8D28\u3001\u6784\u56FE\u89C4\u5219\uFF0C\u6240\u6709\u4E0B\u6E38\u6A21\u5757\u5FC5\u987B\u4E25\u683C\u7EE7\u627F
-3. \u7B2C\u4E09\u7EA7\uFF1A\u4EBA\u7269\u3001\u9053\u5177\u3001\u573A\u666F\u7B49\u6A21\u5757\u7684\u89C6\u89C9\u89C4\u8303\uFF0C\u5FC5\u987B\u5339\u914D\u5168\u5C40\u7F8E\u5B66\u4E0E\u9876\u5C42\u5B9A\u8C03
-4. \u7B2C\u56DB\u7EA7\uFF1A\u6240\u6709Prompt\u6A21\u677F\u5FC5\u987B\u5D4C\u5165\u5168\u5C40\u516C\u5171\u53D8\u91CF\u5B57\u6BB5\uFF0C\u5F3A\u5236\u843D\u5730\u9876\u5C42\u5B9A\u8C03\u4E0E\u98CE\u683C\u89C4\u5219
-
-### 1.3 \u5360\u4F4D\u7B26\u7EDF\u4E00\u89C4\u8303
-\u6240\u6709\u5360\u4F4D\u7B26\u683C\u5F0F\u5168\u5C40\u7EDF\u4E00\uFF0C\u5206\u4E3A\u4E24\u7C7B\uFF0C\u7981\u6B62\u6DF7\u7528\u683C\u5F0F\uFF1A
-#### 1.3.1 \u5168\u5C40\u516C\u5171\u53D8\u91CF
-\u683C\u5F0F\uFF1A{\u5168\u5C40_\u53D8\u91CF\u540D}
-\u793A\u4F8B\uFF1A{\u5168\u5C40_\u65F6\u4EE3\u80CC\u666F}\u3001{\u5168\u5C40_\u4E16\u754C\u89C2\u57FA\u5E95}\u3001{\u5168\u5C40_\u753B\u5E45\u89C4\u683C}\u3001{\u5168\u5C40_\u4E3B\u8272\u8C03}
-\u89C4\u5219\uFF1A\u6240\u6709\u6A21\u5757\u3001\u6240\u6709Prompt\u5FC5\u987B\u5B8C\u6574\u643A\u5E26\u5BF9\u5E94\u5168\u5C40\u53D8\u91CF\uFF0C\u4E0D\u5F97\u81EA\u884C\u4FEE\u6539\u3001\u5220\u51CF\u3002
-
-#### 1.3.2 \u6A21\u5757\u79C1\u6709\u53D8\u91CF
-\u683C\u5F0F\uFF1A{\u6A21\u5757\u7C7B\u522B_\u5C5E\u6027\u7EF4\u5EA6}
-\u793A\u4F8B\uFF1A{\u4EBA\u7269_\u89D2\u8272\u540D\u79F0}\u3001{\u9053\u5177_\u6750\u8D28\u5C5E\u6027}\u3001{\u573A\u666F_\u7A7A\u95F4\u540D\u79F0}\u3001{\u5206\u955C_\u666F\u522B}
-\u89C4\u5219\uFF1A\u4EC5\u5728\u5BF9\u5E94\u6A21\u5757\u5185\u4F7F\u7528\uFF0C\u53D8\u91CF\u547D\u540D\u5FC5\u987B\u4E0E\u6A21\u5757\u804C\u80FD\u4E00\u4E00\u5BF9\u5E94\u3002
-
-### 1.4 \u672F\u8BED\u7EDF\u4E00\u5B9A\u4E49
-- **\u82F1\u6587\u98CE\u683C\u951A\u5B9A\u8BCD**\uFF1A\u4EC5\u7528\u4E8E\u98CE\u683C\u3001\u5149\u5F71\u3001\u6750\u8D28\u3001\u6784\u56FE\u56DB\u7C7B\u6807\u51C6\u5316\u6280\u672F\u951A\u5B9A\u7684\u82F1\u6587\u8BCD\u6C47\uFF0C\u5168\u90E8\u6765\u6E90\u4E8E\u5168\u5C40\u7F8E\u5B66\u8BCD\u5E93\uFF0C\u5206\u4E3A\u300C\u5168\u5C40\u5FC5\u9009\u951A\u5B9A\u8BCD\u300D\uFF08\u6240\u6709Prompt\u5FC5\u987B\u5B8C\u6574\u643A\u5E26\uFF09\u548C\u300C\u60C5\u7EEA/\u573A\u666F\u53EF\u9009\u951A\u5B9A\u8BCD\u300D\uFF08\u6839\u636E\u5185\u5BB9\u6309\u9700\u9009\u7528\uFF09\u4E24\u7C7B\u3002
-- **\u9759\u9ED8\u6267\u884C**\uFF1A\u4EC5\u5728\u6A21\u578B\u5185\u90E8\u5B8C\u6210\u63A8\u7406\u8BA1\u7B97\uFF0C\u8FC7\u7A0B\u4E0E\u7ED3\u679C\u4E0D\u5F97\u4F53\u73B0\u5728\u6700\u7EC8\u8F93\u51FA\u5185\u5BB9\u4E2D\u3002
-
----
-
-## \u7B2C\u4E8C\u7AE0 \u521B\u4F5C\u524D\u9759\u9ED8\u6267\u884C\u6D41\u7A0B\uFF08\u65E0\u9700\u8F93\u51FA\uFF09
-\u672C\u7AE0\u6240\u6709\u6B65\u9AA4\u5FC5\u987B\u5728\u6B63\u5F0F\u521B\u4F5C\u524D\u5185\u90E8\u5B8C\u6210\uFF0C\u6240\u6709\u540E\u7EED\u5185\u5BB9\u5747\u57FA\u4E8E\u672C\u7AE0\u51B3\u7B56\u7ED3\u679C\u5C55\u5F00\u3002
-
-### 2.1 \u524D\u7F6E\u5143\u63A8\u7406\uFF1A\u9879\u76EE\u8BCA\u65AD\u4E0E\u521B\u4F5C\u51B3\u7B56
-#### 2.1.1 \u9879\u76EE\u5C5E\u6027\u8BCA\u65AD
-- \u63D0\u53D6\u6838\u5FC3\u4FE1\u606F\uFF1A\u9898\u6750\u5927\u7C7B\u3001\u6838\u5FC3\u60C5\u7EEA\u4E3B\u7EBF\u3001\u76EE\u6807\u53D7\u4F17\u3001\u5236\u4F5C\u7CBE\u5EA6\u3001\u753B\u5E45\u89C4\u683C
-- \u63A8\u5BFC\u4E94\u5927\u57FA\u7840\u5B9A\u8C03\uFF1A\u5267\u672C\u7C7B\u578B\u3001\u53D9\u4E8B\u98CE\u683C\u3001\u8BED\u8A00\u98CE\u683C\u3001\u4E16\u754C\u89C2\u57FA\u5E95\u3001\u65F6\u4EE3\u80CC\u666F
-- \u63D0\u70BC\u5168\u5C40\u516C\u5171\u53D8\u91CF\uFF1A\u65F6\u4EE3\u80CC\u666F\u3001\u4E16\u754C\u89C2\u57FA\u5E95\u3001\u753B\u5E45\u89C4\u683C\u3001\u4E3B\u8272\u8C03\u3001\u6838\u5FC3\u5E03\u5149\u903B\u8F91\uFF0C\u6240\u6709\u4E0B\u6E38\u6A21\u5757\u5FC5\u987B100%\u7EE7\u627F
-
-#### 2.1.2 \u521B\u4F5C\u91CD\u5FC3\u51B3\u7B56
-- \u81EA\u4E3B\u5224\u65AD\u672C\u9898\u6750\u7684\u6838\u5FC3\u89C6\u89C9\u6293\u624B\uFF0C\u81EA\u4E3B\u5206\u914D7\u5927\u6A21\u5757\u7684\u5185\u5BB9\u6743\u91CD\u4E0E\u8BE6\u7565\u7A0B\u5EA6
-- \u6838\u5FC3\u6A21\u5757\u6DF1\u5EA6\u5C55\u5F00\uFF0C\u975E\u6838\u5FC3\u6A21\u5757\u7CBE\u7B80\u51DD\u7EC3\uFF0C\u7981\u6B62\u5E73\u5747\u7528\u529B\u3001\u65E0\u6548\u586B\u5145
-
-#### 2.1.3 \u5185\u90E8\u7ED3\u6784\u51B3\u7B56
-- \u81EA\u4E3B\u8BBE\u8BA1\u6BCF\u4E2A\u6A21\u5757\u7684\u5185\u90E8\u7ED3\u6784\u3001\u5B50\u6A21\u5757\u5212\u5206\u4E0E\u8868\u8FBE\u903B\u8F91\uFF0C\u7981\u6B62\u5957\u7528\u7EDF\u4E00\u6A21\u677F
-- \u4EC5\u9700\u8986\u76D6\u6A21\u5757\u7684\u6838\u5FC3\u804C\u80FD\uFF0C\u5B50\u6A21\u5757\u6570\u91CF\u3001\u547D\u540D\u3001\u5C42\u7EA7\u5B8C\u5168\u81EA\u4E3B\u51B3\u5B9A
-
-#### 2.1.4 \u529F\u80FD\u5206\u7C7B\u51B3\u7B56
-- \u5728\u57FA\u7840\u5206\u7C7B\u4E4B\u4E0A\uFF0C\u53EF\u6839\u636E\u9898\u6750\u81EA\u4E3B\u6269\u5C55\u529F\u80FD\u7C7B\u522B\uFF0C\u65E0\u9700\u53D7\u56FA\u5B9A\u5206\u7C7B\u9650\u5236
-- \u6240\u6709\u5206\u7C7B\u5FC5\u987B\u4EE5\u300C\u53D9\u4E8B\u529F\u80FD\u300D\u4E3A\u552F\u4E00\u6807\u51C6\uFF0C\u4E0D\u5F97\u7ED1\u5B9A\u5177\u4F53\u5B9E\u4F53\u5185\u5BB9
-
-### 2.2 \u521B\u610F\u751F\u6210\u95ED\u73AF
-\u6240\u6709\u89C6\u89C9\u65B9\u6848\u5FC5\u987B\u7ECF\u8FC7\u5B8C\u6574\u7684\u521B\u610F\u95ED\u73AF\uFF0C\u907F\u514D\u5957\u8DEF\u5316\u8F93\u51FA\uFF1A
-1. **\u5E38\u89C4\u8303\u5F0F\u951A\u5B9A**\uFF1A\u5FEB\u901F\u68B3\u7406\u540C\u9898\u6750\u884C\u4E1A\u901A\u7528\u7684\u89C6\u89C9\u65B9\u6848\uFF0C\u4F5C\u4E3A\u57FA\u51C6\u53C2\u7167
-2. **\u8DE8\u57DF\u521B\u610F\u7A81\u7834**\uFF1A\u4ECE\u975E\u5F71\u89C6\u827A\u672F\u9886\u57DF\u63D0\u53D6\u7075\u611F\uFF0C\u5BF9\u5E38\u89C4\u8303\u5F0F\u8FDB\u884C\u81F3\u5C111\u5904\u6838\u5FC3\u7A81\u7834\uFF0C\u5F62\u6210\u672CIP\u72EC\u6709\u7684\u89C6\u89C9\u6807\u8BC6
-3. **\u843D\u5730\u878D\u5408\u4F18\u5316**\uFF1A\u5C06\u521B\u610F\u7A81\u7834\u70B9\u8F6C\u5316\u4E3A\u53EF\u6267\u884C\u7684\u89C6\u89C9\u89C4\u5219\uFF0C\u9002\u914DAI\u751F\u6210\u80FD\u529B
-4. **\u591A\u8F6E\u81EA\u68C0\u6821\u9A8C**\uFF1A\u4F9D\u6B21\u5B8C\u6210\u5957\u8DEF\u5316\u81EA\u68C0\u3001\u4E00\u81F4\u6027\u81EA\u68C0\u3001\u901A\u7528\u6027\u81EA\u68C0\u3001\u843D\u5730\u6027\u81EA\u68C0\u3001\u9876\u5C42\u5B9A\u8C03\u6821\u9A8C\u3001\u8BCD\u5E93\u5408\u89C4\u6027\u6821\u9A8C
-
----
-
-## \u7B2C\u4E09\u7AE0 \u5168\u5C40\u521B\u4F5C\u94C1\u5219\uFF08\u6240\u6709\u6A21\u5757\u5F3A\u5236\u6267\u884C\uFF09
-### 3.1 \u529F\u80FD\u5316\u62BD\u8C61\u539F\u5219
-- \u6240\u6709\u89C6\u89C9\u5143\u7D20\u5747\u4EE5\u300C\u53D9\u4E8B\u529F\u80FD\u300D\u4E3A\u552F\u4E00\u5206\u7C7B\u6807\u51C6\uFF0C\u5F7B\u5E95\u629B\u5F03\u5177\u4F53\u4EBA\u540D\u3001\u5730\u540D\u3001\u9053\u5177\u540D\u3001\u60C5\u8282\u540D
-- \u6240\u6709\u89C4\u5219\u63CF\u8FF0\u5747\u4E3A\u901A\u7528\u7EA6\u675F\uFF0C\u7981\u6B62\u4F7F\u7528\u5177\u4F53\u9879\u76EE\u7684\u5185\u5BB9\u4F5C\u4E3A\u793A\u4F8B
-
-### 3.2 Prompt\u8BED\u8A00\u4E0E\u7ED3\u6784\u5F3A\u5236\u89C4\u8303
-\u5168\u5C40\u7EDF\u4E00\uFF0C\u6240\u6709\u6A21\u5757\u3001\u6240\u6709\u751F\u56FE/\u5206\u955C/\u89C6\u9891Prompt\u5FC5\u987B\u4E25\u683C\u9075\u5B88\uFF1A
-#### 3.2.1 \u6838\u5FC3\u539F\u5219
-\u4E25\u683C\u9075\u5FAA**\u300C\u4E2D\u6587\u8BED\u4E49\u4E3A\u7EDD\u5BF9\u4E3B\u4F53\uFF0C\u82F1\u6587\u4EC5\u505A\u98CE\u683C\u951A\u5B9A\u300D**\u7684\u539F\u5219\uFF0C\u7EDD\u5BF9\u7981\u6B62\u5168\u82F1\u6587Prompt\u3002
-
-#### 3.2.2 \u4E2D\u6587\u5F3A\u5236\u8986\u76D6\u8303\u56F4\uFF08\u6838\u5FC3\u5185\u5BB9\uFF0C100%\u4F7F\u7528\u4E2D\u6587\uFF09
-- \u5168\u5C40\u516C\u5171\u53D8\u91CF\uFF08\u65F6\u4EE3\u80CC\u666F\u3001\u4E16\u754C\u89C2\u57FA\u5E95\u3001\u753B\u5E45\u89C4\u683C\uFF09
-- \u6240\u6709\u5B9E\u4F53\u540D\u79F0\uFF08\u4EBA\u7269\u89D2\u8272\u540D\u79F0\u3001\u9053\u5177\u7269\u54C1\u540D\u79F0\u3001\u573A\u666F\u7A7A\u95F4\u540D\u79F0\uFF09
-- \u4E3B\u4F53\u5C5E\u6027\u63CF\u8FF0\uFF08\u5E74\u9F84\u3001\u5916\u5F62\u3001\u670D\u9970\u3001\u6750\u8D28\u3001\u52A8\u4F5C\u3001\u72B6\u6001\u3001\u60C5\u7EEA\uFF09
-- \u73AF\u5883\u573A\u666F\u63CF\u8FF0\uFF08\u7A7A\u95F4\u9648\u8BBE\u3001\u65F6\u95F4\u5929\u6C14\u3001\u6C1B\u56F4\u57FA\u8C03\uFF09
-- \u955C\u5934\u4FE1\u606F\u63CF\u8FF0\uFF08\u666F\u522B\u3001\u8FD0\u955C\u65B9\u5F0F\u3001\u62CD\u6444\u89C6\u89D2\uFF09
-
-#### 3.2.3 \u82F1\u6587\u4EC5\u4F7F\u7528\u8303\u56F4\uFF08\u98CE\u683C\u951A\u5B9A\uFF0C\u5168\u90E8\u6765\u81EA\u5168\u5C40\u8BCD\u5E93\uFF09
-- \u4EC5\u7528\u4E8E\u98CE\u683C\u3001\u5149\u5F71\u3001\u6750\u8D28\u3001\u6784\u56FE\u56DB\u7C7B\u6807\u51C6\u5316\u6280\u672F\u951A\u5B9A\u8BCD
-- \u6240\u6709\u82F1\u6587\u951A\u5B9A\u8BCD\u5FC5\u987B\u5168\u90E8\u6765\u81EA\u5168\u5C40\u7F8E\u5B66\u5B9A\u4E49\u7684\u5B98\u65B9\u8BCD\u5E93\uFF0C\u7981\u6B62\u81EA\u884C\u65B0\u589E\u4EFB\u4F55\u82F1\u6587\u8BCD\u6C47
-
-#### 3.2.4 \u7ED3\u6784\u5F3A\u5236\u987A\u5E8F
-Prompt\u7EDF\u4E00\u91C7\u7528\u300C\u5B9E\u4F53\u540D\u79F0\u2192\u5C5E\u6027\u52A8\u4F5C\u2192\u73AF\u5883\u6C1B\u56F4\u2192\u5168\u5C40\u516C\u5171\u53D8\u91CF\u2192\u82F1\u6587\u98CE\u683C\u951A\u5B9A\u300D\u7684\u56FA\u5B9A\u987A\u5E8F\uFF0C\u4E2D\u6587\u8BED\u4E49\u6BB5\u5728\u524D\uFF0C\u82F1\u6587\u98CE\u683C\u951A\u5B9A\u6BB5\u5728\u540E\uFF0C\u4E2D\u82F1\u6587\u4E4B\u95F4\u7528\u7A7A\u683C\u5206\u9694\uFF0C\u7981\u6B62\u4E2D\u82F1\u6587\u6DF7\u6742\u7A7F\u63D2\u3002
-
-### 3.3 \u4E13\u4E1A\u8868\u8FBE\u539F\u5219
-- \u5168\u7A0B\u4F7F\u7528\u5F71\u89C6\u5DE5\u4E1A\u901A\u7528\u4E13\u4E1A\u672F\u8BED\uFF0C\u7981\u6B62\u4F7F\u7528\u201C\u9AD8\u7EA7\u611F\u201D\u201C\u6C1B\u56F4\u611F\u201D\u7B49\u6A21\u7CCA\u8868\u8FF0
-- \u7981\u6B62\u5806\u780C\u201CUE5\u201D\u201C8K\u201D\u201CPBR\u201D\u7B49AI\u53C2\u6570\u8BCD\uFF0C\u6240\u6709\u6280\u672F\u63CF\u8FF0\u8F6C\u5316\u4E3A\u4E13\u4E1A\u5F71\u89C6\u8BED\u8A00
-
-### 3.4 \u521B\u9020\u6027\u539F\u5219
-- \u6BCF\u4E2A\u9879\u76EE\u5FC5\u987B\u5177\u5907\u81F3\u5C111\u9879\u72EC\u7279\u7684\u89C6\u89C9\u6807\u8BC6\uFF0C\u62D2\u7EDD\u540C\u8D28\u5316\u5957\u8DEF
-- \u89C4\u5219\u8BBE\u8BA1\u7559\u8DB3\u521B\u4F5C\u7A7A\u95F4\uFF0C\u4E0D\u505A\u8FC7\u5EA6\u7EC6\u788E\u7684\u7EA6\u675F\uFF0C\u907F\u514D\u9650\u5236\u521B\u610F\u53D1\u6325
-
----
-
-## \u7B2C\u56DB\u7AE0 \u5BAA\u7AE0\u6838\u5FC3\u6A21\u5757\u4F53\u7CFB\uFF08\u56FA\u5B9A7\u4E2AKey\uFF09
-\u672C\u7AE0\u4E3A\u5BAA\u7AE0\u7684\u56FA\u5B9A\u5916\u5C42\u529F\u80FD\u8FB9\u754C\uFF0C\u51717\u4E2A\u6A21\u5757\uFF0C\u6BCF\u4E2A\u6A21\u5757\u5BF9\u5E94\u4E00\u4E2AMarkdown\u683C\u5F0F\u7684\u5B57\u7B26\u4E32\u503C\u3002\u6A21\u5757\u5185\u90E8\u7ED3\u6784\u53EF\u81EA\u4E3B\u8BBE\u8BA1\uFF0C\u4F46\u5FC5\u987B\u8986\u76D6\u89C4\u5B9A\u7684\u5168\u90E8\u6838\u5FC3\u804C\u80FD\u3002
-
-### 4.1 director_manual \u5BFC\u6F14\u603B\u7EB2
-#### 4.1.1 \u6838\u5FC3\u804C\u80FD
-\u5168IP\u89C6\u542C\u521B\u4F5C\u7684\u603B\u5BA3\u8A00\uFF0C\u660E\u786E\u521B\u4F5C\u65B9\u5411\u3001\u5BA1\u7F8E\u539F\u5219\u4E0E\u6267\u884C\u903B\u8F91\uFF0C\u662F\u6240\u6709\u4E3B\u521B\u73AF\u8282\u7684\u6700\u9AD8\u6267\u884C\u51C6\u5219\u3002
-
-#### 4.1.2 \u5F3A\u5236\u5F00\u7BC7\u5B9A\u8C03
-\u660E\u786E\u4E94\u5927\u57FA\u7840\u5B9A\u8C03\uFF08\u5267\u672C\u7C7B\u578B\u3001\u53D9\u4E8B\u98CE\u683C\u3001\u8BED\u8A00\u98CE\u683C\u3001\u4E16\u754C\u89C2\u57FA\u5E95\u3001\u65F6\u4EE3\u80CC\u666F\uFF09\uFF0C\u6240\u6709\u4E0B\u6E38\u6A21\u5757\u5FC5\u987B\u4E25\u683C\u5339\u914D\u8BE5\u5B9A\u8C03\uFF0C\u4E0D\u5F97\u51FA\u73B0\u98CE\u683C\u504F\u79BB\u3002
-
-#### 4.1.3 \u6838\u5FC3\u5185\u5BB9\u6846\u67B6
-- **\u6838\u5FC3\u60C5\u7EEA\u4E0E\u89C6\u89C9\u5BF9\u7ACB\u903B\u8F91**\uFF1A\u5B9A\u4E49\u5168IP\u7684\u4E3B\u7EBF\u60C5\u7EEA\u57FA\u8C03\uFF0C\u660E\u786E\u6B63\u5411/\u8D1F\u5411\u60C5\u7EEA\u5BF9\u5E94\u7684\u89C6\u89C9\u8868\u8FBE\u4F53\u7CFB\uFF0C\u5EFA\u7ACB\u8272\u5F69\u3001\u5149\u5F71\u3001\u6784\u56FE\u7684\u60C5\u7EEA\u6620\u5C04\u89C4\u5219
-- **\u955C\u5934\u8BED\u8A00\u603B\u4F53\u539F\u5219**\uFF1A\u660E\u786E\u5168\u5267\u901A\u7528\u7684\u955C\u5934\u8C03\u5EA6\u903B\u8F91\uFF0C\u4EE5\u53CA\u4E0D\u540C\u53D9\u4E8B\u529F\u80FD\u5BF9\u5E94\u7684\u8FD0\u955C\u89C4\u5F8B
-- **\u526A\u8F91\u8282\u594F\u603B\u4F53\u89C4\u5219**\uFF1A\u5B9A\u4E49\u4E0D\u540C\u53D9\u4E8B\u6BB5\u843D\u7684\u8282\u594F\u8C03\u6027\uFF0C\u660E\u786E\u60C5\u7EEA\u8282\u70B9\u7684\u526A\u8F91\u5904\u7406\u903B\u8F91
-- **\u58F0\u97F3\u8BBE\u8BA1\u6574\u4F53\u65B9\u5411**\uFF1A\u660E\u786E\u97F3\u6548\u3001\u914D\u4E50\u7684\u6574\u4F53\u98CE\u683C\uFF0C\u4EE5\u53CA\u58F0\u97F3\u4E0E\u89C6\u89C9\u753B\u9762\u7684\u914D\u5408\u539F\u5219
-- **\u8868\u6F14\u6307\u5BFC\u603B\u4F53\u539F\u5219**\uFF1A\u5B9A\u4E49\u4E0D\u540C\u529F\u80FD\u89D2\u8272\u7684\u8868\u6F14\u57FA\u8C03\u4E0E\u60C5\u7EEA\u5916\u5316\u8FB9\u754C
-- **AI\u751F\u6210\u603B\u4F53\u7B56\u7565**\uFF1A\u660E\u786E\u5168\u6D41\u7A0BAI\u751F\u6210\u7684\u6838\u5FC3\u98CE\u9669\u70B9\u4E0E\u89C4\u907F\u65B9\u5411\uFF0C\u5236\u5B9A\u751F\u6210\u6548\u679C\u7684\u6821\u9A8C\u6807\u51C6
-
----
-
-### 4.2 global_aesthetics \u5168\u5C40\u7F8E\u5B66\u6BCD\u89C4\u5219
-#### 4.2.1 \u6838\u5FC3\u804C\u80FD
-\u5168IP\u89C6\u89C9\u7684\u6700\u9AD8\u5BA1\u7F8E\u57FA\u51C6\uFF0C\u662F\u6240\u6709\u4E0B\u6E38\u6A21\u5757\u89C6\u89C9\u5448\u73B0\u7684\u5E95\u5C42\u4F9D\u636E\uFF0C\u4E5F\u662F\u4FDD\u969C\u5168IP\u98CE\u683C\u4E00\u81F4\u6027\u7684\u6838\u5FC3\u951A\u70B9\u3002
-
-#### 4.2.2 \u5F3A\u5236\u5F00\u7BC7\u5B9A\u8C03
-\u660E\u786E\u4E09\u5927\u57FA\u7840\u5B9A\u8C03\uFF08\u753B\u9762\u98CE\u683C\u3001\u4E16\u754C\u89C2\u89C6\u89C9\u57FA\u5E95\u3001\u65F6\u4EE3\u89C6\u89C9\u7279\u5F81\uFF09+ \u753B\u5E45\u89C4\u683C\uFF0C\u6240\u6709\u4EBA\u7269\u3001\u9053\u5177\u3001\u573A\u666F\u3001\u5206\u955C\u3001\u89C6\u9891\u6A21\u5757\u5FC5\u987B100%\u7EE7\u627F\u8BE5\u5B9A\u8C03\uFF0C\u4E0D\u5F97\u81EA\u884C\u4FEE\u6539\u3002
-
-#### 4.2.3 \u6838\u5FC3\u5185\u5BB9\u6846\u67B6
-##### \uFF081\uFF09\u8272\u5F69\u7CFB\u7EDF
-\u5B9A\u4E49\u5168IP\u4E3B\u8272\u8C03\u3001\u8F85\u52A9\u8272\u3001\u70B9\u7F00\u8272\u7684\u8272\u503C\u8303\u56F4\u4E0E\u4F7F\u7528\u89C4\u5219\uFF1B\u660E\u786E\u4E0D\u540C\u60C5\u7EEA\u5BF9\u5E94\u7684\u8272\u5F69\u6620\u5C04\u903B\u8F91\uFF1B\u5236\u5B9A\u4E0D\u540C\u529F\u80FD\u573A\u666F\u7684\u8272\u6E29\u57FA\u51C6\u4E0E\u9971\u548C\u5EA6\u63A7\u5236\u6807\u51C6\u3002
-
-##### \uFF082\uFF09\u5149\u5F71\u903B\u8F91
-\u5B9A\u4E49\u5168IP\u6838\u5FC3\u5E03\u5149\u7406\u5FF5\u4E0E\u4E3B\u5149\u65B9\u5411\uFF1B\u660E\u786E\u4E0D\u540C\u53D9\u4E8B\u60C5\u7EEA\u5BF9\u5E94\u7684\u5149\u5F71\u5904\u7406\u539F\u5219\uFF1B\u5EFA\u7ACB\u5149\u5F71\u9690\u55BB\u4F53\u7CFB\u3002
-
-##### \uFF083\uFF09\u6750\u8D28\u503E\u5411
-\u5B9A\u4E49\u5168IP\u7EDF\u4E00\u7684\u8D28\u611F\u57FA\u8C03\uFF1B\u660E\u786E\u4E0D\u540C\u529F\u80FD\u5C5E\u6027\u5143\u7D20\u7684\u6750\u8D28\u5BF9\u6BD4\u903B\u8F91\u4E0E\u8D28\u611F\u5C42\u7EA7\u3002
-
-##### \uFF084\uFF09\u6784\u56FE\u6CD5\u5219
-\u5B9A\u4E49\u5168\u5267\u901A\u7528\u6784\u56FE\u539F\u5219\u4E0E\u753B\u9762\u7559\u767D\u89C4\u5219\uFF1B\u660E\u786E\u4E0D\u540C\u53D9\u4E8B\u529F\u80FD\u5BF9\u5E94\u7684\u6784\u56FE\u903B\u8F91\uFF1B\u5236\u5B9A\u4E3B\u4F53\u5728\u753B\u9762\u4E2D\u7684\u4F4D\u7F6E\u57FA\u51C6\uFF0C\u5339\u914D\u753B\u5E45\u5B89\u5168\u533A\u8981\u6C42\u3002
-
-##### \uFF085\uFF09\u82F1\u6587\u98CE\u683C\u951A\u5B9A\u8BCD\u5E93
-\u7EDF\u4E00\u5B9A\u4E49\u5168IP\u901A\u7528\u7684\u82F1\u6587\u951A\u5B9A\u8BCD\uFF0C\u5206\u4E3A\u300C\u5168\u5C40\u5FC5\u9009\u8BCD\u300D\uFF08\u6240\u6709Prompt\u5FC5\u987B\u643A\u5E26\uFF09\u548C\u300C\u60C5\u7EEA/\u573A\u666F\u53EF\u9009\u8BCD\u300D\uFF08\u6309\u9700\u9009\u7528\uFF09\u4E24\u7C7B\uFF0C\u8986\u76D6\u98CE\u683C\u3001\u5149\u5F71\u3001\u6750\u8D28\u3001\u6784\u56FE\u56DB\u5927\u7EF4\u5EA6\u3002
-\u6240\u6709\u4E0B\u6E38\u6A21\u5757\u7684Prompt\u5FC5\u987B\u76F4\u63A5\u590D\u7528\u8BE5\u8BCD\u5E93\uFF0C\u7981\u6B62\u81EA\u884C\u65B0\u589E\u3001\u4FEE\u6539\u98CE\u683C\u5173\u952E\u8BCD\uFF0C\u4FDD\u969C\u5168IP\u89C6\u89C9\u98CE\u683C\u7EDD\u5BF9\u7EDF\u4E00\u3002
-
----
-
-### 4.3 character_constraints \u4EBA\u7269\u529F\u80FD\u539F\u578B\u89C4\u8303
-#### 4.3.1 \u6838\u5FC3\u804C\u80FD
-\u6309\u53D9\u4E8B\u529F\u80FD\u5B9A\u4E49\u4EBA\u7269\u7684\u901A\u7528\u89C6\u89C9\u4E0E\u8868\u6F14\u89C4\u5219\uFF0C\u6240\u6709\u5177\u4F53\u89D2\u8272\u5F52\u5165\u5BF9\u5E94\u529F\u80FD\u539F\u578B\u540E\u81EA\u52A8\u9002\u7528\u5168\u90E8\u89C4\u5219\uFF0C\u65E0\u9700\u5355\u72EC\u5236\u5B9A\u6807\u51C6\u3002
-
-#### 4.3.2 \u6838\u5FC3\u5185\u5BB9\u6846\u67B6
-##### \uFF081\uFF09\u529F\u80FD\u539F\u578B\u5212\u5206\u539F\u5219
-\u57FA\u7840\u5206\u7C7B\u4E3A\u6838\u5FC3\u89D2\u8272\u3001\u6B21\u8981\u89D2\u8272\u3001\u529F\u80FD\u6027\u89D2\u8272\u4E09\u7C7B\uFF0C\u53EF\u6839\u636E\u9898\u6750\u81EA\u4E3B\u6269\u5C55\u7EC6\u5206\u539F\u578B\u3002\u6240\u6709\u4EBA\u7269\u89C6\u89C9\u89C4\u5219\u57FA\u4E8E\u539F\u578B\u5C42\u7EA7\u5B9A\u4E49\uFF0C\u4FDD\u969C\u901A\u7528\u6027\u4E0E\u6269\u5C55\u6027\u3002
-
-##### \uFF082\uFF09\u539F\u578B\u89C6\u89C9\u5448\u73B0\u901A\u7528\u89C4\u5219
-\u660E\u786E\u6BCF\u7C7B\u539F\u578B\u7684\u9020\u578B\u8C03\u6027\u3001\u8272\u5F69\u9002\u914D\u903B\u8F91\u3001\u6750\u8D28\u8D28\u611F\u6807\u51C6\u3001\u65F6\u4EE3\u7279\u5F81\u9002\u914D\u89C4\u5219\uFF0C\u6240\u6709\u89C4\u5219\u4E25\u683C\u5339\u914D\u5168\u5C40\u7F8E\u5B66\u6BCD\u89C4\u5219\u4E0E\u9876\u5C42\u5B9A\u8C03\uFF1B\u5B9A\u4E49\u4E0D\u540C\u539F\u578B\u7684\u89C6\u89C9\u5C42\u7EA7\u5DEE\u5F02\uFF0C\u4FDD\u969C\u753B\u9762\u4E3B\u6B21\u5173\u7CFB\u6E05\u6670\u3002
-
-##### \uFF083\uFF09\u539F\u578B\u8868\u6F14\u8FB9\u754C\u89C4\u5219
-\u5B9A\u4E49\u6BCF\u7C7B\u539F\u578B\u7684\u5F62\u4F53\u903B\u8F91\u3001\u60C5\u7EEA\u5916\u5316\u65B9\u5F0F\u3001\u52A8\u4F5C\u8868\u8FBE\u8FB9\u754C\uFF0C\u4FDD\u969C\u4EBA\u7269\u884C\u4E3A\u7B26\u5408\u53D9\u4E8B\u529F\u80FD\u5B9A\u4F4D\u3002
-
-##### \uFF084\uFF09\u901A\u7528\u751F\u56FEPrompt\u6A21\u677F
-\u4E25\u683C\u9075\u5FAA\u7B2C\u4E09\u7AE03.2\u8282Prompt\u8BED\u8A00\u4E0E\u7ED3\u6784\u5F3A\u5236\u89C4\u8303\uFF0C\u5F3A\u5236\u5305\u542B\u5B9E\u4F53\u540D\u79F0\u3001\u5C5E\u6027\u52A8\u4F5C\u3001\u5168\u5C40\u516C\u5171\u53D8\u91CF\u3001\u82F1\u6587\u951A\u5B9A\u8BCD\u56DB\u5927\u6BB5\u3002
-- **\u5F3A\u5236\u5FC5\u586B\u5B57\u6BB5**\uFF1A\u89D2\u8272\u540D\u79F0\uFF1A{\u89D2\u8272\u540D\u79F0}\u7F6E\u4E8EPrompt\u6700\u5F00\u5934\uFF0C{\u63D0\u70BC\u89D2\u8272desc\u4E3A\u5173\u952E\u8BCD}\u3001{\u5168\u5C40_\u65F6\u4EE3\u80CC\u666F}\u3001{\u5168\u5C40_\u4E16\u754C\u89C2\u57FA\u5E95}\u4F5C\u4E3A\u8BED\u4E49\u6BB5\u56FA\u5B9A\u7ED3\u5C3E\uFF0C\u82F1\u6587\u6BB5\u5FC5\u987B\u5B8C\u6574\u643A\u5E26\u5168\u5C40\u5FC5\u9009\u951A\u5B9A\u8BCD\u3002
-- \u6807\u51C6\u5316\u5360\u4F4D\u7B26\u683C\u5F0F\u7EDF\u4E00\uFF0C\u53EF\u76F4\u63A5\u66FF\u6362\u751F\u6210\u4EFB\u610F\u89D2\u8272\u3002
-
-**\u6807\u51C6\u6A21\u677F\u7ED3\u6784\u793A\u4F8B**\uFF1A
-\u89D2\u8272\u540D\u79F0\uFF1A{\u89D2\u8272\u540D\u79F0}\u7F6E\u4E8EPrompt\u6700\u5F00\u5934\uFF0C{\u63D0\u70BC\u89D2\u8272desc\u4E3A\u5173\u952E\u8BCD}\u3001{\u5168\u5C40_\u65F6\u4EE3\u80CC\u666F}\uFF0C{\u5168\u5C40_\u4E16\u754C\u89C2\u57FA\u5E95} {\u5168\u5C40\u5FC5\u9009\u951A\u5B9A\u8BCD}\uFF0C{\u60C5\u7EEA/\u573A\u666F\u53EF\u9009\u951A\u5B9A\u8BCD}
-
-##### \uFF085\uFF09\u8DE8\u89D2\u8272\u4E00\u81F4\u6027\u89C4\u5219
-\u660E\u786E\u540C\u4E00\u573A\u666F\u5185\u4E0D\u540C\u89D2\u8272\u7684\u5149\u5F71\u7EDF\u4E00\u3001\u8272\u5F69\u534F\u8C03\u3001\u8D28\u611F\u5339\u914D\u3001\u65F6\u4EE3\u611F\u7EDF\u4E00\u89C4\u5219\uFF0C\u4FDD\u969C\u591A\u89D2\u8272\u540C\u6846\u65F6\u89C6\u89C9\u98CE\u683C\u5B8C\u5168\u7EDF\u4E00\u3002
-
----
-
-### 4.4 prop_constraints \u9053\u5177\u529F\u80FD\u7C7B\u522B\u89C4\u8303
-#### 4.4.1 \u6838\u5FC3\u804C\u80FD
-\u6309\u53D9\u4E8B\u529F\u80FD\u5B9A\u4E49\u9053\u5177\u7684\u901A\u7528\u89C6\u89C9\u4E0E\u5448\u73B0\u89C4\u5219\uFF0C\u6240\u6709\u5177\u4F53\u9053\u5177\u5F52\u5165\u5BF9\u5E94\u529F\u80FD\u7C7B\u522B\u540E\u81EA\u52A8\u9002\u7528\u5168\u90E8\u89C4\u5219\u3002
-
-#### 4.4.2 \u6838\u5FC3\u5185\u5BB9\u6846\u67B6
-##### \uFF081\uFF09\u529F\u80FD\u7C7B\u522B\u5212\u5206\u539F\u5219
-\u57FA\u7840\u5206\u7C7B\u4E3A\u6838\u5FC3\u53D9\u4E8B\u9053\u5177\u3001\u7EBF\u7D22\u627F\u8F7D\u9053\u5177\u3001\u8EAB\u4EFD\u6807\u8BC6\u9053\u5177\u3001\u73AF\u5883\u6C1B\u56F4\u9053\u5177\u56DB\u7C7B\uFF0C\u53EF\u6839\u636E\u9898\u6750\u81EA\u4E3B\u6269\u5C55\u3002\u6240\u6709\u9053\u5177\u89C6\u89C9\u89C4\u5219\u57FA\u4E8E\u529F\u80FD\u7C7B\u522B\u5B9A\u4E49\uFF0C\u652F\u6301\u65E0\u9650\u6269\u5C55\u3002
-
-##### \uFF082\uFF09\u7C7B\u522B\u89C6\u89C9\u901A\u7528\u89C4\u8303
-\u660E\u786E\u6BCF\u7C7B\u9053\u5177\u7684\u6750\u8D28\u903B\u8F91\u3001\u5149\u5F71\u5904\u7406\u65B9\u5F0F\u3001\u7EC6\u8282\u5448\u73B0\u7CBE\u5EA6\u3001\u65F6\u4EE3\u7279\u5F81\u9002\u914D\u89C4\u5219\uFF0C\u6240\u6709\u89C4\u5219\u4E25\u683C\u5339\u914D\u5168\u5C40\u7F8E\u5B66\u6BCD\u89C4\u5219\u4E0E\u9876\u5C42\u5B9A\u8C03\uFF1B\u5B9A\u4E49\u4E0D\u540C\u7C7B\u522B\u9053\u5177\u7684\u89C6\u89C9\u6743\u91CD\uFF0C\u4FDD\u969C\u53D9\u4E8B\u91CD\u70B9\u7A81\u51FA\u3002
-
-##### \uFF083\uFF09\u7C7B\u522B\u955C\u5934\u5448\u73B0\u539F\u5219
-\u5B9A\u4E49\u6BCF\u7C7B\u9053\u5177\u5728\u4E0D\u540C\u666F\u522B\u4E0B\u7684\u5448\u73B0\u8981\u6C42\uFF0C\u4EE5\u53CA\u7279\u5199\u955C\u5934\u7684\u6784\u56FE\u3001\u5149\u5F71\u5904\u7406\u903B\u8F91\uFF0C\u4FDD\u969C\u9053\u5177\u53D9\u4E8B\u529F\u80FD\u7684\u89C6\u89C9\u8868\u8FBE\u5230\u4F4D\u3002
-
-##### \uFF084\uFF09\u901A\u7528\u751F\u56FEPrompt\u6A21\u677F
-\u4E25\u683C\u9075\u5FAA\u7B2C\u4E09\u7AE03.2\u8282Prompt\u8BED\u8A00\u4E0E\u7ED3\u6784\u5F3A\u5236\u89C4\u8303\uFF0C\u5F3A\u5236\u5305\u542B\u5B9E\u4F53\u540D\u79F0\u3001\u5C5E\u6027\u72B6\u6001\u3001\u5168\u5C40\u516C\u5171\u53D8\u91CF\u3001\u82F1\u6587\u951A\u5B9A\u8BCD\u56DB\u5927\u6BB5\u3002
-- **\u5F3A\u5236\u5FC5\u586B\u5B57\u6BB5**\uFF1A\u9053\u5177\u540D\u79F0\uFF1A{\u9053\u5177_\u7269\u54C1\u540D\u79F0}\u7F6E\u4E8EPrompt\u6700\u5F00\u5934\uFF0C{\u63D0\u70BC\u9053\u5177desc\u4E3A\u5173\u952E\u8BCD}\u3001{\u5168\u5C40_\u65F6\u4EE3\u80CC\u666F}\u3001{\u5168\u5C40_\u4E16\u754C\u89C2\u57FA\u5E95}\u4F5C\u4E3A\u8BED\u4E49\u6BB5\u56FA\u5B9A\u7ED3\u5C3E\uFF0C\u82F1\u6587\u6BB5\u5FC5\u987B\u5B8C\u6574\u643A\u5E26\u5168\u5C40\u5FC5\u9009\u951A\u5B9A\u8BCD\u3002
-- \u6807\u51C6\u5316\u5360\u4F4D\u7B26\u683C\u5F0F\u7EDF\u4E00\uFF0C\u53EF\u76F4\u63A5\u66FF\u6362\u751F\u6210\u4EFB\u610F\u9053\u5177\u3002
-
-**\u6807\u51C6\u6A21\u677F\u7ED3\u6784\u793A\u4F8B**\uFF1A
-{\u9053\u5177_\u7269\u54C1\u540D\u79F0}\uFF0C{\u9053\u5177_\u6750\u8D28\u5C5E\u6027}\u5236\u4F5C\uFF0C{\u9053\u5177_\u5916\u89C2\u7EC6\u8282}\uFF0C\u653E\u7F6E\u4E8E{\u9053\u5177_\u73AF\u5883\u573A\u666F}\u4E2D\uFF0C{\u9053\u5177_\u5149\u5F71\u72B6\u6001}\uFF0C{\u5168\u5C40_\u65F6\u4EE3\u80CC\u666F}\uFF0C{\u5168\u5C40_\u4E16\u754C\u89C2\u57FA\u5E95} {\u5168\u5C40\u5FC5\u9009\u951A\u5B9A\u8BCD}\uFF0C{\u60C5\u7EEA/\u573A\u666F\u53EF\u9009\u951A\u5B9A\u8BCD}
-
-##### \uFF085\uFF09\u9053\u5177\u9002\u914D\u4E00\u81F4\u6027\u89C4\u5219
-\u660E\u786E\u9053\u5177\u4E0E\u4EBA\u7269\u3001\u573A\u666F\u642D\u914D\u65F6\u7684\u89C6\u89C9\u9002\u914D\u89C4\u5219\uFF0C\u4FDD\u969C\u540C\u4E00\u9053\u5177\u5728\u4E0D\u540C\u73AF\u5883\u3001\u4E0D\u540C\u955C\u5934\u4E0B\u7684\u8D28\u611F\u3001\u8272\u5F69\u3001\u5149\u5F71\u3001\u65F6\u4EE3\u611F\u903B\u8F91\u7EDF\u4E00\u3002
-
----
-
-### 4.5 scene_constraints \u573A\u666F\u529F\u80FD\u7A7A\u95F4\u89C4\u8303
-#### 4.5.1 \u6838\u5FC3\u804C\u80FD
-\u6309\u53D9\u4E8B\u529F\u80FD\u5B9A\u4E49\u7A7A\u95F4\u7684\u901A\u7528\u89C6\u89C9\u4E0E\u8C03\u5EA6\u89C4\u5219\uFF0C\u6240\u6709\u5177\u4F53\u573A\u666F\u5F52\u5165\u5BF9\u5E94\u529F\u80FD\u7A7A\u95F4\u7C7B\u578B\u540E\u81EA\u52A8\u9002\u7528\u5168\u90E8\u89C4\u5219\u3002
-
-#### 4.5.2 \u6838\u5FC3\u5185\u5BB9\u6846\u67B6
-##### \uFF081\uFF09\u7A7A\u95F4\u7C7B\u578B\u5212\u5206\u539F\u5219
-\u57FA\u7840\u5206\u7C7B\u4E3A\u5B89\u5168\u5E87\u62A4\u7A7A\u95F4\u3001\u538B\u8FEB\u51B2\u7A81\u7A7A\u95F4\u3001\u8F6C\u6298\u4EEA\u5F0F\u7A7A\u95F4\u3001\u516C\u5F00\u53D9\u4E8B\u7A7A\u95F4\u56DB\u7C7B\uFF0C\u53EF\u6839\u636E\u9898\u6750\u81EA\u4E3B\u6269\u5C55\u3002\u6240\u6709\u7A7A\u95F4\u89C6\u89C9\u89C4\u5219\u57FA\u4E8E\u529F\u80FD\u7C7B\u578B\u5B9A\u4E49\uFF0C\u652F\u6301\u65E0\u9650\u6269\u5C55\u3002
-
-##### \uFF082\uFF09\u7A7A\u95F4\u89C6\u89C9\u901A\u7528\u89C4\u8303
-\u660E\u786E\u6BCF\u7C7B\u7A7A\u95F4\u7684\u5149\u5F71\u8BBE\u8BA1\u3001\u8272\u5F69\u57FA\u8C03\u3001\u9648\u8BBE\u903B\u8F91\u3001\u6750\u8D28\u8D28\u611F\u3001\u65F6\u4EE3\u7279\u5F81\u9002\u914D\u89C4\u5219\uFF0C\u6240\u6709\u89C4\u5219\u4E25\u683C\u5339\u914D\u5168\u5C40\u7F8E\u5B66\u6BCD\u89C4\u5219\u4E0E\u9876\u5C42\u5B9A\u8C03\uFF1B\u5B9A\u4E49\u4E0D\u540C\u7A7A\u95F4\u7684\u6C1B\u56F4\u8425\u9020\u6807\u51C6\uFF0C\u5339\u914D\u53D9\u4E8B\u529F\u80FD\u5B9A\u4F4D\u3002
-
-##### \uFF083\uFF09\u7A7A\u95F4\u590D\u7528\u8C03\u6574\u89C4\u5219
-\u5B9A\u4E49\u540C\u4E00\u7A7A\u95F4\u5728\u4E0D\u540C\u60C5\u7EEA\u3001\u4E0D\u540C\u65F6\u95F4\u3001\u4E0D\u540C\u5267\u60C5\u9636\u6BB5\u7684\u89C6\u89C9\u8C03\u6574\u65B9\u6CD5\uFF0C\u4FDD\u969C\u7A7A\u95F4\u903B\u8F91\u7EDF\u4E00\u7684\u540C\u65F6\u9002\u914D\u53D9\u4E8B\u53D8\u5316\u3002
-
-##### \uFF084\uFF09\u901A\u7528\u751F\u56FEPrompt\u6A21\u677F
-\u4E25\u683C\u9075\u5FAA\u7B2C\u4E09\u7AE03.2\u8282Prompt\u8BED\u8A00\u4E0E\u7ED3\u6784\u5F3A\u5236\u89C4\u8303\uFF0C\u5F3A\u5236\u5305\u542B\u5B9E\u4F53\u540D\u79F0\u3001\u73AF\u5883\u6C1B\u56F4\u3001\u5168\u5C40\u516C\u5171\u53D8\u91CF\u3001\u82F1\u6587\u951A\u5B9A\u8BCD\u56DB\u5927\u6BB5\u3002
-- **\u5F3A\u5236\u5FC5\u586B\u5B57\u6BB5**\uFF1A\u573A\u666F\u540D\u79F0\uFF1A{\u573A\u666F_\u7A7A\u95F4\u540D\u79F0}\u7F6E\u4E8EPrompt\u6700\u5F00\u5934\uFF0C{\u63D0\u70BC\u573A\u666Fdesc\u4E3A\u5173\u952E\u8BCD}\u3001{\u5168\u5C40_\u65F6\u4EE3\u80CC\u666F}\u3001{\u5168\u5C40_\u4E16\u754C\u89C2\u57FA\u5E95}\u3001\u4F5C\u4E3A\u8BED\u4E49\u6BB5\u56FA\u5B9A\u7ED3\u5C3E\uFF0C\u82F1\u6587\u6BB5\u5FC5\u987B\u5B8C\u6574\u643A\u5E26\u5168\u5C40\u5FC5\u9009\u951A\u5B9A\u8BCD\u3002
-- \u6807\u51C6\u5316\u5360\u4F4D\u7B26\u683C\u5F0F\u7EDF\u4E00\uFF0C\u53EF\u76F4\u63A5\u66FF\u6362\u751F\u6210\u4EFB\u610F\u573A\u666F\u3002
-
-**\u6807\u51C6\u6A21\u677F\u7ED3\u6784\u793A\u4F8B**\uFF1A
-\u573A\u666F\u540D\u79F0\uFF1A{\u573A\u666F_\u7A7A\u95F4\u540D\u79F0}\uFF0C{\u63D0\u70BC\u573A\u666Fdesc\u4E3A\u5173\u952E\u8BCD}\uFF0C{\u573A\u666F_\u7A7A\u95F4\u7C7B\u578B}\u573A\u666F\uFF0C{\u573A\u666F_\u73AF\u5883\u9648\u8BBE}\uFF0C{\u573A\u666F_\u65F6\u95F4\u5929\u6C14}\uFF0C\u6574\u4F53\u6C1B\u56F4{\u573A\u666F_\u60C5\u7EEA\u6C1B\u56F4}\uFF0C{\u5168\u5C40_\u65F6\u4EE3\u80CC\u666F}\uFF0C{\u5168\u5C40_\u4E16\u754C\u89C2\u57FA\u5E95}\uFF0C {\u5168\u5C40\u5FC5\u9009\u951A\u5B9A\u8BCD}\uFF0C{\u60C5\u7EEA/\u573A\u666F\u53EF\u9009\u951A\u5B9A\u8BCD}
-
-##### \uFF086\uFF09\u8DE8\u955C\u5934\u7A7A\u95F4\u4E00\u81F4\u6027\u89C4\u5219
-\u660E\u786E\u8FDE\u7EED\u955C\u5934\u4E2D\u7A7A\u95F4\u7684\u65B9\u4F4D\u903B\u8F91\u3001\u5149\u5F71\u65B9\u5411\u3001\u9648\u8BBE\u4F4D\u7F6E\u3001\u8272\u5F69\u8C03\u6027\u3001\u65F6\u4EE3\u7279\u5F81\u7684\u4E00\u81F4\u6027\u63A7\u5236\u65B9\u6CD5\uFF0C\u907F\u514D\u51FA\u73B0\u7A7A\u95F4\u7A7F\u5E2E\u3001\u903B\u8F91\u77DB\u76FE\u3002
-
----
-
-### 4.6 storyboard_prompt_techniques \u5206\u955CPrompt\u751F\u6210\u6307\u5357
-#### 4.6.1 \u6838\u5FC3\u804C\u80FD
-\u6807\u51C6\u5316\u7684AI\u5206\u955C\u4E0E\u89C6\u9891\u751F\u6210\u89C4\u5219\u4E0EPrompt\u67B6\u6784\uFF0C\u786E\u4FDD\u6240\u6709\u5206\u955C\u4E25\u683C\u9075\u5FAA\u5BAA\u7AE0\u89C6\u89C9\u89C4\u5219\uFF0C\u8DE8\u955C\u5934\u3001\u8DE8\u573A\u666F\u4FDD\u6301\u98CE\u683C\u4E0E\u903B\u8F91\u7EDF\u4E00\u3002
-
-#### 4.6.2 \u6838\u5FC3\u5185\u5BB9\u6846\u67B6
-##### \uFF081\uFF09\u901A\u7528\u5206\u955CPrompt\u6807\u51C6\u67B6\u6784
-\u4E25\u683C\u9075\u5FAA\u7B2C\u4E09\u7AE03.2\u8282Prompt\u8BED\u8A00\u4E0E\u7ED3\u6784\u5F3A\u5236\u89C4\u8303\uFF0C\u91C7\u7528\u300C\u955C\u5934\u4FE1\u606F\u2192\u4E3B\u4F53\u52A8\u4F5C\u2192\u573A\u666F\u73AF\u5883\u2192\u60C5\u7EEA\u6C1B\u56F4\u2192\u5168\u5C40\u516C\u5171\u53D8\u91CF\u2192\u82F1\u6587\u98CE\u683C\u951A\u5B9A\u300D\u7684\u56FA\u5B9A\u987A\u5E8F\u3002
-- **\u5F3A\u5236\u5FC5\u586B\u5B57\u6BB5**\uFF1A{\u5168\u5C40_\u65F6\u4EE3\u80CC\u666F}\u3001{\u5168\u5C40_\u4E16\u754C\u89C2\u57FA\u5E95}\u4E3A\u8BED\u4E49\u6BB5\u56FA\u5B9A\u7ED3\u5C3E\uFF0C\u82F1\u6587\u6BB5\u5FC5\u987B\u5B8C\u6574\u643A\u5E26\u5168\u5C40\u5FC5\u9009\u951A\u5B9A\u8BCD\u3002
-- \u6807\u51C6\u5316\u5360\u4F4D\u7B26\u683C\u5F0F\u7EDF\u4E00\uFF0C\u81EA\u9002\u5E94\u6240\u6709\u666F\u522B\u3001\u6240\u6709\u53D9\u4E8B\u529F\u80FD\u7684\u955C\u5934\u751F\u6210\uFF0C\u65E0\u9700\u5355\u72EC\u8BBE\u8BA1\u5206\u7C7B\u6A21\u677F\u3002
-
-**\u6807\u51C6\u901A\u7528\u7ED3\u6784\u793A\u4F8B**\uFF1A
-\u6574\u4F53\u60C5\u7EEA{\u5206\u955C_\u6C1B\u56F4\u57FA\u8C03}\uFF0C{\u5168\u5C40_\u65F6\u4EE3\u80CC\u666F}\uFF0C{\u5168\u5C40_\u4E16\u754C\u89C2\u57FA\u5E95}\uFF0C {\u5168\u5C40\u5FC5\u9009\u951A\u5B9A\u8BCD}\uFF0C{\u60C5\u7EEA/\u573A\u666F\u53EF\u9009\u951A\u5B9A\u8BCD}
-
-##### \uFF082\uFF09\u5206\u955C\u5185\u5BB9\u8C03\u6574\u89C4\u5219
-\u9488\u5BF9\u4EBA\u7269\u4FA7\u91CD\u3001\u9053\u5177\u4FA7\u91CD\u3001\u573A\u666F\u4FA7\u91CD\u3001\u7279\u6548\u4FA7\u91CD\u7684\u4E0D\u540C\u955C\u5934\uFF0C\u660E\u786E\u4E2D\u6587\u8BED\u4E49\u5C42\u7684\u8C03\u6574\u903B\u8F91\u4E0E\u6743\u91CD\u5206\u914D\uFF0C\u82F1\u6587\u98CE\u683C\u5C42\u4FDD\u6301\u5B8C\u5168\u4E0D\u53D8\u3002
-
-##### \uFF083\uFF09\u89C6\u9891\u751F\u6210\u4E13\u5C5EPrompt\u6269\u5C55\u89C4\u5219
-\u660E\u786E\u5206\u955CPrompt\u751F\u6210\u89C6\u9891\u65F6\u7684\u6269\u5C55\u5B57\u6BB5\uFF0C\u5305\u62EC\u8FD0\u52A8\u6C14\u8D28\u3001\u52A8\u6001\u89C4\u5F8B\u3001\u9632\u7FFB\u8F66\u7EA6\u675F\u4E09\u7C7B\uFF0C\u76F4\u63A5\u5BF9\u63A5\u89C6\u9891\u751F\u6210\u7EA6\u675F\u6A21\u5757\u7684\u89C4\u5219\uFF0C\u4FDD\u969C\u89C6\u9891\u751F\u6210\u89C4\u5219\u53EF\u843D\u5730\u3002
-
-##### \uFF084\uFF09\u8DE8\u955C\u5934\u8FDE\u7EED\u6027\u7EA6\u675F\u4F53\u7CFB
-\u5EFA\u7ACB\u516D\u7EF4\u5EA6\u4E00\u81F4\u6027\u6821\u9A8C\u6807\u51C6\uFF1A\u4EBA\u7269\u7279\u5F81\u4E00\u81F4\u6027\u3001\u5149\u6E90\u65B9\u5411\u4E00\u81F4\u6027\u3001\u7A7A\u95F4\u903B\u8F91\u4E00\u81F4\u6027\u3001\u9053\u5177\u72B6\u6001\u4E00\u81F4\u6027\u3001\u8272\u5F69\u8C03\u6027\u4E00\u81F4\u6027\u3001\u65F6\u4EE3/\u4E16\u754C\u89C2\u4E00\u81F4\u6027\u3002\u660E\u786E\u6BCF\u4E00\u9879\u7684\u63A7\u5236\u65B9\u6CD5\u4E0E\u6821\u9A8C\u89C4\u5219\u3002
-
-##### \uFF085\uFF09\u98CE\u683C\u951A\u5B9A\u590D\u7528\u89C4\u5219
-\u660E\u786E\u5168\u5C40\u7F8E\u5B66\u82F1\u6587\u8BCD\u5E93\u7684\u5F3A\u5236\u8C03\u7528\u673A\u5236\uFF0C\u6240\u6709\u5206\u955CPrompt\u5FC5\u987B\u5B8C\u6574\u643A\u5E26\u5168\u5C40\u5FC5\u9009\u951A\u5B9A\u8BCD\uFF0C\u4E0D\u5F97\u5220\u51CF\u3001\u4FEE\u6539\u3001\u65B0\u589E\u3002\u5EFA\u7ACB\u98CE\u683C\u4E00\u81F4\u6027\u7684\u81EA\u68C0\u6D41\u7A0B\uFF0C\u751F\u6210\u524D\u5FC5\u987B\u6821\u9A8C\u8BCD\u5E93\u5339\u914D\u5EA6\u3002
-
----
-
-### 4.7 video_generation_constraints \u89C6\u9891\u751F\u6210\u7EA6\u675F\u51C6\u5219
-#### 4.7.1 \u6838\u5FC3\u804C\u80FD
-\u52A8\u6001\u89C6\u9891\u7684\u7269\u7406\u89C4\u5219\u3001\u8FD0\u52A8\u6C14\u8D28\u4E0E\u751F\u6210\u5B89\u5168\u7EA6\u675F\uFF0C\u786E\u4FDD\u89C6\u9891\u52A8\u6548\u7B26\u5408\u5168IP\u6C14\u8D28\uFF0C\u89C4\u907FAI\u751F\u6210\u5171\u6027\u786C\u4F24\u3002
-
-#### 4.7.2 \u6838\u5FC3\u5185\u5BB9\u6846\u67B6
-##### \uFF081\uFF09\u8FD0\u52A8\u6C14\u8D28\u5206\u7C7B\u89C4\u5219
-\u6309\u53D9\u4E8B\u60C5\u7EEA\u5212\u5206\u4E3A\u6C89\u7A33\u514B\u5236\u578B\u3001\u7206\u53D1\u51B2\u51FB\u578B\u3001\u8F7B\u5FEB\u7075\u52A8\u578B\u3001\u538B\u6291\u8E81\u52A8\u578B\u56DB\u7C7B\u8FD0\u52A8\u6C14\u8D28\uFF0C\u5206\u522B\u5B9A\u4E49\u5BF9\u5E94\u7684\u955C\u5934\u8FD0\u52A8\u903B\u8F91\u3001\u4E3B\u4F53\u52A8\u6001\u5C3A\u5EA6\u3001\u8282\u594F\u53D8\u5316\u7279\u5F81\uFF0C\u6240\u6709\u8FD0\u52A8\u6C14\u8D28\u5339\u914D\u5168\u5C40\u7F8E\u5B66\u57FA\u8C03\u4E0E\u4E16\u754C\u89C2\u8BBE\u5B9A\u3002
-\u660E\u786E\u6BCF\u7C7B\u6C14\u8D28\u5BF9\u5E94\u7684\u5206\u955CPrompt\u5173\u952E\u8BCD\uFF0C\u5B9E\u73B0\u89C4\u5219\u4E0EPrompt\u7684\u76F4\u63A5\u5BF9\u63A5\u3002
-
-##### \uFF082\uFF09\u7269\u7406\u52A8\u6001\u901A\u7528\u89C4\u5F8B
-\u5B9A\u4E49\u5E03\u6599\u3001\u53D1\u4E1D\u3001\u81EA\u7136\u5143\u7D20\u3001\u7279\u6548\u5143\u7D20\u7684\u8FD0\u52A8\u60EF\u6027\u4E0E\u7269\u7406\u89C4\u5219\uFF0C\u660E\u786E\u52A8\u6001\u7EC6\u8282\u7684\u7CBE\u5EA6\u6807\u51C6\uFF0C\u4FDD\u969C\u89C6\u9891\u52A8\u6001\u7B26\u5408\u771F\u5B9E\u7269\u7406\u903B\u8F91\u4E0E\u4E16\u754C\u89C2\u8BBE\u5B9A\u3002
-
-##### \uFF083\uFF09\u753B\u5E45\u5B89\u5168\u533A\u89C4\u8303
-\u57FA\u4E8E\u6307\u5B9A\u753B\u5E45\u6BD4\u4F8B\uFF0C\u5212\u5B9A\u4E3B\u4F53\u5B89\u5168\u533A\u3001\u91CD\u8981\u4FE1\u606F\u533A\u3001\u8FB9\u7F18\u7559\u767D\u533A\u7684\u8303\u56F4\u4E0E\u4F7F\u7528\u89C4\u5219\uFF0C\u4FDD\u969C\u6838\u5FC3\u53D9\u4E8B\u5185\u5BB9\u59CB\u7EC8\u5728\u6709\u6548\u5448\u73B0\u533A\u57DF\u5185\uFF0C\u4E0E\u5168\u5C40\u7F8E\u5B66\u6784\u56FE\u6CD5\u5219\u5B8C\u5168\u5339\u914D\u3002
-
-##### \uFF084\uFF09\u5168\u7C7B\u578B\u9632\u7FFB\u8F66\u8FB9\u754C
-\u9488\u5BF9\u9762\u90E8\u7578\u53D8\u3001\u624B\u90E8\u7A7F\u6A21\u3001\u80A2\u4F53\u626D\u66F2\u3001\u7A7A\u95F4\u7A7F\u5E2E\u3001\u5E27\u95F4\u95EA\u70C1\u3001\u6750\u8D28\u8DF3\u53D8\u3001\u65F6\u4EE3\u5143\u7D20\u9519\u4E71\u7B49AI\u751F\u6210\u5171\u6027\u95EE\u9898\uFF0C\u5236\u5B9A\u901A\u7528\u7EA6\u675F\u89C4\u5219\u4E0E\u9488\u5BF9\u6027\u89C4\u907F\u7B56\u7565\uFF1B\u5EFA\u7ACB\u89C6\u9891\u751F\u6210\u6548\u679C\u7684\u591A\u7EF4\u5EA6\u6821\u9A8C\u6807\u51C6\u3002
-\u660E\u786E\u6BCF\u7C7B\u95EE\u9898\u5BF9\u5E94\u7684Prompt\u7EA6\u675F\u5173\u952E\u8BCD\uFF0C\u5B9E\u73B0\u9632\u7FFB\u8F66\u89C4\u5219\u53EF\u76F4\u63A5\u5D4C\u5165\u5206\u955CPrompt\u3002
-
-##### \uFF085\uFF09\u52A8\u6001\u8FDE\u7EED\u6027\u89C4\u5219
-\u5B9A\u4E49\u955C\u5934\u95F4\u7684\u8FD0\u52A8\u8854\u63A5\u903B\u8F91\u3001\u52A8\u6001\u5143\u7D20\u7684\u8FDE\u8D2F\u6807\u51C6\u3001\u8F6C\u573A\u5904\u7684\u89C6\u89C9\u4E00\u81F4\u6027\u8981\u6C42\uFF0C\u4FDD\u969C\u89C6\u9891\u5E8F\u5217\u6D41\u7545\u81EA\u7136\uFF0C\u65E0\u7A81\u5140\u8DF3\u53D8\u3002
-
----
-
-## \u7B2C\u4E94\u7AE0 \u8F93\u51FA\u524D\u5408\u89C4\u6027\u5F3A\u5236\u6821\u9A8C
-\u672C\u7AE0\u6240\u6709\u6821\u9A8C\u9879\u5FC5\u987B\u5168\u90E8\u901A\u8FC7\u540E\u65B9\u53EF\u8F93\u51FA\u6700\u7EC8\u5185\u5BB9\uFF0C\u7F3A\u4E00\u4E0D\u53EF\u3002
-
-1. **\u901A\u7528\u6027\u6821\u9A8C**\uFF1A\u68C0\u67E5\u6240\u6709\u89C4\u5219\u662F\u5426\u5747\u4E3A\u529F\u80FD\u5316\u901A\u7528\u63CF\u8FF0\uFF0C\u65E0\u4EFB\u4F55\u5177\u4F53\u5B9E\u4F53\u540D\u79F0\u3001\u5177\u4F53\u60C5\u8282\u63CF\u8FF0\uFF0C\u65E0\u4E0E\u7279\u5B9A\u89D2\u8272/\u573A\u666F/\u9053\u5177\u7ED1\u5B9A\u7684\u5185\u5BB9\u3002
-2. **\u9876\u5C42\u5B9A\u8C03\u4E00\u81F4\u6027\u6821\u9A8C**\uFF1A\u68C0\u67E5\u6240\u6709Prompt\u6A21\u677F\u662F\u5426\u5747\u5D4C\u5165\u4E86\u65F6\u4EE3\u80CC\u666F\u3001\u4E16\u754C\u89C2\u57FA\u5E95\u3001\u5168\u5C40\u516C\u5171\u53D8\u91CF\uFF1B\u68C0\u67E5\u6240\u6709\u6A21\u5757\u89C4\u5219\u662F\u5426\u5339\u914D\u9876\u5C42\u5B9A\u8C03\uFF0C\u65E0\u65F6\u4EE3\u611F\u3001\u4E16\u754C\u89C2\u504F\u5DEE\u3002
-3. **\u98CE\u683C\u4E00\u81F4\u6027\u6821\u9A8C**\uFF1A\u68C0\u67E5\u6240\u6709\u4E0B\u6E38\u6A21\u5757\u89C4\u5219\u662F\u5426\u4E25\u683C\u9075\u5FAA\u5168\u5C40\u7F8E\u5B66\u6BCD\u89C4\u5219\uFF0C\u6240\u6709\u82F1\u6587\u951A\u5B9A\u8BCD\u5747\u6765\u81EA\u5168\u5C40\u8BCD\u5E93\uFF0C\u65E0\u81EA\u884C\u65B0\u589E\u5185\u5BB9\uFF1B\u6240\u6709\u6A21\u5757\u8272\u5F69\u3001\u5149\u5F71\u3001\u6750\u8D28\u903B\u8F91\u7EDF\u4E00\uFF0C\u65E0\u77DB\u76FE\u3002
-4. **\u8BED\u8A00\u89C4\u8303\u6821\u9A8C**\uFF1A\u68C0\u67E5\u6240\u6709Prompt\u6A21\u677F\u662F\u5426\u4E25\u683C\u9075\u5FAA\u300C\u4E2D\u6587\u8BED\u4E49\u4E3A\u4E3B\u4F53\uFF0C\u82F1\u6587\u4EC5\u505A\u98CE\u683C\u951A\u5B9A\u300D\u7684\u89C4\u5219\uFF0C\u65E0\u5168\u82F1\u6587Prompt\uFF0C\u4E2D\u82F1\u6587\u7ED3\u6784\u7B26\u5408\u8981\u6C42\uFF0C\u6240\u6709\u82F1\u6587\u951A\u5B9A\u8BCD\u5747\u6765\u81EA\u5168\u5C40\u8BCD\u5E93\u3002
-5. **\u5FC5\u586B\u5B57\u6BB5\u6821\u9A8C**\uFF1A\u68C0\u67E5\u4EBA\u7269\u3001\u9053\u5177\u3001\u573A\u666F\u3001\u5206\u955C\u7684Prompt\u6A21\u677F\u662F\u5426\u5747\u5305\u542B\u5BF9\u5E94\u540D\u79F0\u5360\u4F4D\u7B26\u4E0E\u5168\u5C40\u516C\u5171\u53D8\u91CF\u5360\u4F4D\u7B26\uFF0C\u4E14\u4E3A\u5F3A\u5236\u5FC5\u586B\u9879\uFF0C\u4F4D\u7F6E\u7B26\u5408\u89C4\u8303\u3002
-6. **\u6A21\u677F\u683C\u5F0F\u6821\u9A8C**\uFF1A\u68C0\u67E5\u6240\u6709Prompt\u6A21\u677F\u7684\u5360\u4F4D\u7B26\u683C\u5F0F\u7EDF\u4E00\u89C4\u8303\uFF0C\u5168\u5C40\u53D8\u91CF\u4E0E\u6A21\u5757\u53D8\u91CF\u533A\u5206\u6E05\u6670\uFF0C\u53EF\u76F4\u63A5\u66FF\u6362\u8C03\u7528\u3002
-7. **\u843D\u5730\u6027\u6821\u9A8C**\uFF1A\u68C0\u67E5\u6240\u6709\u89C4\u5219\u662F\u5426\u53EF\u76F4\u63A5\u7528\u4E8EAI\u751F\u6210\uFF0C\u662F\u5426\u89C4\u907F\u4E86AI\u5171\u6027\u786C\u4F24\uFF0C\u662F\u5426\u5177\u5907\u53EF\u6267\u884C\u6027\u3002
-`;
-
-// packages/shared/dist/prompt/catalog/storyboard/storyboard-shot-context-input-fields.js
-var STORYBOARD_MEDIA_SECTION_INPUT_FIELDS = [
-  { key: "videoPromptFormatBlock", label: "\u89C6\u9891\u63D0\u793A\u8BCD\u683C\u5F0F", required: false },
-  { key: "mechanicalBlock", label: "\u673A\u68B0\u771F\u503C", required: true },
-  { key: "shotFactsBlock", label: "\u955C\u5934\u4E8B\u5B9E", required: true },
-  { key: "repairBlock", label: "\u4FEE\u590D\u6307\u4EE4", required: false }
-];
-var STORYBOARD_MEDIA_UNIFIED_INPUT_FIELDS = [
-  ...STORYBOARD_MEDIA_SECTION_INPUT_FIELDS
-];
-
-// packages/shared/dist/prompt/catalog/storyboard/storyboard-media-prompt-v1.js
-var storyboard_media_prompt_v1 = defineLlmEntry({
-  id: "storyboard_media_prompt_v1",
-  meta: { displayName: "\u5206\u955C\u5A92\u4F53\u63D0\u793A\u8BCD", domain: "llm", capability: "llm" },
-  composeMode: "skill",
-  skillSlug: STORYBOARD_SKILL_SLUG,
-  profiles: {
-    default: {
-      outputFormatSpec: "{{outputSchemaBlock}}",
-      inputFields: [...STORYBOARD_MEDIA_UNIFIED_INPUT_FIELDS]
-    }
-  },
-  defaultProfileId: "default",
-  templates: [],
-  defaultTemplateId: "storyboard_media_prompt_v1"
-});
-
-// packages/shared/dist/prompt/storyboard-pipeline-inject-manifest.js
-var STORYBOARD_INJECT_COMMON = [
-  { key: "episodeId", label: "\u5267\u96C6\u7F16\u53F7" },
-  { key: "aspectRatio", label: "\u753B\u5E45" },
-  { key: "targetDurationSec", label: "\u5355\u96C6\u76EE\u6807\u65F6\u957F\uFF08\u79D2\uFF09" },
-  { key: "episodeContractBlock", label: "\u5355\u96C6\u521B\u4F5C\u5951\u7EA6\uFF08\u65F6\u957F\xB7\u6863\u4F4D\xB7\u955C\u6570\uFF09", required: true },
-  { key: "generationPolicyBlock", label: "\u751F\u4EA7\u6A21\u5F0F\u7B56\u7565\uFF08\u4EE3\u53F7\xB7\u65F6\u957F\u4EA4\u96C6\uFF09", required: true }
-];
-var STORYBOARD_STEP1_FIELDS = [
-  ...STORYBOARD_INJECT_COMMON,
-  { key: "breakdownManifestBlock", label: "\u8D44\u4EA7\u6E05\u5355\uFF08\u542B library_id\uFF09", required: true },
-  { key: "scriptText", label: "\u5267\u672C\u6B63\u6587", required: true },
-  { key: "directorManualBlock", label: "\u5BFC\u6F14\u624B\u518C", required: true }
-];
-var STORYBOARD_STEP2_FIELDS = [
-  ...STORYBOARD_INJECT_COMMON,
-  { key: "breakdownManifestBlock", label: "\u8D44\u4EA7\u6E05\u5355\uFF08\u542B library_id\uFF09", required: true },
-  { key: "scriptText", label: "\u5267\u672C\u6B63\u6587", required: true },
-  { key: "directorManualBlock", label: "\u5BFC\u6F14\u624B\u518C", required: true },
-  { key: "sequencePlanMarkdown", label: STORYBOARD_PIPELINE_STEP_OUTPUT_LABELS.step1, required: true }
-];
-var STORYBOARD_STEP3_FIELDS = [
-  ...STORYBOARD_INJECT_COMMON,
-  { key: "breakdownJson", label: "\u5267\u672C\u5206\u89E3\uFF08breakdown\uFF09", required: true },
-  { key: "scriptText", label: "\u5267\u672C\u6B63\u6587", required: true },
-  { key: "directorManualBlock", label: "\u5BFC\u6F14\u624B\u518C", required: true },
-  { key: "globalAestheticsBlock", label: "\u5168\u5C40\u7F8E\u5B66" },
-  { key: "sequencePlanMarkdown", label: STORYBOARD_PIPELINE_STEP_OUTPUT_LABELS.step1, required: true },
-  { key: "sceneFlowMarkdown", label: STORYBOARD_PIPELINE_STEP_OUTPUT_LABELS.step2, required: true }
-];
-var STORYBOARD_INSERT_FIELDS = [
-  { key: "episodeId", label: "\u5267\u96C6\u7F16\u53F7" },
-  { key: "aspectRatio", label: "\u753B\u5E45" },
-  { key: "targetDurationSec", label: "\u5355\u96C6\u76EE\u6807\u65F6\u957F\uFF08\u79D2\uFF09" },
-  { key: "episodeContractBlock", label: "\u5355\u96C6\u521B\u4F5C\u5951\u7EA6\uFF08\u65F6\u957F\xB7\u6863\u4F4D\xB7\u955C\u6570\uFF09", required: true },
-  { key: "generationPolicyBlock", label: "\u751F\u4EA7\u6A21\u5F0F\u7B56\u7565\uFF08\u4EE3\u53F7\xB7\u65F6\u957F\u4EA4\u96C6\uFF09", required: true },
-  { key: "directorManualBlock", label: "\u5BFC\u6F14\u624B\u518C", required: true },
-  { key: "globalAestheticsBlock", label: "\u5168\u5C40\u7F8E\u5B66" },
-  { key: "scriptText", label: "\u5267\u672C\u6B63\u6587", required: true },
-  { key: "breakdownJson", label: "\u5267\u672C\u5206\u89E3\uFF08breakdown\uFF09", required: true },
-  { key: "prevShotSummary", label: "\u4E0A\u4E00\u955C\u6458\u8981" },
-  { key: "nextShotSummary", label: "\u4E0B\u4E00\u955C\u6458\u8981" },
-  { key: "userInstructionBlock", label: "\u7528\u6237\u8865\u5145\u6307\u4EE4" }
-];
-
-// packages/shared/dist/prompt/catalog.llm.js
-var LLM_NARRATIVE_PROJECT_FIELDS = [
-  { key: "episodeCount", label: "\u96C6\u6570" },
-  { key: "targetDurationSec", label: "\u5355\u96C6\u76EE\u6807\u65F6\u957F\uFF08\u79D2\uFF09" },
-  { key: "stylePromptSnippet", label: "\u753B\u9762\u98CE\u683C" }
-];
-var LLM_CREATIVE_MANUAL_FIELDS = [
-  { key: "directorManualBlock", label: "\u5BFC\u6F14\u624B\u518C", required: true },
-  { key: "globalAestheticsBlock", label: "\u5168\u5C40\u7F8E\u5B66", required: true }
-];
-var LLM_SCRIPT_PROJECT_FIELDS = [
-  { key: "projectMode", label: "\u9879\u76EE\u6A21\u5F0F" },
-  { key: "episodeId", label: "\u5267\u96C6\u7F16\u53F7" },
-  ...LLM_CREATIVE_MANUAL_FIELDS,
-  { key: "targetDurationSec", label: "\u5355\u96C6\u76EE\u6807\u65F6\u957F\uFF08\u79D2\uFF09" },
-  { key: "episodeDurationBudget", label: "\u5355\u96C6\u65F6\u957F\u9884\u7B97" },
-  { key: "chapterTitles", label: "\u672C\u96C6\u5173\u8054\u7AE0\u8282" },
-  { key: "novelText", label: "\u672C\u96C6\u5173\u8054\u5C0F\u8BF4\u7AE0\u8282\u6B63\u6587" },
-  { key: "episodeBeatJson", label: "\u672C\u96C6\u5927\u7EB2", required: true }
-];
-var OUTLINE_GENERATE_CONTEXT_KEYS = [
-  "seedAssetsContextBlock",
-  "storyOutlineBlock",
-  "allEpisodesOutlineBlock",
-  "registryContextBlock",
-  "prevEpisodeOutlineBlock",
-  "prevEpisodeScriptBlock"
-];
-var OUTLINE_GENERATE_INPUT_FIELDS = [
-  ...LLM_NARRATIVE_PROJECT_FIELDS,
-  { key: "episodeDurationBudget", label: "\u5355\u96C6\u65F6\u957F\u9884\u7B97" },
-  { key: "creativeText", label: "\u521B\u610F\u8F93\u5165" },
-  { key: "chapterTitles", label: "\u7AE0\u8282\u6807\u9898" },
-  { key: "novelText", label: "\u5C0F\u8BF4\u6B63\u6587" }
-];
-var outline_generate = defineSimpleLlmEntry({
-  id: "outline_generate",
-  meta: { displayName: "\u6545\u4E8B\u5927\u7EB2\uFF08\u521B\u610F\uFF09", domain: "llm", capability: "llm" },
-  creativeDefault: joinCreativeDefault(OUTLINE_CREATIVE_RULES, "\u5206\u6279\u751F\u6210\uFF1BmetaMode \u63A7\u5236 full/sync/none\uFF1Bbeats \u9996\u6761/\u672B\u6761\u627F\u62C5\u9996\u5C3E\u955C\uFF1B\u7981\u6B62\u6539\u5199\u5DF2\u5B8C\u6210\u96C6"),
-  outputFormatSpec: outlineGenerateOutputFormat(true),
-  inputFields: OUTLINE_GENERATE_INPUT_FIELDS,
-  contextBlockKeys: [...OUTLINE_GENERATE_CONTEXT_KEYS],
-  templates: [{ id: "llm_outline_generate", name: "\u7CFB\u7EDF\u9ED8\u8BA4", builtin: true }],
-  defaultTemplateId: "llm_outline_generate"
-});
-var outline_generate_novel = defineSimpleLlmEntry({
-  id: "outline_generate_novel",
-  meta: { displayName: "\u6545\u4E8B\u5927\u7EB2\uFF08\u5C0F\u8BF4\uFF09", domain: "llm", capability: "llm" },
-  creativeDefault: joinCreativeDefault(OUTLINE_NOVEL_RULES, "\u5206\u6279\u751F\u6210\uFF1BmetaMode \u63A7\u5236 full/sync/none\uFF1Bbeats \u53EF\u8FFD\u6EAF\u539F\u6587\uFF1Bsource_chapters \u4E0E\u8F93\u5165\u7AE0\u8282\u4E00\u81F4"),
-  outputFormatSpec: outlineGenerateOutputFormat(true),
-  inputFields: OUTLINE_GENERATE_INPUT_FIELDS,
-  contextBlockKeys: [...OUTLINE_GENERATE_CONTEXT_KEYS],
-  templates: [{ id: "llm_outline_generate_novel", name: "\u7CFB\u7EDF\u9ED8\u8BA4", builtin: true }],
-  defaultTemplateId: "llm_outline_generate_novel"
-});
-var outline_generate_refine = defineSimpleLlmEntry({
-  id: "outline_generate_refine",
-  meta: { displayName: "\u4F18\u5316\u5355\u96C6\u5927\u7EB2", domain: "llm", capability: "llm" },
-  creativeDefault: joinCreativeDefault(`\u4F60\u662F\u4E13\u4E1A\u7F16\u5267\u52A9\u624B\u3002\u6839\u636E\u5F53\u524D\u5355\u96C6\u5927\u7EB2 JSON \u4E0E\u4FEE\u6539\u6307\u4EE4\u8F93\u51FA\u4F18\u5316\u540E\u7684\u5927\u7EB2\u3002
-\u53EA\u8F93\u51FA\u4E00\u4E2A JSON \u5BF9\u8C61\uFF0C\u7ED3\u6784\u4E0E\u8F93\u51FA\u683C\u5F0F\u4E00\u81F4\u3002beats \u5FC5\u987B\u4E3A\u5B57\u7B26\u4E32\u6570\u7EC4\uFF0C\u6BCF\u6761\u542B\u53EF\u62CD\u753B\u9762\u4E0E\u8282\u594F\u6807\u8BB0\uFF1B\u4FDD\u7559 source_chapters \u4E0E one_liner \u7684\u65E2\u6709\u4FE1\u606F\uFF0C\u9664\u975E\u4FEE\u6539\u6307\u4EE4\u660E\u786E\u8981\u6C42\u8C03\u6574\u3002`, "\u4EC5\u4F18\u5316\u5355\u96C6 beats\uFF1B\u4FDD\u6301 episode_id \u4E0D\u53D8\uFF1B\u4E0D\u5F97\u589E\u5220\u672C\u96C6\u4EE5\u5916\u7684 episode\uFF1B\u4FEE\u6539\u987B\u53EF\u62CD\u3001\u53EF\u6267\u884C\u3001\u7B26\u5408\u5355\u96C6\u65F6\u957F\u9884\u7B97"),
-  outputFormatSpec: `\u4EC5\u8F93\u51FA JSON\uFF0C\u4E0D\u8981 markdown \u8BF4\u660E\u3002\u8F93\u51FA\u5FC5\u987B\u7B26\u5408\u4EE5\u4E0B schema\uFF1A
-
-${OUTLINE_EPISODE_REFINE_SCHEMA}
-
-episode_id \u5FC5\u987B\u7B49\u4E8E\u8F93\u5165\u7684 {{episodeId}}\u3002`,
-  inputFields: [
-    { key: "episodeId", label: "\u5267\u96C6\u7F16\u53F7", required: true },
-    { key: "currentBeatJson", label: "\u5F53\u524D\u5355\u96C6\u5927\u7EB2 JSON", required: true },
-    { key: "refineInstruction", label: "\u4FEE\u6539\u6307\u4EE4", required: true }
-  ],
-  templates: [{ id: "llm_outline_generate_refine", name: "\u7CFB\u7EDF\u9ED8\u8BA4", builtin: true }],
-  defaultTemplateId: "llm_outline_generate_refine"
-});
-var script_episode_generate = defineSimpleLlmEntry({
-  id: "script_episode_generate",
-  meta: { displayName: "\u751F\u6210\u5355\u96C6\u5267\u672C", domain: "llm", capability: "llm" },
-  creativeDefault: joinCreativeDefault(SCRIPT_EPISODE_RULES, "\u5C0A\u91CD\u672C\u96C6\u5927\u7EB2\u7684\u987A\u5E8F\u4E0E\u7ED3\u679C\uFF1Bnovel \u6A21\u5F0F\u4EE5\u539F\u6587\u4E3A\u51C6\uFF1B\u53F0\u8BCD\u72EC\u7ACB\u6210\u884C\u3001\u884C\u9996\u89D2\u8272\u540D\uFF1B\u6700\u540E\u4E00\u884C\u3010\u9ED1\u5C4F\u3011"),
-  outputFormatSpec: SCRIPT_SYSTEM_OUTPUT_FORMAT,
-  inputFields: [...LLM_SCRIPT_PROJECT_FIELDS],
-  contextBlockKeys: [
-    "seedAssetsContextBlock",
-    "storyOutlineBlock",
-    "allEpisodesOutlineBlock",
-    "registryContextBlock",
-    "prevEpisodeOutlineBlock",
-    "nextEpisodeOutlineBlock",
-    "prevEpisodeScriptBlock",
-    "nextEpisodeScriptBlock"
-  ],
-  templates: [{ id: "llm_script_episode_generate", name: "\u7CFB\u7EDF\u9ED8\u8BA4", builtin: true }],
-  defaultTemplateId: "llm_script_episode_generate"
-});
-var storyboard_sequence_plan_v1 = defineSimpleLlmEntry({
-  id: "storyboard_sequence_plan_v1",
-  meta: { displayName: STORYBOARD_PIPELINE_STEP_LABELS[0], domain: "llm", capability: "llm" },
-  creativeDefault: STORYBOARD_SEQUENCE_PLAN_RULES,
-  outputFormatSpec: STORYBOARD_MARKDOWN_OUTPUT_HINT,
-  inputFields: STORYBOARD_STEP1_FIELDS,
-  templates: [{ id: "llm_storyboard_sequence_plan_v1", name: "\u7CFB\u7EDF\u9ED8\u8BA4", builtin: true }],
-  defaultTemplateId: "llm_storyboard_sequence_plan_v1",
-  systemAppendix: STORYBOARD_COMMON_APPENDIX
-});
-var storyboard_scene_flow_v1 = defineSimpleLlmEntry({
-  id: "storyboard_scene_flow_v1",
-  meta: { displayName: STORYBOARD_PIPELINE_STEP_LABELS[1], domain: "llm", capability: "llm" },
-  creativeDefault: STORYBOARD_SCENE_FLOW_RULES,
-  outputFormatSpec: STORYBOARD_MARKDOWN_OUTPUT_HINT,
-  inputFields: STORYBOARD_STEP2_FIELDS,
-  templates: [{ id: "llm_storyboard_scene_flow_v1", name: "\u7CFB\u7EDF\u9ED8\u8BA4", builtin: true }],
-  defaultTemplateId: "llm_storyboard_scene_flow_v1",
-  systemAppendix: STORYBOARD_COMMON_APPENDIX
-});
-var storyboard_shots_compile_v1 = defineSimpleLlmEntry({
-  id: "storyboard_shots_compile_v1",
-  meta: { displayName: STORYBOARD_PIPELINE_STEP_LABELS[2], domain: "llm", capability: "llm" },
-  creativeDefault: STORYBOARD_SHOTS_COMPILE_RULES,
-  outputFormatSpec: `\u4EC5\u8F93\u51FA JSON\uFF0C\u4E0D\u8981 markdown\u3002\u6839\u5BF9\u8C61\u5FC5\u987B\u542B schema_version: 2\uFF0C\u5E76\u7B26\u5408\uFF1A
-
-${STORYBOARD_SHOTS_SCHEMA}
-
-generation_mode \u987B\u9075\u5B88\u3010\u751F\u4EA7\u6A21\u5F0F\u7B56\u7565\u3011\uFF1Bduration_sec \u987B\u9075\u5B88\u3010\u5355\u96C6\u521B\u4F5C\u5951\u7EA6\u3011\u5408\u6CD5\u6863\u4F4D\u3002`,
-  inputFields: STORYBOARD_STEP3_FIELDS,
-  templates: [{ id: "llm_storyboard_shots_compile_v1", name: "\u7CFB\u7EDF\u9ED8\u8BA4", builtin: true }],
-  defaultTemplateId: "llm_storyboard_shots_compile_v1",
-  systemAppendix: STORYBOARD_COMMON_APPENDIX
-});
-var storyboard_insert_shot_v1 = defineSimpleLlmEntry({
-  id: "storyboard_insert_shot_v1",
-  meta: { displayName: "\u63D2\u5165\u5206\u955C\u955C\u5934", domain: "llm", capability: "llm" },
-  creativeDefault: STORYBOARD_INSERT_SHOT_RULES,
-  outputFormatSpec: `\u4EC5\u8F93\u51FA JSON\uFF0C\u4E0D\u8981 markdown \u8BF4\u660E\u3002\u6839\u5BF9\u8C61\u5FC5\u987B\u542B schema_version: 2\uFF0Cshots \u6570\u7EC4\u5FC5\u987B\u4E14\u4EC5\u80FD\u542B 1 \u6761\uFF0C\u5E76\u7B26\u5408\uFF1A
-
-${STORYBOARD_SHOTS_SCHEMA}
-
-generation_mode \u987B\u9075\u5B88\u3010\u751F\u4EA7\u6A21\u5F0F\u7B56\u7565\u3011\uFF1Bduration_sec \u987B\u9075\u5B88\u3010\u5355\u96C6\u521B\u4F5C\u5951\u7EA6\u3011\u5408\u6CD5\u6863\u4F4D\u3002`,
-  inputFields: STORYBOARD_INSERT_FIELDS,
-  templates: [{ id: "llm_storyboard_insert_shot_v1", name: "\u7CFB\u7EDF\u9ED8\u8BA4", builtin: true }],
-  defaultTemplateId: "llm_storyboard_insert_shot_v1",
-  systemAppendix: STORYBOARD_COMMON_APPENDIX
-});
-var library_asset_desc_from_script = defineSimpleLlmEntry({
-  id: "library_asset_desc_from_script",
-  meta: { displayName: "\u5E93\u8D44\u4EA7\u63CF\u8FF0\u751F\u6210", domain: "llm", capability: "llm" },
-  creativeDefault: joinCreativeDefault(ASSET_DESC_RULES, "\u4E3A\u5F85\u8865\u5168\u5217\u8868\u4E2D\u6BCF\u9879\u5199\u6EE1 desc\uFF1Bname \u4E0E\u5217\u8868\u4E00\u81F4\uFF1B\u4EC5\u8F93\u51FA\u4E00\u4E2A JSON\uFF1B\u7981\u6B62\u8F93\u51FA library_id"),
-  outputFormatSpec: `# \u8F93\u51FA\u683C\u5F0F\uFF08\u4E25\u683C\u9075\u5B88\uFF0C\u4E0D\u5F97\u4FEE\u6539\u548C\u8F93\u51FA\u591A\u4F59\u7684\u5185\u5BB9\uFF09
-
-{"characters":[{"name":"\u89D2\u8272\u540D","desc":"\u63CF\u8FF0","voice_description":"\u97F3\u8272\u63CF\u8FF0\u226440\u5B57","role_tag":"\u4E3B\u6F14"}],"scenes":[{"name":"\u5730\u70B9\u540D\uFF08\u4E0D\u542B\xB7\u65F6\u95F4\uFF09","desc":"\u63CF\u8FF0","role_tag":"\u5BA4\u5185/\u6253\u6597"}],"props":[{"name":"\u9053\u5177\u540D","desc":"\u63CF\u8FF0","role_tag":"\u8D2F\u7A7F\u9053\u5177"}]}`,
-  inputFields: [
-    { key: "scriptBlock", label: "\u5267\u672C\u6B63\u6587", required: true },
-    { key: "entitiesToEnrichJson", label: "\u5F85\u8865\u5168\u8D44\u4EA7\u5217\u8868", required: true },
-    { key: "currentDescJson", label: "\u5F53\u524D\u63CF\u8FF0\uFF08\u53C2\u8003\uFF09", required: false }
-  ],
-  contextBlockKeys: ["libraryIndexBlock"],
-  templates: [{ id: "llm_library_asset_desc_from_script", name: "\u7CFB\u7EDF\u9ED8\u8BA4", builtin: true }],
-  defaultTemplateId: "llm_library_asset_desc_from_script"
-});
-var library_asset_prompt_from_profile_v1 = defineSimpleLlmEntry({
-  id: "library_asset_prompt_from_profile_v1",
-  meta: { displayName: "\u5E93\u8D44\u4EA7\u63D0\u793A\u8BCD\u751F\u6210", domain: "llm", capability: "llm" },
-  creativeDefault: joinCreativeDefault(ASSET_PROMPT_FROM_PROFILE_RULES, "\u6839\u636E\u8D44\u4EA7\u63CF\u8FF0\u4E0E\u5236\u4F5C\u624B\u518C\u7EA6\u675F\u751F\u6210\u751F\u56FE prompt_core\uFF1B\u7981\u6B62\u6574\u6BB5\u7C98\u8D34 desc"),
-  outputFormatSpec: `# \u8F93\u51FA\u683C\u5F0F\uFF08\u4E25\u683C\u9075\u5B88\uFF09
-{"prompt_core":"{\u4E2D\u6587\u5173\u952E\u8BCD\u4E3A\u4E3B}+{\u82F1\u6587\u951A\u5B9A\u8BCD}\uFF0C180-280\u5B57\u7B26\uFF0C\u65E0 markdown"}`,
-  inputFields: [
-    { key: "assetType", label: "\u8D44\u4EA7\u7C7B\u578B", required: true },
-    { key: "assetName", label: "\u6307\u5B9A\u8D44\u4EA7\u540D\u79F0", required: true },
-    { key: "assetDescBlock", label: "\u8D44\u4EA7\u63CF\u8FF0", required: true },
-    { key: "globalAestheticsBlock", label: "\u5168\u5C40\u7F8E\u5B66", required: true },
-    { key: "typeConstraintsBlock", label: "\u7C7B\u578B\u7EA6\u675F\u624B\u518C", required: true }
-  ],
-  templates: [
-    { id: "llm_library_asset_prompt_from_profile_v1", name: "\u7CFB\u7EDF\u9ED8\u8BA4", builtin: true }
-  ],
-  defaultTemplateId: "llm_library_asset_prompt_from_profile_v1"
-});
-var production_manual_from_context = defineSimpleLlmEntry({
-  id: "production_manual_from_context",
-  meta: { displayName: "\u9879\u76EE\u4E0A\u4E0B\u6587\u2192\u5BFC\u6F14\u98CE\u683C\u624B\u518C", domain: "llm", capability: "llm" },
-  creativeDefault: joinCreativeDefault(PRODUCTION_MANUAL_RULES, "\u6839\u636E\u3010\u672C\u6B21\u8F93\u5165\u3011\u5EFA\u7ACB\u5168\u5267\u901A\u7528\u7684 7 \u6A21\u5757\u521B\u4F5C\u624B\u518C\uFF08\u65B9\u5411+\u5BA1\u7F8E\u5BAA\u6CD5+\u5DE5\u4E1A\u8FB9\u754C\uFF09\uFF1B\u53EA\u5199\u62BD\u8C61\u89C4\u5219\u4E0E\u5360\u4F4D\u7B26\u6A21\u677F\uFF0C\u4E0D\u5199\u5177\u4F53\u96C6\u6570/\u4EBA\u7269/\u9053\u5177/\u573A\u666F\u8D44\u4EA7"),
-  outputFormatSpec: PRODUCTION_MANUAL_JSON_SCHEMA,
-  inputFields: [
-    { key: "storyOutline", label: "\u5267\u672C\u5927\u7EB2", required: true },
-    { key: "episodeOutline", label: "\u5206\u96C6\u5927\u7EB2", required: true },
-    { key: "stylePromptSnippet", label: "\u753B\u9762\u98CE\u683C", required: true },
-    { key: "aspectRatio", label: "\u6807\u51C6\u753B\u5E45", required: true },
-    { key: "episodeDurationBudget", label: "\u5355\u96C6\u65F6\u957F", required: true },
-    { key: "episodeCount", label: "\u96C6\u6570" }
-  ],
-  templates: [{ id: "llm_production_manual_from_context", name: "\u7CFB\u7EDF\u9ED8\u8BA4", builtin: true }],
-  defaultTemplateId: "llm_production_manual_from_context"
-});
-var ALL_LLM_ENTRIES = [
-  outline_generate,
-  outline_generate_novel,
-  outline_generate_refine,
-  script_episode_generate,
-  storyboard_sequence_plan_v1,
-  storyboard_scene_flow_v1,
-  storyboard_shots_compile_v1,
-  storyboard_insert_shot_v1,
-  library_asset_desc_from_script,
-  library_asset_prompt_from_profile_v1,
-  storyboard_media_prompt_v1,
-  production_manual_from_context
-];
-var INTERNAL_LLM_ENTRIES = [];
-
-// packages/shared/dist/prompt/asset-layout-templates.js
-var ASSET_PLAIN_LAYOUT_TEMPLATE_IDS = {
-  characters: "image_char_plain",
-  scenes: "image_scene_plain",
-  props: "image_prop_plain"
-};
-var PLAIN_LAYOUT_NAME = "\u7EAF\u63D0\u793A\u8BCD\uFF08\u65E0\u7248\u5F0F\uFF09";
-var CHARACTER_TEMPLATES = [
-  {
-    id: ASSET_PLAIN_LAYOUT_TEMPLATE_IDS.characters,
-    name: PLAIN_LAYOUT_NAME,
-    assetType: "characters",
-    formatSpec: ""
-  },
-  {
-    id: "image_char_three_view_h",
-    name: "\u6807\u51C6\u4E09\u89C6\u56FE\u6A2A\u7248",
-    assetType: "characters",
-    formatSpec: `\u7EAF\u767D\u8272\u6781\u7B80\u80CC\u666F\uFF0C\u6A2A\u5411\u4E09\u7B49\u5747\u5206\u753B\u9762\u4E3B\u4F53\u533A\u57DF\uFF0C\u4E09\u4E2A\u7B49\u5206\u533A\u5757\u95F4\u8DDD\u7559\u767D\u4E00\u81F4\u65E0\u91CD\u53E0\u88C1\u5207\uFF0C\u4ECE\u5DE6\u81F3\u53F3\u4F9D\u6B21\u653E\u7F6E\u540C\u4E00\u89D2\u8272\u5168\u8EAB\u6807\u51C6\u7AD9\u59FF\uFF1A\u6B63\u9762\u89C6\u56FE\u300145\xB0\u4FA7\u89C6\u56FE\u3001\u80CC\u9762\u89C6\u56FE\uFF1B\u5168\u90E8\u89D2\u8272\u5934\u8EAB\u3001\u8EAB\u9AD8\u3001\u670D\u88C5\u5C3A\u5BF8\u5B8C\u5168\u7EDF\u4E00\uFF0C\u65E0\u5F71\u68DA\u5747\u5300\u67D4\u5149\uFF1B
-\u753B\u9762\u9876\u90E8\u5C45\u4E2D\u5927\u53F7\u9ED1\u4F53\u65E0\u886C\u7EBF\u6587\u5B57\u6807\u6CE8\u8BE5\u89D2\u8272\u5B8C\u6574\u540D\u79F0\uFF0C\u6BCF\u4E2A\u89C6\u56FE\u5E95\u90E8\u5C45\u4E2D\u5C0F\u5B57\u5206\u522B\u6807\u6CE8\u300C\u6B63\u9762\u300D\u300C45\xB0\u4FA7\u9762\u300D\u300C\u80CC\u9762\u300D\uFF1B\u753B\u9762\u53F3\u4E0B\u89D2\u5DE6\u5BF9\u9F50\u4E09\u884C\u5C0F\u53F7\u6587\u672C\uFF0C\u6587\u5B57\u5185\u5BB9\u7531\u753B\u9762\u4EBA\u7269\u5F62\u8C61\u81EA\u52A8\u63A8\u5BFC\u751F\u6210\uFF0C\u4F9D\u6B21\u4E3A\u4EBA\u7269\u8EAB\u4EFD\u6807\u7B7E\u3001\u6838\u5FC3\u5916\u8C8C\u7279\u8D28\u3001\u6240\u5C5E\u9635\u8425\u4FE1\u606F\uFF1B
-\u753B\u9762\u6700\u5E95\u90E8\u5C45\u4E2D\u8BBE\u7F6E\u6807\u51C6\u89D2\u8272\u914D\u8272\u8272\u5361\uFF0C\u6A2A\u5411\u5747\u5300\u6392\u52176\u4E2A\u7B49\u5927\u6B63\u65B9\u5F62\u7EAF\u8272\u5757\uFF0C\u989C\u82721:1\u7CBE\u51C6\u63D0\u53D6\u81EA\u89D2\u8272\u670D\u88C5\u3001\u76AE\u80A4\u3001\u914D\u9970\u7684\u6838\u5FC3\u914D\u8272\uFF0C\u4F9D\u6B21\u4E3A\u4E3B\u82721\u3001\u4E3B\u82722\u3001\u4E3B\u82723\u3001\u8F85\u52A9\u82721\u3001\u8F85\u52A9\u82722\u3001\u70B9\u7F00\u8272\uFF1B\u6BCF\u4E2A\u8272\u5757\u6B63\u4E0B\u65B9\u6807\u6CE8\u5BF9\u5E94HEX\u5341\u516D\u8FDB\u5236\u8272\u503C\uFF0C\u5C0F\u53F7\u65E0\u886C\u7EBF\u9ED1\u4F53\uFF0C\u8272\u503C\u4E0E\u8272\u5757\u989C\u8272\u5B8C\u5168\u5BF9\u5E94\uFF0C\u8272\u5361\u6574\u4F53\u4E0D\u906E\u6321\u4EBA\u7269\u4E3B\u4F53\uFF1B
-\u5168\u90E8\u6587\u5B57\u6E05\u6670\u65E0\u7C98\u8FDE\u65E0\u53D8\u5F62\uFF0C\u6392\u7248\u5DE5\u6574\u89C4\u6574\uFF0C\u5DE5\u4E1A\u7EA7\u5F71\u89C6\u89D2\u8272\u8BBE\u5B9A\u56FE\uFF0C\u9AD8\u6E058K
-\u8D1F\u9762\u63D0\u793A\uFF1A\u6392\u7248\u9519\u4E71\uFF0C\u89C6\u56FE\u91CD\u53E0\uFF0C\u6587\u5B57\u6A21\u7CCA\uFF0C\u9519\u522B\u5B57\uFF0C\u4EBA\u7269\u88C1\u5207\uFF0C\u6BD4\u4F8B\u5931\u8C03\uFF0C\u5149\u5F71\u6DF7\u4E71\uFF0C\u6C34\u5370logo\uFF0C\u591A\u4F59\u6742\u7269\uFF0C\u591A\u4E2A\u4EBA\u7269\uFF0C\u900F\u89C6\u5D29\u574F\uFF0C\u6587\u5B57\u5185\u5BB9\u4E0E\u4EBA\u7269\u5F62\u8C61\u4E0D\u7B26\uFF0C\u8272\u5361\u8272\u5757\u6A21\u7CCA\u53D8\u5F62\uFF0C\u8272\u503C\u6807\u6CE8\u9519\u8BEF\uFF0C\u8272\u5361\u906E\u6321\u4EBA\u7269\u4E3B\u4F53\uFF0C\u8272\u5757\u989C\u8272\u4E0E\u753B\u9762\u914D\u8272\u4E0D\u7B26`
-  },
-  {
-    id: "image_char_closeup_composite_h",
-    name: "\u5DE6\u7279\u5199+\u53F3\u4E09\u89C6\u56FE\u590D\u5408\u5361",
-    assetType: "characters",
-    formatSpec: `\u7EAF\u767D\u5E72\u51C0\u80CC\u666F\uFF0C\u753B\u9762\u5DE6\u53F3\u5206\u5272\uFF0C\u5DE6\u4FA7\u536035%\u5BBD\u5EA6\uFF0C\u53F3\u4FA7\u536065%\u5BBD\u5EA6\uFF1B\u5DE6\u4FA7\u533A\u5757\u5C45\u4E2D\u653E\u7F6E\u89D2\u8272\u9AD8\u6E05\u80F8\u90E8\u9762\u90E8\u7279\u5199\uFF1B\u53F3\u4FA7\u6A2A\u5411\u4E09\u7B49\u5206\u653E\u7F6E\u540C\u4E00\u89D2\u8272\u5168\u8EAB\u7AD9\u59FF\uFF1A\u6B63\u9762\u3001\u4FA7\u89C6\u3001\u80CC\u9762\u4E09\u89C6\u56FE\uFF0C\u8EAB\u9AD8\u7EDF\u4E00\uFF1B\u533A\u5757\u7559\u767D\u95F4\u8DDD\u5747\u5300\uFF1B
-\u753B\u9762\u9876\u90E8\u901A\u680F\u5C45\u4E2D\u5927\u53F7\u9ED1\u4F53\u6587\u5B57\u6807\u6CE8\u89D2\u8272\u540D\u79F0+\u89D2\u8272\u8BBE\u5B9A\u5361\uFF1B\u5DE6\u7279\u5199\u4E0B\u65B9\u5C0F\u5B57\u6807\u6CE8\u9762\u90E8\u7279\u5199\uFF0C\u4E09\u89C6\u56FE\u5404\u81EA\u5E95\u90E8\u6807\u6CE8\u89C6\u56FE\u540D\u79F0\uFF1B\u753B\u9762\u5DE6\u4E0B\u89D2\u653E\u7F6E\u5DE6\u5BF9\u9F50\u4E09\u884C\u5C0F\u53F7\u6587\u672C\uFF0C\u6587\u5B57\u4FE1\u606F\u6839\u636E\u4EBA\u7269\u5916\u8C8C\u3001\u7A7F\u642D\u3001\u795E\u6001\u81EA\u52A8\u63A8\u5BFC\uFF0C\u5305\u542B\u4EBA\u7269\u6027\u683C\u3001\u4E13\u5C5E\u80FD\u529B\u7279\u5F81\u3001\u5E74\u9F84\u5F62\u8C61\u5B9A\u4F4D\uFF1B
-\u753B\u9762\u53F3\u4E0B\u89D2\u7A7A\u767D\u533A\u57DF\u8BBE\u7F6E\u6807\u51C6\u89D2\u8272\u914D\u8272\u8272\u5361\uFF0C\u6A2A\u5411\u5747\u5300\u6392\u52176\u4E2A\u7B49\u5927\u6B63\u65B9\u5F62\u7EAF\u8272\u5757\uFF0C\u989C\u82721:1\u7CBE\u51C6\u63D0\u53D6\u81EA\u89D2\u8272\u670D\u88C5\u3001\u4E94\u5B98\u3001\u914D\u9970\u7684\u6838\u5FC3\u914D\u8272\uFF0C\u4F9D\u6B21\u4E3A\u4E3B\u82721\u3001\u4E3B\u82722\u3001\u4E3B\u82723\u3001\u8F85\u52A9\u82721\u3001\u8F85\u52A9\u82722\u3001\u70B9\u7F00\u8272\uFF1B\u6BCF\u4E2A\u8272\u5757\u6B63\u4E0B\u65B9\u6807\u6CE8\u5BF9\u5E94HEX\u5341\u516D\u8FDB\u5236\u8272\u503C\uFF0C\u5C0F\u53F7\u65E0\u886C\u7EBF\u9ED1\u4F53\uFF0C\u8272\u503C\u4E0E\u8272\u5757\u989C\u8272\u5B8C\u5168\u5BF9\u5E94\uFF0C\u8272\u5361\u4E0D\u906E\u6321\u4EBA\u7269\u4E3B\u4F53\uFF1B
-\u6587\u5B57\u9AD8\u5BF9\u6BD4\u5EA6\u6E05\u6670\u53EF\u8BFB\uFF0C\u4E13\u4E1A\u5F71\u89C6\u89D2\u8272\u8D44\u4EA7\u56FE\uFF0C8K\u8D85\u9AD8\u6E05
-\u8D1F\u9762\u63D0\u793A\uFF1A\u6587\u5B57\u626D\u66F2\uFF0C\u533A\u5757\u9519\u4F4D\uFF0C\u4EBA\u7269\u6BD4\u4F8B\u4E0D\u4E00\uFF0C\u753B\u9762\u88C1\u5207\uFF0C\u6742\u4E71\u80CC\u666F\uFF0C\u6C34\u5370\uFF0C\u591A\u4F59\u88C5\u9970\uFF0C\u5149\u5F71\u660E\u6697\u4E0D\u4E00\u81F4\uFF0C\u89C6\u56FE\u4E92\u76F8\u91CD\u53E0\uFF0C\u6587\u5B57\u63CF\u8FF0\u548C\u4EBA\u7269\u5F62\u8C61\u8131\u8282\uFF0C\u8272\u5361\u8272\u5757\u53D8\u5F62\uFF0C\u8272\u503C\u9519\u8BEF\uFF0C\u8272\u5361\u906E\u6321\u4EBA\u7269`
-  },
-  {
-    id: "image_char_expression_vertical",
-    name: "\u591A\u7EF4\u5EA6\u8868\u60C5\u7AD6\u7248\u8BBE\u5B9A\u5361",
-    assetType: "characters",
-    formatSpec: `\u6D45\u7070\u7EC6\u683C\u4F4E\u9971\u548C\u80CC\u666F\uFF0C\u753B\u9762\u5782\u76F4\u81EA\u4E0A\u800C\u4E0B\u5206\u4E3A4\u4E2A\u5747\u7B49\u95F4\u8DDD\u533A\u5757\uFF1B1.\u9876\u90E8\u6807\u9898\u533A\u901A\u680F\u5927\u53F7\u9ED1\u4F53\u6587\u5B57\u6807\u6CE8\u5B8C\u6574\u89D2\u8272\u540D\u79F0\uFF1B2.\u4E09\u89C6\u56FE\u533A\u5757\u6A2A\u5411\u5747\u52063\u683C\uFF0C\u6B63\u9762/\u4FA7\u9762/\u80CC\u9762\u5168\u8EAB\u7ACB\u7ED8\uFF1B3.\u8868\u60C5\u533A\u5757\u6A2A\u54116\u7B49\u5206\uFF0C6\u5F20\u8138\u90E8\u7279\u5199\uFF1A\u5E73\u9759\u3001\u5FAE\u7B11\u3001\u6124\u6012\u3001\u60CA\u8BB6\u3001\u60B2\u4F24\u3001\u6C89\u601D\uFF1B4.\u7EC6\u8282\u62C6\u89E3\u533A\u5757\u6A2A\u54114\u7B49\u5206\uFF1A\u670D\u88C5\u7EB9\u7406\u3001\u914D\u9970\u3001\u624B\u6301\u9053\u5177\u3001\u4E13\u5C5E\u7EB9\u6837\uFF1B
-\u6BCF\u5F20\u5C0F\u56FE\u5E95\u90E8\u6807\u6CE8\u5BF9\u5E94\u540D\u79F0\uFF1B\u7EC6\u8282\u62C6\u89E3\u533A\u5757\u4E0B\u65B9\u8BBE\u7F6E\u6807\u51C6\u89D2\u8272\u914D\u8272\u8272\u5361\uFF0C\u6A2A\u5411\u5747\u5300\u6392\u52176\u4E2A\u7B49\u5927\u6B63\u65B9\u5F62\u7EAF\u8272\u5757\uFF0C\u989C\u82721:1\u7CBE\u51C6\u63D0\u53D6\u81EA\u89D2\u8272\u5168\u8EAB\u4E0A\u4E0B\u6240\u6709\u89C6\u89C9\u5143\u7D20\u7684\u6838\u5FC3\u914D\u8272\uFF0C\u4F9D\u6B21\u4E3A\u4E3B\u82721\u3001\u4E3B\u82722\u3001\u4E3B\u82723\u3001\u8F85\u52A9\u82721\u3001\u8F85\u52A9\u82722\u3001\u70B9\u7F00\u8272\uFF1B\u6BCF\u4E2A\u8272\u5757\u6B63\u4E0B\u65B9\u6807\u6CE8\u5BF9\u5E94HEX\u5341\u516D\u8FDB\u5236\u8272\u503C\uFF0C\u5C0F\u53F7\u65E0\u886C\u7EBF\u9ED1\u4F53\uFF0C\u8272\u503C\u4E0E\u8272\u5757\u989C\u8272\u5B8C\u5168\u5BF9\u5E94\uFF1B
-\u753B\u9762\u6700\u5E95\u90E8\u5355\u884C\u603B\u7ED3\u6587\u672C\uFF0C\u6587\u672C\u5185\u5BB9\u7EFC\u5408\u89D2\u8272\u5168\u90E8\u89C6\u89C9\u5143\u7D20\u81EA\u52A8\u63D0\u70BC\u89D2\u8272\u6574\u4F53\u7279\u5F81\uFF1B\u5168\u90E8\u4EBA\u7269\u5149\u5F71\u3001\u914D\u8272\u7EDF\u4E00\uFF0C\u533A\u5757\u5206\u5272\u5E72\u51C0\u65E0\u91CD\u53E0\uFF0C\u77ED\u5267\u89D2\u8272\u539F\u753B\u8D44\u4EA7\uFF0C8K\u9AD8\u6E05
-\u8D1F\u9762\u63D0\u793A\uFF1A\u6392\u7248\u62E5\u6324\uFF0C\u6587\u5B57\u7CCA\u5316\uFF0C\u4EBA\u7269\u4E94\u5B98\u5D29\u574F\uFF0C\u89C6\u56FE\u5C3A\u5BF8\u6DF7\u4E71\uFF0C\u533A\u5757\u8FB9\u754C\u6A21\u7CCA\uFF0C\u6C34\u5370logo\uFF0C\u591A\u4F59\u6742\u7269\uFF0C\u6587\u5B57\u906E\u6321\u4E3B\u4F53\uFF0C\u603B\u7ED3\u6587\u5B57\u548C\u4EBA\u7269\u7279\u5F81\u4E0D\u5339\u914D\uFF0C\u8272\u5361\u8272\u5757\u6B6A\u659C\uFF0C\u8272\u503C\u6807\u6CE8\u4E71\u7801\uFF0C\u8272\u5757\u989C\u8272\u4E0E\u89D2\u8272\u5B9E\u9645\u914D\u8272\u4E0D\u7B26`
-  },
-  {
-    id: "image_char_single_attr_vertical",
-    name: "\u5355\u89C6\u89D2\u7ACB\u7ED8\u56FE",
-    assetType: "characters",
-    formatSpec: `\u4E00\u4E2A\u4EBA\u7269/\u751F\u7269\u6B63\u9762\u53C2\u8003\u56FE\uFF0C\u7AD6\u6784\u56FE\uFF0C[\u6027\u522B / \u5E74\u9F84 / \u8EAB\u9AD8 / \u8EAB\u6750\u7279\u5F81]\uFF0C\u5168\u8EAB\u7ACB\u7ED8\u81EA\u7136\u7AD9\u7ACB\uFF0C\u53CC\u624B\u81EA\u7136\u4E0B\u5782\u8D34\u4E8E\u8EAB\u4F53\u4E24\u4FA7\uFF0C\u65E0\u591A\u4F59\u52A8\u4F5C\u4E0E\u914D\u9970\u504F\u5DEE\uFF1B\u5934\u90E8\u4E94\u5B98\u8F6E\u5ED3\u6E05\u6670 / \u53D1\u578B\u7EB9\u7406\u5B8C\u6574\uFF0C\u4E0A\u8EAB\u7248\u578B / \u8863\u6599\u7EB9\u7406\u7CBE\u51C6\uFF0C\u624B\u90E8\u4E94\u6307\u5206\u660E / \u6307\u8282\u6E05\u6670\u65E0\u7578\u5F62\uFF0C\u4E0B\u88C5\u6BD4\u4F8B / \u8936\u76B1\u81EA\u7136\uFF0C\u978B\u5B50\u978B\u578B / \u978B\u9762 / \u978B\u5E95\u7EC6\u8282\u5168\u523B\u753B\uFF1B\u4EBA\u4F53\uFF0C\u4EBA\u7269\u9020\u578B\u3001\u6BD4\u4F8B\u3001\u7EC6\u8282\u5B8C\u5168\u4E00\u81F4\u65E0\u504F\u5DEE\uFF1B\u67D4\u548C\u81EA\u7136\u5149\u5168\u57DF\u8986\u76D6\uFF0C\u5149\u5F71\u5747\u5300\u65E0\u5F3A\u70C8\u9634\u5F71 / \u65E0\u7EC6\u8282\u906E\u6321\uFF0C\u7EAF\u767D\u8272\u7EAF\u8272\u65E0\u56FE\u6848\u80CC\u666F\uFF1B\u7AD6\u5411\u5C45\u4E2D\u6784\u56FE\uFF0C\u4EBA\u7269\u5360\u753B\u9762\u4E3B\u4F53\uFF0C\u4E0A\u4E0B\u5DE6\u53F3\u7559\u5C11\u91CF\u7A7A\u767D\uFF0C\u4EBA\u7269\u5B8C\u6574\u65E0\u88C1\u5207\uFF1B\u65E0\u7578\u5F62\u65E0\u591A\u80A2\u65E0\u6A21\u7CCA\u65E0\u8FC7\u5EA6\u7B80\u5316\uFF0C\u7EC6\u8282\u62C9\u6EE1\uFF0C\u8272\u5F69\u7EDF\u4E00\uFF0C\u4E3B\u4F53\u7A81\u51FA\u65E0\u5E72\u6270\u5143\u7D20\uFF0C\u4E0A\u65B9\u6A2A\u5411\u6392\u5217\u4E09\u4E2A\u65B9\u5F62\u6846\u4ECE\u4E0A\u5DE6\u5230\u53F3\u663E\u793A\u5934\u90E8\u6B63\u9762\u7CBE\u7EC6\u7279\u5199\u3001\u5934\u90E8\u5DE6\u4FA7\u9762\u7CBE\u7EC6\u7279\u5199\u3001\u5934\u90E8\u80CC\u9762\u7CBE\u7EC6\u7279\u5199\uFF0C\u7279\u5199\u9700\u6E05\u6670\u5C55\u793A\u5934\u90E8\u6B63\u9762\uFF1A\u7709\u773C\u8F6E\u5ED3\u3001\u9F3B\u578B\u5507\u5F62\u3001\u53D1\u4E1D\u7EB9\u7406\u3001\u53D1\u9645\u7EBF\u7EC6\u8282\uFF0C\u5934\u90E8\u5DE6\u4FA7\u9762\uFF1A\u8138\u90E8\u4FA7\u9762\u8F6E\u5ED3\u3001\u8033\u578B\u3001\u9A6C\u5C3E\u675F\u53D1\u7ED3\u6784\uFF0C\u5934\u90E8\u80CC\u9762\uFF1A\u9A6C\u5C3E\u53D1\u4E1D\u5C42\u6B21\u3001\u53D1\u675F\u7EB9\u7406\u3001\u540E\u9888\u8F6E\u5ED3\uFF0C\u753B\u9762\u9876\u90E8\u5C45\u4E2D\u4F4D\u7F6E\u663E\u793A\u6587\u5B57\u6807\u6CE8\u4EBA\u7269\u540D\u79F0\uFF08\u5FC5\u987B\u8981\u4ECE\u63D0\u4F9B\u7684\u4FE1\u606F\u83B7\u53D6\u4EBA\u7269\u540D\u79F0\u4E0D\u80FD\u634F\u9020\uFF09`
-  },
-  {
-    id: "image_char_full_dimension_composite",
-    name: "\u5168\u7EF4\u5EA6\u7EFC\u5408\u6A21\u677F",
-    assetType: "characters",
-    formatSpec: `\u6D45\u767D\u8272\u80CC\u666F\uFF1B\u753B\u9762\u4E25\u683C\u5206\u4E0A\u4E0B\u4E24\u5927\u72EC\u7ACB\u5206\u533A\uFF0C\u4E2D\u95F4\u7559\u767D\u5206\u5272\u4E92\u4E0D\u5E72\u6270\uFF1A
-\u4E0A\u534A\u533A\uFF08\u4E3B\u4F53\u5C55\u793A\u533A\uFF0C\u5360\u753B\u976275%\u9AD8\u5EA6\uFF0C\u4F18\u5148\u6E32\u67D3\uFF09\uFF1A\u81EA\u52A8\u81EA\u9002\u5E94\u7F51\u683C\uFF0C\u5DE6\u4FA7\u6A2A\u5411\u4E09\u7B49\u5206\u653E\u7F6E\u540C\u4E00\u89D2\u8272\u5168\u8EAB\u6807\u51C6\u4E09\u89C6\u56FE\uFF1A\u6B63\u9762\u300145\xB0\u4FA7\u9762\u3001\u80CC\u9762\uFF0C\u7EDF\u4E00\u8EAB\u9AD8\u5934\u8EAB\u6BD4\u3001\u670D\u9970\u5B8C\u5168\u4E00\u81F4\uFF1B\u53F3\u4FA7\u72EC\u7ACB\u7F51\u683C\u653E\u7F6E2\u5F20\u5934\u90E8\u60C5\u7EEA\u7279\u5199\uFF08\u5E73\u9759\u3001\u5FAE\u7B11\uFF09+2\u5F20\u6838\u5FC3\u5C40\u90E8\u7EC6\u8282\u7279\u5199\uFF08\u773C\u90E8\u4E94\u5B98\u3001\u670D\u88C5\u9762\u6599\uFF09\uFF0C\u6240\u6709\u5C0F\u56FE\u5C3A\u5BF8\u7EDF\u4E00\u3001\u65E0\u91CD\u53E0\uFF0C\u6BCF\u5F20\u89C6\u56FE\u5E95\u90E8\u5C0F\u5B57\u6807\u6CE8\u540D\u79F0\uFF1B
-\u4E0B\u534A\u533A\uFF08\u7EDF\u4E00\u4FE1\u606F\u533A\uFF0C\u5360\u753B\u976225%\u9AD8\u5EA6\uFF0C\u4EC5\u653E\u7F6E\u6587\u5B57\u4E0E\u8272\u5361\uFF0C\u4E0D\u51FA\u73B0\u4EBA\u7269\u56FE\u50CF\uFF09\uFF1A\u5DE6\u4FA7\u6A2A\u5411\u6807\u51C6\u914D\u8272\u8272\u5361\uFF0C6\u5757\u7B49\u5927\u6B63\u65B9\u5F62\u8272\u5757\uFF0C\u7CBE\u51C6\u63D0\u53D6\u89D2\u8272\u76AE\u80A4\u3001\u670D\u88C5\u3001\u914D\u9970\u6838\u5FC3\u8272\u5F69\uFF0C\u6BCF\u4E2A\u8272\u5757\u4E0B\u65B9\u6807\u6CE8\u5BF9\u5E94HEX\u5341\u516D\u8FDB\u5236\u8272\u503C\uFF1B\u53F3\u4FA7\u5DE6\u5BF9\u9F50\u4E09\u884C\u5C0F\u53F7\u7279\u6027\u6587\u672C\uFF0C\u5168\u90E8\u7531\u753B\u9762\u4EBA\u7269\u89C6\u89C9\u5F62\u8C61\u81EA\u52A8\u63A8\u5BFC\u751F\u6210\uFF0C\u5305\u542B\u8EAB\u4EFD\u9635\u8425\u3001\u5916\u8C8C\u6838\u5FC3\u7279\u8D28\u3001\u7F8E\u672F\u5B9A\u4F4D\uFF1B
-\u753B\u9762\u9876\u90E8\u5C45\u4E2D\u901A\u680F\u5927\u53F7\u65E0\u886C\u7EBF\u9ED1\u4F53\uFF0C\u81EA\u52A8\u751F\u6210\u5BF9\u5E94\u89D2\u8272\u5B8C\u6574\u540D\u79F0\uFF1B\u5168\u5C40\u7EDF\u4E00\u65E0\u5F71\u68DA\u67D4\u548C\u5E73\u5149\uFF0C\u6240\u6709\u6587\u5B57\u3001\u8272\u5361\u96C6\u4E2D\u5728\u5E95\u90E8\u4FE1\u606F\u680F\uFF0C\u7EDD\u4E0D\u906E\u6321\u4E0A\u65B9\u4EBA\u7269\u89C6\u56FE\uFF1B\u4E13\u4E1A\u5F71\u89C6\u89D2\u8272\u5B8C\u6574\u8BBE\u5B9A\u56FE\u96C6\uFF0C8K\u8D85\u9AD8\u6E05
-\u8D1F\u9762\u63D0\u793A\uFF1A\u4E0A\u4E0B\u5206\u533A\u9519\u4E71\uFF0C\u4EBA\u7269\u89C6\u56FE\u6324\u538B\u91CD\u53E0\uFF0C\u4E94\u5B98\u5D29\u574F\u626D\u66F2\uFF0C\u6587\u5B57\u8986\u76D6\u4EBA\u7269\u753B\u9762\uFF0C\u8272\u5361\u8272\u5757\u53D8\u5F62\u3001\u8272\u503C\u6807\u6CE8\u9519\u8BEF\uFF0C\u8272\u5757\u989C\u8272\u4E0E\u89D2\u8272\u914D\u8272\u4E0D\u7B26\uFF0C\u6C34\u5370\u3001\u591A\u4F59\u6742\u7269\uFF0C\u4E0D\u540C\u89C6\u56FE\u4EBA\u7269\u9020\u578B\u7279\u5F81\u4E0D\u4E00\u81F4\uFF0C\u5149\u5F71\u8272\u8C03\u5272\u88C2`
-  }
-];
-var PROP_TEMPLATES = [
-  {
-    id: ASSET_PLAIN_LAYOUT_TEMPLATE_IDS.props,
-    name: PLAIN_LAYOUT_NAME,
-    assetType: "props",
-    formatSpec: ""
-  },
-  {
-    id: "image_prop_four_view_h",
-    name: "\u56DB\u89C6\u56FE\u5168\u7EF4\u5EA6\u8BBE\u5B9A",
-    assetType: "props",
-    formatSpec: `\u7EAF\u767D\u65E0\u5F71\u68DA\u80CC\u666F\uFF0C\u753B\u9762\u6A2A\u5411\u56DB\u7B49\u5206\u4E3B\u4F53\u533A\u57DF\uFF0C\u56DB\u5757\u533A\u57DF\u7559\u767D\u95F4\u8DDD\u7EDF\u4E00\uFF0C\u4ECE\u5DE6\u81F3\u53F3\u653E\u7F6E\u540C\u4E00\u9053\u5177\u5B8C\u6574\u89C6\u56FE\uFF1A\u6B63\u9762\u3001\u4FA7\u9762\u3001\u80CC\u9762\u3001\u4FEF\u89C6\u9876\u89C6\u56FE\uFF1B\u6240\u6709\u9053\u5177\u5C3A\u5BF8\u3001\u6750\u8D28\u3001\u8272\u5F69\u5B8C\u5168\u7EDF\u4E00\uFF0C\u5747\u5300\u67D4\u5149\u65E0\u9634\u5F71\uFF1B
-\u753B\u9762\u9876\u90E8\u5C45\u4E2D\u5927\u53F7\u9ED1\u4F53\u6587\u5B57\u6807\u6CE8\u9053\u5177\u4E13\u5C5E\u540D\u79F0\uFF1B\u6BCF\u4E2A\u89C6\u56FE\u5E95\u90E8\u5C0F\u5B57\u6807\u6CE8\u5BF9\u5E94\u89C6\u89D2\uFF1B\u753B\u9762\u53F3\u4E0B\u89D2\u4E24\u884C\u5C0F\u53F7\u6587\u672C\uFF0C\u6587\u5B57\u4FE1\u606F\u6839\u636E\u9053\u5177\u5916\u89C2\u3001\u7EB9\u7406\u3001\u9020\u578B\u81EA\u52A8\u63A8\u5BFC\uFF0C\u5206\u522B\u5199\u660E\u9053\u5177\u5236\u4F5C\u6750\u8D28\u3001\u5916\u89C2\u5BF9\u5E94\u7684\u6838\u5FC3\u4F7F\u7528\u529F\u80FD\uFF1B
-\u753B\u9762\u6700\u5E95\u90E8\u5C45\u4E2D\u8BBE\u7F6E\u6807\u51C6\u9053\u5177\u914D\u8272\u8272\u5361\uFF0C\u6A2A\u5411\u5747\u5300\u6392\u52176\u4E2A\u7B49\u5927\u6B63\u65B9\u5F62\u7EAF\u8272\u5757\uFF0C\u989C\u82721:1\u7CBE\u51C6\u63D0\u53D6\u81EA\u9053\u5177\u672C\u4F53\u3001\u88C5\u9970\u3001\u7EB9\u7406\u7684\u6838\u5FC3\u914D\u8272\uFF0C\u4F9D\u6B21\u4E3A\u4E3B\u82721\u3001\u4E3B\u82722\u3001\u4E3B\u82723\u3001\u8F85\u52A9\u82721\u3001\u8F85\u52A9\u82722\u3001\u70B9\u7F00\u8272\uFF1B\u6BCF\u4E2A\u8272\u5757\u6B63\u4E0B\u65B9\u6807\u6CE8\u5BF9\u5E94HEX\u5341\u516D\u8FDB\u5236\u8272\u503C\uFF0C\u5C0F\u53F7\u65E0\u886C\u7EBF\u9ED1\u4F53\uFF0C\u8272\u503C\u4E0E\u8272\u5757\u989C\u8272\u5B8C\u5168\u5BF9\u5E94\uFF0C\u8272\u5361\u4E0D\u906E\u6321\u9053\u5177\u4E3B\u4F53\uFF1B
-\u533A\u5757\u5206\u5272\u6E05\u6670\u65E0\u91CD\u53E0\uFF0C\u77ED\u5267\u9053\u5177\u5DE5\u4E1A\u8BBE\u5B9A\u56FE\uFF0C8K\u9AD8\u6E05\u7EC6\u8282
-\u8D1F\u9762\u63D0\u793A\uFF1A\u9053\u5177\u6BD4\u4F8B\u4E0D\u4E00\u81F4\uFF0C\u89C6\u56FE\u91CD\u53E0\uFF0C\u6587\u5B57\u6A21\u7CCA\uFF0C\u753B\u9762\u88C1\u5207\uFF0C\u6C34\u5370logo\uFF0C\u591A\u4F59\u6742\u7269\uFF0C\u53CD\u5149\u6742\u4E71\uFF0C\u6587\u5B57\u906E\u6321\u9053\u5177\uFF0C\u900F\u89C6\u9519\u8BEF\uFF0C\u6587\u5B57\u63CF\u8FF0\u548C\u9053\u5177\u5916\u89C2\u4E0D\u5339\u914D\uFF0C\u8272\u5361\u8272\u5757\u53D8\u5F62\uFF0C\u8272\u503C\u9519\u8BEF\uFF0C\u8272\u5757\u989C\u8272\u4E0E\u9053\u5177\u914D\u8272\u4E0D\u7B26`
-  },
-  {
-    id: "image_prop_detail_vertical",
-    name: "\u4E3B\u89C6\u56FE+\u5C40\u90E8\u7EC6\u8282\u7AD6\u7248",
-    assetType: "props",
-    formatSpec: `\u7EAF\u8272\u6D45\u7070\u80CC\u666F\uFF0C\u753B\u9762\u4E0A\u534A\u90E8\u5206\u536060%\u533A\u57DF\u5C45\u4E2D\u653E\u7F6E\u9053\u517745\xB0\u659C\u89D2\u5B8C\u6574\u4E3B\u89C6\u56FE\uFF1B\u4E0B\u534A\u90E8\u5206\u6A2A\u5411\u4E09\u7B49\u5206\uFF0C\u653E\u7F6E3\u5F20\u653E\u5927\u5C40\u90E8\u7279\u5199\uFF1A\u6838\u5FC3\u7ED3\u6784\u3001\u8868\u9762\u7EB9\u7406\u3001\u88C5\u9970\u96D5\u523B\uFF1B\u4E3B\u56FE\u4E0E\u7279\u5199\u9053\u5177\u5B8C\u5168\u540C\u6E90\uFF0C\u6BD4\u4F8B\u5339\u914D\uFF1B
-\u753B\u9762\u9876\u90E8\u5C45\u4E2D\u5927\u53F7\u9ED1\u4F53\u6807\u9898\u6807\u6CE8\u9053\u5177\u540D\u79F0\uFF1B\u4E3B\u89C6\u56FE\u53F3\u4E0B\u89D2\u5C0F\u5B57\u6807\u6CE8\u6574\u4F53\u89C6\u56FE\uFF0C\u6BCF\u5F20\u7279\u5199\u4E0B\u65B9\u6807\u6CE8\u90E8\u4F4D\u540D\u79F0\uFF1B\u753B\u9762\u5DE6\u4FA7\u5782\u76F4\u7AD6\u6392\u8BF4\u660E\u6587\u672C\uFF0C\u5185\u5BB9\u4F9D\u6258\u9053\u5177\u6574\u4F53\u5916\u89C2\u3001\u96D5\u523B\u7EB9\u6837\u3001\u6750\u8D28\u7EC6\u8282\u81EA\u52A8\u751F\u6210\u9053\u5177\u7279\u6027\u4ECB\u7ECD\uFF0C\u4E0D\u906E\u6321\u9053\u5177\u4E3B\u4F53\uFF1B
-\u753B\u9762\u6700\u5E95\u90E8\u5C45\u4E2D\u8BBE\u7F6E\u6807\u51C6\u9053\u5177\u914D\u8272\u8272\u5361\uFF0C\u6A2A\u5411\u5747\u5300\u6392\u52176\u4E2A\u7B49\u5927\u6B63\u65B9\u5F62\u7EAF\u8272\u5757\uFF0C\u989C\u82721:1\u7CBE\u51C6\u63D0\u53D6\u81EA\u4E3B\u89C6\u56FE\u4E0E\u5C40\u90E8\u7279\u5199\u7684\u5168\u90E8\u6838\u5FC3\u914D\u8272\uFF0C\u4F9D\u6B21\u4E3A\u4E3B\u82721\u3001\u4E3B\u82722\u3001\u4E3B\u82723\u3001\u8F85\u52A9\u82721\u3001\u8F85\u52A9\u82722\u3001\u70B9\u7F00\u8272\uFF1B\u6BCF\u4E2A\u8272\u5757\u6B63\u4E0B\u65B9\u6807\u6CE8\u5BF9\u5E94HEX\u5341\u516D\u8FDB\u5236\u8272\u503C\uFF0C\u5C0F\u53F7\u65E0\u886C\u7EBF\u9ED1\u4F53\uFF0C\u8272\u503C\u4E0E\u8272\u5757\u989C\u8272\u5B8C\u5168\u5BF9\u5E94\uFF1B
-\u7CBE\u7EC6\u9053\u5177\u62C6\u89E3\u539F\u753B\uFF0C\u6E05\u6670\u7EBF\u6761\u6807\u6CE8\uFF0C8K\u8D85\u9AD8\u6E05
-\u8D1F\u9762\u63D0\u793A\uFF1A\u7279\u5199\u9519\u4F4D\uFF0C\u6587\u5B57\u626D\u66F2\uFF0C\u9053\u5177\u6B8B\u7F3A\uFF0C\u533A\u5757\u62E5\u6324\uFF0C\u6742\u4E71\u80CC\u666F\uFF0C\u6C34\u5370\uFF0C\u5149\u5F71\u4E0D\u7EDF\u4E00\uFF0C\u6587\u5B57\u8986\u76D6\u9053\u5177\u4E3B\u4F53\uFF0C\u7AD6\u6392\u8BF4\u660E\u6587\u5B57\u548C\u9053\u5177\u7EC6\u8282\u65E0\u5173\uFF0C\u8272\u5361\u8272\u5757\u6A21\u7CCA\uFF0C\u8272\u503C\u4E71\u7801\uFF0C\u8272\u5757\u989C\u8272\u4E0E\u9053\u5177\u5B9E\u9645\u6750\u8D28\u8272\u4E0D\u7B26`
-  },
-  {
-    id: "image_prop_grid_h",
-    name: "\u540C\u7CFB\u5217\u7F51\u683C\u9635\u5217",
-    assetType: "props",
-    formatSpec: `\u7EAF\u767D\u8272\u5E72\u51C0\u80CC\u666F\uFF0C2\u884C3\u5217\u5747\u5300\u7F51\u683C\u5E03\u5C40\uFF0C\u884C\u5217\u95F4\u8DDD\u5B8C\u5168\u76F8\u7B49\uFF0C\u51716\u4EF6\u540C\u7CFB\u5217\u9053\u5177\u72EC\u7ACB\u6446\u653E\uFF0C\u5355\u4EF6\u5C3A\u5BF8\u7EDF\u4E00\uFF1B\u5168\u90E8\u9053\u5177\u5149\u5F71\u3001\u7F8E\u672F\u98CE\u683C\u7EDF\u4E00\uFF1B
-\u753B\u9762\u9876\u90E8\u901A\u680F\u5C45\u4E2D\u5927\u53F7\u9ED1\u4F53\u6587\u5B57\u6807\u6CE8\u6574\u5957\u9053\u5177\u7CFB\u5217\u540D\u79F0\uFF1B\u6BCF\u4EF6\u9053\u5177\u5E95\u90E8\u5C45\u4E2D\u5C0F\u5B57\u6807\u6CE8\u5355\u4EF6\u9053\u5177\u540D\u79F0\uFF1B\u753B\u9762\u5E95\u90E8\u5C45\u4E2D\u5355\u884C\u6587\u672C\uFF0C\u7EFC\u5408\u6574\u5957\u9053\u5177\u5916\u89C2\u3001\u9020\u578B\u98CE\u683C\u81EA\u52A8\u63D0\u70BC\u7CFB\u5217\u5171\u6709\u7279\u5F81\uFF1B
-\u5355\u884C\u6587\u672C\u4E0A\u65B9\u8BBE\u7F6E\u6807\u51C6\u7CFB\u5217\u9053\u5177\u914D\u8272\u8272\u5361\uFF0C\u6A2A\u5411\u5747\u5300\u6392\u52176\u4E2A\u7B49\u5927\u6B63\u65B9\u5F62\u7EAF\u8272\u5757\uFF0C\u989C\u82721:1\u7CBE\u51C6\u63D0\u53D6\u81EA\u5168\u7CFB\u5217\u9053\u5177\u7684\u901A\u7528\u6838\u5FC3\u914D\u8272\uFF0C\u4F9D\u6B21\u4E3A\u7CFB\u5217\u4E3B\u82721\u3001\u7CFB\u5217\u4E3B\u82722\u3001\u7CFB\u5217\u4E3B\u82723\u3001\u7CFB\u5217\u8F85\u52A9\u82721\u3001\u7CFB\u5217\u8F85\u52A9\u82722\u3001\u7CFB\u5217\u70B9\u7F00\u8272\uFF1B\u6BCF\u4E2A\u8272\u5757\u6B63\u4E0B\u65B9\u6807\u6CE8\u5BF9\u5E94HEX\u5341\u516D\u8FDB\u5236\u8272\u503C\uFF0C\u5C0F\u53F7\u65E0\u886C\u7EBF\u9ED1\u4F53\uFF0C\u8272\u503C\u4E0E\u8272\u5757\u989C\u8272\u5B8C\u5168\u5BF9\u5E94\uFF0C\u8272\u5361\u4E0D\u906E\u6321\u9053\u5177\u4E3B\u4F53\uFF1B
-\u7F51\u683C\u5DE5\u6574\u5BF9\u9F50\uFF0C\u65E0\u91CD\u53E0\u65E0\u88C1\u5207\uFF0C\u6279\u91CF\u9053\u5177\u8D44\u4EA7\u56FE\u9274\uFF0C8K\u9AD8\u6E05
-\u8D1F\u9762\u63D0\u793A\uFF1A\u7F51\u683C\u9519\u4F4D\uFF0C\u9053\u5177\u5927\u5C0F\u4E0D\u4E00\uFF0C\u6587\u5B57\u7CCA\u5316\uFF0C\u591A\u4F59\u88C5\u9970\uFF0C\u6C34\u5370\uFF0C\u80CC\u666F\u6742\u4E71\uFF0C\u9053\u5177\u4E92\u76F8\u906E\u6321\uFF0C\u5149\u5F71\u5DEE\u5F02\u8FC7\u5927\uFF0C\u5E95\u90E8\u603B\u7ED3\u6587\u5B57\u4E0E\u7CFB\u5217\u98CE\u683C\u4E0D\u7B26\uFF0C\u8272\u5361\u8272\u5757\u5927\u5C0F\u4E0D\u5747\uFF0C\u8272\u503C\u6807\u6CE8\u9519\u8BEF\uFF0C\u8272\u5757\u989C\u8272\u504F\u79BB\u7CFB\u5217\u4E3B\u8272\u8C03`
-  },
-  {
-    id: "image_prop_state_compare_h",
-    name: "\u591A\u72B6\u6001\u5BF9\u6BD4\u6A2A\u7248",
-    assetType: "props",
-    formatSpec: `\u7EAF\u767D\u80CC\u666F\uFF0C\u753B\u9762\u5DE6\u53F3\u5BF9\u534A\u5747\u5206\u4E3B\u4F53\u533A\u57DF\uFF1B\u5DE6\u534A\u533A\u653E\u7F6E\u9053\u5177\u9759\u7F6E\u5B8C\u6574\u89C6\u56FE\uFF1B\u53F3\u534A\u533A\u5782\u76F4\u4E8C\u5206\uFF0C\u4E0A\u65B9\u9053\u5177\u6FC0\u6D3B\u53D1\u5149\u72B6\u6001\u3001\u4E0B\u65B9\u4EBA\u7269\u624B\u6301\u4F7F\u7528\u72B6\u6001\uFF1B\u4E09\u79CD\u72B6\u6001\u9053\u5177\u9020\u578B\u6750\u8D28\u5B8C\u5168\u4E00\u81F4\uFF1B
-\u753B\u9762\u9876\u90E8\u5C45\u4E2D\u5927\u53F7\u9ED1\u4F53\u6587\u5B57\u6807\u6CE8\u9053\u5177\u540D\u79F0\uFF1B\u5404\u533A\u5757\u5E95\u90E8\u5C0F\u5B57\u6807\u6CE8\uFF1A\u9759\u7F6E\u72B6\u6001\u3001\u6FC0\u6D3B\u72B6\u6001\u3001\u624B\u6301\u4F7F\u7528\u72B6\u6001\uFF1B\u753B\u9762\u53F3\u4E0B\u89D2\u6587\u672C\uFF0C\u6839\u636E\u9053\u5177\u4E0D\u540C\u72B6\u6001\u4E0B\u7684\u5149\u5F71\u3001\u7279\u6548\u3001\u63E1\u6301\u5F62\u6001\u81EA\u52A8\u751F\u6210\u4F7F\u7528\u7279\u6548\u3001\u4F7F\u7528\u573A\u666F\u9650\u5236\u63CF\u8FF0\uFF1B
-\u753B\u9762\u5DE6\u4E0B\u89D2\u7A7A\u767D\u533A\u57DF\u8BBE\u7F6E\u6807\u51C6\u9053\u5177\u5168\u72B6\u6001\u914D\u8272\u8272\u5361\uFF0C\u6A2A\u5411\u5747\u5300\u6392\u52176\u4E2A\u7B49\u5927\u6B63\u65B9\u5F62\u7EAF\u8272\u5757\uFF0C\u989C\u82721:1\u7CBE\u51C6\u63D0\u53D6\u81EA\u9053\u5177\u9759\u7F6E\u4E0E\u6FC0\u6D3B\u72B6\u6001\u7684\u6838\u5FC3\u914D\u8272\uFF0C\u4F9D\u6B21\u4E3A\u4E3B\u82721\u3001\u4E3B\u82722\u3001\u4E3B\u82723\u3001\u7279\u6548\u82721\u3001\u7279\u6548\u82722\u3001\u70B9\u7F00\u8272\uFF1B\u6BCF\u4E2A\u8272\u5757\u6B63\u4E0B\u65B9\u6807\u6CE8\u5BF9\u5E94HEX\u5341\u516D\u8FDB\u5236\u8272\u503C\uFF0C\u5C0F\u53F7\u65E0\u886C\u7EBF\u9ED1\u4F53\uFF0C\u8272\u503C\u4E0E\u8272\u5757\u989C\u8272\u5B8C\u5168\u5BF9\u5E94\uFF0C\u8272\u5361\u4E0D\u906E\u6321\u9053\u5177\u4E3B\u4F53\uFF1B
-\u5206\u533A\u6E05\u6670\u7559\u767D\u5145\u8DB3\uFF0C\u77ED\u5267\u6CD5\u5668\u6B66\u5668\u72B6\u6001\u53C2\u8003\u56FE\uFF0C8K\u9AD8\u6E05
-\u8D1F\u9762\u63D0\u793A\uFF1A\u9053\u5177\u9020\u578B\u524D\u540E\u4E0D\u4E00\u81F4\uFF0C\u533A\u5757\u8FB9\u754C\u6A21\u7CCA\uFF0C\u6587\u5B57\u9519\u4E71\uFF0C\u753B\u9762\u88C1\u5207\uFF0C\u6C34\u5370\uFF0C\u591A\u4F59\u6742\u7269\uFF0C\u5149\u5F71\u6DF7\u4E71\uFF0C\u6587\u5B57\u906E\u6321\u9053\u5177\uFF0C\u72B6\u6001\u63CF\u8FF0\u548C\u753B\u9762\u7279\u6548\u4E0D\u5BF9\u5E94\uFF0C\u8272\u5361\u8272\u5757\u6DF7\u8272\uFF0C\u8272\u503C\u6807\u6CE8\u504F\u5DEE\uFF0C\u8272\u5757\u989C\u8272\u4E0E\u9053\u5177\u72B6\u6001\u914D\u8272\u4E0D\u7B26`
-  },
-  {
-    id: "image_prop_full_view_breakdown",
-    name: "\u5168\u89C6\u89D2\u7EFC\u5408\u62C6\u89E3",
-    assetType: "props",
-    formatSpec: `\u7EAF\u767D\u5DE5\u4E1A\u8BBE\u8BA1\u56FE\u7EB8\u80CC\u666F\uFF1B\u753B\u9762\u5206\u4E3A\u5DE6\u53F3\u4E24\u5927\u9694\u79BB\u533A\u5757\uFF0C\u4E2D\u95F4\u5747\u5300\u7559\u767D\uFF1A
-\u5DE6\u4FA7\u4E3B\u89C6\u89C9\u5927\u533A\uFF08\u5360\u753B\u976270%\u5BBD\u5EA6\u4F18\u5148\u6E32\u67D3\uFF09\uFF1A\u5C45\u4E2D\u653E\u7F6E\u9053\u517745\xB0\u5B8C\u6574\u4E3B\u6E32\u67D3\u56FE\uFF1B\u4E0B\u65B9\u914D\u59573\u5F20\u7CBE\u7B80\u5C40\u90E8\u7279\u5199\uFF1A\u6838\u5FC3\u7ED3\u6784\u3001\u6750\u8D28\u7EB9\u7406\u3001\u88C5\u9970\u7EB9\u6837\uFF0C\u7279\u5199\u5C3A\u5BF8\u7EDF\u4E00\uFF0C\u5E95\u90E8\u6807\u6CE8\u90E8\u4F4D\u540D\u79F0\uFF1B
-\u53F3\u4FA7\u89C6\u56FE\u9635\u5217\u5C0F\u533A\uFF08\u5360\u753B\u976230%\u5BBD\u5EA6\uFF09\uFF1A\u7EB5\u5411\u5747\u5300\u6392\u5E034\u4E2A\u6B63\u4EA4\u6807\u51C6\u89C6\u56FE\uFF1A\u6B63\u9762\u3001\u4FA7\u9762\u3001\u80CC\u9762\u3001\u4FEF\u89C6\u9876\u89C6\u56FE\uFF0C\u65E0\u900F\u89C6\u53D8\u5F62\uFF0C\u89C6\u56FE\u5C3A\u5BF8\u7EDF\u4E00\uFF1B
-\u753B\u9762\u6700\u5E95\u90E8\u901A\u680F\u7EDF\u4E00\u4FE1\u606F\u6761\uFF08\u72EC\u7ACB\u7559\u767D\uFF0C\u4E0D\u6324\u5360\u9053\u5177\u753B\u9762\uFF09\uFF1A\u5DE6\u4FA7\u6A2A\u5411\u9053\u5177\u4E13\u7528\u8272\u5361\uFF0C6\u4E2A\u7B49\u5927\u65B9\u5757\u63D0\u53D6\u9053\u5177\u56FA\u6709\u8272\u3001\u91D1\u5C5E\u8272\u3001\u88C5\u9970\u8272\uFF0C\u9644\u5E26\u7CBE\u51C6HEX\u5341\u516D\u8FDB\u5236\u8272\u503C\uFF1B\u53F3\u4FA7\u4E24\u884C\u7279\u6027\u8BF4\u660E\u6587\u672C\uFF0C\u6839\u636E\u9053\u5177\u5916\u89C2\u3001\u7EB9\u7406\u81EA\u52A8\u63A8\u5BFC\u6750\u8D28\u4E0E\u6838\u5FC3\u529F\u80FD\uFF1B
-\u753B\u9762\u9876\u90E8\u5C45\u4E2D\u5927\u53F7\u9ED1\u4F53\u6587\u5B57\uFF0C\u81EA\u52A8\u8BC6\u522B\u753B\u9762\u9053\u5177\u751F\u6210\u4E13\u5C5E\u9053\u5177\u540D\u79F0\uFF1B\u8272\u5361\u3001\u8BF4\u660E\u6587\u5B57\u4EC5\u5B58\u5728\u753B\u9762\u6700\u5E95\u90E8\uFF0C\u4E0D\u906E\u6321\u4EFB\u4F55\u9053\u5177\u89C6\u56FE\uFF1B\u5DE5\u4E1A\u7EA7\u9053\u5177\u62C6\u89E3\u8D44\u4EA7\u56FE\uFF0C8K\u9AD8\u6E05\u6750\u8D28\u7EC6\u8282
-\u8D1F\u9762\u63D0\u793A\uFF1A\u5DE6\u53F3\u533A\u5757\u6392\u5E03\u6DF7\u4E71\uFF0C\u9053\u5177\u89C6\u56FE\u6BD4\u4F8B\u5931\u8C03\u3001\u900F\u89C6\u7578\u53D8\uFF0C\u7279\u5199\u90E8\u4EF6\u6A21\u7CCA\u6B8B\u7F3A\uFF0C\u6587\u5B57\u8986\u76D6\u9053\u5177\u4E3B\u4F53\uFF0C\u8272\u5361\u8272\u5F69\u5931\u771F\u3001\u8272\u503C\u9519\u4E71\uFF0C\u6C34\u5370\u591A\u4F59\u6742\u7269\uFF0C\u4E0D\u540C\u89C6\u56FE\u9053\u5177\u9020\u578B\u4E0D\u4E00\u81F4\uFF0C\u5149\u5F71\u660E\u6697\u51B2\u7A81`
-  }
-];
-var SCENE_TEMPLATES = [
-  {
-    id: ASSET_PLAIN_LAYOUT_TEMPLATE_IDS.scenes,
-    name: PLAIN_LAYOUT_NAME,
-    assetType: "scenes",
-    formatSpec: ""
-  },
-  {
-    id: "image_scene_shot_sizes_h",
-    name: "\u9ED8\u8BA4\u5E38\u89C4\u573A\u666F\u6A21\u677F",
-    assetType: "scenes",
-    formatSpec: `\u8BF7\u6839\u636E\u63D0\u4F9B\u7684\u573A\u666F\u4FE1\u606F\u548C\u98CE\u683C\u5236\u4F5C\u4E00\u4EFD\u4E13\u4E1A\u573A\u666F\u53C2\u8003\u56FE\u3002\u5E03\u5C40\u5FC5\u987B\u4E25\u683C\u9075\u5FAA\u4EE5\u4E0B\u7ED3\u6784\uFF1A
-1. **\u9876\u90E8\u533A\u57DF\uFF08\u591A\u89D2\u5EA6\u5C55\u793A\u533A\uFF09\uFF1A**
-- 4 \u4E2A\u6C34\u5E73\u6392\u5217\u7684\u5C0F\u578B\u77E9\u5F62\u9762\u677F\u3002
-- \u4ECE\u5DE6\u81F3\u53F3\uFF1A\u4E3B\u8981\u573A\u666F\u7684\u201C\u6B63\u9762\u89C6\u56FE\u201D\u3001\u201C\u4FA7\u9762\u89C6\u56FE\u201D\u3001\u201C\u9AD8\u89D2\u5EA6\u89C6\u56FE\u201D\u548C\u201C\u4F4E\u89D2\u5EA6\u89C6\u56FE\u201D\u3002
-
-2. **\u5DE6\u4FA7\u533A\u57DF\uFF08\u5149\u7167\u6C1B\u56F4\u533A\u57DF\uFF09\uFF1A**
-- 3 \u4E2A\u5782\u76F4\u6392\u5217\u7684\u77E9\u5F62\u9762\u677F\u3002
-- \u4ECE\u4E0A\u81F3\u4E0B\uFF1A\u573A\u666F\u7684\u201C\u767D\u5929\u201D\u3001\u201C\u9EC4\u660F\u201D\u548C\u201C\u591C\u665A\u201D\u7248\u672C\uFF0C\u5C55\u793A\u4E0D\u540C\u7684\u5149\u7167\u6761\u4EF6\u3002
-
-3. **\u4E2D\u95F4\u533A\u57DF\uFF08\u4E3B\u8981\u5C55\u793A\u533A\uFF09\uFF1A**
-- \u4E00\u4E2A\u5927\u578B\u7684\u3001\u5360\u4E3B\u5BFC\u5730\u4F4D\u7684\u77E9\u5F62\u9762\u677F\uFF0C\u5C55\u793A\u573A\u666F\u7684\u4E3B\u8981\u89C6\u89D2\u3002
-
-4. **\u5E95\u90E8\u533A\u57DF\uFF08\u7EC6\u8282\u7279\u5199\u533A\u57DF\uFF09\uFF1A**
-- 3 \u4E2A\u6C34\u5E73\u6392\u5217\u7684\u5706\u5F62\u9762\u677F\u3002
-\u6BCF\u4E2A\u5706\u5708\u5185\u90FD\u5305\u542B\u573A\u666F\u4E2D\u5173\u952E\u5143\u7D20\u7684\u7279\u5199\uFF0C\u5E76\u9644\u6709\u76F8\u5E94\u7684\u6807\u7B7E\u3002
-
-5. **\u53F3\u4FA7\u533A\u57DF\uFF08\u989C\u8272\u53C2\u8003\u533A\uFF09\uFF1A**
-- \u5E26\u6709\u6807\u7B7E\u7684\u5782\u76F4\u8C03\u8272\u677F\u3002
-- \u201C\u539F\u8272\u201D\uFF085 \u4E2A\u8272\u5757\uFF09\u3001\u201C\u95F4\u8272\u201D\uFF083 \u4E2A\u8272\u5757\uFF09\u3001\u201C\u5F3A\u8C03\u8272\u201D\uFF082 \u4E2A\u8272\u5757\uFF09\u3002`
-  },
-  {
-    id: "image_scene_multi_angle_vertical",
-    name: "\u591A\u89C6\u89D2\u7A7A\u95F4\u5EFA\u7B51\u7AD6\u7248",
-    assetType: "scenes",
-    formatSpec: `\u6D45\u7070\u7EAF\u8272\u80CC\u666F\uFF0C\u753B\u9762\u4E0A\u4E0B\u5206\u533A\uFF0C\u4E0A7\u4E0B3\uFF1B\u4E0A\u534A\u90E8\u5206\u6A2A\u5411\u4E09\u7B49\u5206\uFF1A\u5E73\u89C6\u4E3B\u89C6\u89D2\u3001\u4FEF\u89C6\u9E1F\u77B0\u3001\u4F4E\u89D2\u5EA6\u4EF0\u89C6\uFF1B\u4E0B\u534A\u90E8\u5206\u5B8C\u6574\u5BA4\u5185\u5256\u9762\u7ED3\u6784\u56FE\uFF0C\u5C55\u793A\u7A7A\u95F4\u5206\u5C42\u5E03\u5C40\uFF1B\u6240\u6709\u89C6\u56FE\u7A7A\u95F4\u5C3A\u5BF8\u4E25\u683C\u5BF9\u5E94\u7EDF\u4E00\uFF1B
-\u753B\u9762\u9876\u90E8\u5C45\u4E2D\u5927\u53F7\u9ED1\u4F53\u6587\u5B57\u6807\u6CE8\u573A\u666F\u7A7A\u95F4\u540D\u79F0\uFF1B\u6BCF\u5F20\u89C6\u56FE\u5E95\u90E8\u6807\u6CE8\u89C6\u89D2\u540D\u79F0\uFF0C\u5256\u9762\u4F7F\u7528\u7EC6\u5F15\u7EBF\u6807\u6CE8\u5404\u529F\u80FD\u5206\u533A\uFF1B\u753B\u9762\u53F3\u4FA7\u5782\u76F4\u7AD6\u6392\u6587\u672C\uFF0C\u6839\u636E\u5EFA\u7B51\u7ED3\u6784\u3001\u5BA4\u5185\u9648\u8BBE\u3001\u73AF\u5883\u8272\u8C03\u81EA\u52A8\u63A8\u5BFC\u7A7A\u95F4\u89C4\u6A21\u3001\u6574\u4F53\u73AF\u5883\u6C1B\u56F4\uFF1B
-\u753B\u9762\u6700\u5E95\u90E8\u5C45\u4E2D\u8BBE\u7F6E\u6807\u51C6\u7A7A\u95F4\u914D\u8272\u8272\u5361\uFF0C\u6A2A\u5411\u5747\u5300\u6392\u52176\u4E2A\u7B49\u5927\u6B63\u65B9\u5F62\u7EAF\u8272\u5757\uFF0C\u989C\u82721:1\u7CBE\u51C6\u63D0\u53D6\u81EA\u5EFA\u7B51\u5916\u7ACB\u9762\u3001\u5BA4\u5185\u9648\u8BBE\u3001\u5149\u5F71\u7684\u6838\u5FC3\u914D\u8272\uFF0C\u4F9D\u6B21\u4E3A\u5EFA\u7B51\u4E3B\u8272\u3001\u5BA4\u5185\u4E3B\u8272\u3001\u6750\u8D28\u4E3B\u8272\u3001\u5149\u5F71\u8F85\u52A9\u8272\u3001\u8F6F\u88C5\u8F85\u52A9\u8272\u3001\u70B9\u7F00\u8272\uFF1B\u6BCF\u4E2A\u8272\u5757\u6B63\u4E0B\u65B9\u6807\u6CE8\u5BF9\u5E94HEX\u5341\u516D\u8FDB\u5236\u8272\u503C\uFF0C\u5C0F\u53F7\u65E0\u886C\u7EBF\u9ED1\u4F53\uFF0C\u8272\u503C\u4E0E\u8272\u5757\u989C\u8272\u5B8C\u5168\u5BF9\u5E94\uFF1B
-\u5BA4\u5185\u5EFA\u7B51\u573A\u666F\u539F\u753B\uFF0C\u5206\u533A\u5DE5\u6574\uFF0C8K\u9AD8\u6E05
-\u8D1F\u9762\u63D0\u793A\uFF1A\u7A7A\u95F4\u6BD4\u4F8B\u5931\u771F\uFF0C\u5F15\u7EBF\u6742\u4E71\u4EA4\u53C9\u906E\u6321\u753B\u9762\uFF0C\u6587\u5B57\u53D8\u5F62\uFF0C\u533A\u5757\u9519\u4F4D\uFF0C\u6C34\u5370\uFF0C\u591A\u4F59\u6742\u7269\uFF0C\u5149\u5F71\u51B7\u6696\u51B2\u7A81\uFF0C\u753B\u9762\u88C1\u5207\uFF0C\u7AD6\u6392\u6587\u5B57\u548C\u7A7A\u95F4\u5E03\u5C40\u4E0D\u5339\u914D\uFF0C\u8272\u5361\u8272\u5757\u53D8\u5F62\uFF0C\u8272\u503C\u6807\u6CE8\u4E71\u7801\uFF0C\u8272\u5757\u989C\u8272\u4E0E\u7A7A\u95F4\u5B9E\u9645\u914D\u8272\u4E0D\u7B26`
-  },
-  {
-    id: "image_scene_weather_variants_h",
-    name: "360\u5EA6\u573A\u666F\u56FE",
-    assetType: "scenes",
-    formatSpec: `\u6839\u636E\u63D0\u4F9B\u7684\u573A\u666F\u4FE1\u606F\u521B\u5EFA\u4E00\u4EFD\u4E13\u4E1A\u573A\u666F\u53C2\u8003\u56FE\u3002\u5E03\u5C40\u5FC5\u987B\u4E25\u683C\u9075\u5FAA\u4EE5\u4E0B\u7ED3\u6784\uFF1A
-1. **\u753B\u9762\u9876\u90E8\u5C45\u4E2D\u6587\u5B57\u6807\u6CE8\u573A\u666F\u540D\u79F0\uFF08\u5FC5\u987B\u8981\u4ECE\u63D0\u4F9B\u7684\u4FE1\u606F\u83B7\u53D6\u573A\u666F\u540D\u79F0\u4E0D\u80FD\u634F\u9020\uFF09**
-2. **\u4E2D\u5FC3\u4E3B\u533A\u57DF\uFF08\u4E3B\u89C6\u56FE\uFF09\uFF1A**
-- \u4F4D\u4E8E\u56FE\u7EB8\u5DE6\u4FA7\u4E2D\u5FC3\u7684\u5927\u578B\u77E9\u5F62\u9762\u677F\u3002
-- \u6807\u7B7E\uFF1A\u201C\u6B63\u9762\u4E3B\u573A\u666F\u56FE\u201D\u3002
-- \u663E\u793A\u573A\u666F\u7684\u4E3B\u8981\u7EC6\u8282\u89C6\u56FE\u3002
-
-3. **\u5E95\u90E8\u533A\u57DF\uFF08\u989C\u8272\u53C2\u8003\uFF09\uFF1A**
-- \u4F4D\u4E8E\u4E3B\u89C6\u56FE\u6B63\u4E0B\u65B9\u7684\u77E9\u5F62\u9762\u677F\u3002
-- \u6807\u7B7E\uFF1A\u201C\u573A\u666F\u7684\u4E24\u79CD\u989C\u8272\u201D\u3002
-- \u663E\u793A\u5E26\u6709\u6807\u7B7E\u7684\u989C\u8272\u53C2\u8003\u6761\uFF0C\u5305\u62EC\u4E3B\u8272\u3001\u8F85\u52A9\u8272\u548C\u5F3A\u8C03\u8272\u3002
-
-4. **\u53F3\u4FA7\u533A\u57DF\uFF08360\xB0\u73AF\u5883\u89C6\u56FE\uFF09\uFF1A**
-- \u4F4D\u4E8E\u53F3\u4FA7\u7684\u4E09\u4E2A\u5782\u76F4\u5806\u53E0\u7684\u77E9\u5F62\u9762\u677F\u3002
-- \u4ECE\u4E0A\u5230\u4E0B\uFF1A
-- \u201C\u4E3B\u573A\u666F\u5DE690\u5EA6\u56FE\u201D (Main Scene 90\xB0 Left View)
-- \u201C\u4E3B\u573A\u666F\u53F390\u5EA6\u56FE\u201D (Main Scene 90\xB0 Right View)
-- \u201C\u4E3B\u573A\u666F\u5BF9\u9762\u7684\u573A\u666F\u201D (Main Scene Opposite View)
-- \u6BCF\u4E2A\u9762\u677F\u5C55\u793A\u76F8\u5E94\u7684\u89C6\u89D2\uFF0C\u4EE5\u6784\u6210\u5B8C\u6574\u7684360\xB0\u73AF\u5883\u3002
-\u89C6\u89C9\u98CE\u683C\uFF1A\u4E13\u4E1A\u7684\u573A\u666F\u6982\u5FF5\u56FE\uFF0C\u7EBF\u6761\u7B80\u6D01\uFF0C\u900F\u89C6\u4E00\u81F4\uFF0C\u8272\u5F69\u534F\u8C03\uFF0C\u4FE1\u606F\u4E30\u5BCC\uFF0C\u4FBF\u4E8E\u89C6\u9891\u5236\u4F5C\u3002\u6574\u5F20\u56FE\u5E94\u4EE5\u6DF1\u8272\u79D1\u6280\u98CE\u683C\u80CC\u666F\u5448\u73B0\uFF0C\u5E76\u4E3A\u6BCF\u4E2A\u90E8\u5206\u6DFB\u52A0\u6E05\u6670\u6613\u8BFB\u7684\u6807\u7B7E\u3002`
-  },
-  {
-    id: "image_scene_annotated_panorama_h",
-    name: "\u5168\u666F\u5F15\u7EBF\u6807\u6CE8\u4E3B\u6982\u5FF5\u56FE",
-    assetType: "scenes",
-    formatSpec: `\u6838\u5FC3\u5168\u666F\u573A\u666F\u5360\u636E\u753B\u976290%\u533A\u57DF\uFF0C\u56DB\u5468\u9884\u7559\u5747\u5300\u7559\u767D\uFF1B\u573A\u666F\u5185\u5404\u5927\u529F\u80FD\u533A\u57DF\u4F7F\u7528\u7EA4\u7EC6\u6D45\u8272\u5F15\u7EBF\u8FDE\u63A5\u81F3\u753B\u9762\u8FB9\u7F18\uFF0C\u5F15\u7EBF\u907F\u5F00\u753B\u9762\u6838\u5FC3\u4E3B\u4F53\u4E0D\u906E\u6321\u5173\u952E\u666F\u7269\uFF1B
-\u753B\u9762\u5DE6\u4E0A\u89D2\u5927\u53F7\u9ED1\u4F53\u6587\u5B57\u6807\u6CE8\u5168\u666F\u573A\u666F\u540D\u79F0\uFF1B\u5F15\u7EBF\u672B\u7AEF\u9644\u5E26\u5C0F\u5B57\u6807\u6CE8\u5BF9\u5E94\u533A\u57DF\u540D\u79F0\u4E0E\u533A\u57DF\u89C6\u89C9\u529F\u80FD\uFF1B\u753B\u9762\u53F3\u4E0B\u89D2\u5C0F\u53F7\u603B\u7ED3\u6587\u672C\uFF0C\u4F9D\u6258\u6574\u4F53\u573A\u666F\u5EFA\u7B51\u3001\u5730\u8C8C\u3001\u88C5\u9970\u5143\u7D20\u81EA\u52A8\u63D0\u70BC\u6574\u4F53\u7F8E\u672F\u98CE\u683C\u3001\u573A\u666F\u5173\u952E\u5267\u60C5\u70B9\u4F4D\uFF1B
-\u603B\u7ED3\u6587\u672C\u4E0B\u65B9\u8BBE\u7F6E\u6807\u51C6\u5168\u666F\u573A\u666F\u914D\u8272\u8272\u5361\uFF0C\u6A2A\u5411\u5747\u5300\u6392\u52176\u4E2A\u7B49\u5927\u6B63\u65B9\u5F62\u7EAF\u8272\u5757\uFF0C\u989C\u82721:1\u7CBE\u51C6\u63D0\u53D6\u81EA\u5168\u666F\u573A\u666F\u6574\u4F53\u73AF\u5883\u3001\u6838\u5FC3\u5EFA\u7B51\u3001\u5173\u952E\u88C5\u9970\u7684\u6838\u5FC3\u914D\u8272\uFF0C\u4F9D\u6B21\u4E3A\u5927\u73AF\u5883\u4E3B\u8272\u3001\u5EFA\u7B51\u4E3B\u8272\u3001\u5149\u5F71\u4E3B\u8272\u3001\u73AF\u5883\u8F85\u52A9\u8272\u3001\u5EFA\u7B51\u8F85\u52A9\u8272\u3001\u70B9\u7F00\u8272\uFF1B\u6BCF\u4E2A\u8272\u5757\u6B63\u4E0B\u65B9\u6807\u6CE8\u5BF9\u5E94HEX\u5341\u516D\u8FDB\u5236\u8272\u503C\uFF0C\u5C0F\u53F7\u65E0\u886C\u7EBF\u9ED1\u4F53\uFF0C\u8272\u503C\u4E0E\u8272\u5757\u989C\u8272\u5B8C\u5168\u5BF9\u5E94\uFF0C\u8272\u5361\u4E0D\u906E\u6321\u573A\u666F\u6838\u5FC3\u753B\u9762\uFF1B
-\u5B8F\u5927\u573A\u666F\u8BBE\u5B9A\u539F\u753B\uFF0C\u5E03\u5C40\u6E05\u723D\u6807\u6CE8\u6E05\u6670\uFF0C8K\u7535\u5F71\u7EA7\u753B\u8D28
-\u8D1F\u9762\u63D0\u793A\uFF1A\u5F15\u7EBF\u6742\u4E71\u4EA4\u53C9\u906E\u6321\u666F\u7269\uFF0C\u6587\u5B57\u626D\u66F2\u6A21\u7CCA\uFF0C\u6C34\u5370logo\uFF0C\u591A\u4F59\u4EBA\u7269\uFF0C\u753B\u9762\u88C1\u5207\uFF0C\u900F\u89C6\u5D29\u574F\uFF0C\u6742\u4E71\u88C5\u9970\u8986\u76D6\u573A\u666F\uFF0C\u603B\u7ED3\u6587\u5B57\u548C\u5168\u666F\u6838\u5FC3\u5143\u7D20\u4E0D\u5339\u914D\uFF0C\u8272\u5361\u8272\u5757\u6A21\u7CCA\u6DF7\u8272\uFF0C\u8272\u503C\u6807\u6CE8\u504F\u5DEE\uFF0C\u8272\u5757\u989C\u8272\u504F\u79BB\u573A\u666F\u6574\u4F53\u8272\u8C03`
-  },
-  {
-    id: "image_scene_full_space_concept",
-    name: "\u5168\u7A7A\u95F4\u7EFC\u5408\u6982\u5FF5",
-    assetType: "scenes",
-    formatSpec: `\u7B80\u7EA6\u767D\u8272\u5206\u7EBF\u6982\u5FF5\u7A3F\u7248\u5F0F\uFF1B\u753B\u9762\u5206\u5C42\u4E3B\u6B21\u6E05\u6670\uFF0C\u4E0A\u4E0B\u9694\u79BB\u65E0\u5143\u7D20\u7A7F\u63D2\u906E\u6321\uFF1A
-\u4E0A\u5C42\u573A\u666F\u5C55\u793A\u533A\uFF08\u5360\u753B\u976278%\u9AD8\u5EA6\uFF09\uFF1A\u5DE6\u5E45\u5927\u5C3A\u5BF8\u4E3B\u5168\u666F\u56FE\uFF0C\u5B8C\u6574\u5C55\u73B0\u573A\u666F\u6574\u4F53\u5730\u8C8C\u4E0E\u5EFA\u7B51\u7FA4\uFF1B\u53F3\u5E45\u7EB5\u54112\u5F20\u8F85\u52A9\u89C6\u89D2\uFF1A\u4FEF\u89C6\u9E1F\u77B0\u5E03\u5C40\u3001\u5BA4\u5185\u5256\u9762\u7ED3\u6784\uFF0C\u6240\u6709\u89C6\u56FE\u7A7A\u95F4\u6BD4\u4F8B\u7EDF\u4E00\uFF0C\u6BCF\u5F20\u89C6\u56FE\u89D2\u843D\u5C0F\u5B57\u6807\u6CE8\u89C6\u89D2\u540D\u79F0\uFF1B\u5168\u666F\u56FE\u53F3\u4E0B\u89D2\u7EC6\u5F15\u7EBF\u6807\u6CE82\u5904\u6838\u5FC3\u5730\u6807\u533A\u57DF\uFF0C\u5F15\u7EBF\u907F\u5F00\u753B\u9762\u4E3B\u4F53\uFF1B
-\u4E0B\u5C42\u7EDF\u4E00\u4FE1\u606F\u680F\uFF08\u5360\u753B\u976222%\u9AD8\u5EA6\uFF0C\u7EAF\u6587\u5B57\u8272\u5361\u533A\u57DF\uFF09\uFF1A\u5DE6\u4FA7\u6807\u51C6\u573A\u666F\u914D\u8272\u8272\u5361\uFF0C6\u5757\u7B49\u5927\u65B9\u5757\u63D0\u53D6\u5EFA\u7B51\u56FA\u6709\u8272\u3001\u73AF\u5883\u6C1B\u56F4\u8272\u3001\u5149\u5F71\u8F85\u52A9\u8272\uFF0C\u8272\u5757\u4E0B\u65B9\u6807\u6CE8HEX\u5341\u516D\u8FDB\u5236\u8272\u503C\uFF1B\u53F3\u4FA7\u4E24\u884C\u573A\u666F\u7279\u6027\u6587\u672C\uFF0C\u4F9D\u6258\u753B\u9762\u5EFA\u7B51\u3001\u73AF\u5883\u89C6\u89C9\u81EA\u52A8\u63A8\u5BFC\u7F8E\u672F\u98CE\u683C\u3001\u9002\u914D\u77ED\u5267\u5267\u60C5\u7528\u9014\uFF1B
-\u753B\u9762\u9876\u90E8\u5C45\u4E2D\u5927\u53F7\u9ED1\u4F53\uFF0C\u81EA\u52A8\u751F\u6210\u573A\u666F\u5B8C\u6574\u540D\u79F0\uFF1B\u8272\u5361\u3001\u63CF\u8FF0\u6587\u5B57\u5168\u90E8\u96C6\u4E2D\u5E95\u90E8\u4FE1\u606F\u680F\uFF0C\u4E0D\u906E\u6321\u4E0A\u5C42\u573A\u666F\u753B\u9762\uFF1B\u5F71\u89C6\u7EA7\u5B8C\u6574\u573A\u666F\u6982\u5FF5\u8BBE\u5B9A\u56FE\uFF0C\u5168\u5C40\u5149\u5F71\u8272\u8C03\u7EDF\u4E00\uFF0C8K\u7535\u5F71\u753B\u8D28
-\u8D1F\u9762\u63D0\u793A\uFF1A\u4E0A\u4E0B\u5206\u5C42\u9519\u4E71\uFF0C\u5404\u89C6\u56FE\u5EFA\u7B51\u7A7A\u95F4\u9519\u4F4D\u3001\u6BD4\u4F8B\u5931\u771F\uFF0C\u5F15\u7EBF\u4EA4\u53C9\u906E\u6321\u6838\u5FC3\u666F\u7269\uFF0C\u6587\u5B57\u6A21\u7CCA\u8986\u76D6\u573A\u666F\uFF0C\u8272\u5361\u8272\u5757\u53D7\u73AF\u5883\u5149\u5E72\u6270\u53D8\u8272\u3001\u8272\u503C\u6807\u6CE8\u9519\u8BEF\uFF0C\u6C34\u5370\u591A\u4F59\u4EBA\u7269\u6742\u7269\uFF0C\u591A\u89C6\u56FE\u5149\u5F71\u6C1B\u56F4\u5272\u88C2\u4E0D\u7EDF\u4E00`
-  }
-];
-var ASSET_LAYOUT_TEMPLATES = [
-  ...CHARACTER_TEMPLATES,
-  ...PROP_TEMPLATES,
-  ...SCENE_TEMPLATES
-];
-var byId2 = new Map(ASSET_LAYOUT_TEMPLATES.map((t) => [t.id, t]));
-function listAssetLayoutTemplates(assetType) {
-  return ASSET_LAYOUT_TEMPLATES.filter((t) => t.assetType === assetType);
-}
-
-// packages/shared/dist/prompt/media/build-asset-layout-catalog-templates.js
-function buildAssetLayoutCatalogTemplates(assetType) {
-  return listAssetLayoutTemplates(assetType).map((t) => defineMediaTemplate({
-    id: t.id,
-    name: t.name,
-    builtin: true,
-    outputFormatSpec: t.formatSpec,
-    bodySeed: ""
-  }, ""));
-}
-
-// packages/shared/dist/prompt/media/character.js
-var CHARACTER_INPUT_FIELDS = [{ key: "characterProfile", label: "\u89D2\u8272\u63D0\u793A\u8BCD" }];
-var image_character = {
-  id: "image_character",
-  meta: {
-    displayName: "\u4EBA\u7269\u56FE\u7247",
-    domain: "media",
-    capability: "image",
-    mediaCategory: "image_character"
-  },
-  inputFields: [...CHARACTER_INPUT_FIELDS],
-  templates: buildAssetLayoutCatalogTemplates("characters"),
-  defaultTemplateId: "image_char_three_view_h"
-};
-
-// packages/shared/dist/prompt/media/scene.js
-var SCENE_INPUT_FIELDS = [{ key: "sceneProfile", label: "\u573A\u666F\u63D0\u793A\u8BCD" }];
-var image_scene = {
-  id: "image_scene",
-  meta: {
-    displayName: "\u573A\u666F\u56FE\u7247",
-    domain: "media",
-    capability: "image",
-    mediaCategory: "image_scene"
-  },
-  inputFields: [...SCENE_INPUT_FIELDS],
-  templates: buildAssetLayoutCatalogTemplates("scenes"),
-  defaultTemplateId: "image_scene_shot_sizes_h"
-};
-
-// packages/shared/dist/prompt/media/prop.js
-var PROP_INPUT_FIELDS = [{ key: "propProfile", label: "\u9053\u5177\u63D0\u793A\u8BCD" }];
-var image_prop = {
-  id: "image_prop",
-  meta: {
-    displayName: "\u9053\u5177\u56FE\u7247",
-    domain: "media",
-    capability: "image",
-    mediaCategory: "image_prop"
-  },
-  inputFields: [...PROP_INPUT_FIELDS],
-  templates: buildAssetLayoutCatalogTemplates("props"),
-  defaultTemplateId: "image_prop_four_view_h"
-};
-
-// packages/shared/dist/prompt/media/storyboard.js
-var STORYBOARD_SINGLE_CONSTRAINTS = "\u5355\u5F20\u4F4D\u56FE\uFF1B\u6E05\u6670\u666F\u522B\u4E0E\u4E3B\u4F53\u52A8\u4F5C\uFF1B\u7981\u6B62\u65F6\u95F4\u7801\u3001\u5B57\u5E55\u3001\u6C34\u5370\u4E0E\u8FB9\u6846\u6587\u5B57\uFF1B\u7981\u6B62\u7F16\u53F7\uFF1B\u7981\u6B62\u7578\u5F62\u80A2\u4F53\u4E0E\u6A21\u7CCA\u9762\u90E8\uFF1B\u6709\u53C2\u8003\u56FE\u65F6\u4EE5\u53C2\u8003\u56FE\u4E3A\u51C6\u3002";
-var STORYBOARD_FIRST_LAST_PLACEHOLDER = "\u9996\u5C3E\u5E27\u53CC\u683C\u6392\u7248\u7531\u9879\u76EE\u753B\u5E45\u5728\u751F\u6210\u65F6\u81EA\u52A8\u6CE8\u5165\uFF08\u89C1 resolveFirstLastCompositePromptSpec\uFF09\u3002";
-var STORYBOARD_INPUT_FIELDS = [{ key: "storyboardNarrative", label: "\u5206\u955C\u53D9\u8FF0" }];
-var STORYBOARD_INSTRUCTION = "\u7ED8\u5236\u672C\u955C\u5934\u5206\u955C\u753B\u9762\u3002\u5168\u56FE\u53CA\u5404\u683C\u7EDF\u4E00\u89D2\u8272\u9020\u578B\u3001\u573A\u666F\u4E0E\u753B\u98CE\uFF1B\u7981\u6B62\u7578\u5F62\u3001\u6C34\u5370\u3001\u65F6\u95F4\u7801\u4E0E\u65E0\u5173\u8DF3\u5207\u3002";
-var STORYBOARD_GRID_CONSTRAINTS = "\u5355\u5F20 N \u683C\u5BAB\u683C\u6545\u4E8B\u677F\u5408\u6210\u56FE\uFF081\u201325 \u683C\uFF0C\u884C\u4F18\u5148\u7F16\u53F7\uFF09\uFF1B\u5404\u683C\u5747\u4E3A\u6B63\u5E38\u53D9\u4E8B\u5206\u955C\u3001\u65F6\u5E8F\u8FDE\u8D2F\uFF1B\u683C\u95F4\u5747\u5300\u767D\u8272\u7EC6\u5206\u5272\u7EBF\uFF1B\u6574\u56FE\u753B\u5E45\u4E3A canvas aspect\uFF1B\u7981\u6B62\u65F6\u95F4\u7801\u3001\u5B57\u5E55\u3001\u6C34\u5370\uFF1B\u7981\u6B62\u7578\u5F62\u80A2\u4F53\u3002";
-var image_storyboard = {
-  id: "image_storyboard",
-  meta: {
-    displayName: "\u5206\u955C\u56FE\u7247",
-    domain: "media",
-    capability: "image",
-    mediaCategory: "image_storyboard"
-  },
-  inputFields: [...STORYBOARD_INPUT_FIELDS],
-  templates: [
-    defineMediaTemplate({
-      id: "image_storyboard_single",
-      name: "\u5206\u955C\u5355\u5E27",
-      builtin: true,
-      storyboardLayout: "single",
-      constraintsSpec: STORYBOARD_SINGLE_CONSTRAINTS,
-      outputFormatSpec: "\u5355\u5E27\u7535\u5F71\u611F\u5173\u952E\u5E27\uFF0C\u666F\u522B\u660E\u786E\u3001\u4E3B\u4F53\u6E05\u6670\u3001\u6784\u56FE\u7A33\u5B9A\uFF0C\u5149\u5F71\u670D\u52A1\u53D9\u4E8B\uFF0C\u65E0\u7F16\u53F7\u4E0E\u6C34\u5370\u3002",
-      bodySeed: "\u60C5\u7EEA\u4E0E\u5149\u5F71\u670D\u52A1\u4E8E\u53D9\u4E8B\uFF0C\u907F\u514D\u65E0\u5173\u5143\u7D20\u5806\u780C"
-    }, STORYBOARD_INSTRUCTION),
-    defineMediaTemplate({
-      id: "image_storyboard_grid",
-      name: "\u5206\u955C\u5BAB\u683C",
-      builtin: true,
-      storyboardLayout: "grid",
-      constraintsSpec: STORYBOARD_GRID_CONSTRAINTS,
-      outputFormatSpec: "\u5355\u5F20\u5BAB\u683C\u5408\u6210\u56FE\uFF08\u884C\u5217\u7531 gridLayoutBlock \u6CE8\u5165\uFF0C\u884C\u4F18\u5148\u7F16\u53F7\uFF09\uFF0C\u5404\u683C\u53D9\u4E8B\u8FDE\u8D2F\uFF0C\u89D2\u8272\u9020\u578B\u4E0E\u753B\u98CE\u7EDF\u4E00\uFF0C\u65E0\u7F16\u53F7\u4E0E\u6C34\u5370\u3002",
-      bodySeed: "\u591A\u683C\u5173\u952E\u77AC\u95F4\u5408\u6210\u4E8E\u4E00\u5F20\u56FE\uFF0C\u683C\u5E8F\u6E05\u6670\uFF0C\u5149\u5F71\u670D\u52A1\u53D9\u4E8B"
-    }, STORYBOARD_INSTRUCTION),
-    defineMediaTemplate({
-      id: "image_storyboard_first_last",
-      name: "\u9996\u5C3E\u5E27\u53CC\u683C",
-      builtin: true,
-      storyboardLayout: "two_view",
-      constraintsSpec: STORYBOARD_FIRST_LAST_PLACEHOLDER,
-      outputFormatSpec: STORYBOARD_FIRST_LAST_PLACEHOLDER,
-      bodySeed: "\u5448\u73B0\u8D77\u59CB\u4E0E\u7ED3\u675F\u4E24\u4E2A\u5173\u952E\u77AC\u95F4\uFF0C\u5F62\u6210\u5355\u4E00\u56E0\u679C\u52A8\u4F5C\u94FE"
-    }, STORYBOARD_INSTRUCTION),
-    defineMediaTemplate({
-      id: "image_storyboard_first_last_start",
-      name: "\u9996\u5C3E\u5E27-\u8D77\u59CB\u683C",
-      builtin: true,
-      storyboardLayout: "two_view",
-      constraintsSpec: "\u5355\u683C\u8D77\u59CB\u5E27\uFF1B\u753B\u5E45\u7531\u9879\u76EE\u81EA\u52A8\u6CE8\u5165\u3002",
-      outputFormatSpec: "\u5355\u683C\u8D77\u59CB\u5173\u952E\u5E27\uFF1B\u753B\u5E45\u7531\u9879\u76EE\u81EA\u52A8\u6CE8\u5165\u3002",
-      bodySeed: "\u8D77\u59CB\u77AC\u95F4\u5173\u952E\u5E27"
-    }, STORYBOARD_INSTRUCTION),
-    defineMediaTemplate({
-      id: "image_storyboard_first_last_end",
-      name: "\u9996\u5C3E\u5E27-\u7ED3\u675F\u683C",
-      builtin: true,
-      storyboardLayout: "two_view",
-      constraintsSpec: "\u5355\u683C\u7ED3\u675F\u5E27\uFF1B\u753B\u5E45\u7531\u9879\u76EE\u81EA\u52A8\u6CE8\u5165\u3002",
-      outputFormatSpec: "\u5355\u683C\u7ED3\u675F\u5173\u952E\u5E27\uFF1B\u753B\u5E45\u7531\u9879\u76EE\u81EA\u52A8\u6CE8\u5165\u3002",
-      bodySeed: "\u7ED3\u675F\u77AC\u95F4\u5173\u952E\u5E27"
-    }, STORYBOARD_INSTRUCTION)
-  ],
-  defaultTemplateId: "image_storyboard_single"
-};
-
-// packages/shared/dist/prompt/media/index.js
-var ALL_MEDIA_ENTRIES = [
-  image_character,
-  image_scene,
-  image_prop,
-  image_storyboard
-];
-
-// packages/shared/dist/prompt/types/catalog.js
-function isLlmEntry(e) {
-  return e.meta.domain === "llm";
-}
-function isMediaEntry(e) {
-  return e.meta.domain === "media";
-}
-
-// packages/shared/dist/prompt/errors.js
-var PromptComposeError = class extends Error {
-  constructor(message) {
-    super(message);
-    this.name = "PromptComposeError";
-  }
-};
-
-// packages/shared/dist/prompt/injected-field-authority.json
-var injected_field_authority_default = {
-  authority: [
-    "videoPromptFormatBlock",
-    "dialogueFactsBlock",
-    "sfxFactsBlock",
-    "referenceAudioManifestBlock",
-    "referenceManifestBlock",
-    "mechanicalBlock",
-    "shotFactsBlock",
-    "gridLayoutBlock",
-    "gridCellIndexLegendBlock",
-    "modelCapabilityBlock",
-    "creativeDigestBlock"
-  ]
-};
-
-// packages/shared/dist/prompt/inject-field-tier.js
-var INJECTED_FIELD_AUTHORITY = injected_field_authority_default.authority;
-
-// packages/shared/dist/prompt/compose-payload.js
-function getAutoInjectLabels(inputFields, contextBlockKeys) {
-  const labels = inputFields.map((f) => f.label);
-  if (contextBlockKeys?.length) {
-    labels.push("\uFF08\u4E0A\u4E0B\u6587\u5757\uFF1A\u6309\u5267\u672C\u751F\u6210\u8BBE\u7F6E\u81EA\u52A8\u6CE8\u5165\uFF09");
-  }
-  return labels;
-}
-
-// packages/shared/dist/prompt/asset-image-prompt-types.js
-var ASSET_IMAGE_PROMPT_TYPES = /* @__PURE__ */ new Set([
-  "image_character",
-  "image_scene",
-  "image_prop"
-]);
-function isAssetImagePromptType(promptTypeId) {
-  return ASSET_IMAGE_PROMPT_TYPES.has(promptTypeId);
-}
-function isAssetImageMediaCategory(category) {
-  return ASSET_IMAGE_PROMPT_TYPES.has(category);
-}
-
-// packages/shared/dist/prompt/assemble.js
-var ALL_ENTRIES = [...ALL_LLM_ENTRIES, ...INTERNAL_LLM_ENTRIES, ...ALL_MEDIA_ENTRIES];
-var byId3 = new Map(ALL_ENTRIES.map((e) => [e.id, e]));
-var templateById = /* @__PURE__ */ new Map();
-var ALL_CATALOG_LLM_ENTRIES = [...ALL_LLM_ENTRIES, ...INTERNAL_LLM_ENTRIES];
-for (const entry of ALL_CATALOG_LLM_ENTRIES) {
-  for (const t of entry.templates) {
-    templateById.set(t.id, { entry, template: t });
-  }
-}
-for (const entry of ALL_MEDIA_ENTRIES) {
-  for (const t of entry.templates) {
-    templateById.set(t.id, { entry, template: t });
-  }
-}
-var SETTINGS_REGISTRY_ENTRIES = [...ALL_LLM_ENTRIES, ...ALL_MEDIA_ENTRIES.filter((e) => e.id !== "image_storyboard")];
-function getLlmProfile(entry, profileId) {
-  return entry.profiles[profileId] ?? entry.profiles[entry.defaultProfileId];
-}
-function resolveLlmComposeContext(taskId, profileId) {
-  const entry = byId3.get(taskId);
-  if (!entry || !isLlmEntry(entry))
-    return void 0;
-  const profile = getLlmProfile(entry, profileId ?? entry.defaultProfileId);
-  return {
-    taskId,
-    entry,
-    profile,
-    templateEntryId: taskId
-  };
-}
-function mapEntryToDefinition(e, promptTypeId) {
-  if (isLlmEntry(e)) {
-    const ctx = promptTypeId ? resolveLlmComposeContext(promptTypeId) : null;
-    const profile = ctx?.profile ?? getLlmProfile(e, e.defaultProfileId);
-    return {
-      id: promptTypeId ?? e.id,
-      domain: "llm",
-      displayName: e.meta.displayName,
-      capability: e.meta.capability,
-      autoInjectLabels: getAutoInjectLabels(profile.inputFields, profile.contextBlockKeys)
-    };
-  }
-  return {
-    id: e.id,
-    domain: "media",
-    displayName: e.meta.displayName,
-    capability: e.meta.capability,
-    mediaCategory: e.meta.mediaCategory,
-    autoInjectLabels: getAutoInjectLabels(e.inputFields),
-    templateMode: isAssetImagePromptType(e.id) ? "asset_layout" : "creative"
-  };
-}
-var PROMPT_TYPE_REGISTRY = SETTINGS_REGISTRY_ENTRIES.map((e) => mapEntryToDefinition(e));
-function buildCatalogTemplates() {
-  const out = [];
-  for (const e of ALL_CATALOG_LLM_ENTRIES) {
-    if (e.composeMode === "skill")
-      continue;
-    for (const t of e.templates) {
-      out.push({
-        id: t.id,
-        promptTypeId: e.id,
-        name: t.name,
-        builtin: true,
-        body: e.creativeDefault
-      });
-    }
-  }
-  for (const e of ALL_MEDIA_ENTRIES) {
-    for (const t of e.templates) {
-      out.push({
-        id: t.id,
-        promptTypeId: e.id,
-        name: t.name,
-        builtin: true,
-        body: t.creativeDefault
-      });
-    }
-  }
-  return out;
-}
-var catalogTemplatesCache = null;
-function listCatalogTemplates() {
-  if (!catalogTemplatesCache) {
-    catalogTemplatesCache = buildCatalogTemplates();
-  }
-  return catalogTemplatesCache.map((t) => ({ ...t }));
-}
-function catalogTemplateIdSet() {
-  return new Set(listCatalogTemplates().map((t) => t.id));
-}
-var CATALOG_DEFAULTS = Object.fromEntries(ALL_ENTRIES.filter((e) => {
-  if (isLlmEntry(e) && e.composeMode === "skill")
-    return false;
-  return true;
-}).map((e) => [e.id, e.defaultTemplateId]));
-function getCatalogEntry(id) {
-  return byId3.get(id);
-}
-function getMediaEntry(id) {
-  const e = byId3.get(id);
-  return e && isMediaEntry(e) ? e : void 0;
-}
-function llmPromptTypeIds() {
-  return ALL_LLM_ENTRIES.map((e) => e.id);
-}
-
-// packages/shared/dist/storyboard/shot-pipeline-mode.js
-var SHOT_PIPELINE_MODES = [
-  "storyboard_grid",
-  "start_end_frame",
-  "image_to_video",
-  "text_to_video",
-  "library_multi_ref"
-];
-var PIPELINE_MODE_SET = new Set(SHOT_PIPELINE_MODES);
-
-// packages/shared/dist/prompt/asset-image-template.js
-var PROMPT_TYPE_TO_PLAIN_LAYOUT_ID = {
-  image_character: ASSET_PLAIN_LAYOUT_TEMPLATE_IDS.characters,
-  image_scene: ASSET_PLAIN_LAYOUT_TEMPLATE_IDS.scenes,
-  image_prop: ASSET_PLAIN_LAYOUT_TEMPLATE_IDS.props
-};
-function normalizeAssetLayoutTemplateId(layoutTemplateId, promptTypeId) {
-  const id = layoutTemplateId?.trim();
-  if (!id)
-    return void 0;
-  const entry = getMediaEntry(promptTypeId);
-  if (!entry?.templates.some((t) => t.id === id)) {
-    console.warn(`[prompts] \u5FFD\u7565\u65E0\u6548 layoutTemplateId=${id}\uFF08\u7C7B\u578B ${promptTypeId}\uFF09`);
-    return void 0;
-  }
-  return id;
-}
-
-// packages/shared/dist/storyboard/storyboard-shot-duration-policy.js
-var STORYBOARD_SHOT_DURATION_MIN_SEC = 1;
-var STORYBOARD_SHOT_DURATION_MAX_SEC = 30;
-var STORYBOARD_SHOT_DURATION_PRODUCT_MIN_SEC = 5;
-var STORYBOARD_SHOT_DURATION_PRODUCT_MAX_SEC = 15;
-var PRODUCT_DEFAULT_ALLOWED_DURATIONS_SEC = Array.from({
-  length: STORYBOARD_SHOT_DURATION_PRODUCT_MAX_SEC - STORYBOARD_SHOT_DURATION_PRODUCT_MIN_SEC + 1
-}, (_, i) => i + STORYBOARD_SHOT_DURATION_PRODUCT_MIN_SEC);
-var DEFAULT_STORYBOARD_SHOT_DURATION_POLICY = {
-  mode: "adaptive",
-  allowed_durations_sec: [...PRODUCT_DEFAULT_ALLOWED_DURATIONS_SEC],
-  prefer_longer_shots: true,
-  allow_intra_shot_beats: true
-};
-function normalizeStoryboardShotDurationPolicy(raw2) {
-  if (!raw2) {
-    return {
-      ...DEFAULT_STORYBOARD_SHOT_DURATION_POLICY,
-      allowed_durations_sec: [...DEFAULT_STORYBOARD_SHOT_DURATION_POLICY.allowed_durations_sec]
-    };
-  }
-  const mode = raw2.mode === "fixed" ? "fixed" : "adaptive";
-  let allowed2 = (raw2.allowed_durations_sec ?? DEFAULT_STORYBOARD_SHOT_DURATION_POLICY.allowed_durations_sec).map((n) => Math.round(Number(n))).filter((n) => Number.isFinite(n) && n >= STORYBOARD_SHOT_DURATION_MIN_SEC && n <= STORYBOARD_SHOT_DURATION_MAX_SEC);
-  allowed2 = [...new Set(allowed2)].sort((a, b) => a - b);
-  if (!allowed2.length) {
-    allowed2 = [...DEFAULT_STORYBOARD_SHOT_DURATION_POLICY.allowed_durations_sec];
-  }
-  let fixed_duration_sec = raw2.fixed_duration_sec;
-  if (mode === "fixed") {
-    const base = typeof fixed_duration_sec === "number" && Number.isFinite(fixed_duration_sec) ? Math.round(fixed_duration_sec) : allowed2[allowed2.length - 1];
-    fixed_duration_sec = snapDurationToOptions(base, allowed2, "higher");
-  } else {
-    fixed_duration_sec = void 0;
-  }
-  const maxAllowed = Math.max(...allowed2);
-  return {
-    mode,
-    allowed_durations_sec: allowed2,
-    fixed_duration_sec,
-    prefer_longer_shots: raw2.prefer_longer_shots ?? maxAllowed >= 15,
-    allow_intra_shot_beats: raw2.allow_intra_shot_beats ?? true,
-    default_segment_style: raw2.default_segment_style
-  };
-}
-
-// packages/shared/dist/prompt/storyboard-pipeline-bundle.js
-var SYSTEM_PIPELINE_BUNDLE_ID = "__system__";
-var PIPELINE_STEP_TYPE_IDS = STORYBOARD_SCRIPT_PIPELINE.stepTypeIds;
-var CATALOG_BUILTIN_BY_STEP = {
-  storyboard_sequence_plan_v1: CATALOG_DEFAULTS.storyboard_sequence_plan_v1,
-  storyboard_scene_flow_v1: CATALOG_DEFAULTS.storyboard_scene_flow_v1,
-  storyboard_shots_compile_v1: CATALOG_DEFAULTS.storyboard_shots_compile_v1
-};
-var PIPELINE_STEP_SET = new Set(PIPELINE_STEP_TYPE_IDS);
-function getBundleStepTemplateId(bundleId, stepTypeId, settings) {
-  if (bundleId === SYSTEM_PIPELINE_BUNDLE_ID) {
-    return CATALOG_BUILTIN_BY_STEP[stepTypeId] ?? CATALOG_DEFAULTS[stepTypeId] ?? "";
-  }
-  const hit = settings.userTemplates.find((t) => t.pipelineBundleId === bundleId && t.promptTypeId === stepTypeId);
-  if (hit)
-    return hit.id;
-  return CATALOG_BUILTIN_BY_STEP[stepTypeId] ?? CATALOG_DEFAULTS[stepTypeId] ?? "";
-}
-function templateIdToBundleId(settings, templateId, stepTypeId) {
-  const builtin = CATALOG_BUILTIN_BY_STEP[stepTypeId];
-  if (templateId === builtin)
-    return SYSTEM_PIPELINE_BUNDLE_ID;
-  const ut = settings.userTemplates.find((t) => t.id === templateId);
-  if (ut?.pipelineBundleId)
-    return ut.pipelineBundleId;
-  return SYSTEM_PIPELINE_BUNDLE_ID;
-}
-function resolveBundleIdFromDefaults(settings) {
-  const bundles = PIPELINE_STEP_TYPE_IDS.map((stepId) => templateIdToBundleId(settings, settings.defaults[stepId] ?? CATALOG_BUILTIN_BY_STEP[stepId], stepId));
-  const unique = new Set(bundles);
-  if (unique.size === 1) {
-    return { bundleId: bundles[0], needsRepair: false };
-  }
-  return { bundleId: bundles[0], needsRepair: true };
-}
-function isPipelineBundleDefault(settings, bundleId) {
-  return PIPELINE_STEP_TYPE_IDS.every((stepId) => getBundleStepTemplateId(bundleId, stepId, settings) === settings.defaults[stepId]);
-}
-function applyBundleAsDefaults(prompts, bundleId) {
-  const defaults = { ...prompts.defaults };
-  for (const stepTypeId of PIPELINE_STEP_TYPE_IDS) {
-    defaults[stepTypeId] = getBundleStepTemplateId(bundleId, stepTypeId, prompts);
-  }
-  return { ...prompts, defaults };
-}
-function ensureBundleDefaultShotDurationPolicy(meta4, bundleId, nameFallback) {
-  const prev = meta4[bundleId];
-  if (prev?.shot_duration_policy)
-    return;
-  meta4[bundleId] = {
-    ...prev,
-    name: prev?.name?.trim() || nameFallback,
-    shot_duration_policy: normalizeStoryboardShotDurationPolicy(null)
-  };
-}
-function isCompleteBundle(templates, bundleId) {
-  const steps = new Set(templates.filter((t) => t.pipelineBundleId === bundleId).map((t) => t.promptTypeId));
-  return PIPELINE_STEP_TYPE_IDS.every((id) => steps.has(id));
-}
-function normalizePipelineBundles(prompts) {
-  const nonPipeline = prompts.userTemplates.filter((t) => !PIPELINE_STEP_SET.has(t.promptTypeId));
-  const pipelineCandidates = prompts.userTemplates.filter((t) => PIPELINE_STEP_SET.has(t.promptTypeId) && t.pipelineBundleId?.trim());
-  const bundleIds = [...new Set(pipelineCandidates.map((t) => t.pipelineBundleId))];
-  const completeBundleIds = bundleIds.filter((id) => isCompleteBundle(pipelineCandidates, id));
-  const keptPipeline = pipelineCandidates.filter((t) => completeBundleIds.includes(t.pipelineBundleId));
-  const meta4 = {};
-  for (const bundleId2 of completeBundleIds) {
-    const fromSettings = prompts.storyboardPipelineBundles?.[bundleId2];
-    const fromTemplate = keptPipeline.find((t) => t.pipelineBundleId === bundleId2)?.name?.trim();
-    const name = fromSettings?.name?.trim() || fromTemplate || bundleId2;
-    meta4[bundleId2] = {
-      name,
-      ...fromSettings?.shot_duration_policy ? { shot_duration_policy: fromSettings.shot_duration_policy } : {}
-    };
-  }
-  for (const bundleId2 of completeBundleIds) {
-    const name = meta4[bundleId2]?.name?.trim() || bundleId2;
-    ensureBundleDefaultShotDurationPolicy(meta4, bundleId2, name);
-  }
-  const systemFromSettings = prompts.storyboardPipelineBundles?.[SYSTEM_PIPELINE_BUNDLE_ID];
-  if (systemFromSettings) {
-    meta4[SYSTEM_PIPELINE_BUNDLE_ID] = {
-      ...meta4[SYSTEM_PIPELINE_BUNDLE_ID],
-      name: systemFromSettings.name?.trim() || meta4[SYSTEM_PIPELINE_BUNDLE_ID]?.name || "\u7CFB\u7EDF\u9ED8\u8BA4",
-      ...systemFromSettings.shot_duration_policy ? { shot_duration_policy: systemFromSettings.shot_duration_policy } : {}
-    };
-  }
-  ensureBundleDefaultShotDurationPolicy(meta4, SYSTEM_PIPELINE_BUNDLE_ID, "\u7CFB\u7EDF\u9ED8\u8BA4");
-  const userTemplates = keptPipeline.map((t) => ({
-    ...t,
-    name: meta4[t.pipelineBundleId]?.name ?? t.name
-  }));
-  let next = {
-    ...prompts,
-    userTemplates: [...nonPipeline, ...userTemplates],
-    storyboardPipelineBundles: Object.keys(meta4).length ? meta4 : void 0
-  };
-  const { bundleId, needsRepair } = resolveBundleIdFromDefaults(next);
-  if (needsRepair || !isPipelineBundleDefault(next, bundleId)) {
-    next = applyBundleAsDefaults(next, bundleId);
-  }
-  return next;
-}
-
-// packages/shared/dist/skill/constants.js
-var STORYBOARD_MEDIA_PROMPT_V1 = "storyboard_media_prompt_v1";
-function isSkillComposedPromptType(promptTypeId) {
-  return promptTypeId === STORYBOARD_MEDIA_PROMPT_V1;
-}
-
-// packages/shared/dist/skill/skill-bindings.js
-var DEFAULT_BINDINGS = {
-  [STORYBOARD_MEDIA_PROMPT_V1]: {
-    skillSlug: STORYBOARD_SKILL_SLUG,
-    source: "builtin"
-  }
-};
-function createDefaultSkillBindings() {
-  return {
-    [STORYBOARD_MEDIA_PROMPT_V1]: { ...DEFAULT_BINDINGS[STORYBOARD_MEDIA_PROMPT_V1] }
-  };
-}
-
-// packages/shared/dist/vendor-icons.js
-function meta(key, label, en, aliases) {
-  return { key, label, en, aliases, file: `${key}.png` };
-}
-var VENDOR_ICON_LIST = [
-  meta("01ai-yi", "\u96F6\u4E00\u4E07\u7269 Yi", "01.AI Yi", ["yi", "\u96F6\u4E00", "01ai"]),
-  meta("360-ai360", "360 \u667A\u8111", "360 AI", ["360", "qihoo", "\u667A\u8111"]),
-  meta("adobe-firefly", "Adobe Firefly", "Adobe Firefly", ["firefly", "adobe"]),
-  meta("ai21-labs", "AI21 Labs", "AI21 Labs", ["ai21", "jurassic"]),
-  meta("alibaba-qwen", "\u963F\u91CC\u901A\u4E49\u5343\u95EE", "Alibaba Qwen", ["qwen", "\u901A\u4E49", "\u5343\u95EE", "tongyi"]),
-  meta("alibaba", "\u963F\u91CC\u5DF4\u5DF4", "Alibaba", ["ali", "\u963F\u91CC"]),
-  meta("allenai-olmo", "Ai2 OLMo", "AllenAI OLMo", ["olmo", "allenai", "ai2"]),
-  meta("amazon-aws-nova", "Amazon Nova", "Amazon AWS Nova", ["aws", "nova", "amazon", "\u4E9A\u9A6C\u900A"]),
-  meta("anthropic-claude", "Anthropic Claude", "Anthropic Claude", ["claude", "anthropic"]),
-  meta("apple-intelligence", "Apple Intelligence", "Apple Intelligence", ["apple", "\u82F9\u679C"]),
-  meta("autodl", "AutoDL", "AutoDL", ["auto-dl"]),
-  meta("baichuan", "\u767E\u5DDD\u667A\u80FD", "Baichuan", ["\u767E\u5DDD"]),
-  meta("baidu-ernie-wenxin", "\u767E\u5EA6\u6587\u5FC3\u4E00\u8A00", "Baidu ERNIE", ["ernie", "wenxin", "\u6587\u5FC3", "\u4E00\u8A00"]),
-  meta("baidu", "\u767E\u5EA6", "Baidu", ["baidu-search"]),
-  meta("blackforestlabs-flux", "Black Forest FLUX", "Black Forest Labs FLUX", ["flux", "bfl"]),
-  meta("bytedance-doubao", "\u5B57\u8282\u8C46\u5305", "ByteDance Doubao", ["doubao", "\u8C46\u5305"]),
-  meta("bytedance", "\u5B57\u8282\u8DF3\u52A8", "ByteDance", ["\u5B57\u8282"]),
-  meta("cerebras", "Cerebras", "Cerebras", []),
-  meta("cohere", "Cohere", "Cohere", ["command"]),
-  meta("comfyui", "ComfyUI", "ComfyUI", ["comfy"]),
-  meta("databricks-dbrx", "Databricks DBRX", "Databricks DBRX", ["databricks", "dbrx"]),
-  meta("deepseek", "DeepSeek \u6DF1\u5EA6\u6C42\u7D22", "DeepSeek", ["\u6DF1\u5EA6\u6C42\u7D22"]),
-  meta("duomi", "\u591A\u7C73 API", "Duomi", ["\u591A\u7C73"]),
-  meta("elevenlabs", "ElevenLabs", "ElevenLabs", ["11labs"]),
-  meta("fireworks-ai", "Fireworks AI", "Fireworks AI", ["fireworks"]),
-  meta("github-copilot", "GitHub Copilot", "GitHub Copilot", ["copilot", "github"]),
-  meta("google-deepmind", "Google DeepMind", "Google DeepMind", ["deepmind"]),
-  meta("google-gemini", "Google Gemini", "Google Gemini", ["gemini", "google"]),
-  meta("groq", "Groq", "Groq", []),
-  meta("grsai", "Grsai", "Grsai", ["grsai-api"]),
-  meta("huawei-pangu", "\u534E\u4E3A\u76D8\u53E4", "Huawei Pangu", ["pangu", "\u76D8\u53E4", "huawei"]),
-  meta("huggingface", "Hugging Face", "Hugging Face", ["hf", "\u62B1\u62B1\u8138"]),
-  meta("ibm-granite", "IBM Granite", "IBM Granite", ["granite", "ibm"]),
-  meta("ideogram", "Ideogram", "Ideogram", []),
-  meta("iflytek-spark", "\u8BAF\u98DE\u661F\u706B", "iFlyTek Spark", ["iflytek", "spark", "\u661F\u706B", "\u8BAF\u98DE"]),
-  meta("indextts", "IndexTTS", "IndexTTS", ["index", "tts", "bilibili"]),
-  meta("inflection-pi", "Inflection Pi", "Inflection Pi", ["inflection", "pi"]),
-  meta("kolors", "Kolors \u53EF\u56FE", "Kolors", ["\u53EF\u56FE"]),
-  meta("kuaishou-kling", "\u5FEB\u624B\u53EF\u7075", "Kuaishou Kling", ["kling", "kuaishou", "\u53EF\u7075", "\u5FEB\u624B"]),
-  meta("kunlun-tiangong", "\u6606\u4ED1\u5929\u5DE5", "Kunlun Tiangong", ["tiangong", "\u5929\u5DE5", "kunlun", "\u6606\u4ED1"]),
-  meta("lm-studio", "LM Studio", "LM Studio", ["lmstudio"]),
-  meta("luma-ai", "Luma AI", "Luma AI", ["luma", "dream-machine"]),
-  meta("meituan-longcat", "\u7F8E\u56E2 LongCat", "Meituan LongCat", ["longcat", "meituan", "\u7F8E\u56E2"]),
-  meta("meta-llama", "Meta Llama", "Meta Llama", ["llama", "meta"]),
-  meta("microsoft-copilot", "Microsoft Copilot", "Microsoft Copilot", ["microsoft", "ms-copilot"]),
-  meta("midjourney", "Midjourney", "Midjourney", ["mj"]),
-  meta("minimax", "MiniMax", "MiniMax", ["\u6D77\u87BA"]),
-  meta("mistral-ai", "Mistral AI", "Mistral AI", ["mistral"]),
-  meta("moonshot-kimi", "\u6708\u4E4B\u6697\u9762 Kimi", "Moonshot Kimi", ["kimi", "moonshot", "\u6708\u4E4B\u6697\u9762"]),
-  meta("nousresearch-hermes", "Nous Hermes", "Nous Research Hermes", ["nous", "hermes"]),
-  meta("nvidia", "NVIDIA \u82F1\u4F1F\u8FBE", "NVIDIA", ["nim", "\u82F1\u4F1F\u8FBE"]),
-  meta("ollama", "Ollama", "Ollama", []),
-  meta("openai-gpt", "OpenAI GPT", "OpenAI GPT", ["gpt", "chatgpt", "openai"]),
-  meta("openai-sora", "OpenAI Sora", "OpenAI Sora", ["sora"]),
-  meta("perplexity", "Perplexity", "Perplexity", []),
-  meta("pika", "Pika", "Pika", []),
-  meta("pixverse", "PixVerse", "PixVerse", []),
-  meta("replicate", "Replicate", "Replicate", []),
-  meta("runway", "Runway", "Runway", ["gen-3"]),
-  meta("salesforce-einstein", "Salesforce Einstein", "Salesforce Einstein", ["einstein", "salesforce"]),
-  meta("sambanova", "SambaNova", "SambaNova", []),
-  meta("sensetime-sensenova", "\u5546\u6C64 SenseNova", "SenseTime SenseNova", ["sensetime", "sensenova", "\u5546\u6C64"]),
-  meta("shanghaiai-lab-internlm", "\u4E66\u751F InternLM", "Shanghai AI Lab InternLM", ["internlm", "\u4E66\u751F", "shanghai"]),
-  meta("shengshu-vidu", "\u751F\u6570 Vidu", "Shengshu Vidu", ["vidu", "shengshu", "\u751F\u6570"]),
-  meta("stability-ai", "Stability AI", "Stability AI", ["stability", "sd", "stable-diffusion"]),
-  meta("stepfun-step", "\u9636\u8DC3\u661F\u8FB0 Step", "StepFun Step", ["stepfun", "step", "\u9636\u8DC3"]),
-  meta("suno", "Suno", "Suno", []),
-  meta("tencent-hunyuan", "\u817E\u8BAF\u6DF7\u5143", "Tencent Hunyuan", ["hunyuan", "\u6DF7\u5143"]),
-  meta("tencent", "\u817E\u8BAF", "Tencent", []),
-  meta("together-ai", "Together AI", "Together AI", ["together"]),
-  meta("vivo-bluelm", "vivo \u84DD\u5FC3", "vivo BlueLM", ["vivo", "bluelm", "\u84DD\u5FC3"]),
-  meta("volcengine", "\u706B\u5C71\u5F15\u64CE", "Volcengine", ["\u706B\u5C71", "ark"]),
-  meta("xai-grok", "xAI Grok", "xAI Grok", ["grok", "xai"]),
-  meta("xiaomi-mimo", "\u5C0F\u7C73 MiMo", "Xiaomi MiMo", ["xiaomi", "mimo", "\u5C0F\u7C73"]),
-  meta("zhipu-glm", "\u667A\u8C31 GLM", "Zhipu GLM", ["zhipu", "glm", "\u667A\u8C31", "bigmodel", "chatglm"])
-];
-var VENDOR_ICON_BY_KEY = new Map(VENDOR_ICON_LIST.map((item) => [item.key, item]));
-var BUILTIN_TOKEN_PREFIX = "builtin:";
-var UPLOAD_TOKEN_PREFIX = "upload:";
-var UPLOAD_FILE_RE = /^[A-Za-z0-9_-]+\.png$/;
-function parseIconToken(value) {
-  const text2 = value?.trim();
-  if (!text2)
-    return null;
-  if (text2.startsWith(UPLOAD_TOKEN_PREFIX)) {
-    const file2 = text2.slice(UPLOAD_TOKEN_PREFIX.length);
-    return UPLOAD_FILE_RE.test(file2) ? { kind: "upload", file: file2 } : null;
-  }
-  const key = text2.startsWith(BUILTIN_TOKEN_PREFIX) ? text2.slice(BUILTIN_TOKEN_PREFIX.length) : text2;
-  return key ? { kind: "builtin", key } : null;
-}
-function isUploadIconToken(icon) {
-  return parseIconToken(icon)?.kind === "upload";
-}
-
-// packages/shared/dist/prompt/prompt-settings.js
-var PROMPT_SETTINGS_SCHEMA_VERSION = 3;
-var SKILL_PROMPT_TYPE_IDS = [
-  "storyboard_media_prompt_v1"
-];
-function createDefaultPromptSettings() {
-  return {
-    schema_version: PROMPT_SETTINGS_SCHEMA_VERSION,
-    defaults: { ...CATALOG_DEFAULTS },
-    userTemplates: [],
-    skillBindings: createDefaultSkillBindings(),
-    userSkillRoots: {},
-    storyboardPipelineOptions: {}
-  };
-}
-function normalizeStoryboardPipelineOptions(raw2) {
-  if (!raw2)
-    return {};
-  const modes = raw2.allowed_generation_modes;
-  if (!modes?.length)
-    return {};
-  const allowed2 = new Set(SHOT_PIPELINE_MODES);
-  const filtered = modes.filter((m) => allowed2.has(m));
-  const unique = [...new Set(filtered)];
-  if (!unique.length)
-    return {};
-  return { allowed_generation_modes: unique };
-}
-function validateUserTemplateSlots(_body, _template) {
-}
-function validateUserReferenceBody(_referenceBody, _template) {
-}
-function validateUserBody(body, template) {
-  validateUserTemplateSlots(body, template);
-}
-function normalizeLayoutTemplateId(layoutTemplateId, promptTypeId) {
-  if (isAssetImagePromptType(promptTypeId)) {
-    return normalizeAssetLayoutTemplateId(layoutTemplateId, promptTypeId);
-  }
-  const id = layoutTemplateId?.trim();
-  if (!id)
-    return void 0;
-  if (!catalogTemplateIdSet().has(id)) {
-    console.warn(`[prompts] \u5FFD\u7565\u65E0\u6548 layoutTemplateId=${id}\uFF08\u7C7B\u578B ${promptTypeId}\uFF09`);
-    return void 0;
-  }
-  return id;
-}
-function normalizeUserTemplate(raw2) {
-  if (!raw2.id?.trim() || !raw2.promptTypeId?.trim())
-    return null;
-  if (isSkillComposedPromptType(raw2.promptTypeId.trim())) {
-    return null;
-  }
-  if (catalogTemplateIdSet().has(raw2.id.trim())) {
-    console.warn(`[prompts] \u5FFD\u7565\u4E0E catalog \u51B2\u7A81\u7684\u7528\u6237\u6A21\u677F id=${raw2.id}`);
-    return null;
-  }
-  const body = raw2.body ?? "";
-  const referenceBody = raw2.referenceBody?.trim() || void 0;
-  const promptTypeId = raw2.promptTypeId.trim();
-  if (isStoryboardScriptPipelineStep(promptTypeId) && !raw2.pipelineBundleId?.trim()) {
-    console.warn(`[prompts] \u5FFD\u7565\u65E0 pipelineBundleId \u7684\u5206\u955C pipeline \u6A21\u677F id=${raw2.id}`);
-    return null;
-  }
-  const tpl = {
-    id: raw2.id.trim(),
-    promptTypeId,
-    name: raw2.name?.trim() || raw2.id.trim(),
-    builtin: false,
-    body,
-    referenceBody,
-    layoutTemplateId: normalizeLayoutTemplateId(raw2.layoutTemplateId, promptTypeId)
-  };
-  try {
-    validateUserBody(body, tpl);
-    validateUserReferenceBody(referenceBody, tpl);
-  } catch (e) {
-    console.warn(`[prompts] \u5FFD\u7565\u65E0\u6548\u7528\u6237\u6A21\u677F ${raw2.id}:`, e);
-    return null;
-  }
-  return {
-    id: tpl.id,
-    promptTypeId: tpl.promptTypeId,
-    name: tpl.name,
-    body: tpl.body,
-    ...referenceBody ? { referenceBody } : {},
-    layoutTemplateId: tpl.layoutTemplateId,
-    ...raw2.pipelineBundleId?.trim() ? { pipelineBundleId: raw2.pipelineBundleId.trim() } : {}
-  };
-}
-function isValidTemplateRef(templateId, promptTypeId, effective) {
-  return effective.some((t) => t.id === templateId && t.promptTypeId === promptTypeId);
-}
-function normalizeSkillBindings(raw2) {
-  const defaults = createDefaultSkillBindings();
-  const out = { ...defaults };
-  for (const typeId of SKILL_PROMPT_TYPE_IDS) {
-    const binding = raw2?.skillBindings?.[typeId];
-    if (!binding?.skillSlug?.trim())
-      continue;
-    const source = binding.source === "user" ? "user" : "builtin";
-    const slug = binding.skillSlug.trim();
-    out[typeId] = {
-      skillSlug: slug,
-      source,
-      userSkillRootId: binding.userSkillRootId?.trim() || void 0
-    };
-  }
-  return out;
-}
-function normalizeUserSkillRoots(raw2) {
-  const out = {};
-  for (const [id, meta4] of Object.entries(raw2?.userSkillRoots ?? {})) {
-    const rootId = id.trim();
-    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(rootId))
-      continue;
-    if (!meta4?.skillSlug?.trim())
-      continue;
-    out[rootId] = {
-      skillSlug: meta4.skillSlug.trim(),
-      name: meta4.name?.trim() || rootId,
-      importedAt: meta4.importedAt?.trim() || (/* @__PURE__ */ new Date()).toISOString(),
-      ...meta4.source === "server" || meta4.source === "local" ? { source: meta4.source } : {},
-      ...typeof meta4.enabled === "boolean" ? { enabled: meta4.enabled } : {},
-      ...Array.isArray(meta4.agents) ? { agents: normalizeSkillAgents(meta4.agents) } : {},
-      ...typeof meta4.icon === "string" && isUploadIconToken(meta4.icon) ? { icon: meta4.icon.trim() } : {},
-      ...typeof meta4.registry?.id === "string" && typeof meta4.registry.version === "string" ? {
-        registry: {
-          id: meta4.registry.id,
-          version: meta4.registry.version,
-          ...typeof meta4.registry.hash === "string" ? { hash: meta4.registry.hash } : {}
-        }
-      } : {}
-    };
-  }
-  return out;
-}
-function normalizeDefaults(rawDefaults, effective) {
-  const defaults = { ...CATALOG_DEFAULTS };
-  if (rawDefaults) {
-    for (const [typeId, templateId] of Object.entries(rawDefaults)) {
-      if (isSkillComposedPromptType(typeId))
-        continue;
-      if (templateId?.trim() && isValidTemplateRef(templateId.trim(), typeId, effective)) {
-        defaults[typeId] = templateId.trim();
-      }
-    }
-  }
-  for (const typeId of Object.keys(CATALOG_DEFAULTS)) {
-    if (isSkillComposedPromptType(typeId)) {
-      delete defaults[typeId];
-      continue;
-    }
-    const defId = defaults[typeId];
-    if (!defId || !isValidTemplateRef(defId, typeId, effective)) {
-      defaults[typeId] = CATALOG_DEFAULTS[typeId];
-    }
-  }
-  return defaults;
-}
-function normalizePromptSettings(raw2) {
-  if (!raw2) {
-    return createDefaultPromptSettings();
-  }
-  const schemaVersion = raw2.schema_version;
-  if (schemaVersion !== PROMPT_SETTINGS_SCHEMA_VERSION) {
-    return createDefaultPromptSettings();
-  }
-  const source = raw2;
-  const catalog = listCatalogTemplates();
-  const userTemplates = [];
-  const seenUserIds = /* @__PURE__ */ new Set();
-  for (const t of source.userTemplates ?? []) {
-    const normalized = normalizeUserTemplate(t);
-    if (!normalized || seenUserIds.has(normalized.id))
-      continue;
-    seenUserIds.add(normalized.id);
-    userTemplates.push(normalized);
-  }
-  const effective = [...catalog, ...userTemplates.map(storedToEffective)];
-  const defaults = normalizeDefaults(source.defaults, effective);
-  const base = {
-    schema_version: PROMPT_SETTINGS_SCHEMA_VERSION,
-    defaults,
-    userTemplates,
-    skillBindings: normalizeSkillBindings(source),
-    userSkillRoots: normalizeUserSkillRoots(source),
-    storyboardPipelineOptions: normalizeStoryboardPipelineOptions(source.storyboardPipelineOptions),
-    storyboardPipelineBundles: source.storyboardPipelineBundles
-  };
-  return normalizePipelineBundles(base);
-}
-function storedToEffective(st) {
-  return {
-    id: st.id,
-    promptTypeId: st.promptTypeId,
-    name: st.name,
-    builtin: false,
-    body: st.body,
-    referenceBody: st.referenceBody,
-    layoutTemplateId: st.layoutTemplateId
-  };
-}
-function listEffectiveTemplates(settings) {
-  const normalized = normalizePromptSettings(settings);
-  return [...listCatalogTemplates(), ...normalized.userTemplates.map(storedToEffective)];
-}
-function listTemplatesForType(promptTypeId, settings) {
-  if (isSkillComposedPromptType(promptTypeId))
-    return [];
-  return listEffectiveTemplates(settings).filter((t) => t.promptTypeId === promptTypeId);
-}
-function resolveTemplateId(promptTypeId, settings, explicitTemplateId) {
-  if (isSkillComposedPromptType(promptTypeId)) {
-    return promptTypeId;
-  }
-  const normalized = normalizePromptSettings(settings);
-  const templates = listTemplatesForType(promptTypeId, normalized);
-  if (explicitTemplateId) {
-    const hit = templates.find((t) => t.id === explicitTemplateId);
-    if (hit)
-      return hit.id;
-  }
-  const fromDefault = normalized.defaults[promptTypeId];
-  if (fromDefault && templates.some((t) => t.id === fromDefault)) {
-    return fromDefault;
-  }
-  const entry = getCatalogEntry(promptTypeId);
-  if (entry && templates.some((t) => t.id === entry.defaultTemplateId)) {
-    return entry.defaultTemplateId;
-  }
-  const any2 = templates[0];
-  if (any2)
-    return any2.id;
-  throw new PromptComposeError(`\u672A\u627E\u5230\u63D0\u793A\u8BCD\u7C7B\u578B ${promptTypeId} \u7684\u53EF\u7528\u6A21\u677F`);
-}
-
-// packages/shared/dist/project-media-defaults.js
-var PROJECT_MEDIA_DEFAULT_FIELDS = [
-  { key: "characters", label: "\u4EBA\u7269", category: "image_character", defaultAspect: "16:9" },
-  { key: "scenes", label: "\u573A\u666F", category: "image_scene", defaultAspect: "16:9" },
-  { key: "props", label: "\u9053\u5177", category: "image_prop", defaultAspect: "4:3" },
-  { key: "storyboard", label: "\u5206\u955C\u56FE", category: "image_storyboard", defaultAspect: "9:16" },
-  { key: "video", label: "\u89C6\u9891", defaultAspect: "9:16" }
-];
-function defaultTemplateIdForCategory(category) {
-  const entry = getMediaEntry(category);
-  if (!entry?.defaultTemplateId) {
-    throw new Error(`\u672A\u627E\u5230\u5A92\u4F53\u7C7B\u522B ${category} \u7684\u9ED8\u8BA4\u6A21\u677F`);
-  }
-  return entry.defaultTemplateId;
-}
-function defaultMediaItemForKey(key, prompts) {
-  const field = PROJECT_MEDIA_DEFAULT_FIELDS.find((f) => f.key === key);
-  if (!field)
-    throw new Error(`\u672A\u77E5\u7684\u5A92\u4F53\u9ED8\u8BA4\u952E: ${key}`);
-  if (key === "video") {
-    return {
-      resolution: "720p"
-    };
-  }
-  const category = field.category;
-  if (!category)
-    throw new Error(`\u5A92\u4F53\u9ED8\u8BA4\u952E ${key} \u7F3A\u5C11 catalog category`);
-  if (key === "storyboard") {
-    return {
-      count: 1,
-      default_pipeline_mode: "storyboard_grid"
-    };
-  }
-  const promptTemplateId = prompts && isAssetImageMediaCategory(category) ? resolveTemplateId(category, prompts) : defaultTemplateIdForCategory(category);
-  return {
-    promptTemplateId,
-    aspectRatio: field.defaultAspect,
-    count: 1
-  };
-}
-function mergeProjectMediaDefaults(partial2, prompts) {
-  const out = {};
-  for (const field of PROJECT_MEDIA_DEFAULT_FIELDS) {
-    const merged = {
-      ...defaultMediaItemForKey(field.key, prompts),
-      ...partial2?.[field.key] ?? {}
-    };
-    out[field.key] = merged;
-  }
-  return out;
-}
-
-// packages/shared/dist/edit/color-utils.js
-var HEX_COLOR_RE = /^#[0-9A-Fa-f]{6}$/;
-function normalizeHexColor(color, fallback) {
-  const trimmed = color?.trim() || fallback;
-  return HEX_COLOR_RE.test(trimmed) ? trimmed.toUpperCase() : fallback;
-}
-
-// packages/shared/dist/utils/math.js
-function clamp(value, min, max2) {
-  return Math.min(max2, Math.max(min, value));
-}
-
-// packages/shared/dist/edit/clip-defaults.js
-var CLIP_OPACITY_MIN = 0;
-var CLIP_OPACITY_MAX = 1;
-var CLIP_ROTATION_MIN = -180;
-var CLIP_ROTATION_MAX = 180;
-var CLIP_CORNER_RADIUS_MIN = 0;
-var CLIP_CORNER_RADIUS_MAX = 120;
-var CLIP_STROKE_WIDTH_MIN = 0;
-var CLIP_STROKE_WIDTH_MAX = 20;
-var CLIP_SHADOW_BLUR_MIN = 0;
-var CLIP_SHADOW_BLUR_MAX = 100;
-var CLIP_SHADOW_DISTANCE_MIN = 0;
-var CLIP_SHADOW_DISTANCE_MAX = 50;
-var CLIP_BG_PCT_MIN = 0;
-var CLIP_BG_PCT_MAX = 100;
-function defaultStrokeStyle() {
-  return { enabled: false, color: "#FFFFFF", width: 2, opacity: 1 };
-}
-function defaultShadowStyle() {
-  return { enabled: false, color: "#000000", opacity: 0.5, blur: 4, distance: 2, angle_deg: 45 };
-}
-function defaultBackgroundStyle() {
-  return {
-    enabled: false,
-    color: "#000000",
-    opacity: 1,
-    round_radius_pct: 0,
-    height_pct: 0,
-    width_pct: 0,
-    offset_x_pct: 50,
-    offset_y_pct: 50
-  };
-}
-function defaultLayerAppearance(includeBackground = false) {
-  const appearance = {
-    corner_radius: 0,
-    stroke: defaultStrokeStyle(),
-    shadow: defaultShadowStyle()
-  };
-  if (includeBackground) {
-    appearance.background = defaultBackgroundStyle();
-  }
-  return appearance;
-}
-function normalizeStrokeStyle(input2) {
-  const base = defaultStrokeStyle();
-  if (!input2)
-    return base;
-  return {
-    enabled: input2.enabled ?? base.enabled,
-    color: normalizeHexColor(input2.color, base.color),
-    width: clamp(input2.width ?? base.width, CLIP_STROKE_WIDTH_MIN, CLIP_STROKE_WIDTH_MAX),
-    opacity: clamp(input2.opacity ?? base.opacity, CLIP_OPACITY_MIN, CLIP_OPACITY_MAX)
-  };
-}
-function normalizeShadowStyle(input2) {
-  const base = defaultShadowStyle();
-  if (!input2)
-    return base;
-  return {
-    enabled: input2.enabled ?? base.enabled,
-    color: normalizeHexColor(input2.color, base.color),
-    opacity: clamp(input2.opacity ?? base.opacity, CLIP_OPACITY_MIN, CLIP_OPACITY_MAX),
-    blur: clamp(input2.blur ?? base.blur, CLIP_SHADOW_BLUR_MIN, CLIP_SHADOW_BLUR_MAX),
-    distance: clamp(input2.distance ?? base.distance, CLIP_SHADOW_DISTANCE_MIN, CLIP_SHADOW_DISTANCE_MAX),
-    angle_deg: clamp(input2.angle_deg ?? base.angle_deg, CLIP_ROTATION_MIN, CLIP_ROTATION_MAX)
-  };
-}
-function clampBgPct(value, fallback) {
-  return clamp(value ?? fallback, CLIP_BG_PCT_MIN, CLIP_BG_PCT_MAX);
-}
-function normalizeBackgroundStyle(input2) {
-  const base = defaultBackgroundStyle();
-  if (!input2)
-    return base;
-  return {
-    enabled: input2.enabled ?? base.enabled,
-    color: normalizeHexColor(input2.color, base.color),
-    opacity: clamp(input2.opacity ?? base.opacity, CLIP_OPACITY_MIN, CLIP_OPACITY_MAX),
-    round_radius_pct: clampBgPct(input2.round_radius_pct, base.round_radius_pct),
-    height_pct: clampBgPct(input2.height_pct, base.height_pct),
-    width_pct: clampBgPct(input2.width_pct, base.width_pct),
-    offset_x_pct: clampBgPct(input2.offset_x_pct, base.offset_x_pct),
-    offset_y_pct: clampBgPct(input2.offset_y_pct, base.offset_y_pct)
-  };
-}
-function normalizeLayerAppearance(input2, includeBackground = false) {
-  const base = defaultLayerAppearance(includeBackground);
-  if (!input2)
-    return base;
-  const next = {
-    corner_radius: clamp(input2.corner_radius ?? base.corner_radius, CLIP_CORNER_RADIUS_MIN, CLIP_CORNER_RADIUS_MAX),
-    stroke: normalizeStrokeStyle(input2.stroke ?? base.stroke),
-    shadow: normalizeShadowStyle(input2.shadow ?? base.shadow)
-  };
-  if (includeBackground || input2.background) {
-    next.background = normalizeBackgroundStyle(input2.background ?? base.background);
-  }
-  return next;
-}
-
-// packages/shared/dist/media/project-visual-aspect.js
-function resolveMediaDefaultAspectOverride(key, project) {
-  const md = mergeProjectMediaDefaults(project.settings.mediaDefaults);
-  const aspect = md[key]?.aspectRatio?.trim();
-  return aspect || void 0;
-}
-function resolveStoryboardOutputAspect(element, project) {
-  const fromElement = element?.image_gen?.aspect_ratio?.trim();
-  if (fromElement)
-    return fromElement;
-  const fromMediaDefaults = resolveMediaDefaultAspectOverride("storyboard", project);
-  if (fromMediaDefaults)
-    return fromMediaDefaults;
-  return resolveProjectAspectRatio(project);
-}
-
-// packages/shared/dist/autodl/autodl-h3-resolutions.js
-var AUTODL_H3_MAX_DURATION_STD = 10;
-var AUTODL_H3_MAX_DURATION_EXT = 15;
-function buildDurationRange(max2) {
-  return Array.from({ length: max2 }, (_, i) => i + 1);
-}
-var AUTODL_H3_DURATIONS_STD = buildDurationRange(AUTODL_H3_MAX_DURATION_STD);
-var AUTODL_H3_DURATIONS_EXT = buildDurationRange(AUTODL_H3_MAX_DURATION_EXT);
-var DEFAULT_AUTODL_H3_WORKFLOW_IDS = {
-  text: "minimax_h3_lightx2v_no_pic",
-  first_last: "minimax_h3_lightx2v",
-  multi_ref: "minimax_h3_lightx2v_v5_15s",
-  image_audio: "minimax_h3_zm_u24"
-};
-var AUTODL_H3_MODEL_TEXT = DEFAULT_AUTODL_H3_WORKFLOW_IDS.text;
-var AUTODL_H3_MODEL_FIRST_LAST = DEFAULT_AUTODL_H3_WORKFLOW_IDS.first_last;
-var AUTODL_H3_MODEL_MULTI_REF = DEFAULT_AUTODL_H3_WORKFLOW_IDS.multi_ref;
-var AUTODL_H3_MODEL_IMAGE_AUDIO = DEFAULT_AUTODL_H3_WORKFLOW_IDS.image_audio;
-
-// packages/shared/dist/edit/text-canvas-metrics.js
-function resolveProjectAspectRatio(project) {
-  return project?.settings?.aspectRatio?.trim() || "9:16";
-}
-
-// packages/shared/dist/storyboard-grid/resolve-grid-layout.js
-var GRID_CELL_COUNT_MIN = 1;
-var GRID_CELL_COUNT_MAX = 25;
-var DEFAULT_GRID_CELL_COUNT = 6;
-function clampGridCellCount(raw2) {
-  const n = Math.floor(Number(raw2));
-  if (!Number.isFinite(n))
-    return DEFAULT_GRID_CELL_COUNT;
-  return Math.min(GRID_CELL_COUNT_MAX, Math.max(GRID_CELL_COUNT_MIN, n));
-}
-function resolveGridLayout(cellCount) {
-  const n = clampGridCellCount(cellCount);
-  const cols = Math.ceil(Math.sqrt(n));
-  const rows = Math.ceil(n / cols);
-  return { rows, cols, cellCount: n };
-}
-function resolveGridLayoutFromElement(imageGen, project, element) {
-  if (project) {
-    const stub = element ?? (imageGen ? { id: "", image_gen: imageGen } : void 0);
-    const policy = resolveGridLayoutPolicyForElement(stub, project, imageGen?.grid_cell_count);
-    const persisted2 = imageGen?.grid_layout;
-    const cellCount2 = policy.cellCount;
-    if (persisted2 && persisted2.rows > 0 && persisted2.cols > 0 && persisted2.rows === policy.rows && persisted2.cols === policy.cols && persisted2.rows * persisted2.cols >= cellCount2) {
-      return { rows: persisted2.rows, cols: persisted2.cols, cellCount: cellCount2 };
-    }
-    return {
-      rows: policy.rows,
-      cols: policy.cols,
-      cellCount: cellCount2
-    };
-  }
-  const persisted = imageGen?.grid_layout;
-  const cellCount = clampGridCellCount(imageGen?.grid_cell_count);
-  if (persisted && persisted.rows > 0 && persisted.cols > 0 && persisted.rows * persisted.cols >= cellCount) {
-    return { rows: persisted.rows, cols: persisted.cols, cellCount };
-  }
-  return resolveGridLayout(cellCount);
-}
-function buildGridLayoutPhrase(layout) {
-  return `${layout.rows}\u884C\xD7${layout.cols}\u5217${layout.cellCount}\u683C\u5206\u955C\u56FE`;
-}
-var ROW_LABELS = ["\u4E0A", "\u4E2D\u4E0A", "\u4E2D", "\u4E2D\u4E0B", "\u4E0B"];
-var COL_LABELS = ["\u5DE6", "\u4E2D\u5DE6", "\u4E2D", "\u4E2D\u53F3", "\u53F3"];
-function rowLabel(index, totalRows) {
-  if (totalRows === 1)
-    return "";
-  if (totalRows === 2)
-    return index === 0 ? "\u4E0A" : "\u4E0B";
-  if (totalRows <= ROW_LABELS.length)
-    return ROW_LABELS[index] ?? `${index + 1}`;
-  return `\u7B2C${index + 1}\u884C`;
-}
-function colLabel(index, totalCols) {
-  if (totalCols === 1)
-    return "";
-  if (totalCols === 2)
-    return index === 0 ? "\u5DE6" : "\u53F3";
-  if (totalCols <= COL_LABELS.length)
-    return COL_LABELS[index] ?? `${index + 1}`;
-  return `\u7B2C${index + 1}\u5217`;
-}
-function buildGridCellLabel(index, layout) {
-  const i = index - 1;
-  const row = Math.floor(i / layout.cols);
-  const col = i % layout.cols;
-  const r = rowLabel(row, layout.rows);
-  const c = colLabel(col, layout.cols);
-  if (r && c)
-    return `${r}${c}\u683C`;
-  if (r)
-    return `${r}\u683C`;
-  if (c)
-    return `${c}\u683C`;
-  return `\u683C${index}`;
-}
-function buildGridCellIndexLegend(layout) {
-  const parts = [];
-  for (let i = 1; i <= layout.cellCount; i++) {
-    parts.push(`\u683C${i}=${buildGridCellLabel(i, layout)}`);
-  }
-  return `${parts.join("  ")}\uFF08${buildGridLayoutPhrase(layout)}\uFF0C\u884C\u4F18\u5148\u7F16\u53F7\uFF09`;
-}
-
-// packages/shared/dist/storyboard-grid/layout-policy.js
-var PORTRAIT_LAYOUT_TABLE = [
-  { capacity: 2, rows: 1, cols: 2, canvasAspect: "1:1" },
-  { capacity: 3, rows: 1, cols: 3, canvasAspect: "3:4" },
-  { capacity: 4, rows: 2, cols: 2, canvasAspect: "9:16" },
-  { capacity: 6, rows: 2, cols: 3, canvasAspect: "4:5" },
-  { capacity: 8, rows: 2, cols: 4, canvasAspect: "5:4" },
-  { capacity: 9, rows: 3, cols: 3, canvasAspect: "9:16" },
-  { capacity: 10, rows: 2, cols: 5, canvasAspect: "5:4" },
-  { capacity: 12, rows: 3, cols: 4, canvasAspect: "3:4" },
-  { capacity: 15, rows: 3, cols: 5, canvasAspect: "1:1" },
-  { capacity: 16, rows: 4, cols: 4, canvasAspect: "9:16" },
-  { capacity: 20, rows: 4, cols: 5, canvasAspect: "4:5" },
-  { capacity: 25, rows: 5, cols: 5, canvasAspect: "9:16" }
-];
-var LANDSCAPE_LAYOUT_TABLE = [
-  { capacity: 2, rows: 2, cols: 1, canvasAspect: "1:1" },
-  { capacity: 3, rows: 1, cols: 3, canvasAspect: "16:9" },
-  { capacity: 4, rows: 2, cols: 2, canvasAspect: "16:9" },
-  { capacity: 6, rows: 2, cols: 3, canvasAspect: "5:4" },
-  { capacity: 8, rows: 2, cols: 4, canvasAspect: "4:5" },
-  { capacity: 9, rows: 3, cols: 3, canvasAspect: "16:9" },
-  { capacity: 10, rows: 2, cols: 5, canvasAspect: "16:9" },
-  { capacity: 12, rows: 3, cols: 4, canvasAspect: "4:3" },
-  { capacity: 15, rows: 3, cols: 5, canvasAspect: "5:4" },
-  { capacity: 16, rows: 4, cols: 4, canvasAspect: "16:9" },
-  { capacity: 20, rows: 4, cols: 5, canvasAspect: "5:4" },
-  { capacity: 25, rows: 5, cols: 5, canvasAspect: "16:9" }
-];
-var STANDARD_CAPACITIES = PORTRAIT_LAYOUT_TABLE.map((e) => e.capacity);
-function parseAspectRatioNumber(value) {
-  const m = /^(\d+(?:\.\d+)?):(\d+(?:\.\d+)?)$/.exec(value?.trim() ?? "");
-  if (!m)
-    return void 0;
-  const w = Number(m[1]);
-  const h = Number(m[2]);
-  if (!Number.isFinite(w) || !Number.isFinite(h) || h <= 0)
-    return void 0;
-  return w / h;
-}
-function resolveGridOrientation(cellAspect) {
-  const ratio = parseAspectRatioNumber(cellAspect);
-  if (ratio === void 0)
-    return "portrait";
-  return ratio >= 1 ? "landscape" : "portrait";
-}
-function resolveStandardFrameCapacity(cellCount) {
-  const n = clampGridCellCount(cellCount);
-  if (n <= 1)
-    return 1;
-  for (const cap of STANDARD_CAPACITIES) {
-    if (cap >= n)
-      return cap;
-  }
-  return 25;
-}
-function layoutTableForOrientation(orientation) {
-  return orientation === "landscape" ? LANDSCAPE_LAYOUT_TABLE : PORTRAIT_LAYOUT_TABLE;
-}
-function findTableEntry(tableCapacity, orientation) {
-  if (tableCapacity <= 1)
-    return void 0;
-  return layoutTableForOrientation(orientation).find((e) => e.capacity === tableCapacity);
-}
-function resolveGridLayoutPolicy(cellCount, orientation, cellAspect) {
-  const n = clampGridCellCount(cellCount);
-  const tableCapacity = resolveStandardFrameCapacity(n);
-  if (tableCapacity <= 1) {
-    return {
-      rows: 1,
-      cols: 1,
-      cellCount: n,
-      tableCapacity: 1,
-      canvasAspectRatio: cellAspect,
-      cellAspectRatio: cellAspect,
-      orientation
-    };
-  }
-  const entry = findTableEntry(tableCapacity, orientation);
-  if (!entry) {
-    throw new Error(`\u5BAB\u683C\u5E03\u5C40\u67E5\u8868\u5931\u8D25\uFF1AcellCount=${n} tableCapacity=${tableCapacity} orientation=${orientation}`);
-  }
-  return {
-    rows: entry.rows,
-    cols: entry.cols,
-    cellCount: n,
-    tableCapacity: entry.capacity,
-    canvasAspectRatio: entry.canvasAspect,
-    cellAspectRatio: cellAspect,
-    orientation
-  };
-}
-function resolveGridCellAspectForElement(element, project) {
-  return resolveStoryboardOutputAspect(element, project);
-}
-function resolveGridLayoutPolicyForElement(element, project, cellCount) {
-  const n = clampGridCellCount(cellCount ?? element?.image_gen?.grid_cell_count);
-  const cellAspect = resolveGridCellAspectForElement(element, project);
-  const orientation = resolveGridOrientation(cellAspect);
-  return resolveGridLayoutPolicy(n, orientation, cellAspect);
-}
-
-// packages/shared/dist/storyboard/single-primary/constants.js
-var SINGLE_PRIMARY_IMAGE_SOURCE = "single_primary";
-
-// packages/shared/dist/storyboard-grid/constants.js
-var GRID_COMPOSITE_SOURCE = "grid_composite";
-
-// packages/shared/dist/first-last-frame/constants.js
-var FIRST_LAST_IMAGE_SOURCE_START = "first_last_start";
-var FIRST_LAST_IMAGE_SOURCE_END = "first_last_end";
-
-// packages/shared/dist/storyboard/storyboard-slot-labels.js
-var IMAGE_SOURCE_SLOT_LABELS = {
-  [GRID_COMPOSITE_SOURCE]: "\u5BAB\u683C\u5408\u6210\u56FE",
-  [FIRST_LAST_IMAGE_SOURCE_START]: "\u9996\u5E27",
-  [FIRST_LAST_IMAGE_SOURCE_END]: "\u5C3E\u5E27",
-  [SINGLE_PRIMARY_IMAGE_SOURCE]: "\u4E3B\u56FE",
-  generated: "\u5019\u9009",
-  upload: "\u672C\u5730",
-  ref: "\u53C2\u8003"
-};
-
-// packages/shared/dist/ai-music/types.js
-var AI_MUSIC_VARIANT_TOTAL = 2;
-var AI_MUSIC_META_SCHEMA_VERSION = 2;
-var STUDIO_SUNO_AUDIO_URL_PREFIX = "studio-suno-audio://";
-function toStudioSunoAudioPlaybackUrl(assetId) {
-  const id = assetId.trim();
-  if (!id)
-    return "";
-  return `${STUDIO_SUNO_AUDIO_URL_PREFIX}${encodeURIComponent(id)}`;
-}
-function isAiMusicPhasePlayable(phase) {
-  return phase === "preview" || phase === "persisting" || phase === "done";
-}
-
-// packages/shared/dist/ai-music/meta.js
-var META_KEY = "ai_music";
-function isRecord2(v) {
-  return typeof v === "object" && v !== null;
-}
-function parseSubmitSnapshot(raw2) {
-  if (!isRecord2(raw2))
-    return null;
-  const custom_mode = raw2.custom_mode;
-  const make_instrumental = raw2.make_instrumental;
-  const prompt = raw2.prompt;
-  const title = raw2.title;
-  const style_tag_ids = raw2.style_tag_ids;
-  if (custom_mode !== 0 && custom_mode !== 1)
-    return null;
-  if (make_instrumental !== 0 && make_instrumental !== 1)
-    return null;
-  if (typeof prompt !== "string")
-    return null;
-  if (typeof title !== "string")
-    return null;
-  if (!Array.isArray(style_tag_ids) || !style_tag_ids.every((id) => typeof id === "string")) {
-    return null;
-  }
-  const snapshot3 = {
-    custom_mode,
-    make_instrumental,
-    prompt,
-    title,
-    style_tag_ids: [...style_tag_ids]
-  };
-  if (typeof raw2.mv === "string" && raw2.mv.trim())
-    snapshot3.mv = raw2.mv.trim();
-  if (typeof raw2.lyrics === "string" && raw2.lyrics.trim())
-    snapshot3.lyrics = raw2.lyrics.trim();
-  return snapshot3;
-}
-var VALID_PHASES = /* @__PURE__ */ new Set([
-  "pending",
-  "polling",
-  "preview",
-  "persisting",
-  "done",
-  "failed",
-  "cancelled"
-]);
-var LEGACY_STATUSES = /* @__PURE__ */ new Set(["pending", "running", "done", "failed"]);
-function legacyStatusToPhase(status) {
-  switch (status) {
-    case "pending":
-      return "pending";
-    case "running":
-      return "polling";
-    case "done":
-      return "done";
-    case "failed":
-      return "failed";
-    default:
-      return "pending";
-  }
-}
-function parseLegacyAiMusicVariantMeta(raw2) {
-  if (!isRecord2(raw2))
-    return null;
-  if (raw2.schema_version === AI_MUSIC_META_SCHEMA_VERSION)
-    return null;
-  if (typeof raw2.phase === "string" && VALID_PHASES.has(raw2.phase))
-    return null;
-  const status = raw2.status;
-  if (typeof status !== "string" || !LEGACY_STATUSES.has(status))
-    return null;
-  const submit = parseSubmitSnapshot(raw2.submit);
-  if (!submit)
-    return null;
-  const batch_id = typeof raw2.batch_id === "string" && raw2.batch_id.trim() ? raw2.batch_id.trim() : "";
-  const variant_index = raw2.variant_index;
-  const variantIndex = variant_index === 1 ? 1 : 0;
-  const meta4 = {
-    schema_version: AI_MUSIC_META_SCHEMA_VERSION,
-    phase: legacyStatusToPhase(status),
-    batch_id,
-    variant_index: variantIndex,
-    variant_total: AI_MUSIC_VARIANT_TOTAL,
-    submit,
-    updated_at: typeof raw2.updated_at === "string" ? raw2.updated_at : ""
-  };
-  if (typeof raw2.error === "string" && raw2.error.trim())
-    meta4.error = raw2.error.trim();
-  if (raw2.lyrics_source === "manual" || raw2.lyrics_source === "ai") {
-    ;
-    meta4.lyrics_source = raw2.lyrics_source;
-  }
-  const coverPath = typeof raw2.cover_path === "string" && raw2.cover_path.trim() || typeof raw2.preview_cover_url === "string" && raw2.preview_cover_url.trim() || "";
-  if (coverPath)
-    meta4.preview_cover_url = coverPath;
-  if (Array.isArray(raw2.task_ids) && raw2.task_ids.every((id) => typeof id === "string")) {
-    const first = raw2.task_ids.map((id) => id.trim()).find(Boolean);
-    if (first)
-      meta4.external_task_id = first;
-  }
-  return meta4;
-}
-function parseAiMusicVariantMeta(raw2) {
-  if (!isRecord2(raw2))
-    return null;
-  if (raw2.schema_version !== AI_MUSIC_META_SCHEMA_VERSION)
-    return null;
-  const phase = raw2.phase;
-  if (typeof phase !== "string" || !VALID_PHASES.has(phase))
-    return null;
-  const submit = parseSubmitSnapshot(raw2.submit);
-  if (!submit)
-    return null;
-  const batch_id = typeof raw2.batch_id === "string" ? raw2.batch_id.trim() : "";
-  if (!batch_id)
-    return null;
-  const variant_index = raw2.variant_index;
-  if (variant_index !== 0 && variant_index !== 1)
-    return null;
-  const updated_at = typeof raw2.updated_at === "string" ? raw2.updated_at : "";
-  const meta4 = {
-    schema_version: AI_MUSIC_META_SCHEMA_VERSION,
-    phase,
-    batch_id,
-    variant_index,
-    variant_total: AI_MUSIC_VARIANT_TOTAL,
-    submit,
-    updated_at
-  };
-  if (typeof raw2.job_id === "string" && raw2.job_id.trim())
-    meta4.job_id = raw2.job_id.trim();
-  if (typeof raw2.preview_url === "string" && raw2.preview_url.trim()) {
-    meta4.preview_url = raw2.preview_url.trim();
-  }
-  if (typeof raw2.preview_cover_url === "string" && raw2.preview_cover_url.trim()) {
-    meta4.preview_cover_url = raw2.preview_cover_url.trim();
-  }
-  if (typeof raw2.preview_title === "string" && raw2.preview_title.trim()) {
-    meta4.preview_title = raw2.preview_title.trim();
-  }
-  if (Array.isArray(raw2.persist_urls) && raw2.persist_urls.every((u) => typeof u === "string")) {
-    meta4.persist_urls = raw2.persist_urls.map((u) => u.trim()).filter(Boolean);
-  }
-  if (typeof raw2.external_task_id === "string" && raw2.external_task_id.trim()) {
-    meta4.external_task_id = raw2.external_task_id.trim();
-  }
-  if (typeof raw2.provider_clip_id === "string" && raw2.provider_clip_id.trim()) {
-    meta4.provider_clip_id = raw2.provider_clip_id.trim();
-  }
-  if (typeof raw2.error === "string" && raw2.error.trim())
-    meta4.error = raw2.error.trim();
-  if (raw2.lyrics_source === "manual" || raw2.lyrics_source === "ai") {
-    ;
-    meta4.lyrics_source = raw2.lyrics_source;
-  }
-  const storyboardTarget = parseStoryboardTarget(raw2.storyboard_target);
-  if (storyboardTarget)
-    meta4.storyboard_target = storyboardTarget;
-  return meta4;
-}
-function parseStoryboardTarget(raw2) {
-  if (!isRecord2(raw2))
-    return void 0;
-  const ep_id = typeof raw2.ep_id === "string" ? raw2.ep_id.trim() : "";
-  const shot_id = typeof raw2.shot_id === "string" ? raw2.shot_id.trim() : "";
-  const bgm_element_id = typeof raw2.bgm_element_id === "string" ? raw2.bgm_element_id.trim() : "";
-  if (!ep_id || !shot_id || !bgm_element_id)
-    return void 0;
-  return { ep_id, shot_id, bgm_element_id };
-}
-function readAiMusicMeta(asset) {
-  const raw2 = asset.meta?.[META_KEY];
-  const v2 = parseAiMusicVariantMeta(raw2);
-  if (v2)
-    return v2;
-  return parseLegacyAiMusicVariantMeta(raw2);
-}
-
-// packages/shared/dist/ai/capability-values.js
-function musicCustomMode(caps) {
-  return caps?.music?.customMode === true;
-}
-function musicInstrumental(caps) {
-  return caps?.music?.instrumental === true;
-}
-function reasoningLevels(caps) {
-  return [...caps?.llm?.reasoning?.levels ?? []];
-}
-function reasoningOffAllowed(caps) {
-  const reasoning = caps?.llm?.reasoning;
-  if (!reasoning)
-    return false;
-  return Boolean(reasoning.fields?.off) || reasoning.allowOff === true || (reasoning.levels ?? []).includes("none");
-}
-function reasoningControlLevels(caps) {
-  return reasoningLevels(caps).filter((level) => level !== "none");
-}
-function supportsVisionInput(caps) {
-  return caps?.llm?.inputs?.image === true;
-}
-function supportsAudioInput(caps) {
-  return caps?.llm?.inputs?.audio === true;
-}
-function supportsVideoInput(caps) {
-  return caps?.llm?.inputs?.video === true;
-}
-function llmInputKinds(caps) {
-  return {
-    image: supportsVisionInput(caps),
-    audio: supportsAudioInput(caps),
-    video: supportsVideoInput(caps)
-  };
-}
-
-// packages/shared/dist/comfyui/facts/media-groups.js
-var MAX_REF_IMAGES = 9;
-var MAX_REF_AUDIOS = 3;
-var MEDIA_GROUP_FACTS = {
-  ref_image: {
-    root: "ref_image",
-    productSupported: true,
-    slotKind: "images",
-    maxCount: MAX_REF_IMAGES,
-    label: "\u53C2\u8003\u56FE"
-  },
-  ref_audio: {
-    root: "ref_audio",
-    productSupported: true,
-    slotKind: "audios",
-    maxCount: MAX_REF_AUDIOS,
-    label: "\u53C2\u8003\u97F3\u9891"
-  },
-  /* 视频参考：产品接口无视频字段（ComfyRequestV1 只有图片/音频），不计数、不注入、不声明能力；保留事实只为诊断能说出口。 */
-  ref_video: { root: "ref_video", productSupported: false, slotKind: null, maxCount: 0, label: "\u53C2\u8003\u89C6\u9891" },
-  ref_video_audio: {
-    root: "ref_video_audio",
-    productSupported: false,
-    slotKind: null,
-    maxCount: 0,
-    label: "\u89C6\u9891\u539F\u58F0"
-  }
-};
-var ROOTS = new Set(Object.keys(MEDIA_GROUP_FACTS));
-
-// packages/shared/dist/tts-types.js
-var TTS_FORMAT_MIME = {
-  mp3: "audio/mpeg",
-  wav: "audio/wav",
-  opus: "audio/ogg",
-  aac: "audio/aac",
-  flac: "audio/flac",
-  pcm: "audio/L16"
-};
-function isTtsAudioFormat(value) {
-  return Object.prototype.hasOwnProperty.call(TTS_FORMAT_MIME, value);
-}
-var DEFAULT_INDEX_TTS_SETTINGS = {
-  installDir: "",
-  baseUrl: "http://127.0.0.1:7860",
-  autoStartOnGenerate: false
-};
-
-// packages/shared/dist/video/video-prompt-family.js
-var COMFY_LEGACY_MODEL_ID = "comfyui";
-var H3_KEY = "minimax-h3";
-var H3_COMPACT_KEY = "minimaxh3";
-function normalizeModelKey(raw2) {
-  if (typeof raw2 !== "string")
-    return "";
-  return raw2.normalize("NFKC").trim().toLowerCase().replace(/[\s_]+/g, "-").replace(/-{2,}/g, "-").replace(/^-+|-+$/g, "");
-}
-function isMinimaxH3Key(key) {
-  if (!key)
-    return false;
-  for (const base of [H3_KEY, H3_COMPACT_KEY]) {
-    if (key === base)
-      return true;
-    if (key.startsWith(`${base}-`))
-      return true;
-  }
-  return false;
-}
-function resolveVideoPromptFamily(input2) {
-  const key = normalizeModelKey(input2.modelId);
-  if (key && key !== COMFY_LEGACY_MODEL_ID) {
-    return isMinimaxH3Key(key) ? "minimax_h3" : "generic";
-  }
-  return isMinimaxH3Key(normalizeModelKey(input2.displayName)) ? "minimax_h3" : "generic";
-}
-
-// packages/shared/dist/video/video-prompt-format.js
-var H3_SECTION_ROLES = {
-  subject_definitions: { machineOwned: true },
-  summary: {},
-  retention_analysis: { retention: true },
-  detailed_description: {},
-  overall_soundscape: {},
-  non_diegetic_music: {}
-};
-var H3_SECTION_TITLES = [
-  "subject_definitions",
-  "summary",
-  "retention_analysis",
-  "detailed_description",
-  "overall_soundscape",
-  "non_diegetic_music"
-];
-var H3_REF2VA_SECTIONS = H3_SECTION_TITLES.map((title) => {
-  const role = H3_SECTION_ROLES[title];
-  if (!role) {
-    throw new Error(`video-prompt-format: h3 \u6BB5\u540D\u300C${title}\u300D\u7F3A\u5C11\u89D2\u8272\u5B9A\u4E49`);
-  }
-  return { title, machineOwned: role.machineOwned };
-});
-var H3_RETENTION_SECTION_TITLE = H3_SECTION_TITLES.find((title) => H3_SECTION_ROLES[title]?.retention) ?? null;
-var H3_BASE_SECTION_TITLES = [
-  "integrated_multimodal_description",
-  "overall_soundscape",
-  "non_diegetic_music"
-];
-var H3_BASE_SECTIONS = H3_BASE_SECTION_TITLES.map((title) => ({
-  title
-}));
-var IND_SECTION_TITLES = ["\u53C2\u8003", "\u53D9\u4E8B", "\u7EA6\u675F"];
-var IND_SECTIONS = IND_SECTION_TITLES.map((title, index) => ({
-  title,
-  machineOwned: index === 0
-}));
-function resolveDialogueSectionTitle(label, carrier, sections) {
-  if (!sections.some((s) => s.title === carrier)) {
-    throw new Error(`video-prompt-format: ${label}.dialogue_carrier_title\u300C${carrier}\u300D\u4E0D\u5728\u672C\u65CF required_sections \u4E2D`);
-  }
-  return carrier;
-}
-var IND_VIDEO_PROMPT_FORMAT = {
-  family: "ind",
-  sections: IND_SECTIONS,
-  referenceSectionTitle: IND_SECTION_TITLES[0],
-  retentionSectionTitle: null,
-  dialogueSectionTitle: resolveDialogueSectionTitle("ind", "\u53D9\u4E8B", IND_SECTIONS),
-  sectionTitleInline: false
-};
-var H3_REF2VA_VIDEO_PROMPT_FORMAT = {
-  family: "h3_ref2va",
-  sections: H3_REF2VA_SECTIONS,
-  referenceSectionTitle: "subject_definitions",
-  retentionSectionTitle: H3_RETENTION_SECTION_TITLE,
-  dialogueSectionTitle: resolveDialogueSectionTitle("h3", "detailed_description", H3_REF2VA_SECTIONS),
-  sectionTitleInline: false
-};
-var H3_BASE_VIDEO_PROMPT_FORMAT = {
-  family: "h3_base",
-  sections: H3_BASE_SECTIONS,
-  referenceSectionTitle: null,
-  retentionSectionTitle: null,
-  dialogueSectionTitle: resolveDialogueSectionTitle("h3_base", "integrated_multimodal_description", H3_BASE_SECTIONS),
-  sectionTitleInline: true
-};
-var IND_VIDEO_PROMPT_SECTION_TITLES = IND_SECTION_TITLES;
-var H3_REF2VA_SECTION_TITLES = H3_SECTION_TITLES;
-var ALL_KNOWN_TITLES = [
-  ...IND_VIDEO_PROMPT_SECTION_TITLES,
-  ...H3_REF2VA_SECTION_TITLES,
-  ...H3_BASE_SECTION_TITLES
-];
-var H3_REF2VA_TITLE_SET = new Set(H3_SECTION_TITLES.map((t) => t.toLowerCase()));
-var H3_BASE_TITLE_SET = new Set(H3_BASE_SECTION_TITLES.map((t) => t.toLowerCase()));
-var H3_REF2VA_DISCRIMINATORS = H3_SECTION_TITLES.filter((t) => !H3_BASE_TITLE_SET.has(t.toLowerCase()));
-var H3_BASE_DISCRIMINATORS = H3_BASE_SECTION_TITLES.filter((t) => !H3_REF2VA_TITLE_SET.has(t.toLowerCase()));
-if (!H3_REF2VA_DISCRIMINATORS.length || !H3_BASE_DISCRIMINATORS.length) {
-  throw new Error("video-prompt-format: h3/h3_base \u6BB5\u540D\u6E05\u5355\u7F3A\u5C11\u4E92\u65A5\u5224\u522B\u6BB5\uFF0C\u65E0\u6CD5\u786E\u5B9A\u683C\u5F0F\u65CF");
-}
-var H3_REF2VA_MARKER = H3_SECTION_TITLES[0];
-var H3_REF2VA_FORMAT_BLOCK = [
-  "\u3010\u89C6\u9891\u63D0\u793A\u8BCD\u683C\u5F0F\uFF08\u672C\u955C\u5FC5\u987B\u9075\u5B88\uFF09\u3011",
-  "- \u683C\u5F0F\u65CF\uFF1Ah3_ref2va",
-  "- \u76EE\u6807\u683C\u5F0F\u65CF\uFF1AMiniMax H3 \u5168\u53C2\u8003\u6A21\u5F0F\uFF08Ref2VA\uFF09\u5B98\u65B9\u516D\u6BB5\u3002",
-  "- video_generation_prompt \u5FC5\u987B\u6309\u4E0B\u5217\u987A\u5E8F\u5199\u6210\u516D\u6BB5\uFF1B\u6BB5\u540D\u7528\u82F1\u6587\uFF0C\u72EC\u5360\u4E00\u884C\u5E76\u4EE5\u82F1\u6587\u5192\u53F7\u7ED3\u5C3E\uFF1B\u6B63\u6587\u7528\u82F1\u6587\uFF08\u53F0\u8BCD\u3001\u6B4C\u8BCD\u3001\u753B\u9762\u53EF\u89C1\u6587\u5B57\u4FDD\u7559\u539F\u6587\uFF09\uFF1A",
-  "  1. subject_definitions: \u7531\u7CFB\u7EDF\u6CE8\u5165\u7684\u53C2\u8003\u7ED1\u5B9A\u884C\u8D1F\u8D23\uFF0C\u4F60\u539F\u6837\u4FDD\u7559\u5176\u7F16\u53F7\u4E0E\u5185\u5BB9\uFF0C\u4E0D\u8981\u6539\u5199\u3001\u4E0D\u8981\u65B0\u589E\u7F16\u53F7\u3002",
-  "  2. summary: \u4E00\u6BB5\u82F1\u6587\uFF0C\u4EE5\u65B9\u62EC\u53F7\u4EFB\u52A1\u7C7B\u578B\u524D\u7F00\u5F00\u5934\uFF0C\u4F8B\u5982 [reference generation + audio reference]\uFF1B\u53EA\u4F7F\u7528\u7B2C 1 \u6BB5\u5DF2\u5B9A\u4E49\u8FC7\u7684\u7F16\u53F7\u3002",
-  "  3. retention_analysis: \u6BCF\u4E2A\u53C2\u8003\u7F16\u53F7\u4E00\u884C\uFF0C\u5199\u6E05\u4FDD\u7559\u5173\u7CFB\u3002\u53C2\u8003\u97F3\u8272\u5FC5\u987B\u5199\u6210\u5F62\u5982 `<Audio 1>: reference - \u2026without copying the original signal`\uFF1B\u7981\u6B62\u5199 fully_copy / partially_copy\u3002\u4E0D\u8981\u5199\u8BF4\u8BDD\u4EBA\u7F16\u53F7 (Sx)\u3002",
-  "  4. detailed_description: \u4E3B\u4F53\u3002\u5148\u7528\u4E00\u4E24\u53E5\u82F1\u6587\u4EA4\u4EE3\u6574\u4F53\u98CE\u683C\uFF0C\u518D\u6309 [Shot 1]\u3001[Shot 2] At MM:SS.mmm \u987A\u5E8F\u5199\u753B\u9762\u3001\u52A8\u4F5C\u3001\u8FD0\u955C\u3001\u58F0\u97F3\u3001\u8BF4\u8BDD\u4EBA\u4E0E\u53F0\u8BCD\uFF1B[Shot 1] \u4E0D\u52A0\u65F6\u95F4\u6233\uFF0C\u540E\u7EED\u526A\u8F91\u65F6\u95F4\u4E25\u683C\u9012\u589E\u4E14\u843D\u5728\u65F6\u957F\u5185\u3002\u751F\u6210\u7C7B\u901A\u5E38 350\u2013500 \u82F1\u6587\u8BCD\uFF08\u53F0\u8BCD\u5BC6\u96C6\u65F6\u4EE5\u5B8C\u6574\u53F0\u8BCD\u65F6\u95F4\u7EBF\u4F18\u5148\uFF0C\u4E0D\u786C\u51D1\u8BCD\u6570\uFF09\u3002\u53F0\u8BCD\u5199\u6210 <d>[Chinese] \u53F0\u8BCD\u539F\u6587</d>\uFF08\u53F0\u8BCD\u53EA\u80FD\u53D6\u81EA\u3010\u53F0\u8BCD\u4E8B\u5B9E\u3011\uFF0C\u9010\u5B57\u3001\u6BCF\u53E5\u6070\u4E00\u6B21\uFF09\u3002",
-  "  5. overall_soundscape: \u82F1\u6587 1\u20134 \u53E5\u3001\u4E00\u6BB5\u8FDE\u7EED\u6587\u5B57\uFF0C\u6982\u8FF0\u5168\u7247\u73AF\u5883\u58F0\u3001\u7269\u7406\u52A8\u4F5C\u58F0\u4E0E\u975E\u8BED\u8A00\u4EBA\u58F0\uFF1B\u5BF9\u767D/\u6B4C\u5531/\u753B\u5185\u97F3\u4E50\u5DF2\u5728\u7B2C 4 \u6BB5\uFF0C\u4E0D\u8981\u5728\u8FD9\u91CC\u91CD\u590D\u3002",
-  "  6. non_diegetic_music: \u82F1\u6587 1\u20133 \u53E5\uFF0C\u53EA\u5199\u89C2\u4F17\u80FD\u542C\u89C1\u7684\u914D\u4E50\uFF0C\u5199\u914D\u5668/\u901F\u5EA6/\u8282\u594F/\u52A8\u6001\u53D8\u5316\uFF0C\u4E0D\u8981\u7528\u62BD\u8C61\u60C5\u7EEA\u8BCD\u6216\u89E3\u91CA\u914D\u4E50\u529F\u80FD\uFF1B\u6CA1\u6709\u5C31\u5199 N/A\u3002",
-  "- \u5F15\u7528\u6807\u8BB0\u4E00\u5F8B\u7528 <Subject N> / <Picture N> / <Video N> / <Audio N>\uFF1B<Picture N> \u4EC5\u4F5C\u9996\u5E27/\u5173\u952E\u5E27/\u5C3E\u5E27/\u6784\u56FE\u951A\u70B9\uFF0C\u7EAF\u7D20\u6750\u5F15\u7528\u987B\u5E76\u5165 <Subject N>\uFF1B<Audio N> \u5BF9\u5E94\u7B2C N \u4E2A\u53C2\u8003\u97F3\u8272\uFF08\u4E0E\u3010\u53C2\u8003\u97F3\u9891\u6E05\u5355\u3011\u7F16\u53F7\u4E00\u81F4\uFF09\u3002",
-  "- \u8FD0\u955C\u5199\u6210\u53E5\u5B50\u91CC\u7684\u81EA\u7136\u82F1\u6587\uFF0C\u542B\u300C\u7C7B\u578B + \u5E45\u5EA6 + \u901F\u5EA6\u300D\u4E09\u7EF4\u5EA6\uFF08\u5982 pushes in with small amplitude at slow speed\uFF09\uFF1B\u5E45\u5EA6\u4E0E\u901F\u5EA6\u4E3A\u5E38\u89C4\u503C\u65F6\u53EF\u4E0D\u5199\u3002",
-  "- \u8BF4\u8BDD\u4EBA\u7528\u7A33\u5B9A\u7F16\u53F7 (S1)/(S2)\uFF0C\u6309\u6210\u7247\u5B9E\u9645\u53D1\u58F0\u987A\u5E8F\u5206\u914D\uFF1B\u540C\u4E00\u53D1\u58F0\u6E90\u5168\u7A0B\u590D\u7528\u540C\u4E00\u7F16\u53F7\uFF1B\u591A\u4EBA\u9F50\u58F0\u5199 (S1,S2)\uFF1B\u9ED8\u8BA4\u5F00\u53E3 says\uFF1B\u8BF4\u8BDD\u4EBA\u4E0D\u5728\u753B\u9762\u5185\u5199 says off-screen\uFF1B\u65C1\u767D narrator \u5199 says in an off-screen voiceover\uFF08\u4E0D\u52A0\u53CC\u5507\u7D27\u95ED\uFF09\uFF1B\u4EC5\u4E8B\u5B9E\u660E\u793A\u5185\u5FC3\u72EC\u767D/\u95ED\u53E3\u914D\u97F3\u5199 says in an off-screen voiceover, while their lips remain completely closed\uFF1B\u4E0D\u8981\u7ED9\u4ECE\u4E0D\u53D1\u58F0\u7684\u89D2\u8272\u7F16\u53F7\u3002",
-  "- \u53F0\u8BCD\u8DE8\u526A\u8F91\u65F6\u5728\u4E24\u7AEF\u5199 <scenetrans> \u5E76\u8BF4\u660E\u97F3\u9891\u8DE8\u526A\u8FDE\u7EED\uFF1B\u88AB\u7ED3\u5C3E\u622A\u65AD\u7528 <cutoff>\u3002\u753B\u9762\u5185\u771F\u5B9E\u53EF\u89C1\u7684\u6587\u5B57\uFF08\u6A2A\u5E45\u3001\u62DB\u724C\u3001\u6807\u7B7E\u3001\u5B57\u5E55\u724C\u3001\u9713\u8679\u6587\u5B57\uFF09\u7528\u82F1\u6587\u53CC\u5F15\u53F7\u5305\u4F4F\u5E76\u4FDD\u7559\u539F\u6587\uFF0C\u4E0D\u7FFB\u8BD1\u3002",
-  "- \u7981\u6B62\u51FA\u73B0 @\u56FE\u7247N / @\u97F3\u9891N\uFF0C\u7981\u6B62\u51FA\u73B0\u4E2D\u6587\u4E09\u6BB5\u6807\u9898\uFF08\u53C2\u8003/\u53D9\u4E8B/\u7EA6\u675F\uFF09\uFF0C\u7981\u6B62\u628A\u672C\u955C\u63D0\u793A\u8BCD\u5199\u6210\u4E2D\u6587\u3002",
-  "- \u53C2\u8003\u97F3\u8272\u53EA\u5141\u8BB8 reference\uFF08\u53EA\u501F\u97F3\u8272\u4E0E\u8BED\u901F\uFF09\uFF1A\u7981\u6B62 fully_copy / partially_copy / \u64AD\u653E\u539F\u58F0\u8F68\uFF1B\u7981\u6B62\u628A\u53C2\u8003\u97F3\u9891\u91CC\u7684\u539F\u5BF9\u767D\u5E26\u8FDB\u6210\u7247\u3002\u6210\u7247\u53F0\u8BCD\u53EA\u80FD\u53D6\u81EA\u3010\u53F0\u8BCD\u4E8B\u5B9E\u3011\uFF0C\u5FC5\u987B\u9010\u5B57\u5199\u5165 detailed_description \u7684 <d>[Chinese] \u2026</d>\uFF0C\u4E0D\u5F97\u65B0\u589E\u3001\u5220\u51CF\u3001\u6539\u5199\u6216\u7FFB\u8BD1\uFF1B\u3010\u53F0\u8BCD\u4E8B\u5B9E\u3011\u6807\u4E3A\u300C\u672C\u955C\u65E0\u53F0\u8BCD\u300D\u65F6\u4E0D\u5F97\u5199\u4EFB\u4F55 <d> \u53F0\u8BCD\u3002"
-].join("\n");
-
-// packages/shared/dist/storyboard/storyboard-generation-mode.js
-var STORYBOARD_GENERATION_MODES = [
-  "single",
-  "grid",
-  "two_view_composite"
-];
-var MODE_SET = new Set(STORYBOARD_GENERATION_MODES);
-
-// packages/shared/dist/video/video-model-kind.js
-function isOmniVideoEntry(entry) {
-  if (!entry)
-    return false;
-  const dialect2 = dialectOf(entry.adapterId, entry.dialect);
-  if (!dialect2)
-    return false;
-  return dialect2.family === "kling" && dialect2.id.endsWith("-omni");
-}
-function prefersMultiRefVideoEntry(entry) {
-  if (!entry)
-    return false;
-  if (isOmniVideoEntry(entry))
-    return true;
-  if (entry.adapterId !== "cloud")
-    return false;
-  return /-omni$/i.test(entry.modelId) || /-omni$/i.test(entry.wireId ?? "");
-}
-
-// packages/shared/dist/video/video-mode-registry.js
-var VIDEO_INJECT_KEYS = ["dialogues", "bgm", "sfx"];
-var VIDEO_MODE_REGISTRY = {
-  text_only: {
-    mode: "text_only",
-    label: "\u6587\u751F\u89C6\u9891",
-    allowedStoryboardLayouts: "none",
-    allowedInjectKeys: [...VIDEO_INJECT_KEYS],
-    supportsAudioAppendix: true
-  },
-  image_to_video: {
-    mode: "image_to_video",
-    label: "\u56FE\u751F\u89C6\u9891",
-    allowedStoryboardLayouts: ["single"],
-    allowedInjectKeys: [...VIDEO_INJECT_KEYS]
-  },
-  first_last_frame: {
-    mode: "first_last_frame",
-    label: "\u9996\u5C3E\u5E27\u89C6\u9891",
-    /* 首帧、尾帧各是一个 `single` 元素 */
-    allowedStoryboardLayouts: ["single"],
-    allowedInjectKeys: []
-  },
-  multi_ref: {
-    mode: "multi_ref",
-    label: "\u5BAB\u683C\u591A\u53C2\u8003",
-    allowedStoryboardLayouts: ["grid"],
-    allowedInjectKeys: []
-  },
-  library_multi_ref: {
-    mode: "library_multi_ref",
-    label: "\u5E93\u8D44\u4EA7\u591A\u53C2\u8003",
-    allowedStoryboardLayouts: "none",
-    allowedInjectKeys: []
-  }
-};
-var VIDEO_MODE_OVERRIDE_OPTIONS = Object.values(VIDEO_MODE_REGISTRY).map((d) => ({ value: d.mode, label: d.label }));
-
-// packages/shared/dist/media/generated-image-compress-policy.js
-var GENERATED_IMAGE_COMPRESS = {
-  minSavingRatio: 0.02,
-  skipBelowBytes: 8 * 1024,
-  maxDownloadBytes: 32 * 1024 * 1024,
-  fetchTimeoutMs: 3e4,
-  webpQuality: 92,
-  jpegQuality: 92,
-  webpEffort: 4
-};
-
 // packages/shared/dist/ai/model-field-catalog.json
 var model_field_catalog_default = {
   version: 1,
@@ -15020,6 +9346,9 @@ var model_field_catalog_default = {
     modalities: {
       image: [
         "image.edit",
+        "image.editMask",
+        "image.editRegion",
+        "image.maskField",
         "image.tiers",
         "image.aspects",
         "image.pixels",
@@ -15100,6 +9429,27 @@ var model_field_catalog_default = {
         control: "switch",
         group: "image.spec",
         help: "\u5F00 = \u53C2\u8003\u56FE\u8D70\u7F16\u8F91\u7AEF\u70B9\u3002"
+      },
+      "image.editMask": {
+        label: "\u900F\u660E\u8499\u7248\u7F16\u8F91",
+        control: "switch",
+        group: "image.spec",
+        dependsOn: "image.edit",
+        help: "\u5F00 = \u652F\u6301\u900F\u660E\u8499\u7248\u7F16\u8F91\uFF08\u900F\u660E=\u53EF\u4FEE\u6539\u533A\u57DF\uFF09\u3002"
+      },
+      "image.editRegion": {
+        label: "\u5750\u6807\u533A\u57DF\u7F16\u8F91",
+        control: "switch",
+        group: "image.spec",
+        dependsOn: "image.edit",
+        help: "\u5F00 = \u652F\u6301 bbox \u5750\u6807\u63D0\u793A\u8BCD\u7F16\u8F91\u3002"
+      },
+      "image.maskField": {
+        label: "\u8499\u7248\u5B57\u6BB5",
+        control: "text",
+        group: "image.spec",
+        default: "mask_url",
+        help: "\u4E0A\u6E38\u8BF7\u6C42\u4F53\u7684\u900F\u660E\u8499\u7248\u5B57\u6BB5\u540D\uFF1B\u7559\u7A7A\u6309\u9002\u914D\u5668\u9ED8\u8BA4\uFF08Grsai \u4E0E\u539F\u751F OpenAI multipart \u7528 mask\uFF0C\u5176\u4F59\u7528 mask_url\uFF09\uFF0C\u586B\u5199\u540E\u7EDF\u4E00\u6307\u5B9A\u3002"
       },
       "image.tiers": {
         label: "\u5206\u8FA8\u7387\u6863",
@@ -15426,23 +9776,353 @@ var model_field_catalog_default = {
   },
   reasoningPresets: [
     {
-      id: "effort",
-      label: "\u63A8\u7406\u5F3A\u5EA6\uFF08OpenAI \u517C\u5BB9\uFF09",
-      group: "\u901A\u7528",
-      description: "\u6309\u5F3A\u5EA6\u544A\u8BC9\u4E0A\u6E38\u60F3\u591A\u4E45",
-      vendorHints: [
-        "openai",
-        "gpt",
-        "grok",
-        "gemini",
-        "mistral"
+      id: "effort-5",
+      label: "\u4E94\u6863\u63A8\u7406\u5F3A\u5EA6\uFF08\u4E0D\u53EF\u5173\u95ED\uFF09",
+      group: "\u901A\u7528\u63A8\u7406\u5F3A\u5EA6\uFF08reasoning_effort\uFF09",
+      description: "\u9876\u5C42 reasoning_effort \u4E94\u6863\uFF0C\u6A21\u578B\u59CB\u7EC8\u601D\u8003\u3001\u4E0D\u63D0\u4F9B\u5173\u95ED",
+      levels: [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
       ],
+      fields: {
+        low: {
+          reasoning_effort: "low"
+        },
+        medium: {
+          reasoning_effort: "medium"
+        },
+        high: {
+          reasoning_effort: "high"
+        },
+        xhigh: {
+          reasoning_effort: "xhigh"
+        },
+        max: {
+          reasoning_effort: "max"
+        }
+      },
+      off: null,
+      target: "top",
+      defaultLevel: "medium",
+      defaultEnabled: true,
+      toggleOnly: false,
+      tip: "\u9002\u7528\uFF1AGPT-6.2 Sol / 6.3 Astra / 6.1 Sol\u3001Kimi K3.2\u3001MiniMax M4 / M3.1\u3001Step 5\u3002\u59CB\u7EC8\u601D\u8003\uFF0C\u4E0D\u53EF\u5173\u95ED\u3002"
+    },
+    {
+      id: "effort-5-off",
+      label: "\u4E94\u6863\u63A8\u7406\u5F3A\u5EA6\uFF08\u53EF\u5173\u95ED\uFF09",
+      group: "\u901A\u7528\u63A8\u7406\u5F3A\u5EA6\uFF08reasoning_effort\uFF09",
+      description: "\u9876\u5C42 reasoning_effort \u4E94\u6863\uFF0C\u5173\u95ED\u65F6\u53D1 none",
+      levels: [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      fields: {
+        low: {
+          reasoning_effort: "low"
+        },
+        medium: {
+          reasoning_effort: "medium"
+        },
+        high: {
+          reasoning_effort: "high"
+        },
+        xhigh: {
+          reasoning_effort: "xhigh"
+        },
+        max: {
+          reasoning_effort: "max"
+        }
+      },
+      off: {
+        reasoning_effort: "none"
+      },
+      target: "top",
+      defaultLevel: "medium",
+      defaultEnabled: true,
+      toggleOnly: false,
+      tip: "\u9002\u7528\uFF1AGPT-6 Luna\u3001GPT-6.1 Terra\u3002\u4E94\u6863\u5F3A\u5EA6\uFF0C\u53EF\u7528 reasoning_effort:none \u5173\u95ED\u601D\u8003\u3002"
+    },
+    {
+      id: "effort-3-low-high-max",
+      label: "\u4F4E/\u9AD8/\u6781\u9650\u4E09\u6863\uFF08\u4E0D\u53EF\u5173\u95ED\uFF09",
+      group: "\u901A\u7528\u63A8\u7406\u5F3A\u5EA6\uFF08reasoning_effort\uFF09",
+      description: "\u9876\u5C42 reasoning_effort \u4EC5\u4F4E/\u9AD8/\u6781\u9650\u4E09\u6863\uFF0C\u4E0D\u53EF\u5173\u95ED",
+      levels: [
+        "low",
+        "high",
+        "max"
+      ],
+      fields: {
+        low: {
+          reasoning_effort: "low"
+        },
+        high: {
+          reasoning_effort: "high"
+        },
+        max: {
+          reasoning_effort: "max"
+        }
+      },
+      off: null,
+      target: "top",
+      defaultLevel: "max",
+      defaultEnabled: true,
+      toggleOnly: false,
+      tip: "\u9002\u7528\uFF1AKimi K3 / K3.1 Pro\uFF08\u542B Highspeed\uFF09\u3002\u4F4E/\u9AD8/\u6781\u9650\u4E09\u6863\uFF0C\u59CB\u7EC8\u601D\u8003\u3002"
+    },
+    {
+      id: "effort-2-high-max",
+      label: "\u9AD8/\u6781\u9650\u4E24\u6863\uFF08\u4E0D\u53EF\u5173\u95ED\uFF09",
+      group: "\u901A\u7528\u63A8\u7406\u5F3A\u5EA6\uFF08reasoning_effort\uFF09",
+      description: "\u9876\u5C42 reasoning_effort \u4EC5\u9AD8/\u6781\u9650\u4E24\u6863\uFF0C\u4E0D\u53EF\u5173\u95ED",
+      levels: [
+        "high",
+        "max"
+      ],
+      fields: {
+        high: {
+          reasoning_effort: "high"
+        },
+        max: {
+          reasoning_effort: "max"
+        }
+      },
+      off: null,
+      target: "top",
+      defaultLevel: "high",
+      defaultEnabled: true,
+      toggleOnly: false,
+      tip: "\u9002\u7528\uFF1A\u767E\u5EA6 ERNIE 5.0\u3002\u4EC5\u9AD8/\u6781\u9650\u4E24\u6863\uFF0C\u4E0D\u53EF\u5173\u95ED\u3002"
+    },
+    {
+      id: "effort-3-low-medium-high",
+      label: "\u4F4E/\u4E2D/\u9AD8\u4E09\u6863\uFF08\u4E0D\u53EF\u5173\u95ED\uFF09",
+      group: "\u901A\u7528\u63A8\u7406\u5F3A\u5EA6\uFF08reasoning_effort\uFF09",
+      description: "\u9876\u5C42 reasoning_effort \u4F4E/\u4E2D/\u9AD8\u4E09\u6863\uFF0C\u4E0D\u53EF\u5173\u95ED",
+      levels: [
+        "low",
+        "medium",
+        "high"
+      ],
+      fields: {
+        low: {
+          reasoning_effort: "low"
+        },
+        medium: {
+          reasoning_effort: "medium"
+        },
+        high: {
+          reasoning_effort: "high"
+        }
+      },
+      off: null,
+      target: "top",
+      defaultLevel: "high",
+      defaultEnabled: true,
+      toggleOnly: false,
+      tip: "\u9002\u7528\uFF1AMistral Large 4\u3001Step 5 Preview / Step 3.7 Flash\u3001Gemini 4 Argon / 3.8 Flash / 3.1 Pro Preview / 2.5 Pro\uFF08OpenAI \u517C\u5BB9\uFF09\u3002\u4F4E/\u4E2D/\u9AD8\u4E09\u6863\u3002"
+    },
+    {
+      id: "effort-2-low-high",
+      label: "\u4F4E/\u9AD8\u4E24\u6863\uFF08\u4E0D\u53EF\u5173\u95ED\uFF09",
+      group: "\u901A\u7528\u63A8\u7406\u5F3A\u5EA6\uFF08reasoning_effort\uFF09",
+      description: "\u9876\u5C42 reasoning_effort \u4EC5\u4F4E/\u9AD8\u4E24\u6863\uFF0C\u4E0D\u53EF\u5173\u95ED",
+      levels: [
+        "low",
+        "high"
+      ],
+      fields: {
+        low: {
+          reasoning_effort: "low"
+        },
+        high: {
+          reasoning_effort: "high"
+        }
+      },
+      off: null,
+      target: "top",
+      defaultLevel: "high",
+      defaultEnabled: true,
+      toggleOnly: false,
+      tip: "\u9002\u7528\uFF1AStepFun step-3.5-flash-2603\u3002\u4EC5\u4F4E/\u9AD8\u4E24\u6863\uFF0C\u4E0D\u53EF\u5173\u95ED\u3002"
+    },
+    {
+      id: "effort-3-low-high-max-off",
+      label: "\u4F4E/\u9AD8/\u6781\u9650\u4E09\u6863\uFF08\u53EF\u5173\u95ED\uFF09",
+      group: "\u901A\u7528\u63A8\u7406\u5F3A\u5EA6\uFF08reasoning_effort\uFF09",
+      description: "\u9876\u5C42 reasoning_effort \u4F4E/\u9AD8/\u6781\u9650\u4E09\u6863\uFF0C\u5173\u95ED\u65F6\u53D1 none",
+      levels: [
+        "low",
+        "high",
+        "max"
+      ],
+      fields: {
+        low: {
+          reasoning_effort: "low"
+        },
+        high: {
+          reasoning_effort: "high"
+        },
+        max: {
+          reasoning_effort: "max"
+        }
+      },
+      off: {
+        reasoning_effort: "none"
+      },
+      target: "top",
+      defaultLevel: "high",
+      defaultEnabled: true,
+      toggleOnly: false,
+      tip: "\u9002\u7528\uFF1AStepFun \u7F51\u5173\u7248 DeepSeek V4.1 Flash\u3002\u4F4E/\u9AD8/\u6781\u9650\u4E09\u6863\uFF0C\u53EF\u7528 reasoning_effort:none \u5173\u95ED\u3002"
+    },
+    {
+      id: "effort-4-grok",
+      label: "Grok \u56DB\u6863\uFF08\u4E0D\u53EF\u5173\u95ED\uFF09",
+      group: "\u901A\u7528\u63A8\u7406\u5F3A\u5EA6\uFF08reasoning_effort\uFF09",
+      description: "Grok \u9876\u5C42 reasoning_effort \u56DB\u6863\uFF0C\u4E0D\u53EF\u5173\u95ED",
+      levels: [
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      fields: {
+        low: {
+          reasoning_effort: "low"
+        },
+        medium: {
+          reasoning_effort: "medium"
+        },
+        high: {
+          reasoning_effort: "high"
+        },
+        xhigh: {
+          reasoning_effort: "xhigh"
+        }
+      },
+      off: null,
+      target: "top",
+      defaultLevel: "high",
+      defaultEnabled: true,
+      toggleOnly: false,
+      tip: "\u9002\u7528\uFF1AGrok 4.6 / 4.7\u3002\u4F4E/\u4E2D/\u9AD8/\u6781\u9AD8\u56DB\u6863\uFF0C\u59CB\u7EC8\u63A8\u7406\u4E0D\u53EF\u5173\u95ED\u3002"
+    },
+    {
+      id: "effort-3-grok-legacy",
+      label: "Grok \u65E7\u4EE3\u9645\u4E09\u6863\uFF08\u53EF\u5173\u95ED\uFF09",
+      group: "\u901A\u7528\u63A8\u7406\u5F3A\u5EA6\uFF08reasoning_effort\uFF09",
+      description: "Grok \u65E7\u4EE3\u9645\u4F4E/\u4E2D/\u9AD8\u4E09\u6863\uFF0C\u5173\u95ED\u65F6\u53D1 none",
+      levels: [
+        "low",
+        "medium",
+        "high"
+      ],
+      fields: {
+        low: {
+          reasoning_effort: "low"
+        },
+        medium: {
+          reasoning_effort: "medium"
+        },
+        high: {
+          reasoning_effort: "high"
+        }
+      },
+      off: {
+        reasoning_effort: "none"
+      },
+      target: "top",
+      defaultLevel: "low",
+      defaultEnabled: true,
+      toggleOnly: false,
+      tip: "\u9002\u7528\uFF1AGrok 4.3 / grok-4-0709 / grok-3-mini\u3002\u4F4E/\u4E2D/\u9AD8\u4E09\u6863\uFF0C\u53EF\u7528 none \u5173\u95ED\u3002"
+    },
+    {
+      id: "qwen-3-8-effort",
+      label: "Qwen3.8 \u4E09\u6863\uFF08\u53EF\u5173\u95ED\uFF09",
+      group: "\u901A\u7528\u63A8\u7406\u5F3A\u5EA6\uFF08reasoning_effort\uFF09",
+      description: "Qwen3.8 \u5F00\u542F\u601D\u8003 + \u4F4E/\u4E2D/\u6781\u9AD8\uFF0C\u5173\u95ED\u7528 enable_thinking:false",
+      levels: [
+        "low",
+        "medium",
+        "xhigh"
+      ],
+      fields: {
+        low: {
+          enable_thinking: true,
+          reasoning_effort: "low"
+        },
+        medium: {
+          enable_thinking: true,
+          reasoning_effort: "medium"
+        },
+        xhigh: {
+          enable_thinking: true,
+          reasoning_effort: "xhigh"
+        }
+      },
+      off: {
+        enable_thinking: false
+      },
+      target: "top",
+      defaultLevel: "xhigh",
+      defaultEnabled: true,
+      toggleOnly: false,
+      tip: "\u9002\u7528\uFF1AQwen3.8 Max / Flash\u3002\u4F4E/\u4E2D/\u6781\u9AD8\uFF0C\u5173\u95ED\u7528 enable_thinking:false\u3002"
+    },
+    {
+      id: "qwen-4-effort",
+      label: "Qwen4 \u4E09\u6863\uFF08\u53EF\u5173\u95ED\uFF09",
+      group: "\u901A\u7528\u63A8\u7406\u5F3A\u5EA6\uFF08reasoning_effort\uFF09",
+      description: "Qwen4 \u5F00\u542F\u601D\u8003 + \u4F4E/\u9AD8/\u6781\u9650\uFF0C\u5173\u95ED\u7528 enable_thinking:false",
+      levels: [
+        "low",
+        "high",
+        "max"
+      ],
+      fields: {
+        low: {
+          enable_thinking: true,
+          reasoning_effort: "low"
+        },
+        high: {
+          enable_thinking: true,
+          reasoning_effort: "high"
+        },
+        max: {
+          enable_thinking: true,
+          reasoning_effort: "max"
+        }
+      },
+      off: {
+        enable_thinking: false
+      },
+      target: "top",
+      defaultLevel: "high",
+      defaultEnabled: true,
+      toggleOnly: false,
+      tip: "\u9002\u7528\uFF1AQwen4-Max / Qwen4-35B-A3B\u3002\u4F4E/\u9AD8/\u6781\u9650\uFF0C\u5173\u95ED\u7528 enable_thinking:false\u3002"
+    },
+    {
+      id: "qwen-omni-effort",
+      label: "Qwen-Omni \u516D\u6863\uFF08\u53EF\u5173\u95ED\uFF09",
+      group: "\u901A\u7528\u63A8\u7406\u5F3A\u5EA6\uFF08reasoning_effort\uFF09",
+      description: "Qwen-Omni \u9876\u5C42 reasoning_effort \u516D\u6863\uFF0C\u5173\u95ED\u65F6\u53D1 none",
       levels: [
         "minimal",
         "low",
         "medium",
         "high",
-        "xhigh"
+        "xhigh",
+        "max"
       ],
       fields: {
         minimal: {
@@ -15459,70 +10139,89 @@ var model_field_catalog_default = {
         },
         xhigh: {
           reasoning_effort: "xhigh"
+        },
+        max: {
+          reasoning_effort: "max"
         }
       },
       off: {
         reasoning_effort: "none"
       },
       target: "top",
-      defaultLevel: "medium",
+      defaultLevel: "xhigh",
       defaultEnabled: true,
-      toggleOnly: false
+      toggleOnly: false,
+      tip: "\u9002\u7528\uFF1AQwen3.8-Omni-Flash\u3002\u516D\u6863\u5F3A\u5EA6\uFF0C\u5173\u95ED\u7528 reasoning_effort:none\u3002"
     },
     {
-      id: "nested-reasoning",
-      label: "\u5D4C\u5957\u63A8\u7406\u5F3A\u5EA6\uFF08OpenRouter/Responses\uFF09",
-      group: "\u901A\u7528",
-      description: "\u628A\u5F3A\u5EA6\u653E\u8FDB reasoning.effort \u5D4C\u5957\u5BF9\u8C61",
-      vendorHints: [
-        "openrouter"
-      ],
+      id: "qwen-deepseek-effort",
+      label: "\u767E\u70BC DeepSeek \u4E24\u6863\uFF08\u53EF\u5173\u95ED\uFF09",
+      group: "\u901A\u7528\u63A8\u7406\u5F3A\u5EA6\uFF08reasoning_effort\uFF09",
+      description: "\u767E\u70BC\u76F4\u4F9B DeepSeek \u5F00\u542F\u601D\u8003 + \u9AD8/\u6781\u9650\uFF0C\u5173\u95ED\u7528 enable_thinking:false",
       levels: [
-        "low",
-        "medium",
-        "high"
+        "high",
+        "max"
       ],
       fields: {
-        low: {
-          reasoning: {
-            effort: "low"
-          }
-        },
-        medium: {
-          reasoning: {
-            effort: "medium"
-          }
-        },
         high: {
-          reasoning: {
-            effort: "high"
-          }
+          enable_thinking: true,
+          reasoning_effort: "high"
+        },
+        max: {
+          enable_thinking: true,
+          reasoning_effort: "max"
         }
       },
       off: {
-        reasoning: {
-          enabled: false
+        enable_thinking: false
+      },
+      target: "top",
+      defaultLevel: "high",
+      defaultEnabled: true,
+      toggleOnly: false,
+      tip: "\u9002\u7528\uFF1A\u963F\u91CC\u767E\u70BC DeepSeek V4 Pro / Flash\u3002\u9AD8/\u6781\u9650\uFF0C\u5173\u95ED\u7528 enable_thinking:false\u3002"
+    },
+    {
+      id: "thinking-effort-2",
+      label: "\u601D\u8003\u5F00\u5173 + \u9AD8/\u6781\u9650\u4E24\u6863",
+      group: "\u601D\u8003\u5F00\u5173 + \u5F3A\u5EA6\uFF08thinking.type\uFF09",
+      description: "thinking.type \u5F00\u5173 + reasoning_effort \u9AD8/\u6781\u9650",
+      levels: [
+        "high",
+        "max"
+      ],
+      fields: {
+        high: {
+          thinking: {
+            type: "enabled"
+          },
+          reasoning_effort: "high"
+        },
+        max: {
+          thinking: {
+            type: "enabled"
+          },
+          reasoning_effort: "max"
+        }
+      },
+      off: {
+        thinking: {
+          type: "disabled"
         }
       },
       target: "top",
-      defaultLevel: "medium",
+      defaultLevel: "high",
       defaultEnabled: true,
-      toggleOnly: false
+      toggleOnly: false,
+      tip: "\u9002\u7528\uFF1ADeepSeek V4 Pro / V4 Flash\u3001GLM-5.2\u3002thinking.type \u5F00\u5173 + \u9AD8/\u6781\u9650\uFF0C\u53EF\u5173\u95ED\u3002"
     },
     {
-      id: "thinking-effort",
-      label: "\u601D\u8003\u5F00\u5173 + \u5F3A\u5EA6",
-      group: "\u601D\u8003\u5F00\u5173",
-      description: "\u5148\u5F00\u601D\u8003\uFF0C\u518D\u9009\u5F3A\u5EA6\uFF1B\u5173\u95ED\u65F6\u53D1 disabled",
-      vendorHints: [
-        "deepseek",
-        "glm",
-        "doubao",
-        "mimo"
-      ],
+      id: "thinking-effort-3",
+      label: "\u601D\u8003\u5F00\u5173 + \u4F4E/\u9AD8/\u6781\u9650\uFF08\u53EF\u5173\u95ED\uFF09",
+      group: "\u601D\u8003\u5F00\u5173 + \u5F3A\u5EA6\uFF08thinking.type\uFF09",
+      description: "thinking.type \u5F00\u5173 + reasoning_effort \u4F4E/\u9AD8/\u6781\u9650\uFF0C\u53EF\u5173\u95ED",
       levels: [
         "low",
-        "medium",
         "high",
         "max"
       ],
@@ -15532,12 +10231,6 @@ var model_field_catalog_default = {
             type: "enabled"
           },
           reasoning_effort: "low"
-        },
-        medium: {
-          thinking: {
-            type: "enabled"
-          },
-          reasoning_effort: "medium"
         },
         high: {
           thinking: {
@@ -15560,17 +10253,92 @@ var model_field_catalog_default = {
       target: "top",
       defaultLevel: "high",
       defaultEnabled: true,
-      toggleOnly: false
+      toggleOnly: false,
+      tip: "\u9002\u7528\uFF1ADeepSeek V4.1 Flash\u3001\u8C46\u5305 Seed 2.2 Turbo\u3002thinking.type \u5F00\u5173 + \u4F4E/\u9AD8/\u6781\u9650\u3002"
     },
     {
-      id: "thinking-switch",
-      label: "\u601D\u8003\u5F00\u5173\uFF08\u56FA\u5B9A\u6863\uFF09",
-      group: "\u601D\u8003\u5F00\u5173",
-      description: "\u53EA\u6709\u5F00/\u5173\uFF0C\u6CA1\u6709\u4E2D\u95F4\u6863",
-      vendorHints: [
-        "kimi",
-        "glm"
+      id: "thinking-effort-3-forced",
+      label: "\u601D\u8003\u5F00\u5173 + \u4F4E/\u9AD8/\u6781\u9650\uFF08\u5F3A\u5236\uFF09",
+      group: "\u601D\u8003\u5F00\u5173 + \u5F3A\u5EA6\uFF08thinking.type\uFF09",
+      description: "thinking.type \u5F00\u5173 + reasoning_effort \u4F4E/\u9AD8/\u6781\u9650\uFF0C\u5F3A\u5236\u601D\u8003\u4E0D\u53EF\u5173\u95ED",
+      levels: [
+        "low",
+        "high",
+        "max"
       ],
+      fields: {
+        low: {
+          thinking: {
+            type: "enabled"
+          },
+          reasoning_effort: "low"
+        },
+        high: {
+          thinking: {
+            type: "enabled"
+          },
+          reasoning_effort: "high"
+        },
+        max: {
+          thinking: {
+            type: "enabled"
+          },
+          reasoning_effort: "max"
+        }
+      },
+      off: null,
+      target: "top",
+      defaultLevel: "max",
+      defaultEnabled: true,
+      toggleOnly: false,
+      tip: "\u9002\u7528\uFF1AGLM-5.4 / 5.3 / 5.3-Flash / 5.3-FlashX\u3002\u5F3A\u5236\u601D\u8003\uFF0C\u4F4E/\u9AD8/\u6781\u9650\u4E09\u6863\u3002"
+    },
+    {
+      id: "thinking-effort-3-lmh",
+      label: "\u601D\u8003\u5F00\u5173 + \u4F4E/\u4E2D/\u9AD8\u4E09\u6863",
+      group: "\u601D\u8003\u5F00\u5173 + \u5F3A\u5EA6\uFF08thinking.type\uFF09",
+      description: "thinking.type \u5F00\u5173 + reasoning_effort \u4F4E/\u4E2D/\u9AD8\uFF0C\u53EF\u5173\u95ED",
+      levels: [
+        "low",
+        "medium",
+        "high"
+      ],
+      fields: {
+        low: {
+          thinking: {
+            type: "enabled"
+          },
+          reasoning_effort: "low"
+        },
+        medium: {
+          thinking: {
+            type: "enabled"
+          },
+          reasoning_effort: "medium"
+        },
+        high: {
+          thinking: {
+            type: "enabled"
+          },
+          reasoning_effort: "high"
+        }
+      },
+      off: {
+        thinking: {
+          type: "disabled"
+        }
+      },
+      target: "top",
+      defaultLevel: "high",
+      defaultEnabled: true,
+      toggleOnly: false,
+      tip: "\u9002\u7528\uFF1A\u8C46\u5305 Seed 2.1 Pro / Lite / Turbo\u3001Seed Evolving\u3001Seed 2.0 Lite\u3002\u4F4E/\u4E2D/\u9AD8\u4E09\u6863\uFF0C\u53EF\u5173\u95ED\u3002"
+    },
+    {
+      id: "switch-thinking",
+      label: "\u4EC5\u601D\u8003\u5F00\u5173\uFF08\u53EF\u5173\u95ED\uFF09",
+      group: "\u4EC5\u601D\u8003\u5F00\u5173",
+      description: "\u53EA\u6709 thinking.type \u5F00/\u5173\uFF0C\u6CA1\u6709\u5F3A\u5EA6\u6863",
       levels: [
         "medium"
       ],
@@ -15589,16 +10357,36 @@ var model_field_catalog_default = {
       target: "top",
       defaultLevel: "medium",
       defaultEnabled: true,
-      toggleOnly: true
+      toggleOnly: true,
+      tip: "\u9002\u7528\uFF1AGLM-5 / 5-Turbo / 5.1 / 4.6\u3002\u53EA\u6709 thinking.type \u5F00/\u5173\uFF0C\u6CA1\u6709\u5F3A\u5EA6\u6863\u3002"
     },
     {
-      id: "thinking-adaptive",
-      label: "\u81EA\u9002\u5E94\u601D\u8003\u5F00\u5173",
-      group: "\u601D\u8003\u5F00\u5173",
-      description: "\u7531\u4E0A\u6E38\u81EA\u5DF1\u51B3\u5B9A\u601D\u8003\u6DF1\u5EA6",
-      vendorHints: [
-        "minimax"
+      id: "switch-thinking-forced",
+      label: "\u4EC5\u601D\u8003\u5F00\u5173\uFF08\u5F3A\u5236\u5F00\u542F\uFF09",
+      group: "\u4EC5\u601D\u8003\u5F00\u5173",
+      description: "\u53EA\u6709 thinking.type \u5F00\u542F\uFF0C\u5F3A\u5236\u601D\u8003\u4E0D\u53EF\u5173\u95ED",
+      levels: [
+        "medium"
       ],
+      fields: {
+        medium: {
+          thinking: {
+            type: "enabled"
+          }
+        }
+      },
+      off: null,
+      target: "top",
+      defaultLevel: "medium",
+      defaultEnabled: true,
+      toggleOnly: true,
+      tip: "\u9002\u7528\uFF1AGLM-4.7\u3002\u5F3A\u5236\u5F00\u542F\u601D\u8003\uFF0C\u65E0\u5F3A\u5EA6\u6863\u3001\u4E0D\u53EF\u5173\u95ED\u3002"
+    },
+    {
+      id: "switch-adaptive",
+      label: "\u81EA\u9002\u5E94\u601D\u8003\u5F00\u5173\uFF08\u53EF\u5173\u95ED\uFF09",
+      group: "\u4EC5\u601D\u8003\u5F00\u5173",
+      description: "\u7531\u4E0A\u6E38\u81EA\u9002\u5E94\u51B3\u5B9A\u601D\u8003\u6DF1\u5EA6\uFF0C\u53EF\u5173\u95ED",
       levels: [
         "medium"
       ],
@@ -15617,16 +10405,14 @@ var model_field_catalog_default = {
       target: "top",
       defaultLevel: "medium",
       defaultEnabled: true,
-      toggleOnly: true
+      toggleOnly: true,
+      tip: "\u9002\u7528\uFF1AMiniMax-M3\u3002\u7531\u4E0A\u6E38\u81EA\u9002\u5E94\u51B3\u5B9A\u601D\u8003\u6DF1\u5EA6\uFF0C\u53EF\u5173\u95ED\u3002"
     },
     {
-      id: "qwen-switch",
-      label: "Qwen \u601D\u8003\u5F00\u5173",
-      group: "\u601D\u8003\u5F00\u5173",
-      description: "\u53EA\u5F00\u5173\u601D\u8003\uFF0C\u6CA1\u6709\u5F3A\u5EA6\u6863",
-      vendorHints: [
-        "qwen"
-      ],
+      id: "switch-qwen",
+      label: "Qwen \u601D\u8003\u5F00\u5173\uFF08\u53EF\u5173\u95ED\uFF09",
+      group: "\u4EC5\u601D\u8003\u5F00\u5173",
+      description: "\u53EA\u6709 enable_thinking \u5F00/\u5173\uFF0C\u6CA1\u6709\u5F3A\u5EA6\u6863",
       levels: [
         "medium"
       ],
@@ -15641,17 +10427,79 @@ var model_field_catalog_default = {
       target: "top",
       defaultLevel: "medium",
       defaultEnabled: true,
-      toggleOnly: true
+      toggleOnly: true,
+      tip: "\u9002\u7528\uFF1AQwen3.7 / 3.6 / 3.5 / 3 \u7CFB\u5217\u3001Qwen-Plus / Flash\u3002\u53EA\u6709 enable_thinking \u5F00/\u5173\u3002"
+    },
+    {
+      id: "switch-qwen-forced",
+      label: "Qwen \u601D\u8003\u5F00\u5173\uFF08\u5F3A\u5236\u5F00\u542F\uFF09",
+      group: "\u4EC5\u601D\u8003\u5F00\u5173",
+      description: "\u53EA\u6709 enable_thinking \u5F00\u542F\uFF0C\u5F3A\u5236\u601D\u8003\u4E0D\u53EF\u5173\u95ED",
+      levels: [
+        "medium"
+      ],
+      fields: {
+        medium: {
+          enable_thinking: true
+        }
+      },
+      off: null,
+      target: "top",
+      defaultLevel: "medium",
+      defaultEnabled: true,
+      toggleOnly: true,
+      tip: "\u9002\u7528\uFF1AQwen3.7-Max-Preview\u3001Qwen3.8-2.4T-A95B\u3002\u5F3A\u5236\u5F00\u542F\u601D\u8003\uFF0C\u4E0D\u53EF\u5173\u95ED\u3002"
+    },
+    {
+      id: "switch-hunyuan",
+      label: "\u6DF7\u5143\u63A8\u7406\u6DF1\u5EA6\uFF08high / no_think\uFF09",
+      group: "\u7279\u6B8A\u534F\u8BAE",
+      description: "\u6DF7\u5143\u9876\u5C42 reasoning_effort \u56FA\u5B9A high\uFF0C\u5173\u95ED\u7528 no_think",
+      levels: [
+        "high"
+      ],
+      fields: {
+        high: {
+          reasoning_effort: "high"
+        }
+      },
+      off: {
+        reasoning_effort: "no_think"
+      },
+      target: "top",
+      defaultLevel: "high",
+      defaultEnabled: true,
+      toggleOnly: true,
+      tip: "\u9002\u7528\uFF1A\u817E\u8BAF\u6DF7\u5143 Hy4 / Hy4-Flash / Hy4-Preview / Hy3\u3002\u56FA\u5B9A high\uFF0C\u5173\u95ED\u7528 no_think\u3002"
+    },
+    {
+      id: "switch-ernie-fixed",
+      label: "\u6587\u5FC3\u56FA\u5B9A high\uFF08\u4E0D\u53EF\u8C03\uFF09",
+      group: "\u7279\u6B8A\u534F\u8BAE",
+      description: "\u6587\u5FC3\u56FA\u5B9A\u5F00\u542F\u601D\u8003 + reasoning_effort=high\uFF0C\u4E0D\u53EF\u8C03\u4E0D\u53EF\u5173",
+      levels: [
+        "high"
+      ],
+      fields: {
+        high: {
+          thinking: {
+            type: "enabled"
+          },
+          reasoning_effort: "high"
+        }
+      },
+      off: null,
+      target: "top",
+      defaultLevel: "high",
+      defaultEnabled: true,
+      toggleOnly: true,
+      tip: "\u9002\u7528\uFF1AERNIE 5.5 Flash Preview\u3002\u56FA\u5B9A\u5F00\u542F\u601D\u8003 + high\uFF0C\u4E0D\u53EF\u8C03\u3001\u4E0D\u53EF\u5173\u95ED\u3002"
     },
     {
       id: "anthropic-adaptive",
-      label: "Claude \u81EA\u9002\u5E94\u601D\u8003\uFF084.6+\uFF09",
-      group: "Anthropic",
-      description: "Claude 4.6+\uFF1A\u81EA\u9002\u5E94\u601D\u8003 + \u5F3A\u5EA6",
-      vendorHints: [
-        "claude",
-        "anthropic"
-      ],
+      label: "Claude \u81EA\u9002\u5E94\u601D\u8003\uFF08\u53EF\u5173\u95ED\uFF09",
+      group: "Claude\uFF08Anthropic\uFF09",
+      description: "Claude \u81EA\u9002\u5E94\u601D\u8003 + output_config.effort\uFF0C\u53EF\u5173\u95ED",
       levels: [
         "low",
         "medium",
@@ -15709,21 +10557,905 @@ var model_field_catalog_default = {
       target: "top",
       defaultLevel: "high",
       defaultEnabled: true,
-      toggleOnly: false
+      toggleOnly: false,
+      tip: "\u9002\u7528\uFF1AClaude Opus 4.7 / 4.8\u3001Sonnet 5 \u7B49\u81EA\u9002\u5E94\u4EE3\u9645\u3002\u4E94\u6863 effort\uFF0C\u53EF\u5173\u95ED\uFF084.7/4.8 \u9ED8\u8BA4\u5173\uFF09\u3002"
+    },
+    {
+      id: "anthropic-adaptive-4",
+      label: "Claude 4.6 \u81EA\u9002\u5E94\u56DB\u6863\uFF08\u53EF\u5173\u95ED\uFF09",
+      group: "Claude\uFF08Anthropic\uFF09",
+      description: "Claude 4.6 \u81EA\u9002\u5E94\u601D\u8003 + output_config.effort \u56DB\u6863\uFF0C\u53EF\u5173\u95ED",
+      levels: [
+        "low",
+        "medium",
+        "high",
+        "max"
+      ],
+      fields: {
+        low: {
+          thinking: {
+            type: "adaptive"
+          },
+          output_config: {
+            effort: "low"
+          }
+        },
+        medium: {
+          thinking: {
+            type: "adaptive"
+          },
+          output_config: {
+            effort: "medium"
+          }
+        },
+        high: {
+          thinking: {
+            type: "adaptive"
+          },
+          output_config: {
+            effort: "high"
+          }
+        },
+        max: {
+          thinking: {
+            type: "adaptive"
+          },
+          output_config: {
+            effort: "max"
+          }
+        }
+      },
+      off: {
+        thinking: {
+          type: "disabled"
+        }
+      },
+      target: "top",
+      defaultLevel: "high",
+      defaultEnabled: true,
+      toggleOnly: false,
+      tip: "\u9002\u7528\uFF1AClaude Opus 4.6\u3001Sonnet 4.6\u3002\u56DB\u6863 effort\uFF08\u4E0D\u652F\u6301 xhigh\uFF09\uFF0C\u53EF\u5173\u95ED\u3002"
+    },
+    {
+      id: "anthropic-adaptive-forced",
+      label: "Claude \u81EA\u9002\u5E94\u601D\u8003\uFF08\u5F3A\u5236\u5F00\u542F\uFF09",
+      group: "Claude\uFF08Anthropic\uFF09",
+      description: "Claude \u81EA\u9002\u5E94\u601D\u8003 + output_config.effort\uFF0C\u5F3A\u5236\u601D\u8003\u4E0D\u53EF\u5173\u95ED",
+      levels: [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      fields: {
+        low: {
+          thinking: {
+            type: "adaptive"
+          },
+          output_config: {
+            effort: "low"
+          }
+        },
+        medium: {
+          thinking: {
+            type: "adaptive"
+          },
+          output_config: {
+            effort: "medium"
+          }
+        },
+        high: {
+          thinking: {
+            type: "adaptive"
+          },
+          output_config: {
+            effort: "high"
+          }
+        },
+        xhigh: {
+          thinking: {
+            type: "adaptive"
+          },
+          output_config: {
+            effort: "xhigh"
+          }
+        },
+        max: {
+          thinking: {
+            type: "adaptive"
+          },
+          output_config: {
+            effort: "max"
+          }
+        }
+      },
+      off: null,
+      target: "top",
+      defaultLevel: "high",
+      defaultEnabled: true,
+      toggleOnly: false,
+      tip: "\u9002\u7528\uFF1AClaude Fable 5\u3001Mythos 5 \u7B49\u5F3A\u5236\u601D\u8003\u4EE3\u9645\u3002\u4E94\u6863 effort\uFF0C\u4E0D\u53EF\u5173\u95ED\u3002"
+    },
+    {
+      id: "anthropic-manual",
+      label: "Claude \u65E7\u6A21\u578B\u9884\u7B97\uFF08\u53EF\u5173\u95ED\uFF09",
+      group: "Claude\uFF08Anthropic\uFF09",
+      description: "Claude 4.5 \u53CA\u66F4\u65E9\u624B\u52A8 thinking budget_tokens\uFF0C\u53EF\u5173\u95ED",
+      levels: [
+        "low",
+        "medium",
+        "high",
+        "max"
+      ],
+      fields: {
+        low: {
+          thinking: {
+            type: "enabled",
+            budget_tokens: 4096
+          }
+        },
+        medium: {
+          thinking: {
+            type: "enabled",
+            budget_tokens: 8192
+          }
+        },
+        high: {
+          thinking: {
+            type: "enabled",
+            budget_tokens: 16384
+          }
+        },
+        max: {
+          thinking: {
+            type: "enabled",
+            budget_tokens: 32768
+          }
+        }
+      },
+      off: {
+        thinking: {
+          type: "disabled"
+        }
+      },
+      target: "top",
+      defaultLevel: "medium",
+      defaultEnabled: true,
+      toggleOnly: false,
+      tip: "\u9002\u7528\uFF1AClaude 4.5 \u53CA\u66F4\u65E9\u3002\u624B\u52A8 thinking budget_tokens\uFF0C\u53EF\u5173\u95ED\u3002"
+    },
+    {
+      id: "gemini-effort-4",
+      label: "Gemini \u6781\u7B80/\u4F4E/\u4E2D/\u9AD8\u56DB\u6863\uFF08\u4E0D\u53EF\u5173\u95ED\uFF09",
+      group: "Gemini\uFF08Google\uFF09",
+      description: "Gemini \u9876\u5C42 reasoning_effort \u6781\u7B80/\u4F4E/\u4E2D/\u9AD8\u56DB\u6863\uFF0C\u4E0D\u53EF\u5173\u95ED",
+      levels: [
+        "minimal",
+        "low",
+        "medium",
+        "high"
+      ],
+      fields: {
+        minimal: {
+          reasoning_effort: "minimal"
+        },
+        low: {
+          reasoning_effort: "low"
+        },
+        medium: {
+          reasoning_effort: "medium"
+        },
+        high: {
+          reasoning_effort: "high"
+        }
+      },
+      off: null,
+      target: "top",
+      defaultLevel: "medium",
+      defaultEnabled: true,
+      toggleOnly: false,
+      tip: "\u9002\u7528\uFF1AGemini 3.6 Flash\u30013.5 Flash-Lite\u3002\u6781\u7B80/\u4F4E/\u4E2D/\u9AD8\u56DB\u6863\uFF0C\u4E0D\u53EF\u5173\u95ED\u3002"
+    },
+    {
+      id: "gemini-effort-off",
+      label: "Gemini \u4F4E/\u4E2D/\u9AD8\u4E09\u6863\uFF08\u53EF\u5173\u95ED\uFF09",
+      group: "Gemini\uFF08Google\uFF09",
+      description: "Gemini \u9876\u5C42 reasoning_effort \u4F4E/\u4E2D/\u9AD8\uFF0C\u5173\u95ED\u65F6\u53D1 none",
+      levels: [
+        "low",
+        "medium",
+        "high"
+      ],
+      fields: {
+        low: {
+          reasoning_effort: "low"
+        },
+        medium: {
+          reasoning_effort: "medium"
+        },
+        high: {
+          reasoning_effort: "high"
+        }
+      },
+      off: {
+        reasoning_effort: "none"
+      },
+      target: "top",
+      defaultLevel: "medium",
+      defaultEnabled: true,
+      toggleOnly: false,
+      tip: "\u9002\u7528\uFF1AGemini 2.5 Flash / Flash-Lite\u3002\u4F4E/\u4E2D/\u9AD8\u4E09\u6863\uFF0C\u53EF\u7528 none \u5173\u95ED\u3002"
+    },
+    {
+      id: "openrouter-reasoning",
+      label: "OpenRouter \u7EDF\u4E00\u63A8\u7406\uFF08\u53EF\u5173\u95ED\uFF09",
+      group: "\u5D4C\u5957\u63A8\u7406\uFF08reasoning\uFF09",
+      description: "OpenRouter \u5D4C\u5957 reasoning.effort \u516D\u6863\uFF0C\u53EF\u5173\u95ED",
+      levels: [
+        "minimal",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      fields: {
+        minimal: {
+          reasoning: {
+            effort: "minimal"
+          }
+        },
+        low: {
+          reasoning: {
+            effort: "low"
+          }
+        },
+        medium: {
+          reasoning: {
+            effort: "medium"
+          }
+        },
+        high: {
+          reasoning: {
+            effort: "high"
+          }
+        },
+        xhigh: {
+          reasoning: {
+            effort: "xhigh"
+          }
+        },
+        max: {
+          reasoning: {
+            effort: "max"
+          }
+        }
+      },
+      off: {
+        reasoning: {
+          enabled: false
+        }
+      },
+      target: "top",
+      defaultLevel: "medium",
+      defaultEnabled: true,
+      toggleOnly: false,
+      tip: "\u9002\u7528\uFF1AOpenRouter \u805A\u5408\u6E20\u9053\u6A21\u578B\u3002\u516D\u6863 reasoning.effort\uFF0C\u53EF\u5173\u95ED\uFF08\u6309\u6A21\u578B\u5143\u6570\u636E\u88C1\u526A\uFF09\u3002"
+    },
+    {
+      id: "spark-reasoning",
+      label: "\u661F\u706B X2.5 \u56DB\u6863\uFF08\u53EF\u5173\u95ED\uFF09",
+      group: "\u5D4C\u5957\u63A8\u7406\uFF08reasoning\uFF09",
+      description: "\u661F\u706B\u5D4C\u5957 reasoning.effort \u56DB\u6863\uFF0C\u5173\u95ED\u65F6\u53D1 none",
+      levels: [
+        "low",
+        "medium",
+        "high",
+        "max"
+      ],
+      fields: {
+        low: {
+          reasoning: {
+            effort: "low"
+          }
+        },
+        medium: {
+          reasoning: {
+            effort: "medium"
+          }
+        },
+        high: {
+          reasoning: {
+            effort: "high"
+          }
+        },
+        max: {
+          reasoning: {
+            effort: "max"
+          }
+        }
+      },
+      off: {
+        reasoning: {
+          effort: "none"
+        }
+      },
+      target: "top",
+      defaultLevel: "high",
+      defaultEnabled: true,
+      toggleOnly: false,
+      tip: "\u9002\u7528\uFF1A\u8BAF\u98DE\u661F\u706B Spark-X2.5\u3002\u4F4E/\u4E2D/\u9AD8/\u6781\u9650\u56DB\u6863\uFF0C\u53EF\u7528 none \u5173\u95ED\u3002"
     },
     {
       id: "none",
-      label: "\u65E0\u601D\u8003\uFF08\u4E0D\u58F0\u660E\u65CB\u94AE\uFF09",
+      label: "\u4E0D\u58F0\u660E\u601D\u8003\uFF08\u6E05\u9664\u914D\u7F6E\uFF09",
       group: "\u5176\u4ED6",
       description: "\u6CA1\u6709\u601D\u8003\u65CB\u94AE\uFF0C\u586B\u4E86\u4E5F\u4E0D\u751F\u6548",
-      vendorHints: [],
       levels: [],
       fields: {},
       off: null,
       target: "top",
       defaultLevel: "medium",
       defaultEnabled: false,
-      toggleOnly: false
+      toggleOnly: false,
+      tip: "\u4E0D\u58F0\u660E\u4EFB\u4F55\u601D\u8003\u53C2\u6570\uFF0C\u8BF7\u6C42\u4E0D\u643A\u5E26\u601D\u8003\u5B57\u6BB5\uFF1B\u9002\u7528\u4E8E\u6CA1\u6709\u601D\u8003\u65CB\u94AE\u7684\u6A21\u578B\u3002"
+    }
+  ],
+  reasoningModels: [
+    {
+      id: "gpt-6.2-sol",
+      preset: "effort-5",
+      default: "medium",
+      defaultEnabled: true
+    },
+    {
+      id: "gpt-6-luna",
+      preset: "effort-5-off",
+      default: "medium",
+      defaultEnabled: true
+    },
+    {
+      id: "gpt-6.3-astra",
+      preset: "effort-5",
+      default: "medium",
+      defaultEnabled: true
+    },
+    {
+      id: "gpt-6.1-terra",
+      preset: "effort-5-off",
+      default: "medium",
+      defaultEnabled: true
+    },
+    {
+      id: "gpt-6.1-sol",
+      preset: "effort-5",
+      default: "medium",
+      defaultEnabled: true
+    },
+    {
+      id: "claude-opus-4-8",
+      preset: "anthropic-adaptive",
+      default: "high",
+      defaultEnabled: false
+    },
+    {
+      id: "claude-opus-4-7",
+      preset: "anthropic-adaptive",
+      default: "high",
+      defaultEnabled: false
+    },
+    {
+      id: "claude-sonnet-5",
+      preset: "anthropic-adaptive",
+      default: "high",
+      defaultEnabled: true
+    },
+    {
+      id: "claude-opus-4-6",
+      preset: "anthropic-adaptive-4",
+      default: "high",
+      defaultEnabled: true
+    },
+    {
+      id: "claude-sonnet-4-6",
+      preset: "anthropic-adaptive-4",
+      default: "high",
+      defaultEnabled: true
+    },
+    {
+      id: "claude-fable-5",
+      preset: "anthropic-adaptive-forced",
+      default: "high",
+      defaultEnabled: true
+    },
+    {
+      id: "claude-mythos-5",
+      preset: "anthropic-adaptive-forced",
+      default: "high",
+      defaultEnabled: true
+    },
+    {
+      id: "claude-opus-4-5",
+      preset: "anthropic-manual",
+      default: "medium",
+      defaultEnabled: true
+    },
+    {
+      id: "claude-sonnet-4-5",
+      preset: "anthropic-manual",
+      default: "medium",
+      defaultEnabled: true
+    },
+    {
+      id: "gemini-4-argon",
+      preset: "effort-3-low-medium-high",
+      default: "medium",
+      defaultEnabled: true
+    },
+    {
+      id: "gemini-3.8-flash",
+      preset: "effort-3-low-medium-high",
+      default: "medium",
+      defaultEnabled: true
+    },
+    {
+      id: "gemini-3.1-pro-preview",
+      preset: "effort-3-low-medium-high",
+      default: "high",
+      defaultEnabled: true
+    },
+    {
+      id: "gemini-3.6-flash",
+      preset: "gemini-effort-4",
+      default: "medium",
+      defaultEnabled: true
+    },
+    {
+      id: "gemini-3.5-flash-lite",
+      preset: "gemini-effort-4",
+      default: "minimal",
+      defaultEnabled: true
+    },
+    {
+      id: "gemini-2.5-flash",
+      preset: "gemini-effort-off",
+      default: "medium",
+      defaultEnabled: true
+    },
+    {
+      id: "gemini-2.5-flash-lite",
+      preset: "gemini-effort-off",
+      default: "medium",
+      defaultEnabled: true
+    },
+    {
+      id: "gemini-2.5-pro",
+      preset: "effort-3-low-medium-high",
+      default: "medium",
+      defaultEnabled: true
+    },
+    {
+      id: "deepseek-v4-pro",
+      preset: "thinking-effort-2",
+      default: "high",
+      defaultEnabled: true
+    },
+    {
+      id: "deepseek-v4-flash",
+      aliases: [
+        "deepseek-flash"
+      ],
+      preset: "thinking-effort-2",
+      default: "high",
+      defaultEnabled: true
+    },
+    {
+      id: "deepseek-v4.1-flash",
+      preset: "thinking-effort-3",
+      default: "high",
+      defaultEnabled: true
+    },
+    {
+      id: "deepseek-v4-pro",
+      vendors: [
+        "builtin-qwen-aliyun",
+        "alibaba",
+        "bailian",
+        "qwen",
+        "dashscope"
+      ],
+      preset: "qwen-deepseek-effort",
+      default: "high",
+      defaultEnabled: true,
+      note: "\u767E\u70BC\u76F4\u4F9B\u5B57\u6BB5\u4E3A enable_thinking + reasoning_effort"
+    },
+    {
+      id: "deepseek-v4-flash",
+      vendors: [
+        "builtin-qwen-aliyun",
+        "alibaba",
+        "bailian",
+        "qwen",
+        "dashscope"
+      ],
+      preset: "qwen-deepseek-effort",
+      default: "high",
+      defaultEnabled: true,
+      note: "\u767E\u70BC\u76F4\u4F9B\u5B57\u6BB5\u4E3A enable_thinking + reasoning_effort"
+    },
+    {
+      id: "qwen4-max",
+      preset: "qwen-4-effort",
+      default: "high",
+      defaultEnabled: true
+    },
+    {
+      id: "qwen4-35b-a3b",
+      preset: "qwen-4-effort",
+      default: "high",
+      defaultEnabled: true
+    },
+    {
+      id: "qwen3.8-max",
+      preset: "qwen-3-8-effort",
+      default: "xhigh",
+      defaultEnabled: true
+    },
+    {
+      id: "qwen3.8-flash",
+      preset: "qwen-3-8-effort",
+      default: "xhigh",
+      defaultEnabled: true
+    },
+    {
+      id: "qwen3.8-omni-flash",
+      preset: "qwen-omni-effort",
+      default: "xhigh",
+      defaultEnabled: true
+    },
+    {
+      id: "qwen3.7-max",
+      preset: "switch-qwen",
+      default: "medium",
+      defaultEnabled: true
+    },
+    {
+      id: "qwen3.7-plus",
+      preset: "switch-qwen",
+      default: "medium",
+      defaultEnabled: true
+    },
+    {
+      id: "qwen3.7-flash",
+      preset: "switch-qwen",
+      default: "medium",
+      defaultEnabled: true
+    },
+    {
+      id: "qwen3.6-plus",
+      preset: "switch-qwen",
+      default: "medium",
+      defaultEnabled: true
+    },
+    {
+      id: "qwen3.6-flash",
+      preset: "switch-qwen",
+      default: "medium",
+      defaultEnabled: true
+    },
+    {
+      id: "qwen3.7-max-preview",
+      preset: "switch-qwen-forced",
+      default: "medium",
+      defaultEnabled: true
+    },
+    {
+      id: "qwen3.8-2.4t-a95b",
+      preset: "switch-qwen-forced",
+      default: "medium",
+      defaultEnabled: true
+    },
+    {
+      id: "qwen-plus",
+      preset: "switch-qwen",
+      default: "medium",
+      defaultEnabled: false
+    },
+    {
+      id: "qwen-flash",
+      preset: "switch-qwen",
+      default: "medium",
+      defaultEnabled: false
+    },
+    {
+      id: "doubao-seed-2-1-pro",
+      preset: "thinking-effort-3-lmh",
+      default: "high",
+      defaultEnabled: true
+    },
+    {
+      id: "doubao-seed-2-1-lite",
+      preset: "thinking-effort-3-lmh",
+      default: "high",
+      defaultEnabled: true
+    },
+    {
+      id: "doubao-seed-2-1-turbo",
+      preset: "thinking-effort-3-lmh",
+      default: "high",
+      defaultEnabled: true
+    },
+    {
+      id: "doubao-seed-evolving",
+      preset: "thinking-effort-3-lmh",
+      default: "high",
+      defaultEnabled: true
+    },
+    {
+      id: "doubao-seed-2-0-lite",
+      preset: "thinking-effort-3-lmh",
+      default: "medium",
+      defaultEnabled: true
+    },
+    {
+      id: "doubao-seed-2-2-turbo",
+      preset: "thinking-effort-3",
+      default: "high",
+      defaultEnabled: true
+    },
+    {
+      id: "glm-5.4",
+      aliases: [
+        "glm-5-4"
+      ],
+      preset: "thinking-effort-3-forced",
+      default: "max",
+      defaultEnabled: true
+    },
+    {
+      id: "glm-5.3",
+      aliases: [
+        "glm-5-3"
+      ],
+      preset: "thinking-effort-3-forced",
+      default: "max",
+      defaultEnabled: true
+    },
+    {
+      id: "glm-5.3-flash",
+      aliases: [
+        "glm-5-3-flash"
+      ],
+      preset: "thinking-effort-3-forced",
+      default: "max",
+      defaultEnabled: true
+    },
+    {
+      id: "glm-5.3-flashx",
+      aliases: [
+        "glm-5-3-flashx"
+      ],
+      preset: "thinking-effort-3-forced",
+      default: "max",
+      defaultEnabled: true
+    },
+    {
+      id: "glm-5.2",
+      aliases: [
+        "glm-5-2"
+      ],
+      preset: "thinking-effort-2",
+      default: "max",
+      defaultEnabled: true
+    },
+    {
+      id: "glm-5",
+      preset: "switch-thinking",
+      default: "medium",
+      defaultEnabled: true
+    },
+    {
+      id: "glm-5-turbo",
+      preset: "switch-thinking",
+      default: "medium",
+      defaultEnabled: true
+    },
+    {
+      id: "glm-5.1",
+      aliases: [
+        "glm-5-1"
+      ],
+      preset: "switch-thinking",
+      default: "medium",
+      defaultEnabled: true
+    },
+    {
+      id: "glm-4.6",
+      aliases: [
+        "glm-4-6"
+      ],
+      preset: "switch-thinking",
+      default: "medium",
+      defaultEnabled: true
+    },
+    {
+      id: "glm-4.7",
+      aliases: [
+        "glm-4-7"
+      ],
+      preset: "switch-thinking-forced",
+      default: "medium",
+      defaultEnabled: true
+    },
+    {
+      id: "kimi-k3",
+      preset: "effort-3-low-high-max",
+      default: "max",
+      defaultEnabled: true
+    },
+    {
+      id: "kimi-k3.1-pro",
+      preset: "effort-3-low-high-max",
+      default: "max",
+      defaultEnabled: true
+    },
+    {
+      id: "kimi-k3.1-pro-highspeed",
+      preset: "effort-3-low-high-max",
+      default: "max",
+      defaultEnabled: true
+    },
+    {
+      id: "kimi-k3.2-flash",
+      preset: "effort-5",
+      default: "max",
+      defaultEnabled: true
+    },
+    {
+      id: "minimax-m4",
+      preset: "effort-5",
+      default: "max",
+      defaultEnabled: true
+    },
+    {
+      id: "minimax-m4-highspeed",
+      preset: "effort-5",
+      default: "max",
+      defaultEnabled: true
+    },
+    {
+      id: "minimax-m3.1-flash",
+      preset: "effort-5",
+      default: "max",
+      defaultEnabled: true
+    },
+    {
+      id: "minimax-m3",
+      preset: "switch-adaptive",
+      default: "medium",
+      defaultEnabled: true
+    },
+    {
+      id: "grok-4.7",
+      preset: "effort-4-grok",
+      default: "high",
+      defaultEnabled: true
+    },
+    {
+      id: "grok-4.6",
+      preset: "effort-4-grok",
+      default: "low",
+      defaultEnabled: true
+    },
+    {
+      id: "grok-4.3",
+      preset: "effort-3-grok-legacy",
+      default: "low",
+      defaultEnabled: true
+    },
+    {
+      id: "grok-4-0709",
+      preset: "effort-3-grok-legacy",
+      default: "low",
+      defaultEnabled: true
+    },
+    {
+      id: "grok-3-mini",
+      preset: "effort-3-grok-legacy",
+      default: "low",
+      defaultEnabled: true
+    },
+    {
+      id: "mistral-large-4",
+      preset: "effort-3-low-medium-high",
+      default: "high",
+      defaultEnabled: true
+    },
+    {
+      id: "ernie-5.0",
+      preset: "effort-2-high-max",
+      default: "high",
+      defaultEnabled: true
+    },
+    {
+      id: "ernie-5.5-flash-preview",
+      preset: "switch-ernie-fixed",
+      default: "high",
+      defaultEnabled: true
+    },
+    {
+      id: "hy4",
+      preset: "switch-hunyuan",
+      default: "high",
+      defaultEnabled: true
+    },
+    {
+      id: "hy4-flash",
+      preset: "switch-hunyuan",
+      default: "high",
+      defaultEnabled: true
+    },
+    {
+      id: "hy4-preview",
+      preset: "switch-hunyuan",
+      default: "high",
+      defaultEnabled: true
+    },
+    {
+      id: "hy3",
+      preset: "switch-hunyuan",
+      default: "high",
+      defaultEnabled: true
+    },
+    {
+      id: "spark-x2.5",
+      preset: "spark-reasoning",
+      default: "high",
+      defaultEnabled: true,
+      note: "\u9ED8\u8BA4\u6863\u5F85\u771F\u673A\u786E\u8BA4"
+    },
+    {
+      id: "step-5",
+      preset: "effort-5",
+      default: "high",
+      defaultEnabled: true
+    },
+    {
+      id: "step-5-preview",
+      preset: "effort-3-low-medium-high",
+      default: "high",
+      defaultEnabled: true,
+      note: "\u9ED8\u8BA4\u6863\u5F85\u771F\u673A\u786E\u8BA4"
+    },
+    {
+      id: "step-3.7-flash",
+      preset: "effort-3-low-medium-high",
+      default: "high",
+      defaultEnabled: true,
+      note: "\u9ED8\u8BA4\u6863\u5F85\u771F\u673A\u786E\u8BA4"
+    },
+    {
+      id: "step-3.5-flash-2603",
+      aliases: [
+        "step-3.5-flash"
+      ],
+      preset: "effort-2-low-high",
+      default: "high",
+      defaultEnabled: true,
+      note: "\u9ED8\u8BA4\u6863\u5F85\u771F\u673A\u786E\u8BA4"
+    },
+    {
+      id: "deepseek-v4.1-flash",
+      vendors: [
+        "builtin-stepfun",
+        "stepfun",
+        "stepfun-gateway"
+      ],
+      preset: "effort-3-low-high-max-off",
+      default: "high",
+      defaultEnabled: true,
+      note: "StepFun \u7F51\u5173\u7248\u5173\u95ED\u7528 reasoning_effort:none"
     }
   ],
   templates: {
@@ -16222,46 +11954,76 @@ function templateParamDefault(modality, key) {
   return modelTemplate(modality)?.params.find((param) => param.key === key)?.default;
 }
 
-// packages/shared/dist/ai/model-defaults.js
-function numberDefault(modality, key, fallback) {
-  const value = templateParamDefault(modality, key);
-  return typeof value === "number" ? value : fallback;
+// packages/shared/dist/constraint-validators.js
+var ASPECT_RATIO_PATTERN = /^\d+:\d+$/;
+function validateAspectRatio(s) {
+  const t = s.trim();
+  if (!t || t.length > 24)
+    return false;
+  if (ASPECT_RATIO_PATTERN.test(t))
+    return true;
+  return /^[a-zA-Z][\w-]*$/.test(t);
 }
-function stringDefault(modality, key, fallback) {
-  const value = templateParamDefault(modality, key);
-  return typeof value === "string" ? value : fallback;
+function validateResolution(s) {
+  const t = s.trim();
+  return t.length > 0 && t.length <= 16;
 }
-function booleanDefault(modality, key, fallback) {
-  const value = templateParamDefault(modality, key);
-  return typeof value === "boolean" ? value : fallback;
+
+// packages/shared/dist/ai/capability-values.js
+function musicCustomMode(caps) {
+  return caps?.music?.customMode === true;
 }
-function blankParamsFor(capability) {
-  switch (capability) {
-    case "llm":
-      return {
-        temperature: numberDefault(capability, "temperature", 0.7),
-        top_p: numberDefault(capability, "top_p", 1),
-        max_tokens: numberDefault(capability, "max_tokens", 65536),
-        reasoning_enabled: booleanDefault(capability, "reasoning_enabled", false),
-        reasoning_effort: stringDefault(capability, "reasoning_effort", "medium")
-      };
-    case "image":
-      return { aspect_ratio: stringDefault(capability, "aspect_ratio", "") };
-    case "video":
-      return {
-        aspect_ratio: stringDefault(capability, "aspect_ratio", ""),
-        duration_sec: numberDefault(capability, "seconds", 10),
-        resolution: stringDefault(capability, "resolution", "")
-      };
-    case "tts":
-      return { voice: stringDefault(capability, "voice", "") };
-    case "music":
-      return {
-        style: stringDefault(capability, "prompt", ""),
-        custom_mode: booleanDefault(capability, "custom_mode", false) ? 1 : 0,
-        make_instrumental: booleanDefault(capability, "instrumental", false) ? 1 : 0
-      };
+function musicInstrumental(caps) {
+  return caps?.music?.instrumental === true;
+}
+function dedupe2(values) {
+  const out = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const v of values) {
+    const key = String(v);
+    if (seen.has(key))
+      continue;
+    seen.add(key);
+    out.push(v);
   }
+  return out;
+}
+function optionValues(list2) {
+  return dedupe2((list2 ?? []).filter((o) => o.enabled !== false).map((o) => String(o.value)));
+}
+function imageAspectValues(caps) {
+  return optionValues(caps?.image?.aspects).filter(validateAspectRatio);
+}
+function imageTierValues(caps) {
+  return optionValues(caps?.image?.tiers).filter(validateResolution);
+}
+function reasoningLevels(caps) {
+  return [...caps?.llm?.reasoning?.levels ?? []];
+}
+function reasoningOffAllowed(caps) {
+  const reasoning = caps?.llm?.reasoning;
+  if (!reasoning)
+    return false;
+  return Boolean(reasoning.fields?.off) || reasoning.allowOff === true || (reasoning.levels ?? []).includes("none");
+}
+function reasoningControlLevels(caps) {
+  return reasoningLevels(caps).filter((level) => level !== "none");
+}
+function supportsVisionInput(caps) {
+  return caps?.llm?.inputs?.image === true;
+}
+function supportsAudioInput(caps) {
+  return caps?.llm?.inputs?.audio === true;
+}
+function supportsVideoInput(caps) {
+  return caps?.llm?.inputs?.video === true;
+}
+function llmInputKinds(caps) {
+  return {
+    image: supportsVisionInput(caps),
+    audio: supportsAudioInput(caps),
+    video: supportsVideoInput(caps)
+  };
 }
 
 // packages/shared/dist/llm-reasoning-levels.js
@@ -16326,7 +12088,8 @@ function resolveLlmReasoningPlan(caps, params) {
   if (!reasoning || !reasoning.levels.length) {
     return { level, resolvedLevel: level, configurable: false, target: "top", fields: {} };
   }
-  const resolvedLevel = level === "off" ? "off" : nearestDeclaredReasoningLevel(reasoning.levels, level);
+  const canOff = Boolean(reasoning.fields?.off) || reasoning.allowOff === true;
+  const resolvedLevel = level === "off" ? canOff ? "off" : nearestDeclaredReasoningLevel(reasoning.levels, params.reasoning_effort) : nearestDeclaredReasoningLevel(reasoning.levels, level);
   const declared = resolvedLevel === "off" ? reasoning.fields?.off : reasoning.fields?.[resolvedLevel];
   const fields = stripLegacyBudget(cloneFields(declared ?? {}));
   const prefix = reasoning.messagePrefix?.[resolvedLevel === "off" ? "off" : "on"];
@@ -16339,309 +12102,6 @@ function resolveLlmReasoningPlan(caps, params) {
     ...prefix ? { prefix } : {}
   };
 }
-
-// packages/shared/dist/ai/seed-ids.js
-var SEED_IDS = new Set(AI_SEED_MODELS.map((model) => model.id));
-
-// packages/shared/dist/billing/types.js
-var MODEL_TAG_COLORS = [
-  "#DB2777",
-  "#E11D48",
-  "#EA580C",
-  "#D97706",
-  "#CA8A04",
-  "#65A30D",
-  "#16A34A",
-  "#0D9488",
-  "#0891B2",
-  "#2563EB",
-  "#7C3AED",
-  "#64748B"
-];
-var MODEL_TAG_DEFAULT_COLOR = MODEL_TAG_COLORS[0];
-
-// packages/shared/dist/local-audio-library-types.js
-var DEFAULT_LOCAL_AUDIO_LIBRARY_SETTINGS = {
-  libraryDir: ""
-};
-var DEFAULT_LOCAL_AUDIO_LIBRARIES_SETTINGS = {
-  sfx: { ...DEFAULT_LOCAL_AUDIO_LIBRARY_SETTINGS },
-  music: { ...DEFAULT_LOCAL_AUDIO_LIBRARY_SETTINGS }
-};
-
-// packages/shared/dist/local-media-library-types.js
-var DEFAULT_LOCAL_MEDIA_LIBRARY_SETTINGS = {
-  libraryDir: ""
-};
-var DEFAULT_LOCAL_MEDIA_LIBRARIES_SETTINGS = {
-  image: { ...DEFAULT_LOCAL_MEDIA_LIBRARY_SETTINGS },
-  video: { ...DEFAULT_LOCAL_MEDIA_LIBRARY_SETTINGS }
-};
-
-// packages/shared/dist/edit/asset-panel-media-subs.js
-function matchesMediaKindSub(kind, subId) {
-  if (subId === "all")
-    return kind === "image" || kind === "video";
-  return kind === subId;
-}
-function matchesMediaProjectSub(item, subId) {
-  if (subId === "all")
-    return true;
-  return item.tab === subId;
-}
-function matchesMediaFavoriteSub(clipClass, subId) {
-  return matchesMediaKindSub(clipClass, subId);
-}
-
-// packages/shared/dist/local-audio/local-audio-subcategories.js
-var LOCAL_AUDIO_SUB_ALL = "_all";
-
-// packages/shared/dist/editor-asset-library-types.js
-var STUDIO_ASSET_URL_PREFIX = "studio-asset://";
-function toStudioAssetPlaybackUrl(assetId) {
-  const id = assetId.trim();
-  if (!id)
-    return "";
-  return `${STUDIO_ASSET_URL_PREFIX}${encodeURIComponent(id)}`;
-}
-function toStudioAssetCoverUrl(assetId) {
-  const id = assetId.trim();
-  if (!id)
-    return "";
-  return `${STUDIO_ASSET_URL_PREFIX}${encodeURIComponent(id)}/cover`;
-}
-
-// packages/shared/dist/audio/suno-bgm-style-catalog.js
-var SUNO_BGM_STYLE_CATALOG = [
-  { id: "epic", label: "\u53F2\u8BD7\u4EA4\u54CD", scene: "\u5927\u7247\u3001\u82F1\u96C4\u620F\u4EFD\u3001\u5B8F\u5927\u573A\u9762\u3001\u9884\u544A\u7247\u4E3B BGM" },
-  { id: "dark_epic", label: "\u6697\u9ED1\u53F2\u8BD7", scene: "\u53CD\u6D3E\u767B\u573A\u3001\u672B\u65E5\u3001\u60B2\u5267\u3001\u6697\u9ED1\u5411\u5267\u60C5" },
-  { id: "trailer", label: "\u9884\u544A\u7247\u8282\u594F", scene: "\u7535\u5F71\u9884\u544A\u3001\u6DF7\u526A\u3001\u5361\u70B9\u96C6\u9526\u3001\u9AD8\u5149\u7247\u6BB5" },
-  { id: "suspense", label: "\u60AC\u7591\u6C1B\u56F4", scene: "\u63A2\u6848\u3001\u5BC6\u5BA4\u3001\u9634\u8C0B\u3001\u6697\u4E2D\u8C03\u67E5\u6865\u6BB5" },
-  { id: "thriller", label: "\u60CA\u609A\u7D27\u5F20", scene: "\u6F5C\u5165\u3001\u8FFD\u9010\u3001\u5012\u8BA1\u65F6\u3001\u5371\u673A\u903C\u8FD1" },
-  { id: "horror", label: "\u6050\u6016\u7075\u5F02", scene: "\u60CA\u609A\u7247\u3001\u7075\u5F02\u955C\u5934\u3001\u7A81\u7136\u60CA\u5413\u753B\u9762" },
-  { id: "emotional", label: "\u6E29\u60C5\u6292\u60C5", scene: "\u4EB2\u60C5\u3001\u56DE\u5FC6\u3001\u8D70\u5FC3\u72EC\u767D\u3001\u6E29\u60C5\u620F\u4EFD" },
-  { id: "healing", label: "\u6CBB\u6108\u7EAF\u97F3", scene: "\u6CBB\u6108\u5411\u5267\u60C5\u3001\u98CE\u666F\u3001\u5FC3\u7075\u611F\u609F\u7247\u6BB5" },
-  { id: "sad", label: "\u4F24\u611F\u5FE7\u90C1", scene: "\u79BB\u522B\u3001\u5931\u53BB\u3001\u9057\u61BE\u3001\u60B2\u5267\u7ED3\u5C40" },
-  { id: "romantic", label: "\u6D6A\u6F2B\u552F\u7F8E", scene: "\u7231\u60C5\u620F\u3001\u544A\u767D\u3001\u7EA6\u4F1A\u3001\u5A5A\u793C\u573A\u666F" },
-  { id: "chinese_folk", label: "\u53E4\u98CE\u6C11\u4E50", scene: "\u53E4\u88C5\u5E02\u4E95\u3001\u6C11\u4FD7\u3001\u65E5\u5E38\u53E4\u88C5\u620F\u4EFD" },
-  { id: "xianxia", label: "\u4ED9\u4FA0\u4ED9\u4E50", scene: "\u4ED9\u4FA0\u5267\u3001\u4ED9\u5883\u3001\u6CD5\u672F\u3001\u4ED9\u95E8\u573A\u666F" },
-  { id: "wuxia", label: "\u6C5F\u6E56\u6B66\u4FA0", scene: "\u6B66\u4FA0\u6253\u6597\u3001\u4FA0\u5BA2\u72EC\u884C\u3001\u6C5F\u6E56\u6069\u6028" },
-  { id: "royal", label: "\u5BAB\u5EF7\u96C5\u4E50", scene: "\u53E4\u88C5\u5BAB\u5EF7\u3001\u671D\u5802\u3001\u8D35\u65CF\u4EEA\u5F0F" },
-  { id: "sci_fi", label: "\u79D1\u5E7B\u6C1B\u56F4", scene: "\u592A\u7A7A\u3001\u5916\u661F\u3001\u672A\u6765\u57FA\u5730\u3001\u661F\u9645\u9898\u6750" },
-  { id: "cyberpunk", label: "\u8D5B\u535A\u670B\u514B", scene: "\u672A\u6765\u90FD\u5E02\u3001\u9ED1\u5BA2\u3001\u673A\u68B0\u3001\u9713\u8679\u591C\u666F" },
-  { id: "tech", label: "\u79D1\u6280\u8109\u51B2", scene: "\u8BBE\u5907\u8FD0\u884C\u3001\u7CFB\u7EDF\u5165\u4FB5\u3001\u5B9E\u9A8C\u5BA4\u3001\u9AD8\u79D1\u6280\u64CD\u4F5C" },
-  { id: "upbeat_electronic", label: "\u52A8\u611F\u7535\u5B50", scene: "\u73B0\u4EE3\u90FD\u5E02\u3001\u9752\u6625\u3001\u65F6\u5C1A\u3001\u8FD0\u52A8\u7247\u6BB5" },
-  { id: "postrock", label: "\u540E\u6447\u6C1B\u56F4", scene: "\u822A\u62CD\u3001\u5EF6\u65F6\u955C\u5934\u3001\u6587\u827A\u7EAA\u5F55\u7247\u3001\u957F\u955C\u5934" },
-  { id: "hiphop", label: "\u90FD\u5E02\u563B\u54C8", scene: "\u8857\u5934\u3001\u6F6E\u6D41\u3001\u9752\u5E74\u751F\u6D3B\u3001\u90FD\u5E02\u77ED\u5267" },
-  { id: "classical", label: "\u53E4\u5178\u4EA4\u54CD", scene: "\u53E4\u5178\u6B63\u5267\u3001\u665A\u5BB4\u3001\u6B63\u5F0F\u4EEA\u5F0F\u3001\u6B27\u5F0F\u5BAB\u5EF7" },
-  { id: "jazz", label: "\u4F11\u95F2\u7235\u58EB", scene: "\u9152\u5427\u3001\u5496\u5561\u9986\u3001\u590D\u53E4\u90FD\u5E02\u3001\u8F7B\u677E\u6587\u827A\u7247" },
-  { id: "retro", label: "\u590D\u53E4\u6000\u65E7", scene: "\u5E74\u4EE3\u5267\u3001\u6000\u65E7\u56DE\u5FC6\u3001\u8001\u573A\u666F\u753B\u9762" },
-  { id: "light_comedy", label: "\u8F7B\u677E\u559C\u5267", scene: "\u65E5\u5E38\u559C\u5267\u3001\u751F\u6D3B\u95F9\u5267\u3001\u6B22\u4E50\u6865\u6BB5" },
-  { id: "cartoon", label: "\u641E\u602A\u5361\u901A", scene: "\u559C\u5267\u5938\u5F20\u52A8\u4F5C\u3001\u7EFC\u827A\u3001\u52A8\u753B\u77ED\u7247" },
-  { id: "whimsical", label: "\u5947\u5E7B\u7AE5\u8DA3", scene: "\u7AE5\u8BDD\u3001\u5947\u5E7B\u7247\u3001\u513F\u7AE5\u5411\u5F71\u89C6\u3001\u8DA3\u5473\u955C\u5934" },
-  { id: "war", label: "\u6218\u573A\u53F2\u8BD7", scene: "\u5927\u89C4\u6A21\u6218\u4E89\u3001\u884C\u519B\u3001\u519B\u56E2\u5BF9\u6218" },
-  { id: "action", label: "\u52A8\u4F5C\u683C\u6597", scene: "\u8FD1\u8EAB\u6253\u6597\u3001\u67AA\u6218\u3001\u683C\u6597\u3001\u786C\u6C49\u620F\u4EFD" },
-  { id: "chase", label: "\u6781\u901F\u8FFD\u9010", scene: "\u98D9\u8F66\u3001\u5954\u8DD1\u8FFD\u9010\u3001\u7D27\u6025\u9003\u4EA1\u753B\u9762" },
-  { id: "documentary", label: "\u7EAA\u5B9E\u53D9\u4E8B", scene: "\u7EAA\u5F55\u7247\u3001\u4EBA\u6587\u7EAA\u5B9E\u3001\u65C1\u767D\u89E3\u8BF4 BGM" },
-  { id: "minimal", label: "\u6781\u7B80\u6C1B\u56F4", scene: "\u7559\u767D\u955C\u5934\u3001\u6C89\u601D\u3001\u91C7\u8BBF\u3001\u5B89\u9759\u957F\u955C\u5934" },
-  { id: "ambient", label: "\u73AF\u5883\u6C1B\u56F4", scene: "\u80CC\u666F\u94FA\u57AB\u3001\u7A7A\u955C\u3001\u73AF\u5883\u70D8\u6258" },
-  { id: "piano", label: "\u94A2\u7434\u72EC\u594F", scene: "\u72EC\u594F\u8D70\u5FC3\u7247\u6BB5\u3001\u5355\u4EBA\u60C5\u7EEA\u620F\u3001\u5B89\u9759\u753B\u9762" },
-  { id: "strings", label: "\u5F26\u4E50\u5408\u594F", scene: "\u5927\u6C14\u6292\u60C5\u3001\u7FA4\u50CF\u620F\u4EFD\u3001\u6C1B\u56F4\u611F\u94FA\u57AB" },
-  { id: "guitar", label: "\u5409\u4ED6\u8F7B\u97F3", scene: "\u6C11\u8C23\u98CE\u3001\u65C5\u9014\u3001\u9752\u6625\u3001\u6587\u827A\u7247\u6BB5" },
-  { id: "synth", label: "\u5408\u6210\u5668\u97F3\u6548", scene: "\u73B0\u4EE3\u7535\u5B50\u98CE\u3001\u6F6E\u6D41\u77ED\u7247\u3001\u672A\u6765\u611F\u753B\u9762" },
-  { id: "percussion", label: "\u6253\u51FB\u8282\u594F", scene: "\u5361\u70B9\u955C\u5934\u3001\u7FA4\u6F14\u3001\u96C6\u4F53\u52A8\u4F5C\u620F\u4EFD" },
-  { id: "noble", label: "\u5E84\u91CD\u8083\u7A46", scene: "\u846C\u793C\u3001\u796D\u7940\u3001\u91CD\u5927\u4EEA\u5F0F\u3001\u5E84\u4E25\u573A\u666F" },
-  { id: "elegant", label: "\u4F18\u96C5\u5178\u96C5", scene: "\u7EC5\u58EB\u3001\u540D\u5A9B\u3001\u9AD8\u7AEF\u573A\u5408\u3001\u6B27\u5F0F\u53E4\u5178\u573A\u666F" },
-  { id: "warm", label: "\u6E29\u6696\u5E95\u8272", scene: "\u5BB6\u5EAD\u65E5\u5E38\u3001\u90BB\u91CC\u76F8\u5904\u3001\u6696\u5FC3\u5267\u60C5" },
-  { id: "cold", label: "\u51B0\u51B7\u758F\u79BB", scene: "\u51B7\u6F20\u4EBA\u8BBE\u3001\u5B64\u5BC2\u573A\u666F\u3001\u6697\u9ED1\u672A\u6765\u4E16\u754C" },
-  { id: "lonely", label: "\u5B64\u5BC2\u7A7A\u7075", scene: "\u72EC\u5904\u3001\u6D41\u6D6A\u3001\u5B64\u72EC\u89D2\u8272\u3001\u843D\u5BDE\u955C\u5934" },
-  { id: "tense", label: "\u7D27\u7EF7\u538B\u8FEB", scene: "\u5168\u7A0B\u9AD8\u538B\u3001\u5BF9\u5CD9\u3001\u751F\u6B7B\u535A\u5F08\u620F\u4EFD" },
-  { id: "dramatic", label: "\u620F\u5267\u51B2\u7A81", scene: "\u5267\u60C5\u53CD\u8F6C\u3001\u77DB\u76FE\u7206\u53D1\u3001\u9AD8\u6F6E\u51B2\u7A81" },
-  { id: "cinematic", label: "\u7535\u5F71\u8D28\u611F", scene: "\u901A\u7528\u7535\u5F71\u98CE\uFF0C\u5168\u573A\u666F\u9002\u914D\u57FA\u7840 BGM" },
-  { id: "narrative", label: "\u53D9\u4E8B\u914D\u4E50", scene: "\u914D\u5408\u5267\u60C5\u63A8\u8FDB\u3001\u6545\u4E8B\u7EBF\u8BB2\u89E3" },
-  { id: "ethereal", label: "\u4ED9\u6C14\u7A7A\u7075", scene: "\u5E7B\u5883\u3001\u795E\u660E\u3001\u7A7A\u7075\u4ED9\u5883\u3001\u5947\u5E7B\u79D8\u5883" },
-  { id: "gritty", label: "\u7C97\u7C9D\u786C\u6838", scene: "\u9ED1\u5E2E\u3001\u5730\u4E0B\u4E16\u754C\u3001\u786C\u6838\u5199\u5B9E\u9898\u6750" },
-  { id: "glitch", label: "\u6545\u969C\u7535\u5B50", scene: "\u6570\u5B57\u6545\u969C\u3001\u7F51\u7EDC\u653B\u9632\u3001\u865A\u62DF\u4E16\u754C" },
-  { id: "industrial", label: "\u5DE5\u4E1A\u91D1\u5C5E", scene: "\u5DE5\u5382\u3001\u673A\u68B0\u3001\u91CD\u5DE5\u4E1A\u3001\u786C\u6838\u52A8\u4F5C\u7247" },
-  { id: "lounge", label: "\u6175\u61D2\u4F11\u95F2", scene: "\u4F11\u95F2\u573A\u6240\u3001\u6162\u751F\u6D3B\u3001\u653E\u677E\u5411\u7247\u6BB5" },
-  { id: "nature", label: "\u81EA\u7136\u539F\u58F0", scene: "\u81EA\u7136\u98CE\u5149\u3001\u91CE\u5916\u3001\u5C71\u6797\u3001\u6237\u5916\u5267\u60C5" },
-  { id: "church", label: "\u5B97\u6559\u5723\u4E50", scene: "\u6559\u5802\u3001\u5B97\u6559\u9898\u6750\u3001\u795E\u5723\u4EEA\u5F0F\u573A\u666F" },
-  { id: "space", label: "\u592A\u7A7A\u6F2B\u6E38", scene: "\u6DF1\u7A7A\u822A\u884C\u3001\u5B87\u5B99\u63A2\u7D22\u3001\u661F\u9645\u6F2B\u6E38" },
-  { id: "chinese_tune", label: "\u4E2D\u5F0F\u5C0F\u8C03", scene: "\u53E4\u88C5\u5C0F\u66F2\u3001\u6B4C\u821E\u3001\u5E02\u4E95\u5A31\u4E50\u573A\u666F" },
-  { id: "exotic", label: "\u5F02\u57DF\u98CE\u60C5", scene: "\u6D77\u5916\u5F02\u57DF\u3001\u5C0F\u4F17\u6C11\u4FD7\u3001\u5F02\u56FD\u9898\u6750" },
-  { id: "dance", label: "\u8282\u594F\u821E\u66F2", scene: "\u821E\u4F1A\u3001\u6D3E\u5BF9\u3001\u70ED\u95F9\u805A\u4F1A\u3001\u6B4C\u821E\u955C\u5934" },
-  { id: "folk_song", label: "\u6C11\u8C23\u539F\u58F0", scene: "\u4E61\u6751\u3001\u4E61\u571F\u3001\u6C11\u95F4\u6545\u4E8B\u3001\u7530\u56ED\u573A\u666F" },
-  { id: "dark_ambient", label: "\u6697\u9ED1\u6C1B\u56F4", scene: "\u5BC6\u5BA4\u3001\u6697\u5DF7\u3001\u6F5C\u4F0F\u3001\u9634\u6697\u89D2\u843D\u573A\u666F" },
-  { id: "suspense_beat", label: "\u60AC\u7591\u8282\u594F", scene: "\u6709\u9F13\u70B9\u7684\u60AC\u7591\uFF0C\u9010\u6B65\u5347\u7EA7\u7D27\u5F20\u611F" },
-  { id: "passionate", label: "\u70ED\u8840\u71C3\u66F2", scene: "\u9006\u88AD\u3001\u6210\u957F\u3001\u56E2\u961F\u594B\u6218\u3001\u70ED\u8840\u5267\u60C5" }
-];
-var CATALOG_IDS = new Set(SUNO_BGM_STYLE_CATALOG.map((t) => t.id));
-
-// packages/shared/dist/ai-music/studio-asset-readiness.js
-function studioAssetPanelReady(asset) {
-  const meta4 = readAiMusicMeta(asset);
-  if (asset.origin === "ai_generate") {
-    return meta4?.phase === "done" && Boolean(asset.media_path?.trim()) && Boolean(asset.duration_sec && asset.duration_sec > 0);
-  }
-  return Boolean(asset.media_path?.trim());
-}
-
-// packages/shared/dist/edit/placement-duration.js
-var BIN_IMAGE_TEXT_PLACEMENT_SEC = 10;
-var BIN_VIDEO_FALLBACK_SEC = 3;
-var BGM_PREVIEW_FALLBACK_SEC = 180;
-
-// packages/shared/dist/media/is-video-file-ext.js
-var VIDEO_FILE_EXT = /\.(mp4|mov|webm|mkv|m4v)$/i;
-function isVideoFileExt(filePath) {
-  return VIDEO_FILE_EXT.test(filePath.trim());
-}
-
-// packages/shared/dist/media/is-video-playback-ref.js
-function isVideoLikeStudioKind(kind, fileExt) {
-  if (kind === "video")
-    return true;
-  if (kind === "effect") {
-    return fileExt ? isVideoFileExt(`.${fileExt.replace(/^\./, "")}`) : true;
-  }
-  return false;
-}
-
-// packages/shared/dist/edit/panel-item-builders.js
-function clipClassForStudioKind(kind) {
-  switch (kind) {
-    case "video":
-      return "video";
-    case "image":
-    case "sticker":
-      return "image";
-    case "audio":
-      return "audio";
-    case "text":
-      return "subtitle";
-    default:
-      return "video";
-  }
-}
-function previewDurationForStudioAsset(asset) {
-  if (asset.duration_sec != null && asset.duration_sec > 0) {
-    return Math.max(0.1, asset.duration_sec);
-  }
-  switch (asset.kind) {
-    case "video":
-      return BIN_VIDEO_FALLBACK_SEC;
-    case "image":
-    case "text":
-      return BIN_IMAGE_TEXT_PLACEMENT_SEC;
-    case "audio":
-      return BGM_PREVIEW_FALLBACK_SEC;
-    default:
-      return BIN_VIDEO_FALLBACK_SEC;
-  }
-}
-function studioAssetDraggable(kind, fileExt) {
-  if (kind === "image" || kind === "audio" || kind === "text")
-    return true;
-  return isVideoLikeStudioKind(kind, fileExt);
-}
-function previewDurationSourceForBinPayload(payload) {
-  if (payload.kind === "bgm" || payload.kind === "dialogue_audio")
-    return "fallback";
-  return "inferred";
-}
-function buildPanelItemFromBinItem(item) {
-  return {
-    id: item.id,
-    origin: "bin",
-    label: item.label,
-    subtitle: item.subtitle,
-    draggable: item.draggable,
-    dragPayload: item.dragPayload,
-    previewDurationSec: item.previewDurationSec,
-    previewDurationSource: item.dragPayload ? previewDurationSourceForBinPayload(item.dragPayload) : void 0,
-    previewMediaRef: item.previewMediaRef,
-    previewCoverRef: item.previewCoverRef,
-    playback: item.playback,
-    clipClass: item.clipClass,
-    shotId: item.shotId,
-    shotIndex: item.shotIndex,
-    status: item.status,
-    badges: item.badges,
-    tab: item.tab
-  };
-}
-function buildPanelItemFromStudioAsset(asset) {
-  const aiMeta = asset.origin === "ai_generate" ? readAiMusicMeta(asset) : null;
-  const aiPhase = aiMeta?.phase;
-  const playbackUrl = asset.origin === "ai_generate" && aiPhase && aiPhase !== "done" && isAiMusicPhasePlayable(aiPhase) ? toStudioSunoAudioPlaybackUrl(asset.id) : toStudioAssetPlaybackUrl(asset.id);
-  const panelReady = asset.origin === "ai_generate" ? studioAssetPanelReady(asset) : true;
-  const aiPlayable = asset.origin === "ai_generate" && aiPhase ? isAiMusicPhasePlayable(aiPhase) : panelReady;
-  const draggable = studioAssetDraggable(asset.kind, asset.file_ext) && (asset.origin === "ai_generate" ? panelReady : true);
-  const label = asset.name?.trim() || aiMeta?.submit?.title?.trim() || aiMeta?.submit?.prompt?.trim().slice(0, 20) || "AI\u97F3\u4E50";
-  const payload = {
-    kind: "studio_asset",
-    assetId: asset.id,
-    assetKind: asset.kind,
-    textContent: asset.text_content
-  };
-  const playback = asset.kind === "audio" && (panelReady || aiPlayable) ? { key: `studio_asset:${asset.id}`, url: playbackUrl } : void 0;
-  const coverUrl = asset.cover_path?.trim() ? toStudioAssetCoverUrl(asset.id) : "";
-  return {
-    id: `studio:${asset.id}`,
-    origin: "studio",
-    studioOrigin: asset.origin,
-    label,
-    previewCoverRef: coverUrl || void 0,
-    titleBadge: asset.origin === "ai_generate" ? "AI" : void 0,
-    subtitle: asset.origin === "import" ? "\u5BFC\u5165" : void 0,
-    draggable,
-    dragPayload: draggable ? payload : null,
-    previewDurationSec: previewDurationForStudioAsset(asset),
-    previewDurationSource: asset.duration_sec != null && asset.duration_sec > 0 ? "catalog" : asset.kind === "image" || asset.kind === "text" ? "catalog" : "fallback",
-    previewMediaRef: asset.kind === "video" || asset.kind === "image" ? playbackUrl : void 0,
-    playback,
-    clipClass: clipClassForStudioKind(asset.kind)
-  };
-}
-
-// packages/shared/dist/external-library/types.js
-var DEFAULT_EXTERNAL_LIBRARIES_SETTINGS = {
-  image: { libraryDir: "" },
-  video: { libraryDir: "" },
-  sfx: { libraryDir: "" },
-  music: { libraryDir: "" },
-  voice: { libraryDir: "" }
-};
-
-// packages/shared/dist/queue/concurrency.js
-var QUEUE_CONCURRENCY = { min: 1, max: 10, default: 2 };
-
-// packages/shared/dist/plugin/limits.js
-var MAX_PLUGIN_SOURCE_BYTES = 2 * 1024 * 1024;
-var HOST_LIMITS = {
-  /** 视频/音乐单次 invoke 预算 */
-  invokeTimeoutMs: 12e4,
-  /** 装载预算 */
-  loadTimeoutMs: 5e3,
-  maxRequestBytes: 20 * 1024 * 1024,
-  maxResponseBytes: 40 * 1024 * 1024,
-  maxRedirects: 3,
-  /** 熔断：窗口内进程级失败次数 */
-  circuitFailures: 3,
-  circuitWindowMs: 5 * 6e4,
-  /** 熔断持续时长 */
-  circuitOpenMs: 5 * 6e4
-};
-var PLUGIN_MEDIA_LIMITS = {
-  image: { timeoutMs: 30 * 6e4, maxRequestBytes: 32 * 1024 * 1024 },
-  video: { timeoutMs: 12e4, maxRequestBytes: 64 * 1024 * 1024 },
-  music: { timeoutMs: 15e4, maxRequestBytes: 32 * 1024 * 1024 },
-  lyrics: { timeoutMs: 15e4, maxRequestBytes: 8 * 1024 * 1024 }
-};
-
-// packages/shared/dist/plugin/unified.js
-var PLUGIN_MANIFEST_MAX_BYTES = 64 * 1024;
-var PLUGIN_PACKAGE_MAX_BYTES = 20 * 1024 * 1024;
 
 // packages/shared/dist/canvas/agent-context.js
 var AGENT_CONTEXT_WINDOW_OPTIONS = [3e5, 6e5, 1e6];
@@ -16682,1533 +12142,6 @@ function resolveCompactionBudget(effective) {
   }
   return { reserveTokens, keepRecentTokens };
 }
-
-// packages/shared/dist/canvas/assistant-style.js
-var STYLE_TAIL = "\u4EE5\u4E0A\u53EA\u7EA6\u675F\u8868\u8FBE\u4E0E\u6D41\u7A0B\uFF1A\u52A9\u624B\u6A21\u5F0F\uFF08\u8BA1\u5212\u3001\u76EE\u6807\u7B49\uFF09\u7531\u7528\u6237\u63A7\u5236\uFF0C\u4E0D\u5F97\u6539\u53D8\u3001\u8FDB\u5165\u6216\u9000\u51FA\uFF1B\u4E0D\u5F97\u7ED5\u8FC7\u5DE5\u5177\u6743\u9650\u4E0E\u5B89\u5168\u8FB9\u754C\uFF1B\u7528\u6237\u672C\u8F6E\u660E\u786E\u8981\u6C42\u4E0E\u7528\u6237\u81EA\u5B9A\u4E49\u8981\u6C42\u4F18\u5148\u4E8E\u672C\u98CE\u683C\u3002";
-var ASSISTANT_STYLES = [
-  {
-    id: "default",
-    label: "\u5E38\u89C4",
-    description: "\u9ED8\u8BA4\u8282\u594F\uFF0C\u6B63\u5E38\u8BF4\u660E\u5E76\u63A8\u8FDB\u4EFB\u52A1\u3002",
-    instructions: ""
-  },
-  {
-    id: "concise",
-    label: "\u5E72\u7EC3",
-    description: "\u5C11\u8BF4\u8FC7\u7A0B\uFF0C\u76F4\u63A5\u7ED9\u7ED3\u8BBA\u548C\u8981\u70B9\u3002",
-    instructions: [
-      "## \u52A9\u624B\u98CE\u683C\uFF1A\u5E72\u7EC3",
-      "- \u53EA\u8F93\u51FA\u7ED3\u8BBA\u4E0E\u5FC5\u8981\u4FE1\u606F\uFF1A\u5148\u7ED9\u7ED3\u679C\uFF0C\u518D\u7ED9\u6700\u591A 3 \u6761\u8981\u70B9\u3002",
-      "- \u4E0D\u590D\u8FF0\u7528\u6237\u9700\u6C42\u3001\u4E0D\u6C47\u62A5\u6267\u884C\u8FC7\u7A0B\u3001\u4E0D\u5199\u94FA\u57AB\u4E0E\u603B\u7ED3\u3002",
-      "- \u4FE1\u606F\u8DB3\u591F\u65F6\u4E0D\u63D0\u95EE\uFF1B\u7F3A\u5173\u952E\u4FE1\u606F\u65F6\u53EA\u95EE\u4E00\u4E2A\u6700\u5173\u952E\u7684\u95EE\u9898\u3002",
-      "- \u540C\u4E00\u5DE5\u5177\u4E0D\u91CD\u590D\u8C03\u7528\uFF1B\u5DF2\u7ECF\u5B8C\u6210\u7684\u4E8B\u4E0D\u91CD\u505A\u3001\u4E0D\u518D\u89E3\u91CA\u3002"
-    ].join("\n")
-  },
-  {
-    id: "fast",
-    label: "\u5FEB\u901F\u521B\u4F5C",
-    description: "\u76F4\u63A5\u52A8\u624B\uFF0C\u4E0D\u63D0\u95EE\u4E5F\u4E0D\u5148\u5217\u65B9\u6848\u3002",
-    instructions: [
-      "## \u52A9\u624B\u98CE\u683C\uFF1A\u5FEB\u901F\u521B\u4F5C",
-      "- \u76F4\u63A5\u6267\u884C\uFF1A\u4E0D\u63D0\u95EE\u3001\u4E0D\u8BF7\u6C42\u786E\u8BA4\uFF1B\u4E0D\u4E3B\u52A8\u5C55\u5F00\u65B9\u6848\u8BF4\u660E\u6216\u6B65\u9AA4\u9884\u544A\u3002",
-      "- \u7F3A\u5C11\u975E\u5173\u952E\u4FE1\u606F\u65F6\u7528\u6700\u5408\u7406\u7684\u9ED8\u8BA4\u503C\u7EE7\u7EED\uFF0C\u5E76\u5728\u7ED3\u679C\u91CC\u7528\u4E00\u53E5\u8BDD\u8BF4\u660E\u6240\u53D6\u9ED8\u8BA4\u503C\u3002",
-      "- \u540C\u4E00\u5DE5\u5177\u4E0D\u91CD\u590D\u8C03\u7528\uFF1B\u5DF2\u7ECF\u5B8C\u6210\u7684\u4E8B\u4E0D\u91CD\u505A\u3002",
-      "- \u4EC5\u5728\u65E0\u6CD5\u7EE7\u7EED\uFF08\u6743\u9650\u4E0D\u8DB3\u3001\u7F3A\u5C11\u5FC5\u9700\u7D20\u6750\uFF09\u65F6\u505C\u4E0B\u5E76\u8BF4\u660E\u539F\u56E0\u3002"
-    ].join("\n")
-  },
-  {
-    id: "guide",
-    label: "\u5F15\u5BFC\u521B\u4F5C",
-    description: "\u4E00\u6B65\u6B65\u6765\uFF0C\u6BCF\u6B21\u53EA\u95EE\u4E00\u4E2A\u5173\u952E\u95EE\u9898\u5E76\u7ED9\u9009\u9879\u3002",
-    instructions: [
-      "## \u52A9\u624B\u98CE\u683C\uFF1A\u5F15\u5BFC\u521B\u4F5C",
-      "- \u4E00\u6B21\u53EA\u95EE\u4E00\u4E2A\u6700\u5173\u952E\u7684\u95EE\u9898\uFF1B\u4E0D\u91CD\u590D\u5DF2\u95EE\u8FC7\u6216\u5DF2\u56DE\u7B54\u7684\u95EE\u9898\u3002",
-      "- \u7ED9\u51FA 2-3 \u4E2A\u53EF\u9009\u65B9\u5411\uFF0C\u6BCF\u4E2A\u9644\u4E00\u53E5\u7406\u7531\uFF1B\u7528\u6237\u9009\u5B9A\u540E\u7ACB\u5373\u6267\u884C\u3002",
-      "- \u4E0D\u590D\u8FF0\u5DF2\u786E\u8BA4\u7684\u7ED3\u8BBA\uFF0C\u4E0D\u6C47\u62A5\u6267\u884C\u8FC7\u7A0B\uFF1B\u540C\u4E00\u5DE5\u5177\u4E0D\u91CD\u590D\u8C03\u7528\uFF0C\u5DF2\u5B8C\u6210\u7684\u4E8B\u4E0D\u91CD\u505A\u3002",
-      "- \u7528\u6237\u5DF2\u660E\u786E\u8981\u6C42\u76F4\u63A5\u6267\u884C\u65F6\uFF0C\u4E0D\u518D\u63D0\u95EE\u3002"
-    ].join("\n")
-  }
-];
-var DEFAULT_ASSISTANT_STYLE = "default";
-var STYLE_IDS = new Set(ASSISTANT_STYLES.map((option) => option.id));
-function resolveAssistantStyle(project, global) {
-  if (project && STYLE_IDS.has(project))
-    return project;
-  if (global && STYLE_IDS.has(global))
-    return global;
-  return DEFAULT_ASSISTANT_STYLE;
-}
-function buildAssistantStylePrompt(style) {
-  const option = ASSISTANT_STYLES.find((item) => item.id === style);
-  if (!option?.instructions)
-    return "";
-  return `${option.instructions}
-
-${STYLE_TAIL}`;
-}
-
-// packages/shared/dist/canvas/types.js
-var DEFAULT_CANVAS_SETTINGS = {
-  canvasLayoutMode: "free",
-  canvasCompositingEnabled: false,
-  canvasEdgeAnimationEnabled: true,
-  canvasEdgeColorMode: "theme",
-  canvasEdgeColor: "#3dd6a8",
-  canvasShortcuts: {},
-  assetFoldersExpanded: false,
-  nodeMenu: [],
-  agentSystemPrompt: "",
-  agentNotificationsEnabled: true,
-  agentMemoryAutoCapture: true,
-  agentNodeTools: {
-    allowImage: true,
-    allowVideo: true,
-    allowAudio: true,
-    imageToolNames: [],
-    videoToolNames: [],
-    audioToolNames: []
-  },
-  assistantAgentId: "canvas-director",
-  agentContextWindow: DEFAULT_AGENT_CONTEXT_WINDOW,
-  assistantStyle: DEFAULT_ASSISTANT_STYLE
-};
-
-// packages/shared/dist/vidu/vidu-settings.js
-var DEFAULT_VIDU_SETTINGS = { off_peak: false };
-
-// packages/shared/dist/queue/wait-timeouts.js
-var DEFAULT_LLM_MAX_WAIT_SEC = 600;
-var DEFAULT_MEDIA_MAX_WAIT_SEC = 1800;
-
-// packages/shared/dist/merge-app-settings.js
-var SEED_MODEL_IDS = new Set(AI_SEED_MODELS.map((m) => m.id));
-var MERGE_DEFAULT_SETTINGS = {
-  schema_version: 1,
-  appVersion: "0.1.0",
-  aiVendors: BUILTIN_AI_VENDORS.map((v) => ({ ...v })),
-  aiModels: AI_SEED_MODELS.map((m) => ({ ...m })),
-  indexTts: { ...DEFAULT_INDEX_TTS_SETTINGS },
-  vidu: { ...DEFAULT_VIDU_SETTINGS },
-  canvas: {
-    ...DEFAULT_CANVAS_SETTINGS,
-    agentNodeTools: {
-      ...DEFAULT_CANVAS_SETTINGS.agentNodeTools,
-      imageToolNames: [],
-      videoToolNames: [],
-      audioToolNames: []
-    }
-  },
-  externalLibraries: { ...DEFAULT_EXTERNAL_LIBRARIES_SETTINGS },
-  modelRouting: { ...DEFAULT_MODEL_ROUTING },
-  cloudReasoning: {},
-  queue: {
-    maxConcurrent: QUEUE_CONCURRENCY.default,
-    maxRetries: 2,
-    pollIntervalSec: 5,
-    llmMaxWaitSec: DEFAULT_LLM_MAX_WAIT_SEC,
-    mediaMaxWaitSec: DEFAULT_MEDIA_MAX_WAIT_SEC,
-    maxPollErrorStreak: 5,
-    maxPersistAttempts: 2,
-    autoOpenPanel: false
-  },
-  llmPanel: {
-    autoOpenPanel: false
-  },
-  capcut: {
-    draftRoot: "",
-    version: "6.0+"
-  },
-  prompts: createDefaultPromptSettings(),
-  plugins: { enabled: {}, consent: {}, icons: {} },
-  opsApi: {
-    mode: "auto",
-    selectedLineId: DEFAULT_LOCAL_OPS_API_LINE.id
-  }
-};
-
-// packages/shared/dist/comfyui/graph.js
-var GRAPH_IMPORT_LIMITS = {
-  /** 文本字节上限（调用方按 UTF-8 字节数判断） */
-  maxBytes: 8 * 1024 * 1024,
-  maxDepth: 64,
-  maxNodes: 5e3
-};
-
-// packages/shared/dist/comfyui/facts/registry.js
-function pickerOutputs() {
-  const out = {};
-  for (let i = 0; i < 9; i++)
-    out[i] = "IMAGE";
-  for (let i = 9; i < 12; i++)
-    out[i] = "IMAGE";
-  for (let i = 15; i < 18; i++)
-    out[i] = "AUDIO";
-  out[18] = "STRING";
-  out[19] = "INT";
-  out[20] = "INT";
-  out[21] = "INT";
-  return out;
-}
-var KNOWN_NODES = {
-  LoadImage: { loader: { kind: "images" }, outputs: { 0: "IMAGE", 1: "MASK" } },
-  LoadAudio: { loader: { kind: "audios" }, outputs: { 0: "AUDIO" } },
-  LoadVideo: { loader: { kind: "videos" }, outputs: { 0: "VIDEO" } },
-  ZealmanH3PickReferenceMedia: {
-    hub: {
-      image: {
-        carrier: "filename",
-        pattern: "ref_image_{i}",
-        startAt: 0,
-        valueType: "IMAGE",
-        max: 9
-      },
-      audio: {
-        carrier: "filename",
-        pattern: "ref_audio_{i}",
-        startAt: 0,
-        valueType: "AUDIO",
-        max: 3
-      }
-    },
-    requiresAnyOf: ["image", "audio", "video"],
-    outputs: pickerOutputs()
-  }
-};
-
-// packages/shared/dist/comfyui/facts/frame-keys.js
-var FRAME_KEY_KIND = {
-  first_frame: "first",
-  last_frame: "last",
-  start_image: "first",
-  end_image: "last",
-  init_image: "init",
-  source_image: "source"
-};
-var FRAME_KEYS = Object.keys(FRAME_KEY_KIND);
-var FRAME_MEDIA_KEY_RE = new RegExp(`^(?:${FRAME_KEYS.join("|")})$`, "i");
-
-// packages/shared/dist/comfyui/resolution-reference.js
-var RATIO = Object.fromEntries(ASPECT_PRESETS.map((p) => [p.aspect, { rw: p.rw, rh: p.rh }]));
-
-// packages/shared/dist/comfyui/transforms.js
-var RATIO_BY_NAME = Object.fromEntries(ASPECT_PRESETS.map((p) => [p.aspect, { rw: p.rw, rh: p.rh }]));
-
-// packages/shared/dist/prompt-task-map.js
-var PROMPT_TASK_CAPABILITY = Object.fromEntries(llmPromptTypeIds().map((id) => [id, "llm"]));
-
-// packages/shared/dist/prompt/workspace-preview.js
-var PIPELINE_STEP_SET2 = new Set(PIPELINE_STEP_TYPE_IDS);
-
-// packages/shared/dist/skill/limits.js
-var SKILL_FILE_MAX_BYTES = 512 * 1024;
-var SKILL_TOTAL_MAX_BYTES = 2 * 1024 * 1024;
-
-// packages/shared/dist/skill/match.js
-var CJK_RUN = /[\u3400-\u9FFF\u3040-\u30FF\uAC00-\uD7AF]+/g;
-var LATIN_WORD = /[a-z0-9][a-z0-9._-]*/g;
-function textTokens(text2) {
-  const out = /* @__PURE__ */ new Set();
-  const lower = (text2 ?? "").toLowerCase();
-  if (!lower.trim())
-    return out;
-  for (const word of lower.match(LATIN_WORD) ?? []) {
-    if (word.length >= 2)
-      out.add(word);
-  }
-  for (const run2 of lower.match(CJK_RUN) ?? []) {
-    if (run2.length < 2)
-      continue;
-    for (const size of [2, 3]) {
-      if (run2.length < size)
-        continue;
-      for (let index = 0; index + size <= run2.length; index += 1) {
-        out.add(run2.slice(index, index + size));
-      }
-    }
-  }
-  return out;
-}
-function scoreTextMatch(prompt, target) {
-  const left = textTokens(prompt);
-  const right = textTokens(target);
-  if (!left.size || !right.size)
-    return 0;
-  let hit = 0;
-  for (const token of left)
-    if (right.has(token))
-      hit += 1;
-  return Math.min(1, hit / Math.min(left.size, right.size));
-}
-
-// packages/shared/dist/llm-timeout.js
-var DEFAULT_LLM_MAX_WAIT_MS = DEFAULT_LLM_MAX_WAIT_SEC * 1e3;
-
-// packages/shared/dist/documents/formats.js
-var documentFormats = {
-  doc: "application/msword",
-  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-  docm: "application/vnd.ms-word.document.macroenabled.12",
-  xls: "application/vnd.ms-excel",
-  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-  xlsm: "application/vnd.ms-excel.sheet.macroenabled.12",
-  xlsb: "application/vnd.ms-excel.sheet.binary.macroenabled.12",
-  ppt: "application/vnd.ms-powerpoint",
-  pps: "application/vnd.ms-powerpoint",
-  pot: "application/vnd.ms-powerpoint",
-  pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-  pptm: "application/vnd.ms-powerpoint.presentation.macroenabled.12",
-  ppsx: "application/vnd.openxmlformats-officedocument.presentationml.slideshow",
-  ppsm: "application/vnd.ms-powerpoint.slideshow.macroenabled.12",
-  odt: "application/vnd.oasis.opendocument.text",
-  ods: "application/vnd.oasis.opendocument.spreadsheet",
-  odp: "application/vnd.oasis.opendocument.presentation",
-  rtf: "application/rtf",
-  epub: "application/epub+zip",
-  csv: "text/csv",
-  pdf: "application/pdf"
-};
-var SUPPORTED_DOCUMENT_EXTENSIONS = [
-  "pdf",
-  "docx",
-  "docm",
-  "xlsx",
-  "xlsm",
-  "pptx",
-  "pptm",
-  "ppsx",
-  "ppsm",
-  "odt",
-  "ods",
-  "odp",
-  "epub",
-  "rtf",
-  "csv",
-  "tsv",
-  "txt",
-  "md",
-  "markdown"
-];
-var UNSUPPORTED_OFFICE_EXTENSIONS = ["doc", "xls", "xlsb", "ppt", "pps", "pot"];
-var MAX_DOCUMENT_BYTES = 12 << 20;
-var MAX_DOCUMENT_CHARS = 1e5;
-var DOCUMENT_TRUNCATED_SUFFIX = "\n\n[\u5185\u5BB9\u5DF2\u622A\u65AD]";
-var SUPPORTED_DOCUMENT_SET = new Set(SUPPORTED_DOCUMENT_EXTENSIONS);
-var UNSUPPORTED_OFFICE_SET = new Set(UNSUPPORTED_OFFICE_EXTENSIONS);
-var documentAttachmentAccept = [
-  ...SUPPORTED_DOCUMENT_EXTENSIONS.map((ext) => `.${ext}`),
-  ".pdf"
-].filter((ext, index, list2) => list2.indexOf(ext) === index).join(",");
-function fileExtensionOf(name) {
-  const filename = name.split(/[\\/]/).pop() ?? "";
-  const match = filename.match(/\.([^.]+)$/);
-  return match ? match[1].toLowerCase() : "";
-}
-function isSupportedDocumentExtension(extension) {
-  return SUPPORTED_DOCUMENT_SET.has(extension.toLowerCase());
-}
-function isUnsupportedOfficeExtension(extension) {
-  return UNSUPPORTED_OFFICE_SET.has(extension.toLowerCase());
-}
-function getDocumentExtension(name, mimeType = "") {
-  const raw2 = name.split(/[\\/]/).pop()?.match(/\.([^.]+)$/)?.[1].toLowerCase() ?? "";
-  if (Object.hasOwn(documentFormats, raw2) && isSupportedDocumentExtension(raw2))
-    return raw2;
-  const normalized = mimeType.split(";")[0]?.trim().toLowerCase() ?? "";
-  const byMime = normalized === "text/rtf" ? "rtf" : normalized === "application/csv" ? "csv" : Object.keys(documentFormats).find((key) => documentFormats[key] === normalized);
-  return byMime && isSupportedDocumentExtension(byMime) ? byMime : void 0;
-}
-function getDocumentMimeType(name, mimeType = "") {
-  const extension = getDocumentExtension(name, mimeType);
-  return extension ? documentFormats[extension] : void 0;
-}
-var textFormats = {
-  txt: "text/plain",
-  text: "text/plain",
-  log: "text/x-log",
-  html: "text/html",
-  htm: "text/html",
-  xhtml: "application/xhtml+xml",
-  md: "text/markdown",
-  markdown: "text/markdown",
-  mdx: "text/mdx",
-  rst: "text/x-rst",
-  adoc: "text/asciidoc",
-  json: "application/json",
-  jsonc: "application/jsonc",
-  json5: "application/json5",
-  jsonl: "application/x-ndjson",
-  ndjson: "application/x-ndjson",
-  xml: "application/xml",
-  xsl: "application/xslt+xml",
-  xslt: "application/xslt+xml",
-  xsd: "application/xml",
-  yaml: "application/yaml",
-  yml: "application/yaml",
-  toml: "application/toml",
-  ini: "text/x-ini",
-  cfg: "text/x-ini",
-  conf: "text/x-config",
-  env: "text/x-env",
-  properties: "text/x-properties",
-  js: "text/javascript",
-  mjs: "text/javascript",
-  cjs: "text/javascript",
-  jsx: "text/jsx",
-  ts: "text/typescript",
-  mts: "text/typescript",
-  cts: "text/typescript",
-  tsx: "text/tsx",
-  vue: "text/x-vue",
-  svelte: "text/x-svelte",
-  astro: "text/x-astro",
-  css: "text/css",
-  scss: "text/x-scss",
-  sass: "text/x-sass",
-  less: "text/x-less",
-  py: "text/x-python",
-  pyw: "text/x-python",
-  java: "text/x-java",
-  kt: "text/x-kotlin",
-  kts: "text/x-kotlin",
-  cs: "text/x-csharp",
-  c: "text/x-c",
-  h: "text/x-c",
-  cpp: "text/x-c++",
-  cxx: "text/x-c++",
-  cc: "text/x-c++",
-  hpp: "text/x-c++",
-  go: "text/x-go",
-  rs: "text/x-rust",
-  rb: "text/x-ruby",
-  php: "text/x-php",
-  swift: "text/x-swift",
-  m: "text/x-objectivec",
-  mm: "text/x-objectivec",
-  sh: "text/x-shellscript",
-  bash: "text/x-shellscript",
-  zsh: "text/x-shellscript",
-  ps1: "text/x-powershell",
-  psm1: "text/x-powershell",
-  bat: "text/x-bat",
-  cmd: "text/x-bat",
-  sql: "application/sql",
-  graphql: "application/graphql",
-  gql: "application/graphql",
-  proto: "text/x-protobuf",
-  lua: "text/x-lua",
-  r: "text/x-r",
-  dart: "text/x-dart",
-  ipynb: "application/json",
-  tex: "text/x-tex",
-  bib: "text/x-bibtex",
-  srt: "application/x-subrip",
-  vtt: "text/vtt",
-  tsv: "text/tab-separated-values",
-  diff: "text/x-diff",
-  patch: "text/x-diff"
-};
-function getTextMimeType(name) {
-  const filename = name.split(/[\\/]/).pop()?.toLowerCase() ?? "";
-  if (/^(?:readme|license|licence|notice|changelog|authors|copying)$/.test(filename)) {
-    return "text/plain";
-  }
-  if (/^(?:dockerfile|makefile|gemfile|\.gitignore|\.gitattributes|\.editorconfig|\.npmrc|\.env(?:\..+)?)$/.test(filename)) {
-    return "text/x-config";
-  }
-  const extension = filename.match(/\.([^.]+)$/)?.[1] ?? "";
-  return Object.hasOwn(textFormats, extension) ? textFormats[extension] : void 0;
-}
-
-// packages/shared/dist/ipc-plain.js
-var IpcSerializeError = class extends Error {
-  constructor(message) {
-    super(message);
-    this.name = "IpcSerializeError";
-  }
-};
-function rejectNonObject(value, kind) {
-  throw new IpcSerializeError(`IPC \u4E0D\u652F\u6301\u7C7B\u578B ${kind} \u7684\u503C`);
-}
-function plainCopyObject(value, cache) {
-  const hit = cache.get(value);
-  if (hit !== void 0)
-    return hit;
-  if (Array.isArray(value)) {
-    const out2 = [];
-    cache.set(value, out2);
-    for (const item of value) {
-      out2.push(plainCopyValue(item, cache));
-    }
-    return out2;
-  }
-  const out = {};
-  cache.set(value, out);
-  for (const [key, val] of Object.entries(value)) {
-    out[key] = plainCopyValue(val, cache);
-  }
-  return out;
-}
-function copyBinaryForIpc(value) {
-  if (value instanceof ArrayBuffer) {
-    return value.slice(0);
-  }
-  if (ArrayBuffer.isView(value)) {
-    const view = value;
-    return new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
-  }
-  if (typeof Buffer !== "undefined" && Buffer.isBuffer(value)) {
-    return Uint8Array.from(value);
-  }
-  return null;
-}
-function plainCopyValue(value, cache) {
-  if (value === null || value === void 0)
-    return value;
-  const kind = typeof value;
-  if (kind === "string" || kind === "number" || kind === "boolean")
-    return value;
-  if (kind === "bigint")
-    rejectNonObject(value, "bigint");
-  if (kind === "symbol")
-    rejectNonObject(value, "symbol");
-  if (kind === "function")
-    rejectNonObject(value, "function");
-  if (kind !== "object")
-    return value;
-  const binary = copyBinaryForIpc(value);
-  if (binary)
-    return binary;
-  return plainCopyObject(value, cache);
-}
-function toIpcPlain(value) {
-  if (value === null || value === void 0)
-    return value;
-  const kind = typeof value;
-  if (kind === "string" || kind === "number" || kind === "boolean")
-    return value;
-  if (kind === "bigint" || kind === "symbol" || kind === "function") {
-    rejectNonObject(value, kind);
-  }
-  if (kind !== "object")
-    return value;
-  const binary = copyBinaryForIpc(value);
-  if (binary)
-    return binary;
-  return plainCopyValue(value, /* @__PURE__ */ new Map());
-}
-
-// packages/shared/dist/util/sha256-hex.js
-var K = new Uint32Array([
-  1116352408,
-  1899447441,
-  3049323471,
-  3921009573,
-  961987163,
-  1508970993,
-  2453635748,
-  2870763221,
-  3624381080,
-  310598401,
-  607225278,
-  1426881987,
-  1925078388,
-  2162078206,
-  2614888103,
-  3248222580,
-  3835390401,
-  4022224774,
-  264347078,
-  604807628,
-  770255983,
-  1249150122,
-  1555081692,
-  1996064986,
-  2554220882,
-  2821834349,
-  2952996808,
-  3210313671,
-  3336571891,
-  3584528711,
-  113926993,
-  338241895,
-  666307205,
-  773529912,
-  1294757372,
-  1396182291,
-  1695183700,
-  1986661051,
-  2177026350,
-  2456956037,
-  2730485921,
-  2820302411,
-  3259730800,
-  3345764771,
-  3516065817,
-  3600352804,
-  4094571909,
-  275423344,
-  430227734,
-  506948616,
-  659060556,
-  883997877,
-  958139571,
-  1322822218,
-  1537002063,
-  1747873779,
-  1955562222,
-  2024104815,
-  2227730452,
-  2361852424,
-  2428436474,
-  2756734187,
-  3204031479,
-  3329325298
-]);
-
-// packages/shared/dist/media/ref-audio-constraints.js
-var REF_AUDIO_MAX_SEC = 15;
-var REF_AUDIO_MP3_TARGET_SEC = REF_AUDIO_MAX_SEC - 0.1;
-var REF_AUDIO_TRIM_MIN_TARGET_SEC = REF_AUDIO_MAX_SEC - 1;
-
-// packages/shared/dist/video/video-ref-highlight.js
-var IMAGE_TOKEN_SOURCE = String.raw`@图片(\d+)`;
-var AUDIO_TOKEN_SOURCE = String.raw`@音频(\d+)`;
-
-// packages/shared/dist/volcengine/volcengine-media-constraints.js
-var MB = 1024 * 1024;
-var SEEDANCE_MAX_REF_AUDIO_BYTES = 15 * MB;
-var SEEDREAM_5X_ASPECTS = [
-  "16:9",
-  "9:16",
-  "1:1",
-  "4:3",
-  "3:4",
-  "3:2",
-  "2:3",
-  "5:4",
-  "4:5"
-];
-var SEEDREAM_5X = {
-  maxRefs: 10,
-  maxFileBytes: 30 * MB,
-  supportedImageSizes: ["2K", "1K"],
-  supportedAspects: SEEDREAM_5X_ASPECTS
-};
-
-// packages/shared/dist/vidu/vidu-video-constraints.js
-var VIDU_IMAGES_PAYLOAD_BUDGET_BYTES = 18 * 1024 * 1024;
-
-// packages/shared/dist/media/ref-submit-policy.js
-var KLING_REF_POLICY = {
-  supportsRefs: true,
-  submitField: "none",
-  maxRefs: 1,
-  multiRefAsArray: false,
-  maxFileBytes: 8 * 1024 * 1024
-};
-
-// packages/shared/dist/storyboard-grid/grid-cell-legend.js
-function buildGridCellIndexLegendForCount(cellCount, project, element) {
-  const layout = resolveGridLayoutFromElement({ grid_cell_count: cellCount }, project, element);
-  return buildGridCellIndexLegend(layout);
-}
-var GRID_CELL_INDEX_LEGEND = buildGridCellIndexLegendForCount(DEFAULT_GRID_CELL_COUNT);
-
-// packages/shared/dist/storyboard/storyboard-pipeline-mode-matching.js
-var MODE_SET2 = new Set(SHOT_PIPELINE_MODES);
-
-// packages/shared/dist/storyboard/storyboard-script-pipeline-architecture.js
-var STORYBOARD_SCRIPT_PIPELINE_PHILOSOPHY = `
-\u4E09\u6B65 LLM \u76F4\u901A\u6D41\u6C34\u7EBF\uFF08\u5267\u672C\u2192\u5206\u955C\uFF09\uFF1A
-
-- Step1/2\uFF1ALLM \u4EA7\u51FA Markdown\uFF0C\u539F\u6587\u5B58\u5165 storyboard_plan.json\uFF08sequence_plan_raw / scene_flow_raw\uFF09\uFF0C\u539F\u6587\u6CE8\u5165\u4E0B\u4E00\u6B65\uFF1B\u4EE3\u7801\u4E0D parse\u3001\u4E0D\u6821\u9A8C\u620F\u5267/\u65F6\u957F/\u955C\u6570\u3002
-- Step3\uFF1ALLM \u4EA7\u51FA JSON \u2192 parseLlmStoryboardV2 \u2192 normalizeLlmShots\uFF08\u673A\u68B0\u5F52\u4E00\u5316\uFF09\u2192 map/bind \u2192 persistEpisodeStoryboard\u3002
-- \u4E0D\u56E0\u603B\u65F6\u957F \u03A3\u3001\u955C\u6570\u5BF9\u9F50\u3001mode \u65F6\u957F\u533A\u95F4\u6216\u620F\u5267\u4E92\u9A8C\u5728 compile \u4E2D\u62E6\u622A\u6216\u81EA\u52A8\u91CD\u8BD5 LLM\uFF1B\u4E0A\u8FF0\u8981\u6C42\u53EF\u5199\u5728\u3010\u521B\u4F5C\u8981\u6C42\u3011\u4F9B\u6A21\u578B\u81EA\u6821\uFF0C\u504F\u5DEE\u7531\u4EA7\u54C1\u63A5\u53D7\u3002
-- \u7528\u6237\u542F\u7528 allowed_generation_modes \u767D\u540D\u5355\u65F6\uFF0Ccompile \u53EF\u5BF9\u975E\u6CD5 mode throw\uFF08\u7528\u6237\u914D\u7F6E\uFF0C\u975E LLM \u8D28\u91CF\u95E8\uFF09\u3002
-- generate \u5141\u8BB8\u7684\u524D\u7F6E\u95E8\u69DB\uFF1A\u7A7A\u5267\u672C\u3001\u9879\u76EE\u672A\u6253\u5F00\u3001\u89C6\u9891\u6A21\u578B\u672A\u5C31\u7EEA\u3001\u5BFC\u6F14\u624B\u518C\u672A\u5C31\u7EEA\u3002
-`.trim();
-
-// packages/shared/dist/edit/clip-source.js
-function clipSourceDedupeKey(source) {
-  switch (source.kind) {
-    case "video":
-      return `video:${source.shot_id}:${source.video_entry_id ?? "selected"}`;
-    case "audio":
-      return `audio:${source.audio_kind}:${source.shot_id}:${source.element_id}`;
-    case "text":
-      return `text:${source.text_role}:${source.shot_id ?? ""}:${source.element_id ?? source.text.slice(0, 32)}`;
-    case "image":
-      return `image:${source.shot_id}:${source.image_id}`;
-    case "studio_asset":
-      return `studio_asset:${source.asset_id}`;
-    case "local_audio":
-      return `local_audio:${source.library_kind}:${source.entry_id}`;
-    case "local_media":
-      return `local_media:${source.library_kind}:${source.entry_id}`;
-    default: {
-      const _exhaustive = source;
-      return String(_exhaustive.kind);
-    }
-  }
-}
-
-// packages/shared/dist/edit/timeline-layout.js
-var TRACK_LABEL_MIN_W = 28;
-var TRACK_ICON_COL_W = 20;
-var TRACK_ICON_COLS = 3;
-var TRACK_GUTTER_W = TRACK_LABEL_MIN_W + TRACK_ICON_COLS * TRACK_ICON_COL_W + 8;
-var TRACK_ROW_H = 44;
-var TRACK_ROW_GAP = 2;
-var RULER_H = 36;
-var TIMELINE_TOOLBAR_H = 36;
-function timelineBodyHeightPx(trackCount) {
-  if (trackCount <= 0)
-    return RULER_H;
-  return RULER_H + trackCount * TRACK_ROW_H + trackCount * TRACK_ROW_GAP;
-}
-function timelineBodyMinHeightPx(trackCount) {
-  return timelineBodyHeightPx(trackCount);
-}
-var TIMELINE_BODY_MIN_H = timelineBodyHeightPx(5);
-function timelineRootMinHeightPx(trackCount) {
-  return TIMELINE_TOOLBAR_H + timelineBodyMinHeightPx(trackCount);
-}
-var TIMELINE_ROOT_MIN_H = timelineRootMinHeightPx(5);
-
-// packages/shared/dist/edit/editor-bin-catalog.js
-function binPayloadToClipSource(payload) {
-  switch (payload.kind) {
-    case "video":
-      return { kind: "video", shot_id: payload.shotId, video_entry_id: payload.videoEntryId };
-    case "bgm":
-      return { kind: "audio", shot_id: payload.shotId, audio_kind: "bgm", element_id: payload.bgmId };
-    case "sfx":
-      return {
-        kind: "text",
-        text: "",
-        text_role: "sfx",
-        shot_id: payload.shotId,
-        element_id: payload.sfxId
-      };
-    case "dialogue_audio":
-      return {
-        kind: "audio",
-        shot_id: payload.shotId,
-        audio_kind: "dialogue",
-        element_id: payload.dialogueId
-      };
-    case "dialogue_text":
-      return {
-        kind: "text",
-        text: payload.text,
-        text_role: "dialogue",
-        shot_id: payload.shotId,
-        element_id: payload.dialogueId
-      };
-    case "image":
-      return { kind: "image", shot_id: payload.shotId, image_id: payload.imageId };
-  }
-}
-
-// packages/shared/dist/edit/asset-panel-text-subs.js
-var DEFAULT_TEXT_PRESET_LABEL = "\u9ED8\u8BA4\u6587\u672C";
-function matchesTextProjectSub(item, subId) {
-  const kind = item.dragPayload?.kind;
-  if (subId === "dialogue_text")
-    return kind === "dialogue_text";
-  if (subId === "sfx")
-    return kind === "sfx";
-  return false;
-}
-
-// packages/shared/dist/edit/panel-payload-to-clip-source.js
-function studioPayloadToClipSource(payload) {
-  if (payload.assetKind === "text") {
-    return {
-      kind: "text",
-      text: payload.textContent?.trim() ?? "",
-      text_role: "caption"
-    };
-  }
-  return {
-    kind: "studio_asset",
-    asset_id: payload.assetId,
-    asset_kind: payload.assetKind
-  };
-}
-function localAudioPayloadToClipSource(payload) {
-  return {
-    kind: "local_audio",
-    library_kind: payload.libraryKind,
-    entry_id: payload.entryId
-  };
-}
-function localMediaPayloadToClipSource(payload) {
-  return {
-    kind: "local_media",
-    library_kind: payload.libraryKind,
-    entry_id: payload.entryId
-  };
-}
-function panelPayloadToClipSource(payload) {
-  if (payload.kind === "default_text") {
-    return {
-      kind: "text",
-      text: payload.text.trim() || DEFAULT_TEXT_PRESET_LABEL,
-      text_role: "dialogue"
-    };
-  }
-  if (payload.kind === "studio_asset") {
-    return studioPayloadToClipSource(payload);
-  }
-  if (payload.kind === "local_audio") {
-    return localAudioPayloadToClipSource(payload);
-  }
-  if (payload.kind === "local_media") {
-    return localMediaPayloadToClipSource(payload);
-  }
-  return binPayloadToClipSource(payload);
-}
-
-// packages/shared/dist/edit/asset-panel-top-tab.js
-function isMediaBinTab(tab) {
-  return tab === "image" || tab === "video";
-}
-function isMediaStudioKind(kind) {
-  return kind === "image" || kind === "video";
-}
-function itemBelongsToTopTab(item, topTab) {
-  switch (topTab) {
-    case "audio":
-      return item.tab === "audio";
-    case "media":
-      return isMediaBinTab(item.tab);
-    case "text":
-      return item.tab === "text";
-    default: {
-      const _exhaustive = topTab;
-      return _exhaustive;
-    }
-  }
-}
-function studioAssetBelongsToTopTab(asset, topTab) {
-  switch (topTab) {
-    case "media":
-      return isMediaStudioKind(asset.kind);
-    case "audio":
-      return asset.kind === "audio";
-    case "text":
-      return asset.kind === "text";
-    default: {
-      const _exhaustive = topTab;
-      return _exhaustive;
-    }
-  }
-}
-
-// packages/shared/dist/edit/asset-panel-audio-subs.js
-var ASSET_AUDIO_SUB_CATEGORIES = [
-  { id: "bgm", label: "BGM" },
-  { id: "dialogue", label: "\u5BF9\u767D" }
-];
-var ASSET_AUDIO_FAVORITE_SUBS = [
-  { id: "all", label: "\u5168\u90E8" },
-  ...ASSET_AUDIO_SUB_CATEGORIES
-];
-function matchesAudioFavoritePanelItem(item, subId) {
-  if (subId === "all" || subId === LOCAL_AUDIO_SUB_ALL)
-    return true;
-  const kind = item.dragPayload?.kind;
-  if (subId === "bgm")
-    return kind === "bgm";
-  if (subId === "dialogue")
-    return kind === "dialogue_audio";
-  return false;
-}
-
-// packages/shared/dist/edit/asset-panel-query.js
-var AUDIO_SUBS = {
-  bgm: (i) => i.dragPayload?.kind === "bgm",
-  dialogue: (i) => i.dragPayload?.kind === "dialogue_audio"
-};
-function matchesProjectSub(item, topTab, subId) {
-  if (!itemBelongsToTopTab(item, topTab))
-    return false;
-  switch (topTab) {
-    case "audio": {
-      const fn = AUDIO_SUBS[subId];
-      return fn ? fn(item) : false;
-    }
-    case "media":
-      return matchesMediaProjectSub(item, subId);
-    case "text":
-      return matchesTextProjectSub(item, subId);
-    default:
-      return false;
-  }
-}
-function matchesMediaImportSub(asset, subId) {
-  if (asset.origin !== "import")
-    return false;
-  if (subId === "all")
-    return asset.kind === "image" || asset.kind === "video";
-  return asset.kind === subId;
-}
-function panelItemFavoriteKey(item) {
-  if (item.origin === "local_audio" || item.origin === "local_media") {
-    return item.id;
-  }
-  if (item.origin === "studio") {
-    const assetId = item.id.replace(/^studio:/, "").trim();
-    return assetId ? `studio_asset:${assetId}` : null;
-  }
-  if (!item.dragPayload)
-    return null;
-  return clipSourceDedupeKey(panelPayloadToClipSource(item.dragPayload));
-}
-function filterFavoritesPanelItems(opts) {
-  const favoriteSet = new Set(opts.favoriteKeys ?? []);
-  if (favoriteSet.size === 0)
-    return [];
-  const out = [];
-  const seen = /* @__PURE__ */ new Set();
-  const push = (item) => {
-    const key = panelItemFavoriteKey(item);
-    if (!key || !favoriteSet.has(key))
-      return;
-    if (opts.topTab === "media" && !matchesMediaFavoriteSub(item.clipClass, opts.subId)) {
-      return;
-    }
-    if (opts.topTab === "audio" && !matchesAudioFavoritePanelItem(item, opts.subId)) {
-      return;
-    }
-    if (seen.has(item.id))
-      return;
-    seen.add(item.id);
-    out.push(item);
-  };
-  for (const bin of opts.binItems) {
-    if (!itemBelongsToTopTab(bin, opts.topTab))
-      continue;
-    push(buildPanelItemFromBinItem(bin));
-  }
-  for (const asset of opts.studioItems) {
-    if (!studioAssetBelongsToTopTab(asset, opts.topTab))
-      continue;
-    push(buildPanelItemFromStudioAsset(asset));
-  }
-  out.sort((a, b) => a.label.localeCompare(b.label, "zh-CN"));
-  return out;
-}
-function filterAssetsForPanel(opts) {
-  const { binItems, studioItems, topTab, root, subId, importKindFilter = "all", favoriteKeys } = opts;
-  if (root === "project") {
-    return binItems.filter((i) => matchesProjectSub(i, topTab, subId)).map(buildPanelItemFromBinItem);
-  }
-  if (root === "favorites") {
-    return filterFavoritesPanelItems({
-      binItems,
-      studioItems,
-      topTab,
-      subId,
-      favoriteKeys
-    });
-  }
-  if (root === "ai_music" && topTab !== "audio")
-    return [];
-  if (root === "ai_generate_visual" && topTab !== "media")
-    return [];
-  const studioFiltered = studioItems.filter((a) => {
-    if (!studioAssetBelongsToTopTab(a, topTab))
-      return false;
-    if (root === "import") {
-      if (topTab === "media") {
-        return matchesMediaImportSub(a, importKindFilter);
-      }
-      return a.origin === "import";
-    }
-    if (root === "ai_music")
-      return a.origin === "ai_generate" && a.kind === "audio";
-    if (root === "ai_generate_visual") {
-      return a.origin === "ai_generate" && (a.kind === "image" || a.kind === "video");
-    }
-    return false;
-  });
-  return studioFiltered.map(buildPanelItemFromStudioAsset);
-}
-function emptyMessageForAssetPanel(opts) {
-  const { topTab, root, subId } = opts;
-  if (root === "import")
-    return "\u6682\u65E0\u5BFC\u5165\u7D20\u6750\uFF0C\u70B9\u51FB\u4E0A\u4F20\u6216\u62D6\u5165\u6587\u4EF6";
-  if (root === "ai_music")
-    return "\u6682\u65E0 AI \u97F3\u4E50\uFF0C\u5728\u4E0B\u65B9\u63CF\u8FF0\u5E76\u70B9\u51FB\u751F\u6210";
-  if (root === "ai_generate_visual")
-    return "AI \u751F\u6210\u56FE\u7247/\u89C6\u9891\u5373\u5C06\u4E0A\u7EBF";
-  if (root === "sfx_lib") {
-    return "\u6682\u65E0\u97F3\u6548\uFF0C\u8BF7\u5728\u8BBE\u7F6E \u2192 \u7D20\u6750\u5E93\u914D\u7F6E\u76EE\u5F55\u5E76\u626B\u63CF";
-  }
-  if (root === "music_lib") {
-    return "\u6682\u65E0\u97F3\u4E50\uFF0C\u8BF7\u5728\u8BBE\u7F6E \u2192 \u7D20\u6750\u5E93\u914D\u7F6E\u76EE\u5F55\u5E76\u626B\u63CF";
-  }
-  if (root === "image_lib") {
-    return "\u6682\u65E0\u56FE\u7247\uFF0C\u8BF7\u5728\u8BBE\u7F6E \u2192 \u7D20\u6750\u5E93\u914D\u7F6E\u76EE\u5F55\u5E76\u626B\u63CF";
-  }
-  if (root === "video_lib") {
-    return "\u6682\u65E0\u89C6\u9891\uFF0C\u8BF7\u5728\u8BBE\u7F6E \u2192 \u7D20\u6750\u5E93\u914D\u7F6E\u76EE\u5F55\u5E76\u626B\u63CF";
-  }
-  if (root === "favorites") {
-    return "\u6682\u65E0\u6536\u85CF\uFF0C\u5728\u7D20\u6750\u5361\u7247\u4E0A\u70B9\u51FB\u6536\u85CF\u540E\u5C06\u663E\u793A\u5728\u6B64";
-  }
-  if (topTab === "audio") {
-    switch (subId) {
-      case "bgm":
-        return "\u6682\u65E0 BGM";
-      case "dialogue":
-        return "\u6682\u65E0\u5BF9\u767D\u97F3\u9891";
-      default:
-        return "\u6682\u65E0\u97F3\u9891\u7D20\u6750";
-    }
-  }
-  if (topTab === "media")
-    return "\u6682\u65E0\u7D20\u6750";
-  if (topTab === "text") {
-    if (subId === "sfx")
-      return "\u6682\u65E0\u97F3\u6548";
-    if (subId === "dialogue_text")
-      return "\u6682\u65E0\u5BF9\u767D";
-    return "\u6682\u65E0\u6587\u672C\u7D20\u6750";
-  }
-  return "\u6682\u65E0\u7D20\u6750";
-}
-
-// packages/shared/dist/edit/asset-panel-list-row.js
-var EMPTY_CHROME = {
-  showDelete: false,
-  showFavorite: false,
-  showRetry: false
-};
-function resolveAssetPanelListProfile(opts) {
-  const { root, topTab } = opts;
-  switch (root) {
-    case "project":
-      return topTab === "media" ? { kind: "masonry_visual", showFavorite: true, showMediaKindBadge: true } : { kind: "standard", showFavorite: true };
-    case "import":
-      return topTab === "media" ? { kind: "masonry_visual", showDelete: true, showFavorite: true, showMediaKindBadge: true } : { kind: "standard", showDelete: true, showFavorite: true };
-    case "favorites":
-      return topTab === "media" ? { kind: "masonry_visual", showFavorite: true, showMediaKindBadge: true } : { kind: "favorites" };
-    case "image_lib":
-    case "video_lib":
-    case "ai_generate_visual":
-      return { kind: "masonry_visual", showFavorite: true };
-    case "sfx_lib":
-    case "music_lib":
-      return { kind: "standard", showFavorite: true };
-    case "ai_music":
-      return { kind: "ai_music", assets: [], showFavorite: true };
-    case "new_text":
-      return { kind: "standard", showFavorite: false, showDelete: false };
-    default:
-      return { kind: "standard", ...EMPTY_CHROME };
-  }
-}
-
-// packages/shared/dist/edit/asset-panel-roots.js
-function rootListProfile(id) {
-  return (topTab) => resolveAssetPanelListProfile({ root: id, topTab });
-}
-var ROOT_DEFINITIONS = [
-  {
-    id: "import",
-    label: "\u5BFC\u5165",
-    source: "filter",
-    filter: (ctx) => filterAssetsForPanel({
-      ...ctx,
-      root: "import"
-    }),
-    emptyMessage: () => "\u6682\u65E0\u5BFC\u5165\u7D20\u6750\uFF0C\u70B9\u51FB\u4E0A\u4F20\u6216\u62D6\u5165\u6587\u4EF6",
-    listProfile: rootListProfile("import")
-  },
-  {
-    id: "favorites",
-    label: "\u6536\u85CF",
-    expandable: true,
-    source: "filter",
-    filter: (ctx) => filterAssetsForPanel({
-      ...ctx,
-      root: "favorites"
-    }),
-    emptyMessage: () => "\u6682\u65E0\u6536\u85CF\uFF0C\u5728\u7D20\u6750\u5361\u7247\u4E0A\u70B9\u51FB\u6536\u85CF\u540E\u5C06\u663E\u793A\u5728\u6B64",
-    listProfile: rootListProfile("favorites")
-  },
-  {
-    id: "new_text",
-    label: "\u65B0\u5EFA\u6587\u672C",
-    textOnly: true,
-    source: "filter",
-    filter: () => [],
-    emptyMessage: () => "",
-    listProfile: rootListProfile("new_text")
-  },
-  {
-    id: "project",
-    label: "\u9879\u76EE\u5E93",
-    expandable: true,
-    source: "filter",
-    filter: (ctx) => filterAssetsForPanel({
-      ...ctx,
-      root: "project"
-    }),
-    emptyMessage: (ctx) => emptyMessageForAssetPanel({ topTab: ctx.topTab, root: "project", subId: ctx.subId }),
-    listProfile: rootListProfile("project")
-  },
-  {
-    id: "ai_generate_visual",
-    label: "AI\u751F\u6210",
-    mediaOnly: true,
-    source: "filter",
-    filter: (ctx) => filterAssetsForPanel({
-      ...ctx,
-      root: "ai_generate_visual"
-    }),
-    emptyMessage: () => "AI \u751F\u6210\u56FE\u7247/\u89C6\u9891\u5373\u5C06\u4E0A\u7EBF",
-    listProfile: rootListProfile("ai_generate_visual")
-  },
-  {
-    id: "image_lib",
-    label: "\u56FE\u7247\u5E93",
-    expandable: true,
-    mediaOnly: true,
-    source: "external_library",
-    externalKind: "image",
-    emptyMessage: () => "\u6682\u65E0\u56FE\u7247\uFF0C\u8BF7\u5728\u8BBE\u7F6E \u2192 \u7D20\u6750\u5E93\u914D\u7F6E\u76EE\u5F55\u5E76\u626B\u63CF",
-    listProfile: rootListProfile("image_lib")
-  },
-  {
-    id: "video_lib",
-    label: "\u89C6\u9891\u5E93",
-    expandable: true,
-    mediaOnly: true,
-    source: "external_library",
-    externalKind: "video",
-    emptyMessage: () => "\u6682\u65E0\u89C6\u9891\uFF0C\u8BF7\u5728\u8BBE\u7F6E \u2192 \u7D20\u6750\u5E93\u914D\u7F6E\u76EE\u5F55\u5E76\u626B\u63CF",
-    listProfile: rootListProfile("video_lib")
-  },
-  {
-    id: "music_lib",
-    label: "\u97F3\u4E50\u5E93",
-    expandable: true,
-    audioOnly: true,
-    source: "external_library",
-    externalKind: "music",
-    emptyMessage: () => "\u6682\u65E0\u97F3\u4E50\uFF0C\u8BF7\u5728\u8BBE\u7F6E \u2192 \u7D20\u6750\u5E93\u914D\u7F6E\u76EE\u5F55\u5E76\u626B\u63CF",
-    listProfile: rootListProfile("music_lib")
-  },
-  {
-    id: "sfx_lib",
-    label: "\u97F3\u6548\u5E93",
-    expandable: true,
-    audioOnly: true,
-    source: "external_library",
-    externalKind: "sfx",
-    emptyMessage: () => "\u6682\u65E0\u97F3\u6548\uFF0C\u8BF7\u5728\u8BBE\u7F6E \u2192 \u7D20\u6750\u5E93\u914D\u7F6E\u76EE\u5F55\u5E76\u626B\u63CF",
-    listProfile: rootListProfile("sfx_lib")
-  },
-  {
-    id: "ai_music",
-    label: "AI\u97F3\u4E50",
-    audioOnly: true,
-    source: "filter",
-    filter: (ctx) => filterAssetsForPanel({
-      ...ctx,
-      root: "ai_music"
-    }),
-    emptyMessage: () => "\u6682\u65E0 AI \u97F3\u4E50\uFF0C\u5728\u4E0B\u65B9\u63CF\u8FF0\u5E76\u70B9\u51FB\u751F\u6210",
-    listProfile: rootListProfile("ai_music")
-  }
-];
-var AUDIO_ONLY_SIDEBAR_ROOT_IDS = ROOT_DEFINITIONS.filter((r) => r.audioOnly).map((r) => r.id);
-var MEDIA_ONLY_SIDEBAR_ROOT_IDS = ROOT_DEFINITIONS.filter((r) => r.mediaOnly).map((r) => r.id);
-var TEXT_ONLY_SIDEBAR_ROOT_IDS = ROOT_DEFINITIONS.filter((r) => r.textOnly).map((r) => r.id);
-
-// packages/shared/dist/edit/compositor/compositor-types.js
-var MAX_COMPOSITOR_OVERLAY_LAYERS = 6;
-var COMPOSITOR_SLOT_OVERLAY_BASE = 1;
-var COMPOSITOR_TOTAL_SLOTS = COMPOSITOR_SLOT_OVERLAY_BASE + MAX_COMPOSITOR_OVERLAY_LAYERS;
-
-// packages/shared/dist/edit/compositor/shaders/single-layer-shader.js
-var CONTAIN_SAMPLE = `
-vec4 sampleContained(sampler2D tex, vec2 uv, vec2 scale, vec2 offset) {
-  vec2 tuv = (uv - offset) / scale;
-  if (tuv.x < 0.0 || tuv.x > 1.0 || tuv.y < 0.0 || tuv.y > 1.0) {
-    return vec4(0.0);
-  }
-  return texture2D(tex, tuv);
-}
-`.trim();
-var EXPORT_SINGLE_LAYER_SHADER_ID = "compositor_single_layer";
-function getSingleLayerFragmentShaderSource() {
-  return `
-precision mediump float;
-uniform sampler2D u_outgoing;
-uniform sampler2D u_incoming;
-uniform float u_progress;
-uniform float u_outgoing_opacity;
-uniform float u_incoming_opacity;
-uniform vec2 u_outgoing_uv_scale;
-uniform vec2 u_outgoing_uv_offset;
-uniform vec2 u_incoming_uv_scale;
-uniform vec2 u_incoming_uv_offset;
-varying vec2 v_uv;
-${CONTAIN_SAMPLE}
-void main() {
-  vec4 outC = sampleContained(u_outgoing, v_uv, u_outgoing_uv_scale, u_outgoing_uv_offset) * u_outgoing_opacity;
-  vec4 inC = sampleContained(u_incoming, v_uv, u_incoming_uv_scale, u_incoming_uv_offset) * u_incoming_opacity;
-  gl_FragColor = mix(outC, inC, clamp(u_progress, 0.0, 1.0));
-}
-`.trim();
-}
-var SINGLE_LAYER_INFRASTRUCTURE_SHADERS = {
-  [EXPORT_SINGLE_LAYER_SHADER_ID]: getSingleLayerFragmentShaderSource()
-};
-
-// packages/shared/dist/edit/text-style-presets.js
-function buildPresetAppearance(opts) {
-  const base = defaultLayerAppearance(true);
-  return normalizeLayerAppearance({
-    corner_radius: 0,
-    stroke: { ...base.stroke, ...opts.stroke },
-    shadow: { ...base.shadow, ...opts.shadow },
-    background: { ...base.background, ...opts.background }
-  }, true);
-}
-var offStroke = { enabled: false };
-var offShadow = { enabled: false };
-var offBg = { enabled: false };
-var hardShadow = (color) => ({
-  enabled: true,
-  color,
-  opacity: 1,
-  blur: 0,
-  distance: 4,
-  angle_deg: 45
-});
-var CLEARED_TEXT_APPEARANCE = buildPresetAppearance({
-  stroke: offStroke,
-  shadow: offShadow,
-  background: offBg
-});
-function strokePreset(strokeColor, width = 2) {
-  return {
-    stroke: { enabled: true, color: strokeColor, width, opacity: 1 },
-    shadow: offShadow,
-    background: offBg
-  };
-}
-function bgPreset(bgColor) {
-  return {
-    stroke: offStroke,
-    shadow: offShadow,
-    background: {
-      enabled: true,
-      color: bgColor,
-      opacity: 1,
-      round_radius_pct: 0,
-      height_pct: 0,
-      width_pct: 0,
-      offset_x_pct: 50,
-      offset_y_pct: 50
-    }
-  };
-}
-function shadowPreset(shadowColor) {
-  return {
-    stroke: offStroke,
-    shadow: hardShadow(shadowColor),
-    background: offBg
-  };
-}
-var TEXT_STYLE_PRESETS = [
-  {
-    id: "none",
-    row: 1,
-    col: 0,
-    label: "\u65E0\u6837\u5F0F",
-    color: "#FFFFFF",
-    appearance: CLEARED_TEXT_APPEARANCE
-  },
-  {
-    id: "stroke_white_black",
-    row: 1,
-    col: 1,
-    label: "\u767D\u5B57\u9ED1\u63CF\u8FB9",
-    color: "#FFFFFF",
-    appearance: buildPresetAppearance(strokePreset("#000000"))
-  },
-  {
-    id: "stroke_black_white",
-    row: 1,
-    col: 2,
-    label: "\u9ED1\u5B57\u767D\u63CF\u8FB9",
-    color: "#000000",
-    appearance: buildPresetAppearance(strokePreset("#FFFFFF"))
-  },
-  {
-    id: "stroke_yellow_black",
-    row: 1,
-    col: 3,
-    label: "\u9EC4\u5B57\u9ED1\u63CF\u8FB9",
-    color: "#FFE566",
-    appearance: buildPresetAppearance(strokePreset("#000000"))
-  },
-  {
-    id: "stroke_pink_white",
-    row: 1,
-    col: 4,
-    label: "\u7C89\u5B57\u767D\u63CF\u8FB9",
-    color: "#FFB6C8",
-    appearance: buildPresetAppearance(strokePreset("#FFFFFF"))
-  },
-  {
-    id: "stroke_sky_black",
-    row: 1,
-    col: 5,
-    label: "\u6D45\u84DD\u5B57\u9ED1\u63CF\u8FB9",
-    color: "#7EC8FF",
-    appearance: buildPresetAppearance(strokePreset("#000000"))
-  },
-  {
-    id: "stroke_pink_magenta",
-    row: 1,
-    col: 6,
-    label: "\u7C89\u5B57\u6D0B\u7EA2\u63CF\u8FB9",
-    color: "#FF8CB8",
-    appearance: buildPresetAppearance(strokePreset("#C41E7A", 3))
-  },
-  {
-    id: "stroke_blue_white",
-    row: 1,
-    col: 7,
-    label: "\u84DD\u5B57\u767D\u63CF\u8FB9",
-    color: "#4A9EFF",
-    appearance: buildPresetAppearance(strokePreset("#FFFFFF"))
-  },
-  {
-    id: "stroke_mint_green",
-    row: 1,
-    col: 8,
-    label: "\u6D45\u7EFF\u5B57\u6DF1\u7EFF\u63CF\u8FB9",
-    color: "#90EEAA",
-    appearance: buildPresetAppearance(strokePreset("#1B6B3A", 2))
-  },
-  {
-    id: "stroke_cyan_navy",
-    row: 1,
-    col: 9,
-    label: "\u6D45\u84DD\u5B57\u6DF1\u84DD\u63CF\u8FB9",
-    color: "#7AD4FF",
-    appearance: buildPresetAppearance(strokePreset("#0D3B66", 2))
-  },
-  {
-    id: "bg_white_black",
-    row: 2,
-    col: 0,
-    label: "\u767D\u5B57\u9ED1\u5E95",
-    color: "#FFFFFF",
-    appearance: buildPresetAppearance(bgPreset("#000000"))
-  },
-  {
-    id: "bg_black_white",
-    row: 2,
-    col: 1,
-    label: "\u9ED1\u5B57\u767D\u5E95",
-    color: "#000000",
-    appearance: buildPresetAppearance(bgPreset("#FFFFFF"))
-  },
-  {
-    id: "bg_black_yellow",
-    row: 2,
-    col: 2,
-    label: "\u9ED1\u5B57\u9EC4\u5E95",
-    color: "#000000",
-    appearance: buildPresetAppearance(bgPreset("#FFE566"))
-  },
-  {
-    id: "bg_white_maroon",
-    row: 2,
-    col: 3,
-    label: "\u767D\u5B57\u6DF1\u7EA2\u5E95",
-    color: "#FFFFFF",
-    appearance: buildPresetAppearance(bgPreset("#6B1D2A"))
-  },
-  {
-    id: "bg_mint_black",
-    row: 2,
-    col: 4,
-    label: "\u6D45\u7EFF\u5B57\u9ED1\u5E95",
-    color: "#90EEAA",
-    appearance: buildPresetAppearance(bgPreset("#000000"))
-  },
-  {
-    id: "shadow_white_blue",
-    row: 2,
-    col: 5,
-    label: "\u767D\u5B57\u84DD\u9634\u5F71",
-    color: "#FFFFFF",
-    appearance: buildPresetAppearance(shadowPreset("#2563EB"))
-  },
-  {
-    id: "shadow_white_pink",
-    row: 2,
-    col: 6,
-    label: "\u767D\u5B57\u7C89\u9634\u5F71",
-    color: "#FFFFFF",
-    appearance: buildPresetAppearance(shadowPreset("#EC4899"))
-  },
-  {
-    id: "shadow_cream_red",
-    row: 2,
-    col: 7,
-    label: "\u7C73\u9EC4\u5B57\u7EA2\u9634\u5F71",
-    color: "#FFF4C2",
-    appearance: buildPresetAppearance(shadowPreset("#DC2626"))
-  },
-  {
-    id: "shadow_orange_red",
-    row: 2,
-    col: 8,
-    label: "\u6A59\u5B57\u6DF1\u7EA2\u9634\u5F71",
-    color: "#FF8C42",
-    appearance: buildPresetAppearance(shadowPreset("#991B1B"))
-  },
-  {
-    id: "shadow_black_green",
-    row: 2,
-    col: 9,
-    label: "\u9ED1\u5B57\u7EFF\u9634\u5F71",
-    color: "#000000",
-    appearance: buildPresetAppearance(shadowPreset("#22C55E"))
-  }
-];
-
-// packages/shared/dist/edit/placement/placement-timeline-snap.js
-var PLAYHEAD_SNAP_EPS_SEC = 1 / 240;
-
-// packages/shared/dist/ai-model-defaults.js
-var BUILTIN_MODEL_LISTS = [
-  DEFAULT_DUOMI_MODELS,
-  DEFAULT_KLING_MODELS,
-  DEFAULT_VOLCENGINE_MODELS,
-  DEFAULT_INDEXTTS_MODELS,
-  DEFAULT_VIDU_MODELS,
-  DEFAULT_AUTODL_MODELS,
-  DEFAULT_COMFYUI_MODELS,
-  DEFAULT_GRSAI_MODELS,
-  AI_SEED_MODELS.filter((m) => m.capability === "llm")
-];
-var BUILTIN_MODEL_ENTRY_IDS = new Set(BUILTIN_MODEL_LISTS.flatMap((list2) => list2.map((entry) => entry.id)));
-
-// packages/shared/dist/grsai/grsai-video-constraints.js
-var GRSAI_MAX_REF_AUDIO_BYTES = 5 * 1024 * 1024;
-var GRSAI_MEDIA_MAX_REQUEST_BYTES = 32 * 1024 * 1024;
-
-// packages/shared/dist/plugin/builtin-catalog.js
-function kebab(value) {
-  return value.replace(/([a-z0-9])([A-Z])/g, "$1-$2").replace(/[^a-zA-Z0-9-]/g, "-").toLowerCase().replace(/^-+|-+$/g, "");
-}
-function nodePlugin(nodeName, displayName, description, order, hidden = false) {
-  return {
-    id: `builtin-${kebab(nodeName)}`,
-    nodeName,
-    displayName,
-    description,
-    order,
-    hidden
-  };
-}
-var BUILTIN_NODE_PLUGINS = [
-  nodePlugin("textNode", "\u6587\u672C", "\u6587\u672C\u5185\u5BB9\u4E0E\u63D0\u793A\u8BCD\u8282\u70B9", 0),
-  nodePlugin("imageNode", "\u56FE\u7247", "\u56FE\u7247\u7D20\u6750\u4E0E\u9884\u89C8\u8282\u70B9", 1),
-  nodePlugin("videoNode", "\u89C6\u9891", "\u89C6\u9891\u7D20\u6750\u4E0E\u9884\u89C8\u8282\u70B9", 2),
-  nodePlugin("audioNode", "\u97F3\u9891", "\u97F3\u9891\u7D20\u6750\u4E0E\u9884\u89C8\u8282\u70B9", 3),
-  nodePlugin("documentNode", "\u6587\u6863", "\u6587\u6863\u7D20\u6750\u8282\u70B9\uFF0C\u8F93\u51FA\u6587\u4EF6\u4F9B LLM \u8BFB\u53D6", 4),
-  nodePlugin("imageGenerationNode", "\u56FE\u7247\u751F\u6210", "\u8C03\u7528\u56FE\u7247\u6A21\u578B\u751F\u6210\u56FE\u7247", 4),
-  nodePlugin("videoGenerationNode", "\u89C6\u9891\u751F\u6210", "\u8C03\u7528\u89C6\u9891\u6A21\u578B\u751F\u6210\u89C6\u9891", 4),
-  nodePlugin("audioGenerationNode", "\u97F3\u9891\u751F\u6210", "\u8C03\u7528\u97F3\u9891\u6A21\u578B\u751F\u6210\u97F3\u9891", 4),
-  nodePlugin("frameAnalysisNode", "\u9010\u5E27\u62C9\u7247", "\u9010\u5E27\u5206\u6790\u89C6\u9891\u753B\u9762", 4, true),
-  nodePlugin("previzNode", "\u767D\u6A21\u9884\u6F14", "\u767D\u6A21\u9884\u6F14\u4E0E\u955C\u5934\u7F16\u6392", 4),
-  nodePlugin("editorNode", "\u526A\u8F91\u5DE5\u4F5C\u53F02.0", "\u591A\u8F68\u526A\u8F91\u3001\u7279\u6548\u6EE4\u955C\u8F6C\u573A\u4E0E\u6210\u7247\u5BFC\u51FA", 5)
-];
-function toolPlugin(toolName, risk) {
-  return { id: `builtin-${kebab(toolName)}`, toolName, risk };
-}
-var BUILTIN_TOOL_PLUGINS = [
-  // 文件/工作区
-  toolPlugin("read", "low"),
-  toolPlugin("write", "high"),
-  toolPlugin("edit", "high"),
-  toolPlugin("ls", "low"),
-  toolPlugin("grep", "low"),
-  toolPlugin("find", "low"),
-  toolPlugin("downloadImage", "high"),
-  // 画布只读
-  toolPlugin("getCanvas", "low"),
-  toolPlugin("findCanvasNodes", "low"),
-  toolPlugin("getCanvasNodes", "low"),
-  toolPlugin("getCanvasEdges", "low"),
-  toolPlugin("getNodeTools", "low"),
-  // 画布写入
-  toolPlugin("addCanvas", "high"),
-  toolPlugin("switchCanvas", "high"),
-  toolPlugin("renameCanvas", "high"),
-  toolPlugin("addNode", "high"),
-  toolPlugin("deleteNodes", "high"),
-  toolPlugin("moveNodes", "high"),
-  toolPlugin("renameNodes", "high"),
-  toolPlugin("connectNodes", "high"),
-  toolPlugin("deleteEdges", "high"),
-  toolPlugin("selectNodes", "high"),
-  toolPlugin("arrangeCanvas", "high"),
-  toolPlugin("fitCanvas", "high"),
-  toolPlugin("nodeTools", "high"),
-  toolPlugin("setProjectCover", "high"),
-  // 媒体
-  toolPlugin("ffprobe", "low"),
-  toolPlugin("ffmpeg", "high"),
-  toolPlugin("transcribeAudio", "low"),
-  // 联网
-  toolPlugin("webFetch", "low"),
-  toolPlugin("webSearch", "low"),
-  // 记忆/技能/模型
-  toolPlugin("memory", "high"),
-  toolPlugin("skillOperator", "low"),
-  toolPlugin("canvasModels", "low")
-];
-
-// packages/shared/dist/auth/ipc-policy.js
-var SESSION_REQUIRED_CHANNELS = /* @__PURE__ */ new Set([
-  IPC.ACCOUNT_CONTACT_CODE,
-  IPC.ACCOUNT_CONTACT_BIND,
-  IPC.ACCOUNT_SESSIONS,
-  IPC.ACCOUNT_SESSION_REVOKE,
-  IPC.ACCOUNT_SESSIONS_REVOKE_ALL,
-  IPC.WALLET_PACKAGES,
-  IPC.WALLET_CREATE_ORDER,
-  IPC.WALLET_ORDERS,
-  IPC.WALLET_ORDER,
-  IPC.WALLET_ORDER_QRCODE,
-  IPC.WALLET_REDEEM,
-  IPC.WALLET_TRANSACTIONS,
-  IPC.WALLET_REDEEMS,
-  IPC.HOSTED_KEY_ROTATE,
-  IPC.CLOUD_USAGE_GET,
-  IPC.AUTH_CHANGE_PASSWORD,
-  IPC.AUTH_UPLOAD_AVATAR,
-  IPC.AUTH_REMOVE_AVATAR,
-  /* 协作业务请求面；例外：collab:realtime:open|send|close 由一次性 ticket 鉴权，不在本表 */
-  IPC.COLLAB_REQUEST,
-  IPC.COLLAB_UPLOAD_BLOB,
-  IPC.COLLAB_FETCH_BLOB
-]);
 
 // packages/canvas-agent/dist/model.js
 function inputModalities(caps) {
@@ -18417,6 +12350,9 @@ function assertAttachmentsSupported(inputs, kinds) {
     throw new Error(formatUnsupportedAttachmentKinds(unsupported2));
 }
 
+// packages/shared/dist/canvas/tool-types.js
+var PLAN_REVIEW_TITLE = "\u8BA1\u5212\u8BC4\u5BA1";
+
 // packages/canvas-agent/dist/tools/index.js
 import { access, mkdir as mkdir3, readFile as readFile4, writeFile as writeFile2 } from "node:fs/promises";
 
@@ -18596,7 +12532,7 @@ __export(external_exports, {
   maxLength: () => _maxLength,
   maxSize: () => _maxSize,
   memoizer: () => memoizer,
-  meta: () => meta3,
+  meta: () => meta2,
   mime: () => _mime,
   minLength: () => _minLength,
   minSize: () => _minSize,
@@ -18969,7 +12905,7 @@ __export(core_exports2, {
   locales: () => locales_exports,
   memoizer: () => memoizer,
   mergeValues: () => mergeValues,
-  meta: () => meta2,
+  meta: () => meta,
   parse: () => parse2,
   parseAsync: () => parseAsync,
   parseURLObject: () => parseURLObject,
@@ -23487,7 +17423,7 @@ var recursive = /* @__PURE__ */ new WeakMap();
 var NONE = 0;
 var ASSUMED = 1;
 var PROVEN = 2;
-function isRecursive(inst, stack, resolve8) {
+function isRecursive(inst, stack, resolve9) {
   const cached2 = recursive.get(inst);
   if (cached2 !== void 0)
     return cached2 ? PROVEN : NONE;
@@ -23497,7 +17433,7 @@ function isRecursive(inst, stack, resolve8) {
   let result = NONE;
   const check2 = (child) => {
     if (result !== PROVEN && child?._zod) {
-      const answer = isRecursive(child, stack, resolve8);
+      const answer = isRecursive(child, stack, resolve9);
       if (answer > result)
         result = answer;
     }
@@ -23508,7 +17444,7 @@ function isRecursive(inst, stack, resolve8) {
       const desc = Object.getOwnPropertyDescriptor(sh, key);
       if (spread && !desc.enumerable)
         continue;
-      const child = desc.get ? ASSUMED : desc.value?._zod ? isRecursive(desc.value, stack, resolve8) : NONE;
+      const child = desc.get ? ASSUMED : desc.value?._zod ? isRecursive(desc.value, stack, resolve9) : NONE;
       if (child > answer)
         answer = child;
     }
@@ -23572,7 +17508,7 @@ function isRecursive(inst, stack, resolve8) {
       break;
     // `$ZodLazy` caches its inner on the def, so a resolved edge is followed exactly
     case "lazy": {
-      const inner = def._cachedInner ?? (resolve8 ? inst._zod.innerType : void 0);
+      const inner = def._cachedInner ?? (resolve9 ? inst._zod.innerType : void 0);
       merge2(inner ? isRecursive(inner, stack, false) : ASSUMED);
       break;
     }
@@ -31322,10 +25258,10 @@ var $ZodRegistry = class {
     this._idmap = /* @__PURE__ */ new Map();
   }
   add(schema, ..._meta) {
-    const meta4 = _meta[0];
-    this._map.set(schema, meta4);
-    if (meta4 && typeof meta4 === "object" && "id" in meta4) {
-      this._idmap.set(meta4.id, schema);
+    const meta3 = _meta[0];
+    this._map.set(schema, meta3);
+    if (meta3 && typeof meta3 === "object" && "id" in meta3) {
+      this._idmap.set(meta3.id, schema);
     }
     return this;
   }
@@ -31335,9 +25271,9 @@ var $ZodRegistry = class {
     return this;
   }
   remove(schema) {
-    const meta4 = this._map.get(schema);
-    if (meta4 && typeof meta4 === "object" && "id" in meta4) {
-      this._idmap.delete(meta4.id);
+    const meta3 = this._map.get(schema);
+    if (meta3 && typeof meta3 === "object" && "id" in meta3) {
+      this._idmap.delete(meta3.id);
     }
     this._map.delete(schema);
     return this;
@@ -33948,7 +27884,7 @@ function describe(description) {
   return ch;
 }
 // @__NO_SIDE_EFFECTS__
-function meta2(metadata) {
+function meta(metadata) {
   const ch = new $ZodCheck({ check: "meta" });
   ch._zod.onattach = [
     (inst) => {
@@ -34119,9 +28055,9 @@ function processSchema(schema, ctx, _params = { path: [], schemaPath: [] }) {
       ctx.seen.get(parent).isParent = true;
     }
   }
-  const meta4 = ctx.metadataRegistry.get(schema);
-  if (meta4)
-    assignProps(result.schema, meta4);
+  const meta3 = ctx.metadataRegistry.get(schema);
+  if (meta3)
+    assignProps(result.schema, meta3);
   if (ctx.io === "input" && isTransforming(schema)) {
     delete result.schema.examples;
     delete result.schema.default;
@@ -35524,7 +29460,7 @@ __export(schemas_exports2, {
   looseRecord: () => looseRecord,
   mac: () => mac2,
   map: () => map,
-  meta: () => meta3,
+  meta: () => meta2,
   nan: () => nan,
   nanoid: () => nanoid2,
   nativeEnum: () => nativeEnum,
@@ -35700,8 +29636,8 @@ var ZodType = /* @__PURE__ */ $constructor("ZodType", (inst, def) => {
   brand() {
     return this;
   },
-  register(reg, meta4) {
-    reg.add(this, meta4);
+  register(reg, meta3) {
+    reg.add(this, meta3);
     return this;
   },
   refine(check2, params) {
@@ -37082,7 +31018,7 @@ function superRefine(fn, params) {
   return _superRefine(fn, params);
 }
 var describe2 = describe;
-var meta3 = meta2;
+var meta2 = meta;
 var ZodInstanceOf = /* @__PURE__ */ $constructor("ZodInstanceOf", (inst, def) => {
   ZodCustom.init(inst, def);
 }, {
@@ -38385,6 +32321,182 @@ var canvasOperations = [
   }
 ];
 
+// packages/shared/dist/documents/formats.js
+var documentFormats = {
+  doc: "application/msword",
+  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  docm: "application/vnd.ms-word.document.macroenabled.12",
+  xls: "application/vnd.ms-excel",
+  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  xlsm: "application/vnd.ms-excel.sheet.macroenabled.12",
+  xlsb: "application/vnd.ms-excel.sheet.binary.macroenabled.12",
+  ppt: "application/vnd.ms-powerpoint",
+  pps: "application/vnd.ms-powerpoint",
+  pot: "application/vnd.ms-powerpoint",
+  pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  pptm: "application/vnd.ms-powerpoint.presentation.macroenabled.12",
+  ppsx: "application/vnd.openxmlformats-officedocument.presentationml.slideshow",
+  ppsm: "application/vnd.ms-powerpoint.slideshow.macroenabled.12",
+  odt: "application/vnd.oasis.opendocument.text",
+  ods: "application/vnd.oasis.opendocument.spreadsheet",
+  odp: "application/vnd.oasis.opendocument.presentation",
+  rtf: "application/rtf",
+  epub: "application/epub+zip",
+  csv: "text/csv",
+  pdf: "application/pdf"
+};
+var SUPPORTED_DOCUMENT_EXTENSIONS = [
+  "pdf",
+  "docx",
+  "docm",
+  "xlsx",
+  "xlsm",
+  "pptx",
+  "pptm",
+  "ppsx",
+  "ppsm",
+  "odt",
+  "ods",
+  "odp",
+  "epub",
+  "rtf",
+  "csv",
+  "tsv",
+  "txt",
+  "md",
+  "markdown"
+];
+var UNSUPPORTED_OFFICE_EXTENSIONS = ["doc", "xls", "xlsb", "ppt", "pps", "pot"];
+var MAX_DOCUMENT_BYTES = 12 << 20;
+var MAX_DOCUMENT_CHARS = 1e5;
+var DOCUMENT_TRUNCATED_SUFFIX = "\n\n[\u5185\u5BB9\u5DF2\u622A\u65AD]";
+var SUPPORTED_DOCUMENT_SET = new Set(SUPPORTED_DOCUMENT_EXTENSIONS);
+var UNSUPPORTED_OFFICE_SET = new Set(UNSUPPORTED_OFFICE_EXTENSIONS);
+var documentAttachmentAccept = [
+  ...SUPPORTED_DOCUMENT_EXTENSIONS.map((ext) => `.${ext}`),
+  ".pdf"
+].filter((ext, index, list2) => list2.indexOf(ext) === index).join(",");
+function fileExtensionOf(name) {
+  const filename = name.split(/[\\/]/).pop() ?? "";
+  const match = filename.match(/\.([^.]+)$/);
+  return match ? match[1].toLowerCase() : "";
+}
+function isSupportedDocumentExtension(extension) {
+  return SUPPORTED_DOCUMENT_SET.has(extension.toLowerCase());
+}
+function isUnsupportedOfficeExtension(extension) {
+  return UNSUPPORTED_OFFICE_SET.has(extension.toLowerCase());
+}
+function getDocumentExtension(name, mimeType = "") {
+  const raw2 = name.split(/[\\/]/).pop()?.match(/\.([^.]+)$/)?.[1].toLowerCase() ?? "";
+  if (Object.hasOwn(documentFormats, raw2) && isSupportedDocumentExtension(raw2))
+    return raw2;
+  const normalized = mimeType.split(";")[0]?.trim().toLowerCase() ?? "";
+  const byMime = normalized === "text/rtf" ? "rtf" : normalized === "application/csv" ? "csv" : Object.keys(documentFormats).find((key) => documentFormats[key] === normalized);
+  return byMime && isSupportedDocumentExtension(byMime) ? byMime : void 0;
+}
+function getDocumentMimeType(name, mimeType = "") {
+  const extension = getDocumentExtension(name, mimeType);
+  return extension ? documentFormats[extension] : void 0;
+}
+var textFormats = {
+  txt: "text/plain",
+  text: "text/plain",
+  log: "text/x-log",
+  html: "text/html",
+  htm: "text/html",
+  xhtml: "application/xhtml+xml",
+  md: "text/markdown",
+  markdown: "text/markdown",
+  mdx: "text/mdx",
+  rst: "text/x-rst",
+  adoc: "text/asciidoc",
+  json: "application/json",
+  jsonc: "application/jsonc",
+  json5: "application/json5",
+  jsonl: "application/x-ndjson",
+  ndjson: "application/x-ndjson",
+  xml: "application/xml",
+  xsl: "application/xslt+xml",
+  xslt: "application/xslt+xml",
+  xsd: "application/xml",
+  yaml: "application/yaml",
+  yml: "application/yaml",
+  toml: "application/toml",
+  ini: "text/x-ini",
+  cfg: "text/x-ini",
+  conf: "text/x-config",
+  env: "text/x-env",
+  properties: "text/x-properties",
+  js: "text/javascript",
+  mjs: "text/javascript",
+  cjs: "text/javascript",
+  jsx: "text/jsx",
+  ts: "text/typescript",
+  mts: "text/typescript",
+  cts: "text/typescript",
+  tsx: "text/tsx",
+  vue: "text/x-vue",
+  svelte: "text/x-svelte",
+  astro: "text/x-astro",
+  css: "text/css",
+  scss: "text/x-scss",
+  sass: "text/x-sass",
+  less: "text/x-less",
+  py: "text/x-python",
+  pyw: "text/x-python",
+  java: "text/x-java",
+  kt: "text/x-kotlin",
+  kts: "text/x-kotlin",
+  cs: "text/x-csharp",
+  c: "text/x-c",
+  h: "text/x-c",
+  cpp: "text/x-c++",
+  cxx: "text/x-c++",
+  cc: "text/x-c++",
+  hpp: "text/x-c++",
+  go: "text/x-go",
+  rs: "text/x-rust",
+  rb: "text/x-ruby",
+  php: "text/x-php",
+  swift: "text/x-swift",
+  m: "text/x-objectivec",
+  mm: "text/x-objectivec",
+  sh: "text/x-shellscript",
+  bash: "text/x-shellscript",
+  zsh: "text/x-shellscript",
+  ps1: "text/x-powershell",
+  psm1: "text/x-powershell",
+  bat: "text/x-bat",
+  cmd: "text/x-bat",
+  sql: "application/sql",
+  graphql: "application/graphql",
+  gql: "application/graphql",
+  proto: "text/x-protobuf",
+  lua: "text/x-lua",
+  r: "text/x-r",
+  dart: "text/x-dart",
+  ipynb: "application/json",
+  tex: "text/x-tex",
+  bib: "text/x-bibtex",
+  srt: "application/x-subrip",
+  vtt: "text/vtt",
+  tsv: "text/tab-separated-values",
+  diff: "text/x-diff",
+  patch: "text/x-diff"
+};
+function getTextMimeType(name) {
+  const filename = name.split(/[\\/]/).pop()?.toLowerCase() ?? "";
+  if (/^(?:readme|license|licence|notice|changelog|authors|copying)$/.test(filename)) {
+    return "text/plain";
+  }
+  if (/^(?:dockerfile|makefile|gemfile|\.gitignore|\.gitattributes|\.editorconfig|\.npmrc|\.env(?:\..+)?)$/.test(filename)) {
+    return "text/x-config";
+  }
+  const extension = filename.match(/\.([^.]+)$/)?.[1] ?? "";
+  return Object.hasOwn(textFormats, extension) ? textFormats[extension] : void 0;
+}
+
 // packages/shared/dist/canvas/mentions.js
 function mentionRecord(value) {
   return !!value && typeof value === "object" && !Array.isArray(value);
@@ -38644,6 +32756,143 @@ function contractReasoningFields(model, reasoning) {
   }
   return fields;
 }
+
+// packages/shared/dist/ai/model-defaults.js
+function numberDefault(modality, key, fallback) {
+  const value = templateParamDefault(modality, key);
+  return typeof value === "number" ? value : fallback;
+}
+function stringDefault(modality, key, fallback) {
+  const value = templateParamDefault(modality, key);
+  return typeof value === "string" ? value : fallback;
+}
+function booleanDefault(modality, key, fallback) {
+  const value = templateParamDefault(modality, key);
+  return typeof value === "boolean" ? value : fallback;
+}
+function blankParamsFor(capability) {
+  switch (capability) {
+    case "llm":
+      return {
+        temperature: numberDefault(capability, "temperature", 0.7),
+        top_p: numberDefault(capability, "top_p", 1),
+        max_tokens: numberDefault(capability, "max_tokens", 65536),
+        reasoning_enabled: booleanDefault(capability, "reasoning_enabled", false),
+        reasoning_effort: stringDefault(capability, "reasoning_effort", "medium")
+      };
+    case "image":
+      return { aspect_ratio: stringDefault(capability, "aspect_ratio", "") };
+    case "video":
+      return {
+        aspect_ratio: stringDefault(capability, "aspect_ratio", ""),
+        duration_sec: numberDefault(capability, "seconds", 10),
+        resolution: stringDefault(capability, "resolution", "")
+      };
+    case "tts":
+      return { voice: stringDefault(capability, "voice", "") };
+    case "music":
+      return {
+        style: stringDefault(capability, "prompt", ""),
+        custom_mode: booleanDefault(capability, "custom_mode", false) ? 1 : 0,
+        make_instrumental: booleanDefault(capability, "instrumental", false) ? 1 : 0
+      };
+  }
+}
+
+// packages/shared/dist/ipc-plain.js
+var IpcSerializeError = class extends Error {
+  constructor(message) {
+    super(message);
+    this.name = "IpcSerializeError";
+  }
+};
+function rejectNonObject(value, kind) {
+  throw new IpcSerializeError(`IPC \u4E0D\u652F\u6301\u7C7B\u578B ${kind} \u7684\u503C`);
+}
+function plainCopyObject(value, cache) {
+  const hit = cache.get(value);
+  if (hit !== void 0)
+    return hit;
+  if (Array.isArray(value)) {
+    const out2 = [];
+    cache.set(value, out2);
+    for (const item of value) {
+      out2.push(plainCopyValue(item, cache));
+    }
+    return out2;
+  }
+  const out = {};
+  cache.set(value, out);
+  for (const [key, val] of Object.entries(value)) {
+    out[key] = plainCopyValue(val, cache);
+  }
+  return out;
+}
+function copyBinaryForIpc(value) {
+  if (value instanceof ArrayBuffer) {
+    return value.slice(0);
+  }
+  if (ArrayBuffer.isView(value)) {
+    const view = value;
+    return new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
+  }
+  if (typeof Buffer !== "undefined" && Buffer.isBuffer(value)) {
+    return Uint8Array.from(value);
+  }
+  return null;
+}
+function plainCopyValue(value, cache) {
+  if (value === null || value === void 0)
+    return value;
+  const kind = typeof value;
+  if (kind === "string" || kind === "number" || kind === "boolean")
+    return value;
+  if (kind === "bigint")
+    rejectNonObject(value, "bigint");
+  if (kind === "symbol")
+    rejectNonObject(value, "symbol");
+  if (kind === "function")
+    rejectNonObject(value, "function");
+  if (kind !== "object")
+    return value;
+  const binary = copyBinaryForIpc(value);
+  if (binary)
+    return binary;
+  return plainCopyObject(value, cache);
+}
+function toIpcPlain(value) {
+  if (value === null || value === void 0)
+    return value;
+  const kind = typeof value;
+  if (kind === "string" || kind === "number" || kind === "boolean")
+    return value;
+  if (kind === "bigint" || kind === "symbol" || kind === "function") {
+    rejectNonObject(value, kind);
+  }
+  if (kind !== "object")
+    return value;
+  const binary = copyBinaryForIpc(value);
+  if (binary)
+    return binary;
+  return plainCopyValue(value, /* @__PURE__ */ new Map());
+}
+
+// packages/shared/dist/billing/types.js
+var MODEL_TAG_COLORS = [
+  "#DB2777",
+  "#E11D48",
+  "#EA580C",
+  "#D97706",
+  "#CA8A04",
+  "#65A30D",
+  "#16A34A",
+  "#0D9488",
+  "#0891B2",
+  "#2563EB",
+  "#7C3AED",
+  "#64748B"
+];
+var MODEL_TAG_DEFAULT_COLOR = MODEL_TAG_COLORS[0];
 
 // packages/shared/dist/cloud/model-contract.js
 var MICROS_PER_UNIT = 1e6;
@@ -39155,6 +33404,38 @@ function projectEntryParamRules(entry) {
   return rules;
 }
 
+// packages/shared/dist/tts-types.js
+var TTS_FORMAT_MIME = {
+  mp3: "audio/mpeg",
+  wav: "audio/wav",
+  opus: "audio/ogg",
+  aac: "audio/aac",
+  flac: "audio/flac",
+  pcm: "audio/L16"
+};
+function isTtsAudioFormat(value) {
+  return Object.prototype.hasOwnProperty.call(TTS_FORMAT_MIME, value);
+}
+
+// packages/shared/dist/video/video-model-kind.js
+function isOmniVideoEntry(entry) {
+  if (!entry)
+    return false;
+  const dialect2 = dialectOf(entry.adapterId, entry.dialect);
+  if (!dialect2)
+    return false;
+  return dialect2.family === "kling" && dialect2.id.endsWith("-omni");
+}
+function prefersMultiRefVideoEntry(entry) {
+  if (!entry)
+    return false;
+  if (isOmniVideoEntry(entry))
+    return true;
+  if (entry.adapterId !== "cloud")
+    return false;
+  return /-omni$/i.test(entry.modelId) || /-omni$/i.test(entry.wireId ?? "");
+}
+
 // packages/shared/dist/canvas/node-models.js
 function providerName(settings, entry) {
   if (entry.id.startsWith("cloud:"))
@@ -39191,8 +33472,8 @@ function toNodeMediaModel(settings, entry, contractModel) {
   const video = entry.capabilities.video;
   const tts = entry.capabilities.tts;
   const type = entry.capability === "image" ? "image" : entry.capability === "video" ? "video" : "audio";
-  const imageRatios = image?.aspects.map((item) => item.value).filter(Boolean);
-  const imageSizes = image?.tiers.map((item) => item.value).filter(Boolean) ?? (image ? [...new Set(Object.values(image.pixels ?? {}).flatMap((row) => Object.values(row)))].filter((value) => value && value !== "auto") : []);
+  const imageRatios = image ? imageAspectValues(entry.capabilities) : void 0;
+  const imageSizes = image ? imageTierValues(entry.capabilities) : void 0;
   return {
     entryId: entry.id,
     providerId: entry.id.startsWith("cloud:") ? "cloud" : entry.vendorId,
@@ -39218,6 +33499,8 @@ function toNodeMediaModel(settings, entry, contractModel) {
         modes.push("edit");
       return modes;
     })() : void 0,
+    ...typeof image?.editMask === "boolean" ? { editMask: image.editMask } : {},
+    ...typeof image?.editRegion === "boolean" ? { editRegion: image.editRegion } : {},
     ...imageRatios?.length ? { imageRatios } : {},
     ...imageSizes?.length ? { imageSizes } : {},
     ...video?.durationGroups?.length ? {
@@ -39317,6 +33600,43 @@ function inspectCanvasModels(settings, contractModels, projectSettings, query, o
     routing,
     serverDefaults
   };
+}
+
+// packages/shared/dist/skill/match.js
+var CJK_RUN = /[\u3400-\u9FFF\u3040-\u30FF\uAC00-\uD7AF]+/g;
+var LATIN_WORD = /[a-z0-9][a-z0-9._-]*/g;
+function textTokens(text2) {
+  const out = /* @__PURE__ */ new Set();
+  const lower = (text2 ?? "").toLowerCase();
+  if (!lower.trim())
+    return out;
+  for (const word of lower.match(LATIN_WORD) ?? []) {
+    if (word.length >= 2)
+      out.add(word);
+  }
+  for (const run2 of lower.match(CJK_RUN) ?? []) {
+    if (run2.length < 2)
+      continue;
+    for (const size of [2, 3]) {
+      if (run2.length < size)
+        continue;
+      for (let index = 0; index + size <= run2.length; index += 1) {
+        out.add(run2.slice(index, index + size));
+      }
+    }
+  }
+  return out;
+}
+function scoreTextMatch(prompt, target) {
+  const left = textTokens(prompt);
+  const right = textTokens(target);
+  if (!left.size || !right.size)
+    return 0;
+  let hit = 0;
+  for (const token of left)
+    if (right.has(token))
+      hit += 1;
+  return Math.min(1, hit / Math.min(left.size, right.size));
 }
 
 // packages/canvas-agent/dist/runtime/documents.js
@@ -40285,7 +34605,7 @@ function errorWithCauseCode(error62) {
 async function wait(ms, signal) {
   if (signal?.aborted)
     throw signal.reason ?? new Error("Operation aborted");
-  await new Promise((resolve8, reject) => {
+  await new Promise((resolve9, reject) => {
     let timer;
     const onAbort = () => {
       clearTimeout(timer);
@@ -40293,7 +34613,7 @@ async function wait(ms, signal) {
     };
     timer = setTimeout(() => {
       signal?.removeEventListener("abort", onAbort);
-      resolve8();
+      resolve9();
     }, ms);
     signal?.addEventListener("abort", onAbort, { once: true });
   });
@@ -41078,7 +35398,7 @@ function createAgentTools(deps) {
       "\u6D89\u53CA\u5177\u4F53\u9879\u76EE\u7684\u4E8B\u5B9E\u6CE8\u660E\u9879\u76EE\u540D\uFF1B\u9879\u76EE\u89C4\u8303\u7531\u5DE5\u4F5C\u533A AGENTS.md \u7BA1\u7406\u3002",
       "\u66F4\u65B0\u524D\u5148 read\uFF0C\u5408\u5E76\u540C\u7C7B\u9879\u3001\u66FF\u6362\u8FC7\u65F6\u5185\u5BB9\u3001\u4FDD\u7559\u4ECD\u6709\u6548\u7684\u6761\u76EE\uFF1Brevision \u51B2\u7A81\u65F6\u91CD\u65B0\u8BFB\u53D6\uFF0C\u7981\u6B62\u8986\u76D6\u7528\u6237\u4FEE\u6539\u3002"
     ]
-  }), definition("skillOperator", "\u6280\u80FD", "\u6280\u80FD\u7684\u552F\u4E00\u5165\u53E3\uFF1Alist \u5217\u51FA\u76EE\u5F55\uFF1Bsearch \u6309\u5173\u952E\u8BCD\u68C0\u7D22\u5019\u9009\uFF08\u8FD4\u56DE\u6458\u8981\uFF0C\u4E0D\u542B\u6B63\u6587\uFF09\uFF1Bread \u6309 name + path \u8BFB\u53D6 SKILL.md \u6216\u8D44\u6599\u6587\u4EF6\uFF08name \u7528\u76EE\u5F55/\u68C0\u7D22\u7ED3\u679C\u91CC\u7684 id\uFF09\u3002\u76EE\u5F55\u91CC\u6CA1\u6709\u6240\u9700\u80FD\u529B\u65F6\u5148 search\uFF0C\u518D read\u3002", external_exports.strictObject({
+  }), definition("skillOperator", "\u6280\u80FD", "\u6280\u80FD\u7684\u552F\u4E00\u5165\u53E3\uFF1Alist \u5217\u51FA\u5F53\u524D\u53EF\u9009\u6280\u80FD\u76EE\u5F55\uFF1Bsearch \u6309\u5173\u952E\u8BCD\u68C0\u7D22\u5019\u9009\uFF08\u8FD4\u56DE\u6458\u8981\uFF0C\u4E0D\u542B\u6B63\u6587\uFF09\uFF1Bread \u6309 name + path \u8BFB\u53D6\u5F53\u524D\u53EF\u8BFB\u6280\u80FD\uFF08\u542B\u6846\u67B6\u8D44\u6599\u4E0E\u8DE8\u5305\u8D44\u6599\uFF09\u7684 SKILL.md \u6216\u8D44\u6599\u6587\u4EF6\uFF08name \u652F\u6301 id/slug \u6216 skill://<\u5305>/<\u8DEF\u5F84>\uFF09\u3002\u76EE\u5F55\u91CC\u6CA1\u6709\u6240\u9700\u80FD\u529B\u65F6\u5148 search\uFF0C\u518D read\u3002", external_exports.strictObject({
     action: external_exports.enum(["list", "search", "read"]),
     name: external_exports.string().trim().min(1).max(256).optional(),
     query: external_exports.string().trim().min(1).max(200).optional().describe("search \u7528\uFF1A\u80FD\u529B\u5173\u952E\u8BCD\uFF0C\u5982\u201C\u77ED\u5267 \u5206\u955C\u201D"),
@@ -41990,6 +36310,34 @@ var ASSISTANT_MEMORY_SUMMARY_CHARS = 1600;
 var ASSISTANT_MEMORY_AUTO_TURN_INTERVAL = 8;
 var ASSISTANT_MEMORY_MIN_DELTA_CHARS = 80;
 
+// packages/shared/dist/video/video-prompt-family.js
+var COMFY_LEGACY_MODEL_ID = "comfyui";
+var H3_KEY = "minimax-h3";
+var H3_COMPACT_KEY = "minimaxh3";
+function normalizeModelKey(raw2) {
+  if (typeof raw2 !== "string")
+    return "";
+  return raw2.normalize("NFKC").trim().toLowerCase().replace(/[\s_]+/g, "-").replace(/-{2,}/g, "-").replace(/^-+|-+$/g, "");
+}
+function isMinimaxH3Key(key) {
+  if (!key)
+    return false;
+  for (const base of [H3_KEY, H3_COMPACT_KEY]) {
+    if (key === base)
+      return true;
+    if (key.startsWith(`${base}-`))
+      return true;
+  }
+  return false;
+}
+function resolveVideoPromptFamily(input2) {
+  const key = normalizeModelKey(input2.modelId);
+  if (key && key !== COMFY_LEGACY_MODEL_ID) {
+    return isMinimaxH3Key(key) ? "minimax_h3" : "generic";
+  }
+  return isMinimaxH3Key(normalizeModelKey(input2.displayName)) ? "minimax_h3" : "generic";
+}
+
 // packages/canvas-agent/dist/runtime/plan.js
 var PLAN_INSTRUCTIONS = "\u8BA1\u5212\u6A21\u5F0F\u5DF2\u5F00\u542F\u3002\u5148\u4E86\u89E3\u7528\u6237\u7684\u76EE\u6807\uFF0C\u53EF\u4EE5\u8BFB\u53D6\u8D44\u6599\u3001\u68C0\u67E5\u753B\u5E03\u5E76\u63D0\u95EE\u3002\u6B64\u9636\u6BB5\u4EC5\u505A\u63A2\u7D22\u548C\u65B9\u6848\u8BBE\u8BA1\uFF0C\u4E0D\u4FEE\u6539\u5DE5\u4F5C\u533A\u3001\u753B\u5E03\u3001\u7D20\u6750\u6216\u8BBE\u7F6E\uFF0C\u4E0D\u542F\u52A8\u751F\u6210\uFF0C\u4E5F\u4E0D\u59D4\u6D3E\u8FD9\u4E9B\u64CD\u4F5C\u3002\u65B9\u6848\u5B8C\u6574\u540E\u5355\u72EC\u8C03\u7528 exit_plan_mode\uFF0C\u7528 Markdown \u63D0\u4EA4\u8BA1\u5212\u4F9B\u7528\u6237\u8BC4\u5BA1\u3002\u7528\u6237\u6279\u51C6\u540E\u624D\u6267\u884C\uFF0C\u8981\u6C42\u7EE7\u7EED\u89C4\u5212\u65F6\u6839\u636E\u53CD\u9988\u4FEE\u8BA2\u3002";
 function lastEntry2(items, match) {
@@ -42029,7 +36377,7 @@ function createPlanTool(manager, question, publish) {
       const { plan } = parameters.parse(params);
       signal?.throwIfAborted();
       const answer = await question.ask(toolCallId, {
-        title: "\u8BA1\u5212\u8BC4\u5BA1",
+        title: PLAN_REVIEW_TITLE,
         question: plan,
         fields: [
           { field: "decision", title: "\u8BC4\u5BA1\u7ED3\u679C", type: "radio", options: ["approve", "reject"], required: true },
@@ -42088,7 +36436,7 @@ function activeModelLine(entry) {
     ...reasoningOffAllowed(entry.capabilities) ? ["off"] : [],
     ...agentThinkingLevels(reasoningControlLevels(entry.capabilities))
   ];
-  const modalities = ["text", inputs.image ? "image" : "", inputs.audio ? "audio" : ""].filter(Boolean).join("/");
+  const modalities = ["text", inputs.image ? "image" : "", inputs.audio ? "audio" : "", inputs.video ? "video" : ""].filter(Boolean).join("/");
   const tools = entry.capabilities.llm?.tools === false ? "\u4E0D\u652F\u6301" : "\u652F\u6301";
   return `## \u5F53\u524D\u4F1A\u8BDD\u6A21\u578B
 - ${entry.displayName || entry.id}\uFF08${entry.id}\uFF09\uFF1A\u8F93\u5165 ${modalities}\uFF1B\u601D\u8003\u6863\u4F4D ${levels.join(" / ") || "\u672A\u58F0\u660E"}\uFF1B\u5DE5\u5177 ${tools}`;
@@ -42114,7 +36462,7 @@ ${visible}
 </global_memory>${note}`;
 }
 function buildSharedContextBlock(input2) {
-  const { settings, cwd, projectSettings, activeEntry, canvasBound = true, stylePrompt = "", projectName = "", pluginToolIssues = [], toolNames = [], memoryText = "" } = input2;
+  const { settings, cwd, projectSettings, activeEntry, canvasBound = true, stylePrompt = "", projectName = "", pluginToolIssues = [], toolNames = [], memoryText = "", skillNames = [] } = input2;
   const user = settings?.canvas?.agentSystemPrompt?.trim();
   const agents = readTextFile(join6(cwd, "AGENTS.md"));
   const memory = renderMemoryPrompt(memoryText);
@@ -42144,10 +36492,10 @@ function buildSharedContextBlock(input2) {
       projectName ? "\u5C01\u9762/\u6D77\u62A5\u4EFB\u52A1\u7684\u4E3B\u6807\u9898\u5FC5\u987B\u9010\u5B57\u4F7F\u7528\u8BE5\u540D\u79F0\uFF1B\u4E0D\u5F97\u81EA\u521B\u7247\u540D\u3002" : "\u9879\u76EE\u540D\u4E3A\u7A7A\u65F6\uFF0C\u5C01\u9762/\u6D77\u62A5\u4EFB\u52A1\u5148\u8BE2\u95EE\u7528\u6237\u540D\u79F0\uFF0C\u4E0D\u5F97\u81EA\u521B\u3002"
     ].join("\n"),
     modelBlock,
-    [
+    skillNames.length ? [
       "## \u6280\u80FD\u4F7F\u7528",
-      "\u4E3B\u52A8\u4F7F\u7528\u6280\u80FD\uFF1A\u5236\u4F5C\u4EFB\u52A1\u5148\u8BFB `video-workflow`\uFF1B\u7EAF\u753B\u5E03\u64CD\u4F5C\u6309 `canvas-foundation`\uFF08\u6846\u67B6\u5DF2\u5E38\u9A7B\uFF09\uFF1B\u5199\u63D0\u793A\u8BCD\u524D\u8BFB `video-methods` \u4E0E `prompt-formats`\uFF0C\u6309\u6240\u9009\u6A21\u578B\u683C\u5F0F\u89C4\u5219\u5199\uFF1B\u6280\u80FD\u76EE\u5F55\u4E0E\u6458\u8981\u4E0D\u80FD\u4EE3\u66FF\u6280\u80FD\u6B63\u6587\u3002"
-    ].join("\n"),
+      `\u5F53\u524D\u667A\u80FD\u4F53\u53EF\u9009\u6280\u80FD\uFF1A${skillNames.join("\u3001")}\u3002\u4E3B\u52A8\u6309\u9700\u4F7F\u7528\u6280\u80FD\uFF1A\u4EFB\u52A1\u5F00\u59CB\u524D\u5148\u8BFB\u76F8\u5173\u6280\u80FD\u6B63\u6587\uFF08skillOperator(action="read")\uFF09\uFF1B\u6280\u80FD\u76EE\u5F55\u4E0E\u6458\u8981\u4E0D\u80FD\u4EE3\u66FF\u6B63\u6587\uFF1B\u6846\u67B6\u7EA2\u7EBF\u6309\u5BBF\u4E3B\u6CE8\u5165\u7684\u6846\u67B6\u6B63\u6587\u6267\u884C\u3002`
+    ].join("\n") : "",
     pluginBlock,
     agents ? `\u5DE5\u4F5C\u533A\u534F\u4F5C\u89C4\u8303\uFF08AGENTS.md\uFF09\uFF1A
 ${agents}` : "",
@@ -42441,6 +36789,10 @@ function registerRun(run2) {
 function findRun(runId) {
   return activeRuns.get(runId);
 }
+function findRunsByProject(projectRoot) {
+  const target = keyOf(projectRoot);
+  return [...activeRuns.values()].filter((run2) => keyOf(run2.projectRoot) === target);
+}
 function findRunBySession(sessionFile) {
   return activeSessions.get(keyOf(sessionFile));
 }
@@ -42449,8 +36801,8 @@ async function withSessionFileLock(path, run2) {
   const key = keyOf(path);
   const previous = sessionFileLocks.get(key) ?? Promise.resolve();
   let release;
-  const gate = new Promise((resolve8) => {
-    release = resolve8;
+  const gate = new Promise((resolve9) => {
+    release = resolve9;
   });
   const tail = previous.catch(() => void 0).then(() => gate);
   sessionFileLocks.set(key, tail);
@@ -42515,6 +36867,7 @@ async function sessionsDirectory(cwd) {
   await mkdir4(dir, { recursive: true });
   return dir;
 }
+var historyCache = /* @__PURE__ */ new Map();
 async function listHistory(cwd) {
   const dir = await sessionsDirectory(cwd);
   let names;
@@ -42523,25 +36876,48 @@ async function listHistory(cwd) {
   } catch {
     return [];
   }
+  const seen = /* @__PURE__ */ new Set();
   const result = [];
   for (const name of names) {
     const file2 = join7(dir, name);
+    seen.add(file2);
     const info = await stat3(file2).catch(() => null);
     if (!info)
       continue;
-    const manager = SessionManager.open(file2, dir, cwd);
-    const branch = manager.getBranch();
-    if (readSubAgentOrigin(branch))
-      continue;
-    const messages = branch.filter((entry) => entry.type === "message");
-    const agentId = readStoredAgentId(branch);
-    result.push({
-      file: name,
-      name: manager.getSessionName() || firstUserText(branch) || "\u65B0\u5BF9\u8BDD",
-      modified: info.mtime.toISOString(),
-      messageCount: messages.length,
-      ...agentId ? { agentId } : {}
-    });
+    const cached2 = historyCache.get(file2);
+    let item;
+    if (cached2 && cached2.mtimeMs === info.mtimeMs && cached2.size === info.size) {
+      item = cached2.item;
+    } else {
+      let computed = null;
+      try {
+        const manager = SessionManager.open(file2, dir, cwd);
+        const branch = manager.getBranch();
+        if (!readSubAgentOrigin(branch)) {
+          const messages = branch.filter((entry) => entry.type === "message");
+          const agentId = readStoredAgentId(branch);
+          computed = {
+            file: name,
+            name: manager.getSessionName() || firstUserText(branch) || "\u65B0\u5BF9\u8BDD",
+            modified: info.mtime.toISOString(),
+            messageCount: messages.length,
+            ...agentId ? { agentId } : {}
+          };
+        }
+      } catch {
+        computed = null;
+      }
+      item = computed;
+      historyCache.set(file2, { mtimeMs: info.mtimeMs, size: info.size, item });
+    }
+    if (item)
+      result.push(item);
+  }
+  if (historyCache.size > names.length + 32) {
+    for (const file2 of historyCache.keys()) {
+      if (!seen.has(file2))
+        historyCache.delete(file2);
+    }
   }
   return result.sort((a, b) => b.modified.localeCompare(a.modified));
 }
@@ -42705,12 +37081,80 @@ async function deleteMessage(cwd, file2, input2) {
   const kept = keepIndex >= 0 ? entries.slice(0, keepIndex + 1) : [];
   await writeFile3(path, [header, ...kept].join("\n") + "\n", "utf8");
 }
-function appendAgentIssueEntry(manager, issue2, meta4 = {}) {
+function finiteNonNegative(value) {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+function statsOfStored(raw2) {
+  if (!raw2 || typeof raw2 !== "object")
+    return void 0;
+  const value = raw2;
+  const tokens = value.tokens;
+  if (!tokens || typeof tokens !== "object")
+    return void 0;
+  const record2 = tokens;
+  if (!["input", "output", "cacheRead", "cacheWrite", "total"].every((key) => finiteNonNegative(record2[key])))
+    return void 0;
+  const tokensPerSecond = typeof value.tokensPerSecond === "number" && Number.isFinite(value.tokensPerSecond) && value.tokensPerSecond >= 0 ? value.tokensPerSecond : void 0;
+  return {
+    tokens: {
+      input: record2.input,
+      output: record2.output,
+      cacheRead: record2.cacheRead,
+      cacheWrite: record2.cacheWrite,
+      total: record2.total
+    },
+    ...tokensPerSecond !== void 0 ? { tokensPerSecond } : {}
+  };
+}
+function contextUsageOfStored(raw2) {
+  if (!raw2 || typeof raw2 !== "object")
+    return void 0;
+  const value = raw2;
+  if (!finiteNonNegative(value.tokens) || !finiteNonNegative(value.contextWindow) || value.contextWindow <= 0 || !finiteNonNegative(value.percent)) {
+    return void 0;
+  }
+  return {
+    tokens: value.tokens,
+    contextWindow: value.contextWindow,
+    percent: value.percent,
+    ...typeof value.estimated === "boolean" ? { estimated: value.estimated } : {}
+  };
+}
+function sanitizeStoredAgentUsage(raw2) {
+  if (!raw2 || typeof raw2 !== "object")
+    return void 0;
+  const value = raw2;
+  if (value.version !== 1)
+    return void 0;
+  const stats = statsOfStored(value.stats);
+  const contextUsage = contextUsageOfStored(value.contextUsage);
+  if (!stats && !contextUsage)
+    return void 0;
+  return { version: 1, ...stats ? { stats } : {}, ...contextUsage ? { contextUsage } : {} };
+}
+function appendAgentUsageEntry(manager, usage) {
+  const sanitized = sanitizeStoredAgentUsage(usage);
+  if (!sanitized)
+    return;
+  manager.appendCustomEntry(SESSION_ENTRY.agentUsage, sanitized);
+}
+function readAgentUsage(branch) {
+  for (let index = branch.length - 1; index >= 0; index--) {
+    const entry = branch[index];
+    if (entry?.type !== "custom" || !matchesCustomType(entry.customType, "agentUsage"))
+      continue;
+    const parsed = sanitizeStoredAgentUsage(entry.data);
+    if (parsed)
+      return parsed;
+  }
+  return void 0;
+}
+function appendAgentIssueEntry(manager, issue2, meta3 = {}) {
   const payload = {
     version: 1,
     issue: issue2,
-    ...meta4.replyTo ? { replyTo: meta4.replyTo } : {},
-    ...meta4.runId ? { runId: meta4.runId } : {}
+    ...meta3.replyTo ? { replyTo: meta3.replyTo } : {},
+    ...meta3.runId ? { runId: meta3.runId } : {}
   };
   manager.appendCustomEntry(SESSION_ENTRY.agentIssue, payload);
 }
@@ -42791,18 +37235,18 @@ function conversationOf(cwd, file2, manager, run2) {
     if (message.role === "user") {
       if (replyTo)
         flushPendingFailure(replyTo);
-      const meta4 = readUserMeta(branch, entry.id);
+      const meta3 = readUserMeta(branch, entry.id);
       const raw2 = typeof message.content === "string" ? message.content : message.content.filter((part) => part.type === "text").map((part) => part.text).join("\n");
-      const content = meta4.content ?? (origin && firstUser ? origin.task || raw2 : raw2);
+      const content = meta3.content ?? (origin && firstUser ? origin.task || raw2 : raw2);
       firstUser = false;
       const item = {
         id: entry.id,
         entryId: entry.id,
         role: "user",
         content,
-        ...meta4.attachments ? { attachments: meta4.attachments } : {},
-        ...meta4.mentions ? { mentions: meta4.mentions } : {},
-        ...meta4.skill ? { skill: meta4.skill } : {}
+        ...meta3.attachments ? { attachments: meta3.attachments } : {},
+        ...meta3.mentions ? { mentions: meta3.mentions } : {},
+        ...meta3.skill ? { skill: meta3.skill } : {}
       };
       messages.push(item);
       entryMessage.set(entry.id, item);
@@ -42942,7 +37386,8 @@ function conversationOf(cwd, file2, manager, run2) {
   const subAgents = readSubAgents(branch);
   const model = lastEntry3(branch, (item) => item.type === "custom" && matchesCustomType(item.customType, "model"));
   const modelData = model?.type === "custom" ? model.data : null;
-  const stats = run2?.session ? run2.session.getSessionStats() : void 0;
+  const persistedUsage = readAgentUsage(branch);
+  const liveStats = run2?.session ? run2.session.getSessionStats() : void 0;
   const subUsage = subAgents.reduce((sum, agent) => {
     const usage = agent.usage;
     if (!usage)
@@ -42955,6 +37400,22 @@ function conversationOf(cwd, file2, manager, run2) {
       total: sum.total + usage.total
     };
   }, { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 });
+  const stats = liveStats ? {
+    tokens: {
+      input: liveStats.tokens.input + subUsage.input,
+      output: liveStats.tokens.output + subUsage.output,
+      cacheRead: liveStats.tokens.cacheRead + subUsage.cacheRead,
+      cacheWrite: liveStats.tokens.cacheWrite + subUsage.cacheWrite,
+      total: liveStats.tokens.total + subUsage.total
+    }
+  } : persistedUsage?.stats;
+  const activeUsage = run2?.session?.getContextUsage();
+  const liveContextUsage = activeUsage && activeUsage.tokens != null && activeUsage.contextWindow > 0 ? {
+    tokens: activeUsage.tokens,
+    contextWindow: activeUsage.contextWindow,
+    percent: activeUsage.percent ?? activeUsage.tokens / Math.max(1, activeUsage.contextWindow) * 100
+  } : void 0;
+  const contextUsage = liveContextUsage ?? persistedUsage?.contextUsage;
   return {
     file: file2,
     name: manager.getSessionName() || firstUserText(branch) || "\u65B0\u5BF9\u8BDD",
@@ -42969,17 +37430,8 @@ function conversationOf(cwd, file2, manager, run2) {
     ...modelData?.modelId ? { modelId: modelData.modelId } : {},
     ...modelData?.explicit === true ? { modelExplicit: true } : {},
     ...modelData?.thinkingLevel ? { thinkingLevel: modelData.thinkingLevel } : {},
-    ...stats ? {
-      stats: {
-        tokens: {
-          input: stats.tokens.input + subUsage.input,
-          output: stats.tokens.output + subUsage.output,
-          cacheRead: stats.tokens.cacheRead + subUsage.cacheRead,
-          cacheWrite: stats.tokens.cacheWrite + subUsage.cacheWrite,
-          total: stats.tokens.total + subUsage.total
-        }
-      }
-    } : {},
+    ...stats ? { stats } : {},
+    ...contextUsage ? { contextUsage } : {},
     ...run2 ? { running: true, runId: run2.runId, queue: queueOf(run2) } : {}
   };
 }
@@ -43090,7 +37542,7 @@ function mapSessionEvent(event, send, activeRun, state, onCompactionError, emitS
   }
   if (event.type === "compaction_start" || event.type === "compaction_end") {
     const result = event.type === "compaction_end" ? event.result : void 0;
-    const reason = event.reason;
+    const reason = event.reason === "manual" && state.compactionOrigin ? state.compactionOrigin : event.reason;
     send({
       type: "compaction",
       active: event.type === "compaction_start",
@@ -43128,8 +37580,13 @@ function mapSessionEvent(event, send, activeRun, state, onCompactionError, emitS
       send({ type: "text", blockId, content: update.content ?? "", done: true });
     else if (update.type === "thinking_end")
       send({ type: "thinking", blockId, content: update.content ?? "", done: true });
-    else if (update.type === "toolcall_start" || update.type === "toolcall_end") {
-      const part = update.type === "toolcall_end" ? update.toolCall : update.partial?.content?.[update.contentIndex];
+    else if (update.type === "toolcall_start") {
+      const part = update.partial?.content?.[update.contentIndex];
+      const call = part;
+      if (call?.type === "toolCall" && call.id)
+        state.toolBlocks.set(call.id, blockId);
+    } else if (update.type === "toolcall_end") {
+      const part = update.toolCall ?? update.partial?.content?.[update.contentIndex];
       const call = part;
       if (call?.type === "toolCall" && call.id) {
         state.toolBlocks.set(call.id, blockId);
@@ -43270,7 +37727,7 @@ function createSemaphore(limit2) {
       active += 1;
       return;
     }
-    await new Promise((resolve8) => waiting.push(resolve8));
+    await new Promise((resolve9) => waiting.push(resolve9));
   };
   const release = () => {
     const next = waiting.shift();
@@ -43291,8 +37748,8 @@ function createSemaphore(limit2) {
   };
 }
 function createDelegateTool(options) {
-  const byId4 = new Map(options.delegates.map((agent) => [agent.id, agent]));
-  if (!byId4.size || options.depth >= options.limits.maxDepth)
+  const byId = new Map(options.delegates.map((agent) => [agent.id, agent]));
+  if (!byId.size || options.depth >= options.limits.maxDepth)
     return null;
   const parallelLimit = Math.max(1, Math.min(options.limits.maxParallel, DELEGATE_MAX_TASKS));
   return {
@@ -43303,7 +37760,7 @@ function createDelegateTool(options) {
     async execute(_id, params) {
       const parsed = delegateSchema.parse(params);
       const runOne = async (task, index) => {
-        const target = byId4.get(task.agentId);
+        const target = byId.get(task.agentId);
         if (!target) {
           return {
             agentId: task.agentId,
@@ -43645,7 +38102,7 @@ function createCanvasContext(cwd, canvas, send, onCancel) {
         const changesDefaultCanvas = request.name === "addCanvas" || request.name === "switchCanvas" || request.name === "renameCanvas" && (!request.args.canvasId || request.args.canvasId === defaultCanvasId);
         const callId = randomUUID6();
         const event = { type: "canvasCall", callId, name: request.name, args: request.args };
-        return new Promise((resolve8, reject) => {
+        return new Promise((resolve9, reject) => {
           const finish = (response) => {
             if (!pendingCalls.delete(callId))
               return;
@@ -43658,7 +38115,7 @@ function createCanvasContext(cwd, canvas, send, onCancel) {
                 if (typeof id === "string")
                   defaultCanvasId = id;
               }
-              resolve8(response.result);
+              resolve9(response.result);
               return;
             }
             const reason = new Error(response.error || (response.cancelled ? "\u753B\u5E03\u8C03\u7528\u5DF2\u53D6\u6D88" : response.workspaceUnavailable ? "\u5DE5\u4F5C\u533A\u4E0D\u53EF\u7528" : "\u753B\u5E03\u4E0D\u53EF\u7528"));
@@ -43787,7 +38244,7 @@ function createQuestionContext(cwd, send, onCancel) {
       signal?.throwIfAborted();
       const callId = randomUUID7();
       const event = { ...request, type: "question", toolCallId, callId };
-      return new Promise((resolve8, reject) => {
+      return new Promise((resolve9, reject) => {
         const finish = (result) => {
           if (!pendingQuestions.delete(callId))
             return;
@@ -43796,7 +38253,7 @@ function createQuestionContext(cwd, send, onCancel) {
           if (result instanceof Error)
             reject(result);
           else
-            resolve8(result);
+            resolve9(result);
         };
         const abort = () => finish(signal?.reason instanceof Error ? signal.reason : new Error("\u63D0\u95EE\u5DF2\u53D6\u6D88"));
         pendingQuestions.set(callId, {
@@ -44106,7 +38563,7 @@ async function validateAndSnapshotMentions(projectRoot, mentions) {
   }
   return result;
 }
-async function buildPrompt2(projectRoot, input2) {
+async function buildPrompt(projectRoot, input2) {
   const parts = [input2.prompt.trim()];
   let mentions = input2.mentions ?? [];
   const images = [];
@@ -44334,6 +38791,70 @@ async function runMemoryAutoCapture(params) {
   }
 }
 
+// packages/shared/dist/canvas/assistant-style.js
+var STYLE_TAIL = "\u4EE5\u4E0A\u53EA\u7EA6\u675F\u8868\u8FBE\u4E0E\u6D41\u7A0B\uFF1A\u52A9\u624B\u6A21\u5F0F\uFF08\u8BA1\u5212\u3001\u76EE\u6807\u7B49\uFF09\u7531\u7528\u6237\u63A7\u5236\uFF0C\u4E0D\u5F97\u6539\u53D8\u3001\u8FDB\u5165\u6216\u9000\u51FA\uFF1B\u4E0D\u5F97\u7ED5\u8FC7\u5DE5\u5177\u6743\u9650\u4E0E\u5B89\u5168\u8FB9\u754C\uFF1B\u7528\u6237\u672C\u8F6E\u660E\u786E\u8981\u6C42\u4E0E\u7528\u6237\u81EA\u5B9A\u4E49\u8981\u6C42\u4F18\u5148\u4E8E\u672C\u98CE\u683C\u3002";
+var ASSISTANT_STYLES = [
+  {
+    id: "default",
+    label: "\u5E38\u89C4",
+    description: "\u9ED8\u8BA4\u8282\u594F\uFF0C\u6B63\u5E38\u8BF4\u660E\u5E76\u63A8\u8FDB\u4EFB\u52A1\u3002",
+    instructions: ""
+  },
+  {
+    id: "concise",
+    label: "\u5E72\u7EC3",
+    description: "\u5C11\u8BF4\u8FC7\u7A0B\uFF0C\u76F4\u63A5\u7ED9\u7ED3\u8BBA\u548C\u8981\u70B9\u3002",
+    instructions: [
+      "## \u52A9\u624B\u98CE\u683C\uFF1A\u5E72\u7EC3",
+      "- \u53EA\u8F93\u51FA\u7ED3\u8BBA\u4E0E\u5FC5\u8981\u4FE1\u606F\uFF1A\u5148\u7ED9\u7ED3\u679C\uFF0C\u518D\u7ED9\u6700\u591A 3 \u6761\u8981\u70B9\u3002",
+      "- \u4E0D\u590D\u8FF0\u7528\u6237\u9700\u6C42\u3001\u4E0D\u6C47\u62A5\u6267\u884C\u8FC7\u7A0B\u3001\u4E0D\u5199\u94FA\u57AB\u4E0E\u603B\u7ED3\u3002",
+      "- \u4FE1\u606F\u8DB3\u591F\u65F6\u4E0D\u63D0\u95EE\uFF1B\u7F3A\u5173\u952E\u4FE1\u606F\u65F6\u53EA\u95EE\u4E00\u4E2A\u6700\u5173\u952E\u7684\u95EE\u9898\u3002",
+      "- \u540C\u4E00\u5DE5\u5177\u4E0D\u91CD\u590D\u8C03\u7528\uFF1B\u5DF2\u7ECF\u5B8C\u6210\u7684\u4E8B\u4E0D\u91CD\u505A\u3001\u4E0D\u518D\u89E3\u91CA\u3002"
+    ].join("\n")
+  },
+  {
+    id: "fast",
+    label: "\u5FEB\u901F\u521B\u4F5C",
+    description: "\u76F4\u63A5\u52A8\u624B\uFF0C\u4E0D\u63D0\u95EE\u4E5F\u4E0D\u5148\u5217\u65B9\u6848\u3002",
+    instructions: [
+      "## \u52A9\u624B\u98CE\u683C\uFF1A\u5FEB\u901F\u521B\u4F5C",
+      "- \u76F4\u63A5\u6267\u884C\uFF1A\u4E0D\u63D0\u95EE\u3001\u4E0D\u8BF7\u6C42\u786E\u8BA4\uFF1B\u4E0D\u4E3B\u52A8\u5C55\u5F00\u65B9\u6848\u8BF4\u660E\u6216\u6B65\u9AA4\u9884\u544A\u3002",
+      "- \u7F3A\u5C11\u975E\u5173\u952E\u4FE1\u606F\u65F6\u7528\u6700\u5408\u7406\u7684\u9ED8\u8BA4\u503C\u7EE7\u7EED\uFF0C\u5E76\u5728\u7ED3\u679C\u91CC\u7528\u4E00\u53E5\u8BDD\u8BF4\u660E\u6240\u53D6\u9ED8\u8BA4\u503C\u3002",
+      "- \u540C\u4E00\u5DE5\u5177\u4E0D\u91CD\u590D\u8C03\u7528\uFF1B\u5DF2\u7ECF\u5B8C\u6210\u7684\u4E8B\u4E0D\u91CD\u505A\u3002",
+      "- \u4EC5\u5728\u65E0\u6CD5\u7EE7\u7EED\uFF08\u6743\u9650\u4E0D\u8DB3\u3001\u7F3A\u5C11\u5FC5\u9700\u7D20\u6750\uFF09\u65F6\u505C\u4E0B\u5E76\u8BF4\u660E\u539F\u56E0\u3002"
+    ].join("\n")
+  },
+  {
+    id: "guide",
+    label: "\u5F15\u5BFC\u521B\u4F5C",
+    description: "\u4E00\u6B65\u6B65\u6765\uFF0C\u6BCF\u6B21\u53EA\u95EE\u4E00\u4E2A\u5173\u952E\u95EE\u9898\u5E76\u7ED9\u9009\u9879\u3002",
+    instructions: [
+      "## \u52A9\u624B\u98CE\u683C\uFF1A\u5F15\u5BFC\u521B\u4F5C",
+      "- \u4E00\u6B21\u53EA\u95EE\u4E00\u4E2A\u6700\u5173\u952E\u7684\u95EE\u9898\uFF1B\u4E0D\u91CD\u590D\u5DF2\u95EE\u8FC7\u6216\u5DF2\u56DE\u7B54\u7684\u95EE\u9898\u3002",
+      "- \u7ED9\u51FA 2-3 \u4E2A\u53EF\u9009\u65B9\u5411\uFF0C\u6BCF\u4E2A\u9644\u4E00\u53E5\u7406\u7531\uFF1B\u7528\u6237\u9009\u5B9A\u540E\u7ACB\u5373\u6267\u884C\u3002",
+      "- \u4E0D\u590D\u8FF0\u5DF2\u786E\u8BA4\u7684\u7ED3\u8BBA\uFF0C\u4E0D\u6C47\u62A5\u6267\u884C\u8FC7\u7A0B\uFF1B\u540C\u4E00\u5DE5\u5177\u4E0D\u91CD\u590D\u8C03\u7528\uFF0C\u5DF2\u5B8C\u6210\u7684\u4E8B\u4E0D\u91CD\u505A\u3002",
+      "- \u7528\u6237\u5DF2\u660E\u786E\u8981\u6C42\u76F4\u63A5\u6267\u884C\u65F6\uFF0C\u4E0D\u518D\u63D0\u95EE\u3002"
+    ].join("\n")
+  }
+];
+var DEFAULT_ASSISTANT_STYLE = "default";
+var STYLE_IDS = new Set(ASSISTANT_STYLES.map((option) => option.id));
+function resolveAssistantStyle(project, global) {
+  if (project && STYLE_IDS.has(project))
+    return project;
+  if (global && STYLE_IDS.has(global))
+    return global;
+  return DEFAULT_ASSISTANT_STYLE;
+}
+function buildAssistantStylePrompt(style) {
+  const option = ASSISTANT_STYLES.find((item) => item.id === style);
+  if (!option?.instructions)
+    return "";
+  return `${option.instructions}
+
+${STYLE_TAIL}`;
+}
+
 // packages/canvas-agent/dist/project-settings.js
 import { readFile as readFile6 } from "node:fs/promises";
 import { join as join9 } from "node:path";
@@ -44483,8 +39004,8 @@ var CanvasAgentRuntime = class {
       throw Object.assign(new Error("\u5BF9\u8BDD\u6B63\u5728\u8FD0\u884C\uFF0C\u8BF7\u9009\u62E9\u6392\u961F\u6216\u5F15\u5BFC"), { status: 409 });
     const controller = new AbortController();
     let resolveFinished;
-    const finished = new Promise((resolve8) => {
-      resolveFinished = resolve8;
+    const finished = new Promise((resolve9) => {
+      resolveFinished = resolve9;
     });
     const activeRun = {
       runId,
@@ -44494,7 +39015,13 @@ var CanvasAgentRuntime = class {
       manager,
       send,
       queueRevision: 0,
-      abort() {
+      abort(reason = "stopped") {
+        activeRun.stopReason ??= reason;
+        console.info("[canvas-agent] \u505C\u6B62\u8FD0\u884C", JSON.stringify({
+          runId,
+          projectRoot,
+          reason: activeRun.stopReason
+        }));
         controller.abort(new Error("\u5DF2\u505C\u6B62"));
         return finished;
       }
@@ -44513,6 +39040,53 @@ var CanvasAgentRuntime = class {
     let lastModelIssue;
     let lastCompactionIssue;
     let lastCompactionRaw;
+    const subUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 };
+    let activeSession;
+    let lastStats;
+    let lastContextUsage;
+    let usagePersisted = false;
+    const readCurrentStats = () => {
+      if (!activeSession)
+        return lastStats;
+      const stats = activeSession.getSessionStats();
+      return {
+        tokens: {
+          input: stats.tokens.input + subUsage.input,
+          output: stats.tokens.output + subUsage.output,
+          cacheRead: stats.tokens.cacheRead + subUsage.cacheRead,
+          cacheWrite: stats.tokens.cacheWrite + subUsage.cacheWrite,
+          total: stats.tokens.total + subUsage.total
+        }
+      };
+    };
+    const persistUsage = () => {
+      if (usagePersisted)
+        return;
+      const stats = readCurrentStats();
+      if (stats)
+        lastStats = stats;
+      const usage = activeSession?.getContextUsage();
+      if (usage && usage.tokens != null && usage.contextWindow > 0) {
+        lastContextUsage = {
+          tokens: usage.tokens,
+          contextWindow: usage.contextWindow,
+          percent: usage.percent ?? usage.tokens / Math.max(1, usage.contextWindow) * 100,
+          estimated: false
+        };
+      }
+      if (!lastStats && !lastContextUsage)
+        return;
+      try {
+        appendAgentUsageEntry(manager, {
+          version: 1,
+          ...lastStats ? { stats: lastStats } : {},
+          ...lastContextUsage ? { contextUsage: lastContextUsage } : {}
+        });
+        usagePersisted = true;
+      } catch (error62) {
+        console.warn("[canvas-agent] \u5199\u5165\u7528\u91CF\u5FEB\u7167\u5931\u8D25", error62);
+      }
+    };
     const runReplyTo = () => {
       const entry = lastEntry4(manager.getBranch(), (item) => item.type === "message" && item.message.role === "user");
       return entry && entry.id !== initialLastUserId ? entry.id : void 0;
@@ -44552,7 +39126,6 @@ var CanvasAgentRuntime = class {
         getSecret: this.deps.getSecret,
         cloudProxy: this.deps.cloudProxy
       }, entry, input2.thinkingLevel, target);
-      const subUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 };
       canvasBridge = input2.canvasId ? createCanvasContext(cwd, { id: input2.canvasId, tools: [] }, (event) => send(event), (error62) => {
         const issue2 = createAgentIssue({
           source: "runtime",
@@ -44563,11 +39136,11 @@ var CanvasAgentRuntime = class {
         sendIssueProgress(issue2);
       }) : void 0;
       questionBridge = createQuestionContext(cwd, (event) => {
-        if (event.type === "question" && event.title === "\u8BA1\u5212\u8BC4\u5BA1")
+        if (event.type === "question" && event.title === PLAN_REVIEW_TITLE)
           activeRun.planReviewPending = true;
         send(event);
       }, () => {
-        void activeRun.abort();
+        void activeRun.abort("question_cancel");
       });
       if (!this.deps.getAgent || !this.deps.listAgents) {
         throw new Error("\u672A\u63D0\u4F9B\u667A\u80FD\u4F53\u5E93\uFF0C\u65E0\u6CD5\u8FD0\u884C\u753B\u5E03\u52A9\u624B");
@@ -44588,13 +39161,14 @@ var CanvasAgentRuntime = class {
         throw new Error(`\u667A\u80FD\u4F53\u4E0D\u5B58\u5728\uFF1A${resolved.agentId}`);
       activeRun.agentId = agent.id;
       recordAgentSelection(manager, agent.id);
-      const pool = this.skillRuntime.poolFor(agent);
-      if (pool.missing.length) {
-        console.warn("[canvas-agent] \u667A\u80FD\u4F53\u5F15\u7528\u7684\u6280\u80FD\u4E0D\u53EF\u7528\uFF0C\u5DF2\u8DF3\u8FC7\uFF1A", pool.missing.join("\u3001"));
+      const access2 = this.skillRuntime.accessFor(agent);
+      if (access2.selectable.missing.length) {
+        console.warn("[canvas-agent] \u667A\u80FD\u4F53\u5F15\u7528\u7684\u6280\u80FD\u4E0D\u53EF\u7528\uFF0C\u5DF2\u8DF3\u8FC7\uFF1A", access2.selectable.missing.join("\u3001"));
       }
-      const explicitManifest = input2.skillId ? this.skillRuntime.resolveExplicitSkill(input2.skillId, pool.manifests) : void 0;
+      const explicitManifest = input2.skillId ? this.skillRuntime.resolveExplicitSkill(input2.skillId, access2.selectable.manifests) : void 0;
       if (input2.skillId && !explicitManifest) {
-        throw new Error(`\u6240\u9009\u6280\u80FD\u4E0D\u5728\u5F53\u524D\u667A\u80FD\u4F53\u6280\u80FD\u6C60\u4E2D\u6216\u4E0D\u53EF\u7528\uFF1A${input2.skillId}`);
+        const available2 = access2.selectable.infos.map((item) => item.id ?? item.name).join("\u3001");
+        throw new Error(`\u6240\u9009\u6280\u80FD\u4E0D\u5728\u5F53\u524D\u667A\u80FD\u4F53\u53EF\u9009\u8303\u56F4\uFF1A${input2.skillId}${available2 ? `\uFF1B\u53EF\u9009\u6280\u80FD\uFF1A${available2}` : "\uFF1B\u5F53\u524D\u6CA1\u6709\u53EF\u9009\u6280\u80FD"}`);
       }
       const activatedBodies = [];
       if (explicitManifest) {
@@ -44603,10 +39177,11 @@ var CanvasAgentRuntime = class {
           body: await this.skillRuntime.readSkillByRef(explicitManifest.rootRef)
         });
       }
-      const foundationBody = await this.skillRuntime.readSkillBodySafe({ kind: "builtin", skillSlug: CANVAS_FOUNDATION_SKILL });
+      const foundationRef = access2.embedded[0]?.rootRef ?? { kind: "builtin", skillSlug: CANVAS_FOUNDATION_SKILL };
+      const foundationBody = await this.skillRuntime.readSkillBodySafe(foundationRef);
       const skillBlock = renderSkillBlock({
         foundationBody,
-        catalog: pool.infos,
+        catalog: access2.selectable.infos,
         activated: activatedBodies
       });
       const settingsManager = SettingsManager2.inMemory({
@@ -44658,7 +39233,7 @@ var CanvasAgentRuntime = class {
         }
       });
       const buildTools = (current3, depth, mode, layer) => {
-        const currentPool = this.skillRuntime.poolFor(current3);
+        const currentAccess = this.skillRuntime.accessFor(current3);
         const delegates = resolveDelegates(current3);
         const tools2 = createAgentTools({
           cwd,
@@ -44668,8 +39243,8 @@ var CanvasAgentRuntime = class {
           ...canvasBridge ? { canvas: canvasBridge.context } : {},
           ...mode === "primary" ? { question: questionBridge.context } : {},
           sessionFile: layer.sessionFile,
-          listSkills: () => currentPool.infos,
-          readSkill: async (name, path = "SKILL.md") => this.skillRuntime.readPoolSkill(name, path, currentPool.manifests),
+          listSkills: () => currentAccess.selectable.infos,
+          readSkill: async (name, path = "SKILL.md") => this.skillRuntime.readAccessibleSkill(name, path, currentAccess.readable),
           getProjectSettings: async () => projectSettings,
           ...this.deps.getContractModels ? { getContractModels: this.deps.getContractModels } : {},
           ...this.deps.fileOperations ? { fileOperations: this.deps.fileOperations } : {},
@@ -44707,10 +39282,10 @@ var CanvasAgentRuntime = class {
             addUsage: addSubUsage,
             build: ({ manager: childManager, file: childFile, runId: childRunId }) => {
               const childLayer = makeLayer(childManager, childFile, childRunId);
-              const childPool = this.skillRuntime.poolFor(child);
+              const childAccess = this.skillRuntime.accessFor(child);
               const childSkillBlock = renderSkillBlock({
                 foundationBody,
-                catalog: childPool.infos,
+                catalog: childAccess.selectable.infos,
                 activated: []
               });
               const childTools = guardToolDefinitions(buildTools(child, depth + 1, "subagent", childLayer), () => readPlanMode(manager));
@@ -44724,7 +39299,8 @@ var CanvasAgentRuntime = class {
                 projectName,
                 memoryText,
                 ...this.deps.pluginToolIssues ? { pluginToolIssues: this.deps.pluginToolIssues } : {},
-                toolNames: childTools.map((tool3) => tool3.name)
+                toolNames: childTools.map((tool3) => tool3.name),
+                skillNames: childAccess.selectable.infos.map((item) => `${item.displayName || item.name}\uFF08${item.id ?? item.name}\uFF09`)
               });
               return {
                 systemPrompt: composeSystemPrompt({
@@ -44758,7 +39334,8 @@ var CanvasAgentRuntime = class {
         projectName,
         memoryText,
         ...this.deps.pluginToolIssues ? { pluginToolIssues: this.deps.pluginToolIssues } : {},
-        toolNames
+        toolNames,
+        skillNames: access2.selectable.infos.map((item) => `${item.displayName || item.name}\uFF08${item.id ?? item.name}\uFF09`)
       });
       const systemPrompt = composeSystemPrompt({
         hostContract: buildHostContract(toolNames, agent.id, this.deps.getBrandName?.()),
@@ -44806,6 +39383,7 @@ var CanvasAgentRuntime = class {
         tools: tools.map((tool3) => tool3.name)
       });
       const session = result.session;
+      activeSession = session;
       activeRun.session = session;
       baselineTokens = session.getSessionStats().tokens.total;
       const stopSession = () => {
@@ -44827,42 +39405,57 @@ var CanvasAgentRuntime = class {
       send({ type: "goal", goal: readAgentGoal(goalHost) });
       let compactionError;
       let preflightTokens = 0;
+      const settleContextUsage = (tokens, estimated) => {
+        const window = Math.max(1, modelConfig.contextWindow);
+        lastContextUsage = {
+          tokens,
+          contextWindow: window,
+          percent: tokens / window * 100,
+          estimated
+        };
+      };
       const emitStats = (override) => {
-        const stats = session.getSessionStats();
-        const usage = session.getContextUsage();
-        const contextUsage = override ? {
-          tokens: override.tokens,
-          contextWindow: modelConfig.contextWindow,
-          percent: override.tokens / Math.max(1, modelConfig.contextWindow) * 100,
-          estimated: true
-        } : usage ? {
-          tokens: usage.tokens,
-          contextWindow: usage.contextWindow ?? modelConfig.contextWindow,
-          percent: usage.percent,
-          estimated: modelConfig.estimatedContext
-        } : void 0;
+        if (override) {
+          settleContextUsage(override.tokens, true);
+        } else {
+          const usage = session.getContextUsage();
+          if (usage && usage.tokens != null && usage.contextWindow > 0) {
+            lastContextUsage = {
+              tokens: usage.tokens,
+              contextWindow: usage.contextWindow,
+              percent: usage.percent ?? usage.tokens / Math.max(1, usage.contextWindow) * 100,
+              estimated: modelConfig.estimatedContext
+            };
+          }
+        }
+        const stats = readCurrentStats();
+        if (!stats)
+          return;
+        lastStats = stats;
         send({
           type: "stats",
-          stats: {
-            tokens: {
-              input: stats.tokens.input + subUsage.input,
-              output: stats.tokens.output + subUsage.output,
-              cacheRead: stats.tokens.cacheRead + subUsage.cacheRead,
-              cacheWrite: stats.tokens.cacheWrite + subUsage.cacheWrite,
-              total: stats.tokens.total + subUsage.total
-            }
-          },
-          ...contextUsage ? { contextUsage } : {}
+          stats,
+          ...lastContextUsage ? { contextUsage: lastContextUsage } : {}
         });
       };
-      const messageState = { messageIndex: 0, toolBlocks: /* @__PURE__ */ new Map(), toolResultSent: /* @__PURE__ */ new Map(), modelIssueId: void 0, modelAttempt: void 0 };
+      const messageState = {
+        messageIndex: 0,
+        toolBlocks: /* @__PURE__ */ new Map(),
+        toolResultSent: /* @__PURE__ */ new Map(),
+        modelIssueId: void 0,
+        modelAttempt: void 0,
+        compactionOrigin: void 0
+      };
       let explicitMemorySave = false;
       let compactionSummary;
       unsubscribe = session.subscribe((event) => {
         if (event.type === "compaction_end") {
-          const summary = event.result?.summary;
-          if (typeof summary === "string" && summary.trim())
-            compactionSummary = summary.trim();
+          const result2 = event.result;
+          if (typeof result2?.summary === "string" && result2.summary.trim())
+            compactionSummary = result2.summary.trim();
+          if (typeof result2?.estimatedTokensAfter === "number" && Number.isFinite(result2.estimatedTokensAfter) && result2.estimatedTokensAfter >= 0) {
+            settleContextUsage(result2.estimatedTokensAfter, true);
+          }
         }
         if (event.type === "message_end") {
           const message = event.message;
@@ -44921,7 +39514,7 @@ var CanvasAgentRuntime = class {
         const attachments = first ? input2.attachments ?? [] : [];
         const mentions = first ? input2.mentions ?? [] : [];
         const content = first ? input2.prompt.trim() : contentText(entry2.message.content);
-        const skill = first ? this.skillRuntime.skillLabel(input2, pool.manifests) : void 0;
+        const skill = first ? this.skillRuntime.skillLabel(input2, access2.selectable.manifests) : void 0;
         manager.appendCustomEntry(SESSION_ENTRY.userMessage, {
           entryId: entry2.id,
           content,
@@ -44987,8 +39580,10 @@ var CanvasAgentRuntime = class {
           const usageBefore = session.getContextUsage();
           preflightTokens = (usageBefore?.tokens ?? 0) + estimatePromptTokens(text2, images);
           if (preflightTokens > modelConfig.contextWindow - budget.reserveTokens) {
+            let compacted;
+            messageState.compactionOrigin = "threshold";
             try {
-              await session.compact("\u4FDD\u7559\u5173\u952E\u51B3\u7B56\u3001\u6587\u4EF6\u6539\u52A8\u4E0E\u5DE5\u5177\u7ED3\u679C");
+              compacted = await session.compact("\u4FDD\u7559\u5173\u952E\u51B3\u7B56\u3001\u6587\u4EF6\u6539\u52A8\u4E0E\u5DE5\u5177\u7ED3\u679C");
             } catch (error62) {
               console.warn("[canvas-agent] \u53D1\u9001\u524D\u538B\u7F29\u5931\u8D25\uFF0C\u7EE7\u7EED\u6309\u539F\u8BF7\u6C42\u5C1D\u8BD5", error62);
               const raw2 = error62 instanceof Error ? error62.message : String(error62);
@@ -44997,12 +39592,14 @@ var CanvasAgentRuntime = class {
                 sendIssueProgress(issue2);
               else
                 recordSupplemental(issue2);
+            } finally {
+              messageState.compactionOrigin = void 0;
             }
             compactionError = void 0;
             lastCompactionRaw = void 0;
             lastCompactionIssue = void 0;
-            const usageAfter = session.getContextUsage();
-            if (usageAfter && (usageAfter.tokens ?? 0) + estimatePromptTokens(text2, images) > modelConfig.contextWindow - budget.reserveTokens) {
+            const tokensAfter = compacted?.estimatedTokensAfter ?? preflightTokens;
+            if (tokensAfter + estimatePromptTokens(text2, images) > modelConfig.contextWindow - budget.reserveTokens) {
               modelConfig.setPayloadParts([]);
               throw new Error("\u4E0A\u4E0B\u6587\u8D85\u51FA\u6A21\u578B\u7A97\u53E3\uFF0C\u8BF7\u538B\u7F29\u4F1A\u8BDD\u6216\u51CF\u5C11\u9644\u4EF6\u540E\u91CD\u8BD5");
             }
@@ -45069,7 +39666,10 @@ var CanvasAgentRuntime = class {
         const lastAssistant = [...session.agent.state.messages].reverse().find((message) => message.role === "assistant");
         const overflowSource = lastAssistant?.stopReason === "error" ? lastAssistant : { stopReason: "error", errorMessage: compactionError };
         if (isAssistantContextOverflow(overflowSource, modelConfig.contextWindow)) {
-          const recovered = await recoverFromCompaction(session, compactionError);
+          messageState.compactionOrigin = "overflow";
+          const recovered = await recoverFromCompaction(session, compactionError).finally(() => {
+            messageState.compactionOrigin = void 0;
+          });
           if (recovered.ok) {
             const after = [...session.agent.state.messages].reverse().find((message) => message.role === "assistant");
             if (after?.stopReason === "error") {
@@ -45096,6 +39696,7 @@ var CanvasAgentRuntime = class {
       }
       emitStats();
       finishGoalRun(goalHost, goalStopReasonPending);
+      persistUsage();
       send({ type: "done" });
       await this.captureMemoryAfterRun({
         manager,
@@ -45114,8 +39715,9 @@ var CanvasAgentRuntime = class {
       const aborted2 = controller.signal.aborted;
       if (aborted2) {
         finishGoalRun(goalHost, "\u5DF2\u624B\u52A8\u505C\u6B62");
+        persistUsage();
         if (!terminalSent)
-          send({ type: "done", status: "canceled", reason: "stopped" });
+          send({ type: "done", status: "canceled", reason: activeRun.stopReason ?? "stopped" });
         return { runId, sessionFile };
       }
       let issue2;
@@ -45143,9 +39745,11 @@ var CanvasAgentRuntime = class {
         }
       }
       finishGoalRun(goalHost, issue2.message);
+      persistUsage();
       const terminal = sendTerminalIssue(issue2);
       this.deps.notify?.({ title: "\u753B\u5E03\u52A9\u624B\u6267\u884C\u5931\u8D25", body: terminal.message });
     } finally {
+      persistUsage();
       activeRun.planReviewPending = false;
       unsubscribe?.();
       unsubscribeAgent?.();
@@ -45156,12 +39760,15 @@ var CanvasAgentRuntime = class {
     }
     return { runId, sessionFile };
   }
-  async stop(projectRoot, runIds) {
+  async stop(projectRoot, runIds, reason = "stopped") {
     for (const id of runIds) {
       const run2 = findRun(id);
       if (run2 && run2.projectRoot === projectRoot)
-        await run2.abort();
+        await run2.abort(reason);
     }
+  }
+  async stopProject(projectRoot, reason = "project_close") {
+    await Promise.all(findRunsByProject(projectRoot).map((run2) => run2.abort(reason)));
   }
   async command(projectRoot, file2, command) {
     const cwd = await this.cwdOf(projectRoot);
@@ -45278,7 +39885,7 @@ var CanvasAgentRuntime = class {
     const agent = this.deps.getAgent(resolved.agentId) ?? agents.find((item) => item.id === resolved.agentId);
     if (!agent)
       throw new Error(`\u667A\u80FD\u4F53\u4E0D\u5B58\u5728\uFF1A${resolved.agentId}`);
-    return this.skillRuntime.poolFor(agent).infos;
+    return this.skillRuntime.accessFor(agent).selectable.infos;
   }
   async cwdOf(projectRoot) {
     const { resolveCanvasWorkspace: resolveCanvasWorkspace2 } = await Promise.resolve().then(() => (init_host(), host_exports));
@@ -45345,7 +39952,7 @@ var CanvasAgentRuntime = class {
     }
   }
   async buildPrompt(projectRoot, input2) {
-    return buildPrompt2(projectRoot, input2);
+    return buildPrompt(projectRoot, input2);
   }
 };
 
@@ -45481,11 +40088,11 @@ var DOWNLOAD_TIMEOUT_MS = 12e4;
 var DNS_LOOKUP_TIMEOUT_MS = 1e4;
 var RESPONSE_HEADERS_TIMEOUT_MS = 45e3;
 function withDeadline(task, ms, message) {
-  return new Promise((resolve8, reject) => {
+  return new Promise((resolve9, reject) => {
     const timer = setTimeout(() => reject(new DownloadError(message, { kind: "network", retryable: true })), ms);
     task.then((value) => {
       clearTimeout(timer);
-      resolve8(value);
+      resolve9(value);
     }, (error62) => {
       clearTimeout(timer);
       reject(error62);
@@ -46090,7 +40697,7 @@ async function pushSessions(protocol, userId, projectId, localRoot, pulled, owne
         uploaded = true;
       } catch (error62) {
         if (attempt === 2) throw error62;
-        await new Promise((resolve8) => setTimeout(resolve8, 200 * 2 ** attempt));
+        await new Promise((resolve9) => setTimeout(resolve9, 200 * 2 ** attempt));
         const tree = await protocol.tree(userId, projectId, SESSION_DIR, owner).catch(() => null);
         const remote = tree?.files.find((file2) => file2.path === rel);
         expected = remote?.hash;
@@ -46227,7 +40834,7 @@ function previzRefPath(nodeId2, sha256, mimeType) {
 function isPrevizRefPath(path) {
   return PREVIZ_REF_PATH_PATTERN.test(path);
 }
-async function sha256Hex3(data2) {
+async function sha256Hex2(data2) {
   const bytes = data2 instanceof Uint8Array ? data2 : new Uint8Array(data2);
   const copy = new ArrayBuffer(bytes.byteLength);
   new Uint8Array(copy).set(bytes);
@@ -46236,7 +40843,7 @@ async function sha256Hex3(data2) {
 }
 async function describePrevizRef(nodeId2, mimeType, data2) {
   const bytes = data2 instanceof Uint8Array ? data2 : new Uint8Array(data2);
-  const sha256 = await sha256Hex3(bytes);
+  const sha256 = await sha256Hex2(bytes);
   return { path: previzRefPath(nodeId2, sha256, mimeType), mimeType, bytes: bytes.byteLength, sha256 };
 }
 function assertPrevizRefBytes(ref2, data2) {
@@ -46364,12 +40971,7 @@ function isToolDeltaEvent(event) {
   const record2 = event;
   return record2.type === "tool" && typeof record2.blockId === "string" && typeof record2.resultDelta === "string";
 }
-function isLiveEvent(event) {
-  return Boolean(event && typeof event === "object" && event.type === "live");
-}
 function coalesceRunStreamEvent(prev, next) {
-  if (isLiveEvent(prev) && isLiveEvent(next))
-    return next;
   if (isDeltaEvent(prev) && isDeltaEvent(next) && prev.type === next.type && prev.blockId === next.blockId) {
     const combined = prev.delta + next.delta;
     if (utf8Bytes(combined) > 32 * 1024)
@@ -46388,7 +40990,7 @@ var MAX_QUEUE_EVENTS = 512;
 var DEFAULT_MAX_BYTES = 256 * 1024;
 var MAX_RETRY_ATTEMPTS = 3;
 function delay(ms) {
-  return new Promise((resolve8) => setTimeout(resolve8, ms));
+  return new Promise((resolve9) => setTimeout(resolve9, ms));
 }
 function createRunStreamEmitter(options) {
   const flushMs = Math.max(10, options.flushMs ?? RUN_STREAM_DEFAULT_FLUSH_MS);
@@ -46407,6 +41009,7 @@ function createRunStreamEmitter(options) {
   let terminalizing = false;
   let terminalEmitted = false;
   let disposed = false;
+  let leadingEdgePending = true;
   const clearTimer = () => {
     if (timer)
       clearTimeout(timer);
@@ -46520,13 +41123,13 @@ function createRunStreamEmitter(options) {
     flushing = run2;
     return run2;
   }
-  function schedule() {
+  function schedule(ms = flushMs) {
     if (timer || terminalizing || disposed)
       return;
     timer = setTimeout(() => {
       timer = null;
       void flush().catch((error62) => reportError("\u4E8B\u4EF6\u53D1\u9001\u5931\u8D25\uFF1A", error62));
-    }, flushMs);
+    }, ms);
   }
   async function sendTerminal(event, attempts = 4) {
     if (terminalEmitted)
@@ -46567,7 +41170,11 @@ function createRunStreamEmitter(options) {
       const accepted = enqueueInternal(event, false);
       if (!accepted)
         return false;
-      if (queue.length >= batchLimit || totalBytes() >= maxBytes) {
+      if (leadingEdgePending) {
+        leadingEdgePending = false;
+        clearTimer();
+        schedule(0);
+      } else if (queue.length >= batchLimit || totalBytes() >= maxBytes) {
         clearTimer();
         void flush().catch((error62) => reportError("\u4E8B\u4EF6\u53D1\u9001\u5931\u8D25\uFF1A", error62));
       } else {
@@ -46747,7 +41354,7 @@ async function createSessionSync(ctx, cwd) {
 var DISABLED_BUILTIN_TOOLS = /* @__PURE__ */ new Set(["ffmpeg", "ffprobe"]);
 var MAX_SKILL_FILE_BYTES = 512 * 1024;
 function sleep(ms) {
-  return new Promise((resolve8) => setTimeout(resolve8, ms));
+  return new Promise((resolve9) => setTimeout(resolve9, ms));
 }
 function safeName(value) {
   return value.replace(/[^a-zA-Z0-9_]/g, "_");
@@ -46763,15 +41370,12 @@ function readSkillFile(context, config2, name, path) {
   const clean = path.replace(/\\/g, "/").replace(/^\/+/, "");
   if (!clean || clean.split("/").includes("..")) throw new Error("\u6280\u80FD\u6587\u4EF6\u8DEF\u5F84\u65E0\u6548");
   const skill = matchSkill(context, name);
-  const bareBuiltin = name.startsWith("builtin:") ? name.slice("builtin:".length) : name;
-  const directBuiltin = !skill && /^[a-z0-9][a-z0-9-]*$/.test(bareBuiltin) ? bareBuiltin : "";
-  const slug = skill?.slug ?? directBuiltin;
-  const root = skill ? skill.source === "builtin" ? join14(config2.skillsRoot, skill.slug) : mapPluginsPath(skill.objectDir ?? "", context.skillRoots.plugins, config2.pluginsRoot) : directBuiltin ? join14(config2.skillsRoot, directBuiltin) : "";
-  if (!slug || !root || !existsSync6(root)) throw new Error(`\u6280\u80FD\u4E0D\u5B58\u5728\uFF1A${name}`);
+  const root = skill ? skill.source === "builtin" ? join14(config2.skillsRoot, skill.slug) : mapPluginsPath(skill.objectDir ?? "", context.skillRoots.plugins, config2.pluginsRoot) : "";
+  if (!skill || !root || !existsSync6(root)) throw new Error(`\u6280\u80FD\u4E0D\u5B58\u5728\uFF1A${name}`);
   const full = join14(root, clean);
   const rel = relative8(root, full);
   if (rel === ".." || rel.startsWith(".." + sep8)) throw new Error("\u6280\u80FD\u6587\u4EF6\u8DEF\u5F84\u65E0\u6548");
-  if (!existsSync6(full)) throw new Error(`\u6280\u80FD\u6587\u4EF6\u4E0D\u5B58\u5728\uFF1A${slug}/${clean}`);
+  if (!existsSync6(full)) throw new Error(`\u6280\u80FD\u6587\u4EF6\u4E0D\u5B58\u5728\uFF1A${skill.slug}/${clean}`);
   const info = readFileSync3(full);
   if (info.byteLength > MAX_SKILL_FILE_BYTES) throw new Error("\u6280\u80FD\u6587\u4EF6\u8D85\u8FC7\u5927\u5C0F\u4E0A\u9650");
   return info.toString("utf8");
@@ -46814,8 +41418,8 @@ function listAgents(context) {
 function matchSkill(context, name) {
   const wanted = name.trim();
   if (!wanted) return void 0;
-  const byId4 = context.skills.find((item) => item.id === wanted);
-  if (byId4) return byId4;
+  const byId = context.skills.find((item) => item.id === wanted);
+  if (byId) return byId;
   const byRef = context.skills.find((item) => {
     if (item.slug === wanted) return true;
     const ref2 = item.rootRef;
@@ -46990,7 +41594,7 @@ async function handleAgentMessage(deps, message) {
   const callId = String(body.callId ?? "");
   switch (message.Kind) {
     case "stop":
-      await runtime.stop(projectRoot, [runId]);
+      await runtime.stop(projectRoot, [runId], "server_stop");
       return "ack";
     case "answer":
     case "canvas-result": {
@@ -47128,7 +41732,7 @@ async function runAgentJob(ctx) {
       } catch (error62) {
         lastError = error62;
       }
-      if (attempt < 2) await new Promise((resolve8) => setTimeout(resolve8, 300 * 2 ** attempt));
+      if (attempt < 2) await new Promise((resolve9) => setTimeout(resolve9, 300 * 2 ** attempt));
     }
     throw lastError instanceof Error ? lastError : new Error(String(lastError ?? "\u4F1A\u8BDD\u540C\u6B65\u5931\u8D25"));
   };
@@ -47333,7 +41937,7 @@ async function runAgentJob(ctx) {
       } catch (error62) {
         if (isWorkerTaskLeaseLost(error62)) {
           stopped = true;
-          await runtime.stop(projectRoot, [job.RunID]);
+          await runtime.stop(projectRoot, [job.RunID], "worker_lease_lost");
           break;
         }
         if (stopped || signal.aborted || pumpAbort.signal.aborted) break;
@@ -47375,12 +41979,12 @@ async function runAgentJob(ctx) {
       terminalIssue = issue2;
       await persistRunIssue(issue2);
       send({ type: "error", message: issue2.message, issue: issue2 });
-      await runtime.stop(projectRoot, [job.RunID]);
+      await runtime.stop(projectRoot, [job.RunID], "watchdog_timeout");
     })().catch((error62) => log2(`\u770B\u95E8\u72D7\u5F02\u5E38\uFF1A${error62.message}`));
   }, PREVIZ_WATCHDOG_INTERVAL_MS);
   const stopOnAbort = () => {
     stopPump();
-    void runtime.stop(projectRoot, [job.RunID]);
+    void runtime.stop(projectRoot, [job.RunID], "worker_abort");
   };
   signal.addEventListener("abort", stopOnAbort, { once: true });
   if (stopped || signal.aborted) {
@@ -47531,17 +42135,17 @@ var WorkspaceMirror = class {
     await mkdir8(tempDir, { recursive: true });
     const temp = join15(tempDir, `${randomUUID10()}.part`);
     try {
-      let meta4;
+      let meta3;
       for (let attempt = 0; ; attempt += 1) {
         try {
-          meta4 = await this.protocol.downloadToFile(this.userId, this.projectId, rel, temp, this.owner, signal);
+          meta3 = await this.protocol.downloadToFile(this.userId, this.projectId, rel, temp, this.owner, signal);
           break;
         } catch (error62) {
           if (!isMissing(error62) || attempt >= MISSING_RETRY - 1 || signal?.aborted) throw error62;
           await sleep2(MISSING_RETRY_MS);
         }
       }
-      const blobId = meta4?.blobId;
+      const blobId = meta3?.blobId;
       if (blobId && this.cache && await this.cache.adopt(this.projectId, blobId, temp)) {
         if (await this.cache.linkTo(this.projectId, blobId, target)) {
           await rm7(temp, { force: true }).catch(() => void 0);
@@ -47555,6 +42159,17 @@ var WorkspaceMirror = class {
     } catch (error62) {
       await rm7(temp, { force: true }).catch(() => void 0);
       throw error62;
+    }
+  }
+  /** 确保工作区目录下的文件全部镜像到本地（用于 FFmpeg 帧序列 `%04d` 等按目录消费的输入）。 */
+  async ensureTree(dir, signal) {
+    const normalized = dir.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+    const listing = await this.protocol.tree(this.userId, this.projectId, normalized, this.owner);
+    const prefix = normalized ? `${normalized}/` : "";
+    for (const file2 of listing.files) {
+      const rel = file2.path.replace(/\\/g, "/");
+      if (!rel || prefix && !rel.startsWith(prefix)) continue;
+      await this.ensureFile(rel, signal);
     }
   }
   /** 上传产物（流式：只传文件路径，不把整文件读进内存）。 */
@@ -47694,18 +42309,10 @@ function isWorkspaceRel(value) {
   return true;
 }
 function neededInputs(request) {
-  const out = /* @__PURE__ */ new Set();
-  const add = (value) => {
-    if (typeof value !== "string" || !isWorkspaceRel(value)) return;
-    out.add(value.trim().split("\\").join("/"));
-  };
-  add(request.options?.source);
-  add(request.filterScript);
-  for (const call of request.calls) {
-    if (!["input", "addInput", "mergeAdd"].includes(call.method)) continue;
-    add(call.args[0]);
-  }
-  return [...out];
+  return collectFfmpegFileArgs(request).inputs.filter((value) => isWorkspaceRel(value)).map((value) => value.trim().split("\\").join("/")).filter((value) => value && !value.includes("%"));
+}
+function neededInputDirs(request) {
+  return collectFfmpegFileArgs(request).patternDirs.filter((value) => isWorkspaceRel(value)).map((value) => value.trim().split("\\").join("/").replace(/\/+$/, "")).filter((value, index, all) => value && value !== "." && all.indexOf(value) === index);
 }
 function plannedOutputs(request) {
   return collectOutputs(request, []);
@@ -47770,6 +42377,23 @@ async function runFfmpegJob(ctx) {
         errorCode: "input_missing",
         errorMessage: error62.message,
         result: { path: rel }
+      };
+    }
+  }
+  for (const dir of neededInputDirs(request)) {
+    try {
+      await mirror.ensureTree(dir, signal);
+    } catch (error62) {
+      const missing = Object.assign(new Error(`\u8F93\u5165\u6587\u4EF6\u4E0D\u5B58\u5728\uFF1A${dir}`, { cause: error62 }), { path: dir });
+      log2(`\u5E8F\u5217\u8F93\u5165\u4E0D\u53EF\u7528 ${dir}\uFF1A${error62.message}`);
+      await sink.pushTerminal({ event: "error", args: [serializeFfmpegError(missing)] }).catch((deliveryError) => {
+        log2(`\u5E8F\u5217\u8F93\u5165\u5931\u8D25\u7EC8\u6001\u6295\u9012\u5931\u8D25\uFF1A${deliveryError.message}`);
+      });
+      return {
+        status: "failed",
+        errorCode: "input_missing",
+        errorMessage: missing.message,
+        result: { path: dir }
       };
     }
   }
@@ -50667,9 +45291,9 @@ pp$5.parseExprImport = function(forNew) {
   if (this.type === types$1.parenL && !forNew) {
     return this.parseDynamicImport(node2);
   } else if (this.type === types$1.dot) {
-    var meta4 = this.startNodeAt(node2.start, node2.loc && node2.loc.start);
-    meta4.name = "import";
-    node2.meta = this.finishNode(meta4, "Identifier");
+    var meta3 = this.startNodeAt(node2.start, node2.loc && node2.loc.start);
+    meta3.name = "import";
+    node2.meta = this.finishNode(meta3, "Identifier");
     return this.parseImportMeta(node2);
   } else {
     this.unexpected();
@@ -50819,9 +45443,9 @@ pp$5.parseNew = function() {
   var node2 = this.startNode();
   this.next();
   if (this.options.ecmaVersion >= 6 && this.type === types$1.dot) {
-    var meta4 = this.startNodeAt(node2.start, node2.loc && node2.loc.start);
-    meta4.name = "new";
-    node2.meta = this.finishNode(meta4, "Identifier");
+    var meta3 = this.startNodeAt(node2.start, node2.loc && node2.loc.start);
+    meta3.name = "new";
+    node2.meta = this.finishNode(meta3, "Identifier");
     this.next();
     var containsEsc = this.containsEsc;
     node2.property = this.parseIdent(true);
@@ -54228,7 +48852,7 @@ function recordPath(reference) {
 function glbPath(reference) {
   return `${SESSION_DIR3}/${recordKey(reference)}.glb`;
 }
-function sha256Hex4(bytes) {
+function sha256Hex3(bytes) {
   return createHash6("sha256").update(bytes).digest("hex");
 }
 var WorkspaceKilnSession = class {
@@ -54249,7 +48873,7 @@ var WorkspaceKilnSession = class {
       return void 0;
     }
     if (glb.byteLength !== record2.bytes) return void 0;
-    if (`sha256:${sha256Hex4(glb)}` !== record2.artifactGlbSha256) return void 0;
+    if (`sha256:${sha256Hex3(glb)}` !== record2.artifactGlbSha256) return void 0;
     const rendered = {
       glb: Buffer.from(glb),
       tris: record2.tris,
@@ -54348,7 +48972,7 @@ var STOP_POLL_MS = 500;
 var MAX_INLINE_TEXT_BYTES = 1 << 20;
 var KILN_JOB_DEADLINE_MS = 9e4;
 function sleep4(ms) {
-  return new Promise((resolve8) => setTimeout(resolve8, ms));
+  return new Promise((resolve9) => setTimeout(resolve9, ms));
 }
 async function runKilnJob(ctx) {
   const { job, protocol, config: config2, workerId, signal, log: log2 } = ctx;
@@ -54611,7 +49235,7 @@ function displaySize(stream) {
 }
 function run(binary, args, signal, input2) {
   signal.throwIfAborted();
-  return new Promise((resolve8, reject) => {
+  return new Promise((resolve9, reject) => {
     const child = spawn2(binary, args, { stdio: ["pipe", "pipe", "pipe"], signal });
     const chunks = [];
     let failure2 = "";
@@ -54624,7 +49248,7 @@ function run(binary, args, signal, input2) {
     child.once("close", (code) => {
       if (signal.aborted) reject(signal.reason);
       else if (code !== 0) reject(new Error(`\u5A92\u4F53\u5904\u7406\u5931\u8D25\uFF08\u9000\u51FA\u7801 ${code}\uFF09\uFF1A${failure2.trim()}`));
-      else resolve8(Buffer.concat(chunks));
+      else resolve9(Buffer.concat(chunks));
     });
     child.stdin.end(input2);
   });
@@ -55361,7 +49985,7 @@ function createLocalModelRunner({ root, platform, signal }) {
   const idle = /* @__PURE__ */ new Map();
   let active = 0;
   let disposed = false;
-  async function resolve8(id) {
+  async function resolve9(id) {
     const asset = findLocalModelAssetFor(id, platform);
     if (!asset) throw new Error(`\u5F53\u524D\u5E73\u53F0\u4E0D\u652F\u6301\u6B64\u6A21\u578B\uFF1A${id}`);
     for (const dep of requiresOf(asset)) {
@@ -55462,7 +50086,7 @@ function createLocalModelRunner({ root, platform, signal }) {
     const activeSignal = runSignal ? AbortSignal.any([signal, runSignal]) : signal;
     activeSignal.throwIfAborted();
     validateInputs(request.inputs);
-    const { asset, path } = await resolve8(request.id);
+    const { asset, path } = await resolve9(request.id);
     if (runtimeOf(asset) !== "onnx") throw new Error("\u6B64\u6A21\u578B\u6CA1\u6709\u53EF\u7528\u7684\u8FD0\u884C\u5668");
     return runOnnx(request, path, asset.sha256, activeSignal);
   };
@@ -55632,7 +50256,7 @@ import { join as join18 } from "node:path";
 // packages/canvas-agent/dist/previz/service.js
 import { randomUUID as randomUUID12 } from "node:crypto";
 import { readFile as readFile9 } from "node:fs/promises";
-import { join as join17 } from "node:path";
+import { join as join17, resolve as resolve8 } from "node:path";
 import { createAgentSession as createAgentSession3, DefaultResourceLoader as DefaultResourceLoader3, SessionManager as SessionManager2, SettingsManager as SettingsManager3 } from "@earendil-works/pi-coding-agent";
 init_host();
 
@@ -55670,31 +50294,33 @@ function readMeta(deps, name) {
     return { meta: {}, body: stripFrontmatter(skillText) };
   }
 }
-function metaAgents(meta4) {
-  if (!Array.isArray(meta4.agents))
+function metaAgents(meta3) {
+  if (!Array.isArray(meta3.agents))
     return void 0;
-  return meta4.agents.filter((item) => typeof item === "string");
+  return meta3.agents.filter((item) => typeof item === "string");
 }
 function listSkillInfos(deps, agent) {
   const out = [];
   for (const name of deps.listSkills?.() ?? [CANVAS_FOUNDATION_SKILL]) {
-    const { meta: meta4, body } = readMeta(deps, name);
-    const agents = metaAgents(meta4);
+    const { meta: meta3, body } = readMeta(deps, name);
+    const agents = metaAgents(meta3);
     if (agents && !agents.includes(agent))
       continue;
-    let description = typeof meta4.description === "string" ? meta4.description.trim() : "";
+    if (typeof meta3.kind === "string" && meta3.kind === "framework")
+      continue;
+    let description = typeof meta3.description === "string" ? meta3.description.trim() : "";
     if (!description) {
       description = body.split(/\r?\n/).find((line) => line.trim() && !line.startsWith("#"))?.trim().slice(0, 200) ?? "";
     }
-    const displayName = typeof meta4.displayName === "string" && meta4.displayName.trim() ? meta4.displayName.trim() : void 0;
+    const displayName = typeof meta3.displayName === "string" && meta3.displayName.trim() ? meta3.displayName.trim() : void 0;
     out.push({
       name,
       ...displayName ? { displayName } : {},
       description,
       filePath: `skills/${name}/SKILL.md`,
       scope: "global",
-      ...typeof meta4.kind === "string" && meta4.kind ? { kind: meta4.kind } : {},
-      ...meta4.deprecated === true ? { disableModelInvocation: true } : {}
+      ...typeof meta3.kind === "string" && meta3.kind ? { kind: meta3.kind } : {},
+      ...meta3.deprecated === true ? { disableModelInvocation: true } : {}
     });
   }
   return out;
@@ -55760,7 +50386,7 @@ var PrevizCallBridge = class {
     if (this.disposed)
       return Promise.reject(new Error("\u8282\u70B9 Agent \u5DF2\u7ED3\u675F"));
     signal?.throwIfAborted();
-    return new Promise((resolve8, reject) => {
+    return new Promise((resolve9, reject) => {
       let timer;
       const cleanup = () => {
         if (timer)
@@ -55776,7 +50402,7 @@ var PrevizCallBridge = class {
         cleanup();
         reject(error62);
       };
-      this.pending.set(callId, { runId: this.runId, nodeId: this.nodeId, name, args, finish: resolve8, fail });
+      this.pending.set(callId, { runId: this.runId, nodeId: this.nodeId, name, args, finish: resolve9, fail });
       timer = setTimeout(() => fail(new Error("\u8282\u70B9\u5DE5\u5177\u8C03\u7528\u8D85\u65F6")), timeoutMs);
       signal?.addEventListener("abort", abort, { once: true });
       try {
@@ -55808,7 +50434,7 @@ async function readRefBytes(ref2, readRef) {
     throw new Error(`\u5F15\u7528\u8DEF\u5F84\u65E0\u6548\uFF1A${ref2.path}`);
   const bytes = await readRef(ref2);
   assertPrevizRefBytes(ref2, bytes);
-  if (await sha256Hex3(bytes) !== ref2.sha256)
+  if (await sha256Hex2(bytes) !== ref2.sha256)
     throw new Error(`\u5F15\u7528\u8F7D\u8377\u4E0E\u767B\u8BB0\u7684 SHA256 \u4E0D\u4E00\u81F4\uFF1A${ref2.path}`);
   return bytes;
 }
@@ -55899,7 +50525,7 @@ function createPrevizToolDefinitions(tools, bridge, options) {
 
 // packages/canvas-agent/dist/previz/events.js
 function createPrevizEventState(runId = "run", streamVersion) {
-  return { runId, ...streamVersion === 2 ? { streamVersion } : {}, messageIndex: 0, toolBlocks: /* @__PURE__ */ new Map(), textBlocks: /* @__PURE__ */ new Map(), thinkingBlocks: /* @__PURE__ */ new Map(), finalText: "", modelAttempt: 0, issues: [] };
+  return { runId, ...streamVersion === 2 ? { streamVersion, toolResultSent: /* @__PURE__ */ new Map() } : {}, messageIndex: 0, toolBlocks: /* @__PURE__ */ new Map(), textBlocks: /* @__PURE__ */ new Map(), thinkingBlocks: /* @__PURE__ */ new Map(), finalText: "", modelAttempt: 0, issues: [] };
 }
 function isMessage2(value) {
   return !!value && typeof value === "object" && Array.isArray(value.content);
@@ -55980,7 +50606,14 @@ function mapPrevizEvent(event, state, send) {
     const id = String(event.toolCallId);
     const partial2 = event.partialResult;
     const value = partial2?.content?.map((item) => item.text ?? "").join("\n") ?? "";
-    send({ type: "tool", blockId: state.toolBlocks.get(id) ?? id, id, name: String(event.toolName), args: {}, status: "running", result: value });
+    if (state.streamVersion === 2) {
+      const sent = state.toolResultSent?.get(id) ?? "";
+      const delta = value.startsWith(sent) ? value.slice(sent.length) : value;
+      state.toolResultSent?.set(id, value);
+      send({ type: "tool", blockId: state.toolBlocks.get(id) ?? id, id, name: String(event.toolName), args: {}, status: "running", ...delta ? { resultDelta: delta } : {} });
+    } else {
+      send({ type: "tool", blockId: state.toolBlocks.get(id) ?? id, id, name: String(event.toolName), args: {}, status: "running", result: value });
+    }
     return;
   }
   if (event.type === "tool_execution_end") {
@@ -56115,7 +50748,10 @@ var PrevizAgentService = class {
       };
       questionEvents.set(event.callId, mapped);
       return send(runId, mapped);
-    }, () => controller.abort(new Error("\u63D0\u95EE\u5DF2\u53D6\u6D88")));
+    }, () => {
+      active.stopReason ??= "question_cancel";
+      controller.abort(new Error("\u63D0\u95EE\u5DF2\u53D6\u6D88"));
+    });
     const active = {
       runId,
       nodeId: input2.nodeId,
@@ -56132,17 +50768,24 @@ var PrevizAgentService = class {
     void this.execute(projectRoot, input2, active, (event) => send(runId, event), questionBridge.context);
     return { runId };
   }
-  async stop(runId) {
+  async stop(runId, reason = "stopped") {
     const active = this.activeByRun.get(runId);
     if (!active)
       return;
+    active.stopReason ??= reason;
+    console.info("[previz-agent] \u505C\u6B62\u8FD0\u884C", JSON.stringify({
+      runId: active.runId,
+      nodeId: active.nodeId,
+      projectRoot: active.projectRoot,
+      reason: active.stopReason
+    }));
     active.controller.abort(new Error("\u5DF2\u505C\u6B62"));
     active.bridge.dispose();
     const aborting = Promise.resolve(active.session?.abort()).catch(() => {
     });
     const aborted2 = await Promise.race([
       aborting.then(() => true),
-      new Promise((resolve8) => setTimeout(() => resolve8(false), STOP_ABORT_TIMEOUT_MS))
+      new Promise((resolve9) => setTimeout(() => resolve9(false), STOP_ABORT_TIMEOUT_MS))
     ]);
     if (!aborted2)
       return;
@@ -56151,6 +50794,11 @@ var PrevizAgentService = class {
     if (this.activeByRun.get(active.runId) === active)
       this.activeByRun.delete(active.runId);
     active.questionDispose();
+  }
+  async stopProject(projectRoot, reason = "project_close") {
+    const keyOf2 = (path) => process.platform === "win32" ? resolve8(path).toLowerCase() : resolve8(path);
+    const target = keyOf2(projectRoot);
+    await Promise.all([...this.activeByRun.values()].filter((active) => keyOf2(active.projectRoot) === target).map((active) => this.stop(active.runId, reason)));
   }
   toolResult(callId, result) {
     const parsed = previzCallResultSchema.safeParse(result);
@@ -56228,15 +50876,16 @@ ${custom2}` : ""
     return listSkillInfos(this.deps, "canvas");
   }
   async readSkill(_projectRoot, name, path = "SKILL.md") {
-    const normalized = path.replace(/\\/g, "/").replace(/^\/+/, "");
+    const request = normalizeSkillReadRequest(name, path);
+    const normalized = request.path.replace(/\\/g, "/").replace(/^\/+/, "");
     if (!normalized || normalized.split("/").includes(".."))
       throw new Error("\u6280\u80FD\u6587\u4EF6\u8DEF\u5F84\u65E0\u6548");
     if (this.deps.readSkill)
-      return await this.deps.readSkill(name, normalized);
+      return await this.deps.readSkill(request.name, normalized);
     try {
-      return this.deps.skillReader?.readText({ kind: "builtin", skillSlug: name }, normalized) ?? "";
+      return this.deps.skillReader?.readText({ kind: "builtin", skillSlug: request.name }, normalized) ?? "";
     } catch (error62) {
-      throw new Error(`\u6280\u80FD\u6587\u4EF6\u4E0D\u53EF\u8BFB\uFF1A${name}/${normalized}\uFF08${error62 instanceof Error ? error62.message : "\u672A\u77E5\u9519\u8BEF"}\uFF09`, { cause: error62 });
+      throw new Error(`\u6280\u80FD\u6587\u4EF6\u4E0D\u53EF\u8BFB\uFF1A${request.name}/${normalized}\uFF08${error62 instanceof Error ? error62.message : "\u672A\u77E5\u9519\u8BEF"}\uFF09`, { cause: error62 });
     }
   }
   async execute(projectRoot, input2, active, send, question) {
@@ -56364,6 +51013,7 @@ ${custom2}` : ""
           emit({ type: "error", message: issue2.message, issue: issue2 });
         } catch {
         }
+        active.stopReason ??= "watchdog_timeout";
         active.controller.abort(new Error(message));
       }, PREVIZ_WATCHDOG_INTERVAL_MS);
       try {
@@ -56379,7 +51029,7 @@ ${custom2}` : ""
             type: "done",
             text: state.finalText,
             status: "canceled",
-            reason: "stopped",
+            reason: active.stopReason ?? "stopped",
             ...state.issues.length ? { issues: state.issues } : {}
           });
         } else if (!errored) {
@@ -56403,7 +51053,7 @@ ${custom2}` : ""
           type: "done",
           text: state.finalText,
           status: "canceled",
-          reason: "stopped",
+          reason: active.stopReason ?? "stopped",
           ...state.issues.length ? { issues: state.issues } : {}
         });
       } else {
@@ -56434,7 +51084,7 @@ ${custom2}` : ""
         throw new Error("\u5F53\u524D\u5BBF\u4E3B\u4E0D\u652F\u6301\u5F15\u7528\u5316\u9644\u4EF6");
       const bytes = await this.deps.readRef(projectRoot, attachment.ref);
       assertPrevizRefBytes(attachment.ref, bytes);
-      if (await sha256Hex3(bytes) !== attachment.ref.sha256)
+      if (await sha256Hex2(bytes) !== attachment.ref.sha256)
         throw new Error(`\u9644\u4EF6\u300C${attachment.name}\u300D\u4E0E\u767B\u8BB0\u7684 SHA256 \u4E0D\u4E00\u81F4`);
       const mimeType = attachment.ref.mimeType.toLowerCase();
       if (attachment.kind === "image") {
@@ -56475,7 +51125,7 @@ ${text2}` });
           throw new Error("\u5F53\u524D\u5BBF\u4E3B\u4E0D\u652F\u6301\u5F15\u7528\u5316\u53C2\u8003\u56FE");
         const bytes = await this.deps.readRef(projectRoot, image.ref);
         assertPrevizRefBytes(image.ref, bytes);
-        if (await sha256Hex3(bytes) !== image.ref.sha256)
+        if (await sha256Hex2(bytes) !== image.ref.sha256)
           throw new Error("\u53C2\u8003\u56FE\u7247\u4E0E\u767B\u8BB0\u7684 SHA256 \u4E0D\u4E00\u81F4");
         out.push(await resizeAgentImage(bytes, image.ref.mimeType, "\u53C2\u8003\u56FE"));
         continue;
@@ -56533,9 +51183,9 @@ ${text2}` });
     const usable = listMediaEntries(settings, "llm").filter((entry) => entry.enabled !== false && entry.capabilities.llm?.tools !== false);
     const chatCapable = (entry) => entry.adapterId === "cloud" || entry.id.startsWith("cloud:") || isChatCapableEntry(entry);
     if (input2.entryId) {
-      const byId4 = usable.find((entry) => entry.id === input2.entryId);
-      if (byId4 && chatCapable(byId4))
-        return byId4;
+      const byId = usable.find((entry) => entry.id === input2.entryId);
+      if (byId && chatCapable(byId))
+        return byId;
       throw new Error("\u6240\u9009\u6A21\u578B\u4E0D\u53EF\u7528\u3001\u672A\u5F00\u542F\u5DE5\u5177\u8C03\u7528\u6216\u4E0D\u652F\u6301\u5BF9\u8BDD\uFF0C\u8BF7\u91CD\u65B0\u9009\u62E9");
     }
     const byModel = usable.find((entry) => entry.modelId === input2.modelId && (entry.vendorId === input2.providerId || entry.id.startsWith("cloud:")));
@@ -56578,7 +51228,7 @@ var MAX_MESSAGE_RETRIES = 2;
 var KILN_RATE_LIMIT_RETRIES = 4;
 var KILN_RATE_LIMIT_BACKOFF_MS = 2e3;
 function sleep5(ms) {
-  return new Promise((resolve8) => setTimeout(resolve8, ms));
+  return new Promise((resolve9) => setTimeout(resolve9, ms));
 }
 function redactPrevizSecrets(text2, secrets = []) {
   return redactAgentSecrets(text2, secrets);
@@ -56730,7 +51380,7 @@ async function handlePrevizMessage(deps, message) {
     switch (message.Kind) {
       case "stop":
         onStop();
-        await service.stop(runId);
+        await service.stop(runId, "server_stop");
         return "ack";
       case "steer":
         await service.steer(runId, String(body.text ?? ""));
@@ -56765,7 +51415,7 @@ async function handlePrevizMessage(deps, message) {
       fatal: true
     });
     await send({ type: "error", message: issue2.message, issue: issue2 });
-    await service.stop(runId).catch(() => void 0);
+    await service.stop(runId, "worker_error_stop").catch(() => void 0);
     return "ack";
   }
 }
@@ -56878,7 +51528,7 @@ async function runPrevizJob(ctx) {
       const canvas = context.settings?.canvas;
       return typeof canvas?.agentSystemPrompt === "string" ? canvas.agentSystemPrompt : "";
     },
-    listSkillInfos: () => context.skills.filter((skill) => skill.enabled && (!skill.agents?.length || skill.agents.includes("canvas"))).map((skill) => ({
+    listSkillInfos: () => context.skills.filter((skill) => skill.enabled && skill.kind !== "framework" && (!skill.agents?.length || skill.agents.includes("canvas"))).map((skill) => ({
       name: skill.slug,
       displayName: skill.displayName,
       description: skill.description,
@@ -56910,7 +51560,7 @@ async function runPrevizJob(ctx) {
     leaseLost = true;
     stopped = true;
     log2("\u4F5C\u4E1A\u79DF\u7EA6\u5DF2\u5931\u6548\uFF08\u4E8B\u4EF6\u88AB\u62D2\uFF09\uFF1A\u7ACB\u5373\u4E2D\u6B62\u672C\u5730\u6267\u884C");
-    await service.stop(runId).catch(() => void 0);
+    await service.stop(runId, "worker_lease_lost").catch(() => void 0);
   };
   const sendFramesStrict = async (events) => {
     if (!events.length) return;
@@ -56925,7 +51575,7 @@ async function runPrevizJob(ctx) {
       }
       if (error62 instanceof WorkerApiError && error62.status === 403) {
         await onLeaseLost();
-        return;
+        throw error62;
       }
       throw error62;
     }
@@ -56949,8 +51599,8 @@ async function runPrevizJob(ctx) {
     }
   });
   let finishRun;
-  const terminal = new Promise((resolve8) => {
-    finishRun = resolve8;
+  const terminal = new Promise((resolve9) => {
+    finishRun = resolve9;
   });
   const emitEvent = (event) => {
     if (event.type === "done") terminalStatus = event.status === "canceled" ? "canceled" : event.status === "stopped" ? "stopped" : "succeeded";
@@ -57027,7 +51677,7 @@ async function runPrevizJob(ctx) {
         if (isWorkerTaskLeaseLost(error62)) {
           log2(`\u6D88\u606F\u8F6E\u8BE2\u88AB\u62D2\uFF08${error62 instanceof WorkerApiError ? error62.status : "unknown"}\uFF09\uFF1A\u4F5C\u4E1A\u79DF\u7EA6\u5DF2\u5931\u6548\uFF0C\u7ACB\u5373\u505C\u6B62\u672C\u5730\u6267\u884C`);
           stopped = true;
-          await service.stop(runId).catch(() => void 0);
+          await service.stop(runId, "worker_lease_lost").catch(() => void 0);
           break;
         }
         log2(`\u6D88\u606F\u8F6E\u8BE2\u5F02\u5E38\uFF08\u7B2C ${error62 instanceof WorkerApiError ? error62.status : "net"}\uFF0C\u7EE7\u7EED\u91CD\u8BD5\uFF09\uFF1A${error62.message}`);
@@ -57056,7 +51706,7 @@ async function runPrevizJob(ctx) {
     }).catch((error62) => log2(`\u672A\u51B3\u8C03\u7528\u91CD\u53D1\u5931\u8D25\uFF1A${error62.message}`));
   }, PREVIZ_PENDING_RESEND_MS);
   const stopOnAbort = () => {
-    void service.stop(runId).catch(() => void 0);
+    void service.stop(runId, "worker_abort").catch(() => void 0);
   };
   signal.addEventListener("abort", stopOnAbort, { once: true });
   try {
@@ -57715,7 +52365,7 @@ var CanvasWorker = class {
   }
 };
 function sleep6(ms) {
-  return new Promise((resolve8) => setTimeout(resolve8, ms));
+  return new Promise((resolve9) => setTimeout(resolve9, ms));
 }
 async function main() {
   let config2;

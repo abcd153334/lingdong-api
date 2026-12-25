@@ -118,9 +118,13 @@ type Capabilities struct {
 }
 
 type CapabilitiesImage struct {
-	Aspects   []AspectElement              `json:"aspects"`
-	Counts    []int64                      `json:"counts"`
-	Edit      bool                         `json:"edit"`
+	Aspects    []AspectElement `json:"aspects"`
+	Counts     []int64         `json:"counts"`
+	Edit       bool            `json:"edit"`
+	EditMask   *bool           `json:"editMask,omitempty"`
+	EditRegion *bool           `json:"editRegion,omitempty"`
+	// 透明蒙版在请求体中的字段名（唯一真相源）；默认 mask_url，可由管理台按模型配置。
+	MaskField string                       `json:"maskField"`
 	Pixels    map[string]map[string]string `json:"pixels"`
 	Qualities []AspectElement              `json:"qualities,omitempty"`
 	Tiers     []AspectElement              `json:"tiers"`

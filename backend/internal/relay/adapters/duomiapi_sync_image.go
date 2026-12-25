@@ -120,6 +120,8 @@ func duomiForwardImage(ctx context.Context, cfg *relay.ChannelConfig, req *relay
 	if err := json.Unmarshal(req.Body, &in); err != nil {
 		return nil, &relay.CallerParamError{Msg: "请求体不是合法的 JSON 对象"}
 	}
+	in.maskURL = strings.TrimSpace(req.MaskURL)
+	in.maskField = req.MaskField
 	profile, modelID, err := duomiResolveProfile(opts, req.ModelID, in.Model)
 	if err != nil {
 		return nil, err
@@ -182,11 +184,13 @@ func duomiBuildSyncImageBody(in *duomiBody, profile duomiProfile,
 	//
 	// n 也不再本地判死：一次能出几张由上游决定（上游不支持就由它自己报错），
 	// 平台侧只保证计费按 n 冻结、按实际交付结算（见 billing.ImageCountHint / ResolveImageCount）。
+	maskURL := strings.TrimSpace(in.maskURL)
 	body := &duomiBody{
 		Model:          upstream,
 		Prompt:         in.Prompt,
 		N:              in.N,
-		MaskURL:        strings.TrimSpace(in.MaskURL),
+		maskURL:        maskURL,
+		maskField:      in.maskField,
 		Quality:        strings.TrimSpace(in.Quality),
 		Background:     strings.TrimSpace(in.Background),
 		ResponseFormat: in.ResponseFormat,

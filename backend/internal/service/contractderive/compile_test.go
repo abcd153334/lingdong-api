@@ -132,7 +132,12 @@ func TestCompileLlmReasoning(t *testing.T) {
 		Kind: "llm",
 		LLM: &modelcap.LlmRules{Reasoning: &modelcap.Reasoning{
 			Levels: []string{"low", "high", "max"}, Default: "high", DefaultEnabled: true, AllowOff: true,
-			Fields: map[string]map[string]any{"high": {"reasoning_effort": "high"}},
+			Fields: map[string]map[string]any{
+				"low":  {"reasoning_effort": "low"},
+				"high": {"reasoning_effort": "high"},
+				"max":  {"reasoning_effort": "max"},
+				"off":  {"reasoning_effort": "none"},
+			},
 		}},
 	}
 	payload, issues := Compile(model.Model{ID: "deepseek-v4", Modality: "chat"}, rules, nil, nil)
@@ -177,6 +182,47 @@ func TestApplyReasoningNearestAndOff(t *testing.T) {
 	_ = json.Unmarshal(off["reasoning_effort"], &effort)
 	if effort != "none" {
 		t.Fatalf("关闭应注入 none，实际 %q", effort)
+	}
+}
+
+func TestApplyReasoningForcedModelIgnoresOff(t *testing.T) {
+	llm := &modelcap.LlmRules{Reasoning: &modelcap.Reasoning{
+		Levels: []string{"high", "max"}, Default: "high", DefaultEnabled: true, AllowOff: false,
+		Fields: map[string]map[string]any{
+			"high": {"thinking": map[string]any{"type": "enabled"}, "reasoning_effort": "high"},
+			"max":  {"thinking": map[string]any{"type": "enabled"}, "reasoning_effort": "max"},
+		},
+	}}
+	body := map[string]json.RawMessage{
+		"reasoning_enabled": json.RawMessage(`false`),
+		"reasoning_effort":  json.RawMessage(`"max"`),
+	}
+	applyReasoning(body, llm)
+	var effort string
+	_ = json.Unmarshal(body["reasoning_effort"], &effort)
+	if effort != "max" {
+		t.Fatalf("强制思考模型不应关闭，应注入 max，实际 %q", effort)
+	}
+	var thinking struct {
+		Type string `json:"type"`
+	}
+	_ = json.Unmarshal(body["thinking"], &thinking)
+	if thinking.Type != "enabled" {
+		t.Fatalf("强制思考模型应注入 thinking.type=enabled，实际 %q", thinking.Type)
+	}
+}
+
+func TestValidateLlmReasoningMissingFields(t *testing.T) {
+	rules := modelcap.Rules{
+		Kind: "llm",
+		LLM: &modelcap.LlmRules{Reasoning: &modelcap.Reasoning{
+			Levels: []string{"low", "high"}, Default: "high", DefaultEnabled: true, AllowOff: true,
+			Fields: map[string]map[string]any{"high": {"reasoning_effort": "high"}},
+		}},
+	}
+	_, issues := Compile(model.Model{ID: "missing-fields", Modality: "chat"}, rules, nil, nil)
+	if len(issues) < 2 {
+		t.Fatalf("缺字段应报 issue，实际 %+v", issues)
 	}
 }
 

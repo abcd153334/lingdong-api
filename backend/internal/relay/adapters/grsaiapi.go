@@ -560,6 +560,9 @@ func (Grsai) SubmitTask(ctx context.Context, cfg *relay.ChannelConfig, req *rela
 	// 原始报文只挂一次：所有出站组装点都从 body.raw 取「未声明的顶层键」，
 	// 不再层层传参（漏传不报错，只会静默丢字段）。
 	body.raw = req.Body
+	body.maskURL = strings.TrimSpace(req.MaskURL)
+	// 蒙版出站字段只来自模型配置 maskField。
+	body.maskField = req.MaskField
 
 	// content[] 只属于火山方舟原生报文。这里拒收而不是透传：
 	// Grsai 没有任何一条子协议认这个字段，转发过去会被当未知键丢掉 ——

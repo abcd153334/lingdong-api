@@ -93,9 +93,14 @@ func forwardDuomi(t *testing.T, cfg *relay.ChannelConfig, modelID, path, body st
 	size := billing.ParseImageSize(billing.ImageDecl{
 		Size: h.Size, ImageSize: h.ImageSize, Resolution: h.Resolution, AspectRatio: h.AspectRatio,
 	})
+	// 模拟网关：按模型配置字段（缺省 mask_url）抽取蒙版并注入 RelayRequest。
+	clean, maskURL, xerr := relay.ExtractMask([]byte(body), "")
+	if xerr != nil {
+		return nil, xerr
+	}
 	return DuoMi{}.Forward(context.Background(), cfg, &relay.RelayRequest{
-		Model: modelID, ModelID: modelID, Body: []byte(body), ContentType: "application/json",
-		ImageSize: &size,
+		Model: modelID, ModelID: modelID, Body: clean, ContentType: "application/json",
+		ImageSize: &size, MaskURL: maskURL,
 	}, path)
 }
 
@@ -554,12 +559,12 @@ func TestDuomiSyncImageForwardsUnmapped(t *testing.T) {
 		t.Fatalf("同步桥应成功：%v", err)
 	}
 
-	// ① 蒙版：平台名就是 mask_url，出站同名，绝不改成 mask。
+	// ① 蒙版：默认字段 mask_url，出站按配置字段同名下发，绝不带出别名 mask。
 	if got := submit["mask_url"]; got != maskURL {
 		t.Fatalf("mask_url 应原样下发，实际 %#v", got)
 	}
 	if _, ok := submit["mask"]; ok {
-		t.Fatal("出站不该出现 mask：平台字段名只有 mask_url")
+		t.Fatal("出站不该出现别名 mask：只允许配置字段")
 	}
 	// ② 未知键原样透传（改造前就死在这里）。
 	if got := submit["output_format"]; got != "png" {

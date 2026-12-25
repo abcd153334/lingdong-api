@@ -13,6 +13,7 @@ import (
 	"lingdong-api/internal/pkg/webmedia"
 	"lingdong-api/internal/service/apikey"
 	"lingdong-api/internal/service/session"
+	"lingdong-api/internal/service/webauth"
 )
 
 // 本文件是 `/api/user/*`（对外开放用户 API）的鉴权实现。
@@ -174,6 +175,11 @@ func userTokenAuth(allowKey bool) gin.HandlerFunc {
 			if !attachSessionUser(c, token) {
 				return
 			}
+		case webauth.IsToken(token):
+			// Web lda_ 是会话派生令牌（不是 API KEY），敏感写面与 API KEY 限制无关。
+			if !attachWebTokenUser(c, token) {
+				return
+			}
 		case apikey.IsKeyToken(token):
 			if !allowKey {
 				// 凭证本身可能完全有效，只是**用错了地方**：
@@ -259,6 +265,20 @@ func attachSessionUser(c *gin.Context, ticket string) bool {
 	return attachSessionRow(c, sess, "session-token")
 }
 
+// attachWebTokenUser 校验 lda_ 会话引用令牌并回溯会话表。
+func attachWebTokenUser(c *gin.Context, token string) bool {
+	sess, _, err := webauth.Authenticate(c.Request.Context(), db.DB, token)
+	if err != nil {
+		if def, ok := errs.AsDef(err); ok {
+			response.FailDef(c, def)
+		} else {
+			response.FailDef(c, errs.SessionExpired)
+		}
+		return false
+	}
+	return attachSessionRow(c, sess, "web-token")
+}
+
 // attachSessionRow 统一会话/Web 访问令牌/媒体票据的上下文写入、用户状态与续期。
 func attachSessionRow(c *gin.Context, sess *model.UserSession, channel string) bool {
 	ctx := c.Request.Context()
@@ -278,15 +298,15 @@ func attachSessionRow(c *gin.Context, sess *model.UserSession, channel string) b
 	if !mustChangeGate(c, &u) {
 		return false
 	}
+	// 续期只推进 last_seen_at；先 Touch 再写上下文，保证响应里的过期字段有效。
+	session.New(db.DB).Touch(ctx, sess)
 	c.Set("user_id", u.ID)
 	c.Set("role", int(u.Role))
 	c.Set("username", u.Username)
 	c.Set("session_id", sess.ID)
 	c.Set("session_expires_at", sess.ExpiresAt)
+	c.Set("session_idle_expires_at", session.IdleExpiresAt(sess))
 	c.Set("auth_channel", channel)
-	// 续期与门户共用同一条节流路径：token 客户端同样是"活跃即续期"，
-	// 否则 7 天绝对过期会让长期运行的脚本毫无预兆地掉线。
-	session.New(db.DB).Touch(ctx, sess)
 	return true
 }
 

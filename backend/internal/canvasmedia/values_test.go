@@ -163,6 +163,38 @@ func TestTTSValuesGatesReferenceAudio(t *testing.T) {
 	}
 }
 
+func TestImageValuesMaskFieldAndEditDefaults(t *testing.T) {
+	model := modelcontract.ModelElement{
+		Model: "img-mask",
+		Capabilities: modelcontract.Capabilities{
+			Image: &modelcontract.CapabilitiesImage{
+				MaskField: "mask_image",
+				Pixels:    map[string]map[string]string{"1K": {"1:1": "1024x1024"}},
+			},
+		},
+		Params: []modelcontract.ParamElement{
+			{Key: "prompt"}, {Key: "size", Default: "1024x1024"}, {Key: "aspect_ratio", Default: "1:1"},
+		},
+	}
+	values, err := ImageValues(model, ImageRequest{
+		Prompt: "改图", MaskURL: "https://cdn/mask.png", Images: []string{"https://cdn/ref.png"},
+	})
+	if err != nil {
+		t.Fatalf("ImageValues: %v", err)
+	}
+	if values["mask_image"] != "https://cdn/mask.png" {
+		t.Fatalf("应按模型配置 maskField 落位：%+v", values)
+	}
+	if _, ok := values["mask_url"]; ok {
+		t.Fatalf("不得写入默认 mask_url 第二份键：%+v", values)
+	}
+	if _, ok := values["size"]; ok {
+		t.Fatalf("编辑请求不应回填契约默认 size：%+v", values)
+	}
+	if _, ok := values["aspect_ratio"]; ok {
+		t.Fatalf("编辑请求不应回填契约默认 aspect_ratio：%+v", values)
+	}
+}
 func TestWithDefaultsOmitsUnsetValues(t *testing.T) {
 	model := modelcontract.ModelElement{
 		Model: "img-1",

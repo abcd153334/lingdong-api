@@ -119,10 +119,15 @@ func audioJobTypeOf(element modelcontract.ModelElement) (string, error) {
 }
 
 func quoteCanvasImage(ctx context.Context, element modelcontract.ModelElement, modelID string, mi canvasMediaInput, draft canvasmedia.Draft) (tasks.PricedItem, error) {
+	maskURL := ""
+	if mi.Mask != nil {
+		maskURL = mi.Mask.Path
+	}
 	values, err := canvasmedia.ImageValues(element, canvasmedia.ImageRequest{
 		Prompt:      mi.Prompt,
 		Size:        mi.Size,
 		AspectRatio: mi.Ratio,
+		MaskURL:     maskURL,
 		Images:      refURLs(mi.Images),
 		Params:      draft.ParamOverrides,
 	})

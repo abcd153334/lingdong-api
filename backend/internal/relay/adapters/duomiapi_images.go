@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"lingdong-api/internal/apidoc"
+	"lingdong-api/internal/modelcap"
 	"lingdong-api/internal/pkg/taskstate"
 	"lingdong-api/internal/relay"
 	"lingdong-api/internal/service/billing"
@@ -144,21 +145,19 @@ func submitDuomiImage(ctx context.Context, cfg *relay.ChannelConfig, opts *duomi
 //   - response_format：平台本地决定返回 b64 还是直链，上游没有这个键；
 //   - seconds / duration / input_reference：平台归一产物，图像协议没有这些语义。
 //
-// mask_url **不在**这里：平台字段名就是 mask_url，出站不改名、不丢弃。
-// `mask` 是 gpt-image 那边归一的别名，nano 端点没有蒙版语义 —— 丢弃它，
-// 免得出站报文里出现平台没有的字段名。
+// 蒙版字段由模型能力配置 maskField 唯一决定（见 submitDuomiNano / submitDuomiGPTImage），
+// 历史键 mask / mask_url 一并列入丢弃，避免别名透传进上游报文。
 var duomiNanoLocalOnly = []string{
-	"mask", "image", "image_urls", "size", "resolution", "ratio", "response_format",
+	"mask", "mask_url", "image", "image_urls", "size", "resolution", "ratio", "response_format",
 	"seconds", "duration", "input_reference",
 }
 
 // duomiGPTImageLocalOnly 是 gpt-image 出站时必须丢弃的键（同 nano 的分类）。
 //
-// mask_url 同样不在其中：适配器把它原样写进 payload["mask_url"]，dst 已有键 ⇒
-// ForwardUnmapped 天然跳过，不需要在 skip 表里再列一次。
-// mask 不在其中：它已在 duomiMaskURL 里归一成 mask_url，若再透传就会同时出现两个名字。
+// 蒙版字段（modelcap.ResolveImageMaskField 解析后的出站字段）由适配器写进 payload；
+// 历史别名 mask / mask_url 也列入丢弃，未映射键透传不会带出第二个字段名。
 var duomiGPTImageLocalOnly = []string{
-	"mask", "image_urls", "response_format",
+	"mask", "mask_url", "image_urls", "response_format",
 	"resolution", "image_size", "aspect_ratio", "ratio",
 	"seconds", "duration", "input_reference",
 }
@@ -212,9 +211,13 @@ func submitDuomiNano(ctx context.Context, cfg *relay.ChannelConfig, opts *duomiO
 	if edit {
 		payload["image_urls"] = refs
 	}
+	if v := strings.TrimSpace(body.maskURL); v != "" {
+		return "", "", &relay.CallerParamError{Msg: "Nano Banana 系列不支持透明蒙版编辑"}
+	}
 	duomiPutN(payload, body.N)
-	// 未映射的顶层键原样下发（quality / background / mask / seed / 厂商私有键…）。
-	relay.ForwardUnmapped(payload, body.raw, duomiNanoLocalOnly...)
+	// 未映射的顶层键原样下发（quality / background / seed / 厂商私有键…）；
+	// 蒙版字段由配置唯一决定，nano 不支持，一律不进入出站报文。
+	relay.ForwardUnmapped(payload, body.raw, append(duomiNanoLocalOnly, body.maskField)...)
 
 	path := duomiImageSubmitPath(opts, edit)
 	buf, derr := duomiDo(ctx, cfg, opts.authPrefix, http.MethodPost, path, payload)
@@ -278,26 +281,6 @@ func duomiPutN(payload map[string]any, n json.RawMessage) {
 	payload["n"] = n
 }
 
-// duomiMaskURL 返回本次出站要用的蒙版直链（平台字段名恒为 mask_url）。
-//
-// 入站存在两个写法：正式的 `mask_url`，以及按上游/官方 SDK 惯性写下的 `mask`。
-// 两者在这里归一成同一个值，出站**只发 mask_url** —— 调用方在出站报文里看到的
-// 永远是自己写的那个平台字段，不会凭空多出一个 mask（2026-11-05 实测故障）。
-func duomiMaskURL(body *duomiBody) string {
-	if v := strings.TrimSpace(body.MaskURL); v != "" {
-		return v
-	}
-	var m map[string]json.RawMessage
-	if len(body.raw) == 0 || json.Unmarshal(body.raw, &m) != nil {
-		return ""
-	}
-	var s string
-	if json.Unmarshal(m["mask"], &s) != nil {
-		return ""
-	}
-	return strings.TrimSpace(s)
-}
-
 // submitDuomiGPTImage 提交 gpt-image 系（OpenAI 兼容、异步）任务。
 func submitDuomiGPTImage(ctx context.Context, cfg *relay.ChannelConfig, opts *duomiOptions,
 	profile duomiProfile, upstream string, body *duomiBody, im billing.ImageSize) (string, string, error) {
@@ -322,14 +305,14 @@ func submitDuomiGPTImage(ctx context.Context, cfg *relay.ChannelConfig, opts *du
 	if v := strings.TrimSpace(body.Background); v != "" {
 		payload["background"] = v
 	}
-	// 蒙版：平台字段名恒为 mask_url，**出站不改名**（写成上游文档里的 mask 会让
-	// 调用方在出站报文里看到一个自己没传过的字段，对不上账也复现不了）。
-	if v := duomiMaskURL(body); v != "" {
-		u, uerr := duomiPublicURL(v, "mask_url")
+	// 蒙版：出站字段名非空按显式配置，留空跟随 duomiapi 默认 mask_url。
+	maskField := modelcap.ResolveImageMaskField(body.maskField, "duomiapi")
+	if v := strings.TrimSpace(body.maskURL); v != "" {
+		u, uerr := duomiPublicURL(v, maskField)
 		if uerr != nil {
 			return "", "", uerr
 		}
-		payload["mask_url"] = u
+		payload[maskField] = u
 	}
 	// image 既可能是字符串也可能是数组：按原形态校验后原样下发。
 	if len(body.Image) > 0 && strings.TrimSpace(string(body.Image)) != "null" {
@@ -341,7 +324,7 @@ func submitDuomiGPTImage(ctx context.Context, cfg *relay.ChannelConfig, opts *du
 	}
 	duomiPutN(payload, body.N)
 	// 未映射的顶层键原样下发（output_format / user / output_compression / 厂商私有键…）。
-	relay.ForwardUnmapped(payload, body.raw, duomiGPTImageLocalOnly...)
+	relay.ForwardUnmapped(payload, body.raw, append(duomiGPTImageLocalOnly, maskField)...)
 
 	path := strings.TrimSpace(opts.paths["gptimage.submit"])
 	if path == "" {

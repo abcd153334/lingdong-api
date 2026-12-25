@@ -1,73 +1,24 @@
 package contractderive
 
 import (
-	"strings"
-
 	"lingdong-api/internal/model"
 	"lingdong-api/internal/modelcap"
 	"lingdong-api/internal/modelfield"
 )
 
-// suggestReasoning 按厂商提示选一个预设，作为管理台“思考适配”的初始值。
+// suggestReasoning 按共享目录的模型级内置声明给出预设，作为管理台“思考适配”的初始值。
 //
 // 它只是建议：管理员可以在表单里换预设、改档位、改注入字段。
 func suggestReasoning(m model.Model, adapterID string) *modelcap.Reasoning {
-	presets := modelfield.ReasoningPresets()
-	if len(presets) == 0 {
-		return nil
+	loadBuiltinReasoning()
+	entry := builtinReasoningEntry(m.ID, m.Vendor, adapterID)
+	var preset *modelfield.ReasoningPreset
+	if entry != nil {
+		preset = builtinReasoningPresets[entry.Preset]
+	} else {
+		preset = fallbackReasoningPreset(m, adapterID)
 	}
-	preset := pickPreset(presets, m, adapterID)
-	if preset == nil || preset.ID == "none" || len(preset.Levels) == 0 {
-		return nil
-	}
-	fields := make(map[string]map[string]any, len(preset.Fields)+1)
-	for level, patch := range preset.Fields {
-		fields[level] = patch
-	}
-	if preset.Off != nil {
-		fields["off"] = preset.Off
-	}
-	return &modelcap.Reasoning{
-		Preset:         preset.ID,
-		Levels:         append([]string(nil), preset.Levels...),
-		Default:        preset.DefaultLevel,
-		DefaultEnabled: preset.DefaultEnabled,
-		AllowOff:       preset.Off != nil,
-		Fields:         fields,
-		Target:         preset.Target,
-	}
-}
-
-func pickPreset(presets []modelfield.ReasoningPreset, m model.Model, adapterID string) *modelfield.ReasoningPreset {
-	targets := []struct {
-		text   string
-		weight int
-	}{
-		{strings.ToLower(m.ID), 10},
-		{strings.ToLower(m.Vendor), 6},
-		{strings.ToLower(adapterID), 3},
-	}
-	var best *modelfield.ReasoningPreset
-	bestScore := 0
-	for i := range presets {
-		score := 0
-		for _, hint := range presets[i].VendorHints {
-			h := strings.ToLower(strings.TrimSpace(hint))
-			if h == "" {
-				continue
-			}
-			for _, target := range targets {
-				if target.text != "" && strings.Contains(target.text, h) && target.weight*len(h) > score {
-					score = target.weight * len(h)
-				}
-			}
-		}
-		if score > bestScore {
-			bestScore = score
-			best = &presets[i]
-		}
-	}
-	return best
+	return expandBuiltinReasoning(preset, entry)
 }
 
 var levelRank = map[string]int{

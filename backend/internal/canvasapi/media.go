@@ -1,10 +1,14 @@
 package canvasapi
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
+	_ "image/jpeg"
+	_ "image/png"
 	"net/http"
 	"path"
 	"sort"
@@ -46,6 +50,7 @@ type canvasMediaInput struct {
 	GenerateAudio   *bool             `json:"generateAudio"`
 	Mode            any               `json:"mode"`
 	Images          []canvasmedia.Ref `json:"images"`
+	Mask            *canvasmedia.Ref  `json:"mask"`
 	Videos          []canvasmedia.Ref `json:"videos"`
 	Audios          []canvasmedia.Ref `json:"audios"`
 	FirstFrame      *canvasmedia.Ref  `json:"firstFrame"`
@@ -104,6 +109,9 @@ func prepareCanvasMedia(c *gin.Context, uid uint64, p *model.CanvasProject, in *
 	if err := validateCanvasRefs(element, *in, preview); err != nil {
 		return nil, err
 	}
+	if err := validateMaskGeometry(c.Request.Context(), uid, p.ID, *in); err != nil {
+		return nil, err
+	}
 	if err := filterCanvasOverrides(in, element); err != nil {
 		return nil, err
 	}
@@ -113,6 +121,7 @@ func prepareCanvasMedia(c *gin.Context, uid uint64, p *model.CanvasProject, in *
 		return nil, err
 	}
 	in.Images, in.FirstFrame, in.LastFrame = published.Images, published.First, published.Last
+	in.Mask = published.Mask
 	in.Videos, in.Audios = published.Videos, published.Audios
 	in.ReferenceAudio = published.ReferenceAudio
 
@@ -160,7 +169,7 @@ func buildCanvasDraft(in canvasMediaInput) (canvasmedia.Draft, error) {
 		MediaType: in.MediaType, Prompt: in.Prompt, NodeID: in.NodeID,
 		OutputDirectory: in.OutputDirectory, Ratio: in.Ratio, Duration: in.Duration,
 		Resolution: in.Resolution, GenerateAudio: in.GenerateAudio, Mode: in.Mode,
-		Images: in.Images, Videos: in.Videos, Audios: in.Audios,
+		Images: in.Images, Mask: in.Mask, Videos: in.Videos, Audios: in.Audios,
 		FirstFrame: in.FirstFrame, LastFrame: in.LastFrame,
 		ReferenceAudio: in.ReferenceAudio,
 		ParamOverrides: in.ParamOverrides, Other: in.Other,
@@ -322,11 +331,43 @@ func contractModel(modelID string) *modelcontract.ModelElement {
 
 type publishedRefs struct {
 	Images         []canvasmedia.Ref
+	Mask           *canvasmedia.Ref
 	Videos         []canvasmedia.Ref
 	Audios         []canvasmedia.Ref
 	First          *canvasmedia.Ref
 	Last           *canvasmedia.Ref
 	ReferenceAudio *canvasmedia.Ref
+}
+
+// validateMaskGeometry 校验蒙版源图存在且尺寸与源图一致（透明蒙版必须与原图形状对齐）。
+func validateMaskGeometry(ctx context.Context, uid uint64, pid string, in canvasMediaInput) error {
+	if in.Mask == nil {
+		return nil
+	}
+	if len(in.Images) == 0 {
+		return errors.New("透明蒙版编辑需要提供源图")
+	}
+	src, _, err := canvasmedia.ReadWorkspaceRef(ctx, db.DB, uid, pid, in.Images[0].Path, canvasmedia.MaxArtifactBytes)
+	if err != nil {
+		return fmt.Errorf("读取蒙版源图失败：%w", err)
+	}
+	mask, _, err := canvasmedia.ReadWorkspaceRef(ctx, db.DB, uid, pid, in.Mask.Path, canvasmedia.MaxArtifactBytes)
+	if err != nil {
+		return fmt.Errorf("读取蒙版图片失败：%w", err)
+	}
+	srcCfg, _, err := image.DecodeConfig(bytes.NewReader(src))
+	if err != nil {
+		return errors.New("蒙版源图格式无法识别，请重新上传")
+	}
+	maskCfg, _, err := image.DecodeConfig(bytes.NewReader(mask))
+	if err != nil {
+		return errors.New("蒙版图片格式无法识别，请重新导出 PNG 蒙版")
+	}
+	if srcCfg.Width != maskCfg.Width || srcCfg.Height != maskCfg.Height {
+		return fmt.Errorf("蒙版尺寸必须与源图一致（源图 %dx%d，蒙版 %dx%d）",
+			srcCfg.Width, srcCfg.Height, maskCfg.Width, maskCfg.Height)
+	}
+	return nil
 }
 
 // publishRefs 把工作区素材发布成公网 URL（与桌面 publishBuffer 同通道）。
@@ -361,6 +402,13 @@ func publishRefs(c *gin.Context, uid uint64, pid string, keyID uint64, in canvas
 	var err error
 	if out.Images, err = collect(in.Images); err != nil {
 		return out, err
+	}
+	if in.Mask != nil {
+		next, err := publish(*in.Mask)
+		if err != nil {
+			return out, err
+		}
+		out.Mask = &next
 	}
 	if out.Videos, err = collect(in.Videos); err != nil {
 		return out, err

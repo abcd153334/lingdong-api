@@ -44,10 +44,10 @@ type SubmitRequest struct {
 	// hasInlineVideo 表示含 data: 内联参考视频（读不到时长 → 按秒计费时必须在冻结前拒）。
 	hasInlineVideo bool
 
-	// MaskURL 是图像蒙版地址（平台字段名 mask_url；mask 是入站兼容别名）。
+	// MaskURL 是图像蒙版地址（由模型配置 maskField 统一抽取，入站兼容 mask_url/mask）。
 	//
-	// 只用于提交前的公网校验：不落 params、不计入素材费、不参与重放。
-	// 出站字段名仍由适配器归一（两者都会写成 mask_url）。
+	// 只用于提交前的公网校验：不落 params、不计入素材费；原文随 submit_body 落库，
+	// 重试按当前模型配置重新抽取。出站字段名唯一来自模型配置 capabilities.image.maskField。
 	MaskURL string
 
 	// VideoMode 是客户端声明的视频模式（`video_mode` 控制字段）。

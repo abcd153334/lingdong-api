@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"lingdong-api/internal/db"
-	"lingdong-api/internal/model"
 	"lingdong-api/internal/modelcap"
 )
 
@@ -18,10 +17,6 @@ import (
 //   - target=extraBody 时合并进 extra_body；
 //   - messagePrefix 写到最后一条 user 消息最前面。
 func InjectReasoning(modelID string, raw []byte) ([]byte, error) {
-	var m model.Model
-	if err := db.DB.First(&m, "id = ?", modelID).Error; err != nil {
-		return raw, nil
-	}
 	rules, _, err := LoadRules(db.DB, modelID)
 	if err != nil {
 		return raw, err
@@ -41,8 +36,13 @@ func applyReasoning(body map[string]json.RawMessage, llm *modelcap.LlmRules) {
 		return
 	}
 	reasoning := llm.Reasoning
+	hasOff := len(reasoning.Fields["off"]) > 0 ||
+		(reasoning.MessagePrefix != nil && strings.TrimSpace(reasoning.MessagePrefix.Off) != "")
 	enabled := reasoning.DefaultEnabled
-	if v, ok := body["reasoning_enabled"]; ok {
+	if !reasoning.AllowOff || !hasOff {
+		// 不可关闭或缺少关闭注入字段：强制开启，忽略调用方传入的 false。
+		enabled = true
+	} else if v, ok := body["reasoning_enabled"]; ok {
 		var b bool
 		if json.Unmarshal(v, &b) == nil {
 			enabled = b

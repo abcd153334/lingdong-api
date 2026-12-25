@@ -16,6 +16,7 @@ import (
 	"lingdong-api/internal/apidoc"
 	"lingdong-api/internal/db"
 	"lingdong-api/internal/model"
+	"lingdong-api/internal/modelcap"
 	"lingdong-api/internal/pkg/logger"
 	"lingdong-api/internal/pkg/mediaprobe"
 	"lingdong-api/internal/pkg/metrics"
@@ -28,6 +29,7 @@ import (
 	"lingdong-api/internal/service/billing"
 	"lingdong-api/internal/service/callio"
 	"lingdong-api/internal/service/channellimit"
+	"lingdong-api/internal/service/contract"
 	"lingdong-api/internal/service/pricing"
 )
 
@@ -79,9 +81,15 @@ func Submit(ctx context.Context, in SubmitInput) (*model.Task, error) {
 			return nil, ErrReferenceInvalid
 		}
 	}
-	// 蒙版与参考图同一套公网口径：它是上游要抓取的直链，同样不能指向内网。
-	// 只做校验，不改出站字段、不计入素材费。
-	if err := validateMaskURL(ctx, in.Req.MaskURL); err != nil {
+	// 蒙版：按模型原始规则的显式字段抽取别名（未配置时兼容 mask_url/mask），
+	// 出站具体键名在候选循环内按 cand.AdapterID 解析；落库原文保留在 tasks.submit_body。
+	explicitMaskField := contract.ExplicitImageMaskField(db.DB, in.Req.Model)
+	maskBody, maskURL, maskErr := relay.ExtractMask(in.Req.Body, explicitMaskField)
+	if maskErr != nil {
+		return nil, fmt.Errorf("%w：%s", ErrInvalidParam, maskErr.Error())
+	}
+	in.Req.MaskURL = maskURL
+	if err := validateMaskURL(ctx, maskURL); err != nil {
 		return nil, err
 	}
 	cat, err := pricing.Get()
@@ -218,7 +226,8 @@ func Submit(ctx context.Context, in SubmitInput) (*model.Task, error) {
 		allowsAuto := billing.AllowsAutoDuration(snap.SpecPrice)
 		submitReq := &relay.TaskSubmitRequest{
 			UpstreamModel: cand.UpstreamModel, ModelID: in.Req.Model,
-			Body: in.Req.Body, Kind: in.Req.Params.Kind,
+			Body: maskBody, Kind: in.Req.Params.Kind,
+			MaskURL: in.Req.MaskURL, MaskField: modelcap.ResolveImageMaskField(explicitMaskField, cand.AdapterID),
 			// 时长由平台显式告知适配器（不让它从 body 猜：body 里可能同时有
 			// seconds 与 duration，猜哪一个是不可判定的）。三种状态：
 			//   - 用户写了秒数 → 下发该秒数；

@@ -60,9 +60,22 @@ func duomiCfg(base string, opts []byte) *relay.ChannelConfig {
 }
 
 // submitDuomi 提交并返回 (taskID, req)，req 用于断言回写的 SubKind。
+//
+// 模拟网关：先按模型配置字段（缺省 mask_url）抽取蒙版并剥离入站键，
+// 再把权威 MaskURL 注入 TaskSubmitRequest —— 适配器只消费注入值。
 func submitDuomi(t *testing.T, cfg *relay.ChannelConfig, modelID, body string) (string, *relay.TaskSubmitRequest, error) {
 	t.Helper()
-	req := &relay.TaskSubmitRequest{ModelID: modelID, Body: []byte(body)}
+	return submitDuomiMaskField(t, cfg, modelID, body, "")
+}
+
+// submitDuomiMaskField 与 submitDuomi 相同，但允许指定模型配置的蒙版字段名。
+func submitDuomiMaskField(t *testing.T, cfg *relay.ChannelConfig, modelID, body, maskField string) (string, *relay.TaskSubmitRequest, error) {
+	t.Helper()
+	clean, maskURL, xerr := relay.ExtractMask([]byte(body), maskField)
+	if xerr != nil {
+		return "", nil, xerr
+	}
+	req := &relay.TaskSubmitRequest{ModelID: modelID, Body: clean, MaskURL: maskURL, MaskField: maskField}
 	id, err := DuoMi{}.SubmitTask(context.Background(), cfg, req)
 	return id, req, err
 }

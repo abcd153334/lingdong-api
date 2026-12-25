@@ -165,6 +165,19 @@ func BrowserOriginAllowed(origin string) bool {
 	return originallow.Allowed(conf.EnvConfig().AllowedOrigins, origin)
 }
 
+// TrustedWebBase 返回配置的第一条受信 Web origin（带尾斜杠）。
+//
+// 只用于无浏览器请求头的调用方（桌面/CLI）推导 Web 邀请链接；未配置时返回空串。
+// 不回落 site_url：site_url 只服务门户/管理台。
+func TrustedWebBase() string {
+	for _, part := range strings.Split(conf.EnvConfig().AllowedOrigins, ",") {
+		if norm, ok := originallow.Normalize(part); ok {
+			return norm + "/"
+		}
+	}
+	return ""
+}
+
 // BrowserBaseForWeb 识别本次请求是否来自受信的独立 Web 页面，返回其浏览器基址。
 //
 // 仅两种情况返回 ok=true：

@@ -38,12 +38,6 @@ type duomiBody struct {
 	AspectRatio string `json:"aspect_ratio"`
 	Ratio       string `json:"ratio"`
 	Quality     string `json:"quality"`
-	// MaskURL 是平台蒙版的**唯一**字段名（公网直链），入站与出站同名：适配器不做
-	// 改名，出站报文里出现的也是 mask_url（调用方传什么就看到什么）。
-	//
-	// 入站只认这一个名字：客户端写 `mask` 时它作为「未声明键」被原样透传，
-	// 平台不解释、不改写、不承诺语义。
-	MaskURL string `json:"mask_url"`
 	// ResponseFormat 是 OpenAI 的返回形态（url / b64_json）。
 	//
 	// **平台本地消费**：同步桥据此决定把产物转成 b64 还是直链，必须放进 localOnly、
@@ -111,6 +105,9 @@ type duomiBody struct {
 	// kling / seedance / suno / 同步桥），每处多一个参数就多一个漏传的机会 ——
 	// 漏了不会编译错，只会静默丢字段。
 	raw []byte
+	// maskURL / maskField 由网关按模型能力配置抽取并注入（唯一真相源，不再从 raw 猜别名）。
+	maskURL   string
+	maskField string
 }
 
 // duomiCameraControl 是可灵的运镜参数（image2video / omni 支持）。

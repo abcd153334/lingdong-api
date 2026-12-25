@@ -106,9 +106,15 @@ export interface Capabilities {
 export type Feature = "t2i" | "i2i" | "image_stream" | "image_layer" | "image_group" | "image_web_search" | "image_native" | "t2v" | "i2v" | "first_last" | "ref_audio" | "ref_video" | "video_audio" | "video_native" | "music" | "lyrics";
 
 export interface CapabilitiesImage {
-    aspects:    AspectElement[];
-    counts:     number[];
-    edit:       boolean;
+    aspects:     AspectElement[];
+    counts:      number[];
+    edit:        boolean;
+    editMask?:   boolean;
+    editRegion?: boolean;
+    /**
+     * 透明蒙版在请求体中的字段名（唯一真相源）；默认 mask_url，可由管理台按模型配置。
+     */
+    maskField:  string;
     pixels:     { [key: string]: { [key: string]: string } };
     qualities?: AspectElement[];
     tiers:      AspectElement[];

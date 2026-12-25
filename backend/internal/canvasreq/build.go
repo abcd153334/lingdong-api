@@ -15,6 +15,7 @@ import (
 
 	"go.uber.org/zap"
 
+	"lingdong-api/internal/modelcap"
 	"lingdong-api/internal/modelcontract"
 	"lingdong-api/internal/pkg/logger"
 )
@@ -42,7 +43,7 @@ const (
 // 并记一条告警，避免「校验通过但字段没发出去」的静默丢参。
 func Validate(model modelcontract.ModelElement, shape modelcontract.ShapeID, values map[string]any) []Issue {
 	issues := make([]Issue, 0, 4)
-	if dropped := UnsupportedKeys(model, values); len(dropped) > 0 {
+	if dropped := UnsupportedKeys(model, shape, values); len(dropped) > 0 {
 		warnDropped(model.Model, shape, dropped)
 	}
 	for _, param := range model.Params {
@@ -106,12 +107,29 @@ func BuildBody(model modelcontract.ModelElement, shape modelcontract.ShapeID, va
 			body[param.Target.Name] = placed
 		}
 	}
+	/* 图片蒙版字段由模型能力配置动态决定（唯一真相源），与 TS buildContractBody 直通口径一致。 */
+	if shape == modelcontract.ImageGenerate {
+		maskField := imageMaskFieldOf(model)
+		if value, present := values[maskField]; present && value != nil {
+			if text, ok := value.(string); !ok || strings.TrimSpace(text) != "" {
+				body[maskField] = value
+			}
+		}
+	}
 	body["model"] = model.Model
 	return body, query, nil
 }
 
+// imageMaskFieldOf 读取模型能力配置的蒙版字段（缺省回唯一默认值）。
+func imageMaskFieldOf(model modelcontract.ModelElement) string {
+	if model.Capabilities.Image != nil {
+		return modelcap.NormalizeImageMaskField(model.Capabilities.Image.MaskField)
+	}
+	return modelcap.DefaultImageMaskField
+}
+
 // UnsupportedKeys 返回调用方给了但契约没声明的键（用于日志，不阻断）。
-func UnsupportedKeys(model modelcontract.ModelElement, values map[string]any) []string {
+func UnsupportedKeys(model modelcontract.ModelElement, shape modelcontract.ShapeID, values map[string]any) []string {
 	declared := make(map[string]struct{}, len(model.Params))
 	for _, param := range model.Params {
 		declared[param.Key] = struct{}{}
@@ -119,6 +137,9 @@ func UnsupportedKeys(model modelcontract.ModelElement, values map[string]any) []
 	out := make([]string, 0, 2)
 	for key := range values {
 		if key == "model" {
+			continue
+		}
+		if shape == modelcontract.ImageGenerate && key == imageMaskFieldOf(model) {
 			continue
 		}
 		if _, ok := declared[key]; !ok {

@@ -64,7 +64,7 @@ export interface ModelFieldsResponse {
     label: string
     group: string
     description: string
-    vendorHints?: string[]
+    tip?: string
     levels?: string[]
     fields?: Record<string, Record<string, unknown>>
     off?: Record<string, unknown> | null

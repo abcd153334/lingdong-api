@@ -125,9 +125,11 @@ func suggestImage(m model.Model, facts []BindingFacts, template modelfield.Model
 	aspectValues := append([]string(nil), template.OptionDefaults.Aspects...)
 	counts := suggestCounts(m, template)
 	edit := hasAnyCap(facts, "edit_image") || hasAnyField(facts, "image", "images", "reference_images")
+	editMask := edit && hasAnyField(facts, "mask_url")
 	rules := &modelcap.ImageRules{
-		Edit:  edit,
-		Async: asyncAll(facts, "images/generations"),
+		Edit:     edit,
+		EditMask: &editMask,
+		Async:    asyncAll(facts, "images/generations"),
 		// 兼容旧推断：counts>1 视为组图；ApplyCaps 会在种子期用 Caps 显式覆盖。
 		Group:   len(counts) > 1,
 		Tiers:   suggestStringOptions(tiers),

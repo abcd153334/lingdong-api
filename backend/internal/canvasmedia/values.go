@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"lingdong-api/internal/modelcap"
 	"lingdong-api/internal/modelcontract"
 )
 
@@ -67,11 +68,25 @@ func ImageValues(model modelcontract.ModelElement, req ImageRequest) (map[string
 	if err != nil {
 		return nil, err
 	}
-	return withDefaults(model, map[string]any{
+	maskField := modelcap.DefaultImageMaskField
+	if model.Capabilities.Image != nil {
+		maskField = modelcap.NormalizeImageMaskField(model.Capabilities.Image.MaskField)
+	}
+	out := withDefaults(model, map[string]any{
 		"prompt": req.Prompt, "size": size, "aspect_ratio": req.AspectRatio,
-		"quality": req.Quality, "background": req.Background, "mask_url": req.MaskURL,
+		"quality": req.Quality, "background": req.Background, maskField: req.MaskURL,
 		"n": req.N, "image": req.Images, "response_format": req.ResponseFormat,
-	}, req.Params), nil
+	}, req.Params)
+	/* 与桌面 imageValues 一致：编辑请求（带参考图或蒙版）不得回填契约默认尺寸/比例。 */
+	if req.MaskURL != "" || len(req.Images) > 0 {
+		if strings.TrimSpace(req.Size) == "" {
+			delete(out, "size")
+		}
+		if strings.TrimSpace(req.AspectRatio) == "" {
+			delete(out, "aspect_ratio")
+		}
+	}
+	return out, nil
 }
 
 // VideoValues 逐字对应桌面 `videoValues`：落位只看**提交模式**。

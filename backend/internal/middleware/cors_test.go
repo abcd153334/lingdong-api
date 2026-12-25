@@ -46,7 +46,7 @@ func TestCORSExposesHeadersAndAllowsCrossOrigin(t *testing.T) {
 	req := httptest.NewRequest(http.MethodOptions, "https://api.example.com/api/ping", nil)
 	req.Header.Set("Origin", "https://app.example.com")
 	req.Header.Set("Access-Control-Request-Method", "POST")
-	req.Header.Set("Access-Control-Request-Headers", "Idempotency-Key,X-CSRF-Token")
+	req.Header.Set("Access-Control-Request-Headers", "Idempotency-Key,X-CSRF-Token,X-LD-Auth-Mode")
 	r.ServeHTTP(w, req)
 	if w.Code != http.StatusNoContent {
 		t.Fatalf("预检应 204，实际 %d", w.Code)
@@ -61,7 +61,7 @@ func TestCORSExposesHeadersAndAllowsCrossOrigin(t *testing.T) {
 		t.Fatalf("Bearer 跨域面不应返回 Allow-Credentials，实际 %q", got)
 	}
 	allowHeaders := w.Header().Get("Access-Control-Allow-Headers")
-	for _, want := range []string{"Idempotency-Key", "X-CSRF-Token", "Range", "If-None-Match", "Cache-Control", "Pragma"} {
+	for _, want := range []string{"Idempotency-Key", "X-CSRF-Token", "X-LD-Auth-Mode", "Range", "If-None-Match", "Cache-Control", "Pragma"} {
 		if !strings.Contains(allowHeaders, want) {
 			t.Errorf("Allow-Headers 缺少 %s：%q", want, allowHeaders)
 		}

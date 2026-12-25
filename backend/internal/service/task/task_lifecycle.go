@@ -13,6 +13,7 @@ import (
 
 	"lingdong-api/internal/db"
 	"lingdong-api/internal/model"
+	"lingdong-api/internal/modelcap"
 	"lingdong-api/internal/pkg/logger"
 	"lingdong-api/internal/pkg/mediaprobe"
 	"lingdong-api/internal/pkg/netguard"
@@ -20,6 +21,7 @@ import (
 	"lingdong-api/internal/service/billing"
 	"lingdong-api/internal/service/callio"
 	"lingdong-api/internal/service/channellimit"
+	"lingdong-api/internal/service/contract"
 	"lingdong-api/internal/service/pricing"
 )
 
@@ -329,9 +331,18 @@ func Retry(ctx context.Context, taskID uint64, scope Scope) (*RetryReport, error
 			lastErr = lerr.Error()
 			continue
 		}
-		body := replayedBody(t)
+		// 蒙版持久化唯一来源仍是 submit_body：重试按当前原始规则抽取，并按候选适配器重注字段名。
+		explicitMaskField := contract.ExplicitImageMaskField(db.DB, t.Model)
+		body, maskURL, maskErr := relay.ExtractMask(replayedBody(t), explicitMaskField)
+		if maskErr != nil {
+			msg := maskErr.Error()
+			releaseFrozen(ctx, t, 400, msg)
+			_ = revertRetry(ctx, t.ID, msg)
+			return nil, fmt.Errorf("%w：%s", ErrInvalidParam, msg)
+		}
 		submitReq := &relay.TaskSubmitRequest{
 			UpstreamModel: cand.UpstreamModel, ModelID: t.Model, Body: body, Kind: kind,
+			MaskURL: maskURL, MaskField: modelcap.ResolveImageMaskField(explicitMaskField, cand.AdapterID),
 			// 时长必须与首次提交同口径地显式告知适配器：原文里的 seconds 是客户端写的，
 			// 而「用户没写秒数」的两种分支（智能时长 -1 / 不下发）原文里根本没有。
 			AutoDuration: p.SecondsAuto && allowsAuto,

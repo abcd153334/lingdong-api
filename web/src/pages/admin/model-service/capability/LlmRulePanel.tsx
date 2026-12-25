@@ -9,16 +9,18 @@ import { Textarea } from '@/components/common/Textarea'
 
 import type { ModelFieldsResponse } from '../contract/api'
 import { CapSection } from './CapSection'
-import { REASONING_LEVELS, type CapabilityRules, type LlmRules, type ReasoningRules } from './rules'
+import type { CapabilityRules, LlmRules, ReasoningRules } from './rules'
 
 export function LlmRulePanel({
   rules,
   presets,
+  reasoningLevels,
   onChange,
   disabled,
 }: {
   rules: CapabilityRules
   presets: NonNullable<ModelFieldsResponse['reasoningPresets']>
+  reasoningLevels: Array<[string, string]>
   onChange: (rules: CapabilityRules) => void
   disabled?: boolean
 }) {
@@ -58,13 +60,18 @@ export function LlmRulePanel({
 
   const levels = reasoning?.levels ?? []
   const selected = new Set(levels)
-  // 已有档位里可能有 REASONING_LEVELS 之外的取值：一并渲染，避免"看不见但还存着"。
+  // 已有档位里可能有目录之外的取值：一并渲染，避免"看不见但还存着"。
   const levelOptions = [
-    ...REASONING_LEVELS,
+    ...reasoningLevels,
     ...levels
-      .filter(level => !REASONING_LEVELS.some(([value]) => value === level))
+      .filter(level => !reasoningLevels.some(([value]) => value === level))
       .map(level => [level, level] as [string, string]),
   ]
+  const unknownPreset =
+    reasoning?.preset && reasoning.preset !== 'none' && !presets.some(preset => preset.id === reasoning.preset)
+      ? reasoning.preset
+      : ''
+  const selectedPreset = presets.find(preset => preset.id === reasoning?.preset)
 
   return (
     <>
@@ -74,6 +81,9 @@ export function LlmRulePanel({
             <Select
               value={reasoning?.preset ?? ''}
               items={[
+                ...(unknownPreset
+                  ? [[unknownPreset, '未匹配（需重新选择）'] as [string, string]]
+                  : []),
                 ['none', '不声明思考'],
                 ...presets
                   .filter(preset => preset.id !== 'none')
@@ -82,6 +92,7 @@ export function LlmRulePanel({
               disabled={disabled}
               onChange={e => applyPreset(e.target.value)}
             />
+            {selectedPreset?.tip ? <div className="cap-empty">{selectedPreset.tip}</div> : null}
           </Field>
           {reasoning ? (
             <>
@@ -123,7 +134,10 @@ export function LlmRulePanel({
               <Field label="默认档位">
                 <Select
                   value={reasoning.default ?? ''}
-                  items={levels.map(level => [level, level] as [string, string])}
+                  items={levels.map(level => {
+                    const label = levelOptions.find(([value]) => value === level)?.[1] ?? level
+                    return [level, label] as [string, string]
+                  })}
                   disabled={disabled || levels.length === 0}
                   onChange={e => patchReasoning({ default: e.target.value })}
                 />

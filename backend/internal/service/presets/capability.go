@@ -27,6 +27,14 @@ func applyPresetCapability(rules *modelcap.Rules, cap *presetCapability) {
 		if cap.Async != nil {
 			rules.Image.Async = *cap.Async
 		}
+		if cap.EditMask != nil {
+			v := *cap.EditMask
+			rules.Image.EditMask = &v
+		}
+		if cap.EditRegion != nil {
+			v := *cap.EditRegion
+			rules.Image.EditRegion = &v
+		}
 		if len(cap.Counts) > 0 {
 			rules.Image.Counts = append([]int64(nil), cap.Counts...)
 		}
@@ -84,7 +92,8 @@ func applyPresetCapability(rules *modelcap.Rules, cap *presetCapability) {
 
 // mergePresetCapability 把后写入组的覆盖项合并进既有规则（跨组共享模型使用）。
 //
-// 规则：参考素材 / 画幅 / 像素 / 时长**只补空**，布尔能力取并集，质量档追加缺失项。
+// 规则：参考素材 / 画幅 / 像素 / 时长**只补空**，蒙版协议仅在未声明（nil）时补齐（含显式 false），
+// 其余布尔能力取并集，质量档追加缺失项。预设不写 rules.Image.MaskField（留空由出站按候选适配器解析）。
 // 先写入的组决定冲突项（与价目「先写入者生效」一致）；后写入组仍能补齐前者没声明的
 // 能力（例如 Grsai 给多米共用的 GPT Image 模型补质量档）。
 func mergePresetCapability(rules *modelcap.Rules, cap *presetCapability) {
@@ -106,6 +115,14 @@ func mergePresetCapability(rules *modelcap.Rules, cap *presetCapability) {
 		}
 		if cap.Async != nil && *cap.Async {
 			rules.Image.Async = true
+		}
+		if cap.EditMask != nil && rules.Image.EditMask == nil {
+			v := *cap.EditMask
+			rules.Image.EditMask = &v
+		}
+		if cap.EditRegion != nil && rules.Image.EditRegion == nil {
+			v := *cap.EditRegion
+			rules.Image.EditRegion = &v
 		}
 		if len(cap.Counts) > 0 && len(rules.Image.Counts) == 0 {
 			rules.Image.Counts = append([]int64(nil), cap.Counts...)

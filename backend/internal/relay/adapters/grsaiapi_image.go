@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"lingdong-api/internal/apidoc"
+	"lingdong-api/internal/modelcap"
 	"lingdong-api/internal/pkg/syncwait"
 	"lingdong-api/internal/pkg/taskstate"
 	"lingdong-api/internal/relay"
@@ -184,25 +185,18 @@ func grsaiImageURLs(body *grsaiBody) ([]string, error) {
 	return out, nil
 }
 
-// grsaiMaskOf 返回本次出站要用的蒙版直链（平台字段名恒为 `mask_url`）。
-//
-// 入站存在两个写法：正式的 `mask_url`，以及按官方 SDK 惯性写下的 `mask`。
-// 两者归一成同一个值，出站**只发 mask_url**：调用方在出站报文里看到的永远是自己写的
-// 那个平台字段，不会凭空多出一个 mask。
-func grsaiMaskOf(body *grsaiBody) (string, error) {
-	if v := strings.TrimSpace(body.MaskURL); v != "" {
-		return grsaiPublicURL(v, "mask_url")
+// grsaiMaskOf 返回本次出站的蒙版直链与字段名（留空跟随 Grsai 默认 mask，非空按显式配置）。
+func grsaiMaskOf(body *grsaiBody) (mask string, field string, err error) {
+	field = modelcap.ResolveImageMaskField(body.maskField, "grsai")
+	raw := strings.TrimSpace(body.maskURL)
+	if raw == "" {
+		return "", field, nil
 	}
-	if raw := grsaiRawOf(body.raw, "mask"); !isJSONAbsent(raw) {
-		var s string
-		if err := json.Unmarshal(raw, &s); err != nil {
-			return "", &relay.CallerParamError{Msg: "mask 必须是字符串（公网直链）"}
-		}
-		if strings.TrimSpace(s) != "" {
-			return grsaiPublicURL(s, "mask")
-		}
+	u, uerr := grsaiPublicURL(raw, field)
+	if uerr != nil {
+		return "", field, uerr
 	}
-	return "", nil
+	return u, field, nil
 }
 
 // grsaiBuildImagePayload 把平台请求体重建成上游图像报文（白名单 + 原生键透传）。
@@ -236,15 +230,15 @@ func grsaiBuildImagePayload(body *grsaiBody, upstream string, im billing.ImageSi
 	if len(urls) > 0 {
 		payload["images"] = urls
 	}
-	mask, err := grsaiMaskOf(body)
+	mask, maskField, err := grsaiMaskOf(body)
 	if err != nil {
 		return nil, err
 	}
 	if mask != "" {
-		payload["mask_url"] = mask
+		payload[maskField] = mask
 	}
 
-	relay.ForwardUnmapped(payload, body.raw, grsaiImageLocalOnly...)
+	relay.ForwardUnmapped(payload, body.raw, append(grsaiImageLocalOnly, maskField)...)
 	return payload, nil
 }
 
@@ -283,15 +277,15 @@ func grsaiBuildNanoImagePayload(body *grsaiBody, upstream string, im billing.Ima
 	if len(urls) > 0 {
 		payload["images"] = urls
 	}
-	mask, err := grsaiMaskOf(body)
+	mask, maskField, err := grsaiMaskOf(body)
 	if err != nil {
 		return nil, err
 	}
 	if mask != "" {
-		return nil, &relay.CallerParamError{Msg: "Nano Banana 系列不支持蒙版（mask_url / mask）"}
+		return nil, &relay.CallerParamError{Msg: "Nano Banana 系列不支持透明蒙版编辑"}
 	}
 
-	relay.ForwardUnmapped(payload, body.raw, grsaiImageLocalOnly...)
+	relay.ForwardUnmapped(payload, body.raw, append(grsaiImageLocalOnly, maskField)...)
 	return payload, nil
 }
 
@@ -340,6 +334,8 @@ func grsaiForwardImage(ctx context.Context, cfg *relay.ChannelConfig, req *relay
 		return nil, &relay.CallerParamError{Msg: "请求体不是合法的 JSON 对象"}
 	}
 	in.raw = req.Body
+	in.maskURL = strings.TrimSpace(req.MaskURL)
+	in.maskField = req.MaskField
 
 	profile, modelID, err := grsaiResolveProfile(opts, req.ModelID, in.Model)
 	if err != nil {

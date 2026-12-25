@@ -231,11 +231,13 @@ func releaseTouch(id uint64) {
 	touchMu.Unlock()
 }
 
-// Touch 节流地续期 last_seen_at 与 expires_at。
+// Touch 节流地更新 last_seen_at。
 //
-// 续期是滑动窗口：剩余有效期不足一半时才把 expires_at 推到 now+absolute_ttl，
-// 避免每个请求都改过期时间（那会让「绝对有效期」失去意义）。
+// 绝对有效期是硬上限：这里只推进空闲窗口，不再修改 expires_at。
 func (s *Service) Touch(ctx context.Context, row *model.UserSession) {
+	if row == nil || row.ID == 0 {
+		return
+	}
 	pol := authcfg.Session()
 	now := time.Now()
 	if !claimTouch(row.ID, now, pol.TouchInterval) {
@@ -245,13 +247,35 @@ func (s *Service) Touch(ctx context.Context, row *model.UserSession) {
 	// 条件写：影响 0 行是正常情况（另一实例刚写过）。
 	err := s.gdb.WithContext(ctx).Exec(`
 		UPDATE user_sessions
-		SET last_seen_at = ?, expires_at = CASE WHEN expires_at < ? THEN ? ELSE expires_at END
+		SET last_seen_at = ?
 		WHERE id = ? AND revoked_at IS NULL AND last_seen_at < ?`,
-		now, now.Add(pol.AbsoluteTTL/2), now.Add(pol.AbsoluteTTL), row.ID, now.Add(-pol.TouchInterval)).Error
+		now, row.ID, now.Add(-pol.TouchInterval)).Error
 	if err != nil {
 		// 续期失败不影响本次请求（会话本身仍有效），下次再试。
 		releaseTouch(row.ID)
+		return
 	}
+	row.LastSeenAt = now
+}
+
+// RemainingTTL 返回会话绝对过期剩余秒数；已过期/非法返回 0。
+func RemainingTTL(row *model.UserSession) int {
+	if row == nil || row.ExpiresAt.IsZero() {
+		return 0
+	}
+	left := int(time.Until(row.ExpiresAt).Seconds())
+	if left < 0 {
+		return 0
+	}
+	return left
+}
+
+// IdleExpiresAt 返回当前会话的空闲截止时间（使用会话行最近一次 last_seen_at）。
+func IdleExpiresAt(row *model.UserSession) time.Time {
+	if row == nil || row.LastSeenAt.IsZero() {
+		return time.Time{}
+	}
+	return row.LastSeenAt.Add(authcfg.Session().IdleTTL)
 }
 
 // Revoke 撤销单条会话（幂等：已撤销的不再改写原因）。

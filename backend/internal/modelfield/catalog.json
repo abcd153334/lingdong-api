@@ -54,6 +54,9 @@
     "modalities": {
       "image": [
         "image.edit",
+        "image.editMask",
+        "image.editRegion",
+        "image.maskField",
         "image.tiers",
         "image.aspects",
         "image.pixels",
@@ -134,6 +137,27 @@
         "control": "switch",
         "group": "image.spec",
         "help": "开 = 参考图走编辑端点。"
+      },
+      "image.editMask": {
+        "label": "透明蒙版编辑",
+        "control": "switch",
+        "group": "image.spec",
+        "dependsOn": "image.edit",
+        "help": "开 = 支持透明蒙版编辑（透明=可修改区域）。"
+      },
+      "image.editRegion": {
+        "label": "坐标区域编辑",
+        "control": "switch",
+        "group": "image.spec",
+        "dependsOn": "image.edit",
+        "help": "开 = 支持 bbox 坐标提示词编辑。"
+      },
+      "image.maskField": {
+        "label": "蒙版字段",
+        "control": "text",
+        "group": "image.spec",
+        "default": "mask_url",
+        "help": "上游请求体的透明蒙版字段名；留空按适配器默认（Grsai 与原生 OpenAI multipart 用 mask，其余用 mask_url），填写后统一指定。"
       },
       "image.tiers": {
         "label": "分辨率档",
@@ -460,23 +484,353 @@
   },
   "reasoningPresets": [
     {
-      "id": "effort",
-      "label": "推理强度（OpenAI 兼容）",
-      "group": "通用",
-      "description": "按强度告诉上游想多久",
-      "vendorHints": [
-        "openai",
-        "gpt",
-        "grok",
-        "gemini",
-        "mistral"
+      "id": "effort-5",
+      "label": "五档推理强度（不可关闭）",
+      "group": "通用推理强度（reasoning_effort）",
+      "description": "顶层 reasoning_effort 五档，模型始终思考、不提供关闭",
+      "levels": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
       ],
+      "fields": {
+        "low": {
+          "reasoning_effort": "low"
+        },
+        "medium": {
+          "reasoning_effort": "medium"
+        },
+        "high": {
+          "reasoning_effort": "high"
+        },
+        "xhigh": {
+          "reasoning_effort": "xhigh"
+        },
+        "max": {
+          "reasoning_effort": "max"
+        }
+      },
+      "off": null,
+      "target": "top",
+      "defaultLevel": "medium",
+      "defaultEnabled": true,
+      "toggleOnly": false,
+      "tip": "适用：GPT-6.2 Sol / 6.3 Astra / 6.1 Sol、Kimi K3.2、MiniMax M4 / M3.1、Step 5。始终思考，不可关闭。"
+    },
+    {
+      "id": "effort-5-off",
+      "label": "五档推理强度（可关闭）",
+      "group": "通用推理强度（reasoning_effort）",
+      "description": "顶层 reasoning_effort 五档，关闭时发 none",
+      "levels": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "fields": {
+        "low": {
+          "reasoning_effort": "low"
+        },
+        "medium": {
+          "reasoning_effort": "medium"
+        },
+        "high": {
+          "reasoning_effort": "high"
+        },
+        "xhigh": {
+          "reasoning_effort": "xhigh"
+        },
+        "max": {
+          "reasoning_effort": "max"
+        }
+      },
+      "off": {
+        "reasoning_effort": "none"
+      },
+      "target": "top",
+      "defaultLevel": "medium",
+      "defaultEnabled": true,
+      "toggleOnly": false,
+      "tip": "适用：GPT-6 Luna、GPT-6.1 Terra。五档强度，可用 reasoning_effort:none 关闭思考。"
+    },
+    {
+      "id": "effort-3-low-high-max",
+      "label": "低/高/极限三档（不可关闭）",
+      "group": "通用推理强度（reasoning_effort）",
+      "description": "顶层 reasoning_effort 仅低/高/极限三档，不可关闭",
+      "levels": [
+        "low",
+        "high",
+        "max"
+      ],
+      "fields": {
+        "low": {
+          "reasoning_effort": "low"
+        },
+        "high": {
+          "reasoning_effort": "high"
+        },
+        "max": {
+          "reasoning_effort": "max"
+        }
+      },
+      "off": null,
+      "target": "top",
+      "defaultLevel": "max",
+      "defaultEnabled": true,
+      "toggleOnly": false,
+      "tip": "适用：Kimi K3 / K3.1 Pro（含 Highspeed）。低/高/极限三档，始终思考。"
+    },
+    {
+      "id": "effort-2-high-max",
+      "label": "高/极限两档（不可关闭）",
+      "group": "通用推理强度（reasoning_effort）",
+      "description": "顶层 reasoning_effort 仅高/极限两档，不可关闭",
+      "levels": [
+        "high",
+        "max"
+      ],
+      "fields": {
+        "high": {
+          "reasoning_effort": "high"
+        },
+        "max": {
+          "reasoning_effort": "max"
+        }
+      },
+      "off": null,
+      "target": "top",
+      "defaultLevel": "high",
+      "defaultEnabled": true,
+      "toggleOnly": false,
+      "tip": "适用：百度 ERNIE 5.0。仅高/极限两档，不可关闭。"
+    },
+    {
+      "id": "effort-3-low-medium-high",
+      "label": "低/中/高三档（不可关闭）",
+      "group": "通用推理强度（reasoning_effort）",
+      "description": "顶层 reasoning_effort 低/中/高三档，不可关闭",
+      "levels": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "fields": {
+        "low": {
+          "reasoning_effort": "low"
+        },
+        "medium": {
+          "reasoning_effort": "medium"
+        },
+        "high": {
+          "reasoning_effort": "high"
+        }
+      },
+      "off": null,
+      "target": "top",
+      "defaultLevel": "high",
+      "defaultEnabled": true,
+      "toggleOnly": false,
+      "tip": "适用：Mistral Large 4、Step 5 Preview / Step 3.7 Flash、Gemini 4 Argon / 3.8 Flash / 3.1 Pro Preview / 2.5 Pro（OpenAI 兼容）。低/中/高三档。"
+    },
+    {
+      "id": "effort-2-low-high",
+      "label": "低/高两档（不可关闭）",
+      "group": "通用推理强度（reasoning_effort）",
+      "description": "顶层 reasoning_effort 仅低/高两档，不可关闭",
+      "levels": [
+        "low",
+        "high"
+      ],
+      "fields": {
+        "low": {
+          "reasoning_effort": "low"
+        },
+        "high": {
+          "reasoning_effort": "high"
+        }
+      },
+      "off": null,
+      "target": "top",
+      "defaultLevel": "high",
+      "defaultEnabled": true,
+      "toggleOnly": false,
+      "tip": "适用：StepFun step-3.5-flash-2603。仅低/高两档，不可关闭。"
+    },
+    {
+      "id": "effort-3-low-high-max-off",
+      "label": "低/高/极限三档（可关闭）",
+      "group": "通用推理强度（reasoning_effort）",
+      "description": "顶层 reasoning_effort 低/高/极限三档，关闭时发 none",
+      "levels": [
+        "low",
+        "high",
+        "max"
+      ],
+      "fields": {
+        "low": {
+          "reasoning_effort": "low"
+        },
+        "high": {
+          "reasoning_effort": "high"
+        },
+        "max": {
+          "reasoning_effort": "max"
+        }
+      },
+      "off": {
+        "reasoning_effort": "none"
+      },
+      "target": "top",
+      "defaultLevel": "high",
+      "defaultEnabled": true,
+      "toggleOnly": false,
+      "tip": "适用：StepFun 网关版 DeepSeek V4.1 Flash。低/高/极限三档，可用 reasoning_effort:none 关闭。"
+    },
+    {
+      "id": "effort-4-grok",
+      "label": "Grok 四档（不可关闭）",
+      "group": "通用推理强度（reasoning_effort）",
+      "description": "Grok 顶层 reasoning_effort 四档，不可关闭",
+      "levels": [
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      "fields": {
+        "low": {
+          "reasoning_effort": "low"
+        },
+        "medium": {
+          "reasoning_effort": "medium"
+        },
+        "high": {
+          "reasoning_effort": "high"
+        },
+        "xhigh": {
+          "reasoning_effort": "xhigh"
+        }
+      },
+      "off": null,
+      "target": "top",
+      "defaultLevel": "high",
+      "defaultEnabled": true,
+      "toggleOnly": false,
+      "tip": "适用：Grok 4.6 / 4.7。低/中/高/极高四档，始终推理不可关闭。"
+    },
+    {
+      "id": "effort-3-grok-legacy",
+      "label": "Grok 旧代际三档（可关闭）",
+      "group": "通用推理强度（reasoning_effort）",
+      "description": "Grok 旧代际低/中/高三档，关闭时发 none",
+      "levels": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "fields": {
+        "low": {
+          "reasoning_effort": "low"
+        },
+        "medium": {
+          "reasoning_effort": "medium"
+        },
+        "high": {
+          "reasoning_effort": "high"
+        }
+      },
+      "off": {
+        "reasoning_effort": "none"
+      },
+      "target": "top",
+      "defaultLevel": "low",
+      "defaultEnabled": true,
+      "toggleOnly": false,
+      "tip": "适用：Grok 4.3 / grok-4-0709 / grok-3-mini。低/中/高三档，可用 none 关闭。"
+    },
+    {
+      "id": "qwen-3-8-effort",
+      "label": "Qwen3.8 三档（可关闭）",
+      "group": "通用推理强度（reasoning_effort）",
+      "description": "Qwen3.8 开启思考 + 低/中/极高，关闭用 enable_thinking:false",
+      "levels": [
+        "low",
+        "medium",
+        "xhigh"
+      ],
+      "fields": {
+        "low": {
+          "enable_thinking": true,
+          "reasoning_effort": "low"
+        },
+        "medium": {
+          "enable_thinking": true,
+          "reasoning_effort": "medium"
+        },
+        "xhigh": {
+          "enable_thinking": true,
+          "reasoning_effort": "xhigh"
+        }
+      },
+      "off": {
+        "enable_thinking": false
+      },
+      "target": "top",
+      "defaultLevel": "xhigh",
+      "defaultEnabled": true,
+      "toggleOnly": false,
+      "tip": "适用：Qwen3.8 Max / Flash。低/中/极高，关闭用 enable_thinking:false。"
+    },
+    {
+      "id": "qwen-4-effort",
+      "label": "Qwen4 三档（可关闭）",
+      "group": "通用推理强度（reasoning_effort）",
+      "description": "Qwen4 开启思考 + 低/高/极限，关闭用 enable_thinking:false",
+      "levels": [
+        "low",
+        "high",
+        "max"
+      ],
+      "fields": {
+        "low": {
+          "enable_thinking": true,
+          "reasoning_effort": "low"
+        },
+        "high": {
+          "enable_thinking": true,
+          "reasoning_effort": "high"
+        },
+        "max": {
+          "enable_thinking": true,
+          "reasoning_effort": "max"
+        }
+      },
+      "off": {
+        "enable_thinking": false
+      },
+      "target": "top",
+      "defaultLevel": "high",
+      "defaultEnabled": true,
+      "toggleOnly": false,
+      "tip": "适用：Qwen4-Max / Qwen4-35B-A3B。低/高/极限，关闭用 enable_thinking:false。"
+    },
+    {
+      "id": "qwen-omni-effort",
+      "label": "Qwen-Omni 六档（可关闭）",
+      "group": "通用推理强度（reasoning_effort）",
+      "description": "Qwen-Omni 顶层 reasoning_effort 六档，关闭时发 none",
       "levels": [
         "minimal",
         "low",
         "medium",
         "high",
-        "xhigh"
+        "xhigh",
+        "max"
       ],
       "fields": {
         "minimal": {
@@ -493,70 +847,89 @@
         },
         "xhigh": {
           "reasoning_effort": "xhigh"
+        },
+        "max": {
+          "reasoning_effort": "max"
         }
       },
       "off": {
         "reasoning_effort": "none"
       },
       "target": "top",
-      "defaultLevel": "medium",
+      "defaultLevel": "xhigh",
       "defaultEnabled": true,
-      "toggleOnly": false
+      "toggleOnly": false,
+      "tip": "适用：Qwen3.8-Omni-Flash。六档强度，关闭用 reasoning_effort:none。"
     },
     {
-      "id": "nested-reasoning",
-      "label": "嵌套推理强度（OpenRouter/Responses）",
-      "group": "通用",
-      "description": "把强度放进 reasoning.effort 嵌套对象",
-      "vendorHints": [
-        "openrouter"
-      ],
+      "id": "qwen-deepseek-effort",
+      "label": "百炼 DeepSeek 两档（可关闭）",
+      "group": "通用推理强度（reasoning_effort）",
+      "description": "百炼直供 DeepSeek 开启思考 + 高/极限，关闭用 enable_thinking:false",
       "levels": [
-        "low",
-        "medium",
-        "high"
+        "high",
+        "max"
       ],
       "fields": {
-        "low": {
-          "reasoning": {
-            "effort": "low"
-          }
-        },
-        "medium": {
-          "reasoning": {
-            "effort": "medium"
-          }
-        },
         "high": {
-          "reasoning": {
-            "effort": "high"
-          }
+          "enable_thinking": true,
+          "reasoning_effort": "high"
+        },
+        "max": {
+          "enable_thinking": true,
+          "reasoning_effort": "max"
         }
       },
       "off": {
-        "reasoning": {
-          "enabled": false
+        "enable_thinking": false
+      },
+      "target": "top",
+      "defaultLevel": "high",
+      "defaultEnabled": true,
+      "toggleOnly": false,
+      "tip": "适用：阿里百炼 DeepSeek V4 Pro / Flash。高/极限，关闭用 enable_thinking:false。"
+    },
+    {
+      "id": "thinking-effort-2",
+      "label": "思考开关 + 高/极限两档",
+      "group": "思考开关 + 强度（thinking.type）",
+      "description": "thinking.type 开关 + reasoning_effort 高/极限",
+      "levels": [
+        "high",
+        "max"
+      ],
+      "fields": {
+        "high": {
+          "thinking": {
+            "type": "enabled"
+          },
+          "reasoning_effort": "high"
+        },
+        "max": {
+          "thinking": {
+            "type": "enabled"
+          },
+          "reasoning_effort": "max"
+        }
+      },
+      "off": {
+        "thinking": {
+          "type": "disabled"
         }
       },
       "target": "top",
-      "defaultLevel": "medium",
+      "defaultLevel": "high",
       "defaultEnabled": true,
-      "toggleOnly": false
+      "toggleOnly": false,
+      "tip": "适用：DeepSeek V4 Pro / V4 Flash、GLM-5.2。thinking.type 开关 + 高/极限，可关闭。"
     },
     {
-      "id": "thinking-effort",
-      "label": "思考开关 + 强度",
-      "group": "思考开关",
-      "description": "先开思考，再选强度；关闭时发 disabled",
-      "vendorHints": [
-        "deepseek",
-        "glm",
-        "doubao",
-        "mimo"
-      ],
+      "id": "thinking-effort-3",
+      "label": "思考开关 + 低/高/极限（可关闭）",
+      "group": "思考开关 + 强度（thinking.type）",
+      "description": "thinking.type 开关 + reasoning_effort 低/高/极限，可关闭",
       "levels": [
         "low",
-        "medium",
         "high",
         "max"
       ],
@@ -566,12 +939,6 @@
             "type": "enabled"
           },
           "reasoning_effort": "low"
-        },
-        "medium": {
-          "thinking": {
-            "type": "enabled"
-          },
-          "reasoning_effort": "medium"
         },
         "high": {
           "thinking": {
@@ -594,17 +961,92 @@
       "target": "top",
       "defaultLevel": "high",
       "defaultEnabled": true,
-      "toggleOnly": false
+      "toggleOnly": false,
+      "tip": "适用：DeepSeek V4.1 Flash、豆包 Seed 2.2 Turbo。thinking.type 开关 + 低/高/极限。"
     },
     {
-      "id": "thinking-switch",
-      "label": "思考开关（固定档）",
-      "group": "思考开关",
-      "description": "只有开/关，没有中间档",
-      "vendorHints": [
-        "kimi",
-        "glm"
+      "id": "thinking-effort-3-forced",
+      "label": "思考开关 + 低/高/极限（强制）",
+      "group": "思考开关 + 强度（thinking.type）",
+      "description": "thinking.type 开关 + reasoning_effort 低/高/极限，强制思考不可关闭",
+      "levels": [
+        "low",
+        "high",
+        "max"
       ],
+      "fields": {
+        "low": {
+          "thinking": {
+            "type": "enabled"
+          },
+          "reasoning_effort": "low"
+        },
+        "high": {
+          "thinking": {
+            "type": "enabled"
+          },
+          "reasoning_effort": "high"
+        },
+        "max": {
+          "thinking": {
+            "type": "enabled"
+          },
+          "reasoning_effort": "max"
+        }
+      },
+      "off": null,
+      "target": "top",
+      "defaultLevel": "max",
+      "defaultEnabled": true,
+      "toggleOnly": false,
+      "tip": "适用：GLM-5.4 / 5.3 / 5.3-Flash / 5.3-FlashX。强制思考，低/高/极限三档。"
+    },
+    {
+      "id": "thinking-effort-3-lmh",
+      "label": "思考开关 + 低/中/高三档",
+      "group": "思考开关 + 强度（thinking.type）",
+      "description": "thinking.type 开关 + reasoning_effort 低/中/高，可关闭",
+      "levels": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "fields": {
+        "low": {
+          "thinking": {
+            "type": "enabled"
+          },
+          "reasoning_effort": "low"
+        },
+        "medium": {
+          "thinking": {
+            "type": "enabled"
+          },
+          "reasoning_effort": "medium"
+        },
+        "high": {
+          "thinking": {
+            "type": "enabled"
+          },
+          "reasoning_effort": "high"
+        }
+      },
+      "off": {
+        "thinking": {
+          "type": "disabled"
+        }
+      },
+      "target": "top",
+      "defaultLevel": "high",
+      "defaultEnabled": true,
+      "toggleOnly": false,
+      "tip": "适用：豆包 Seed 2.1 Pro / Lite / Turbo、Seed Evolving、Seed 2.0 Lite。低/中/高三档，可关闭。"
+    },
+    {
+      "id": "switch-thinking",
+      "label": "仅思考开关（可关闭）",
+      "group": "仅思考开关",
+      "description": "只有 thinking.type 开/关，没有强度档",
       "levels": [
         "medium"
       ],
@@ -623,16 +1065,36 @@
       "target": "top",
       "defaultLevel": "medium",
       "defaultEnabled": true,
-      "toggleOnly": true
+      "toggleOnly": true,
+      "tip": "适用：GLM-5 / 5-Turbo / 5.1 / 4.6。只有 thinking.type 开/关，没有强度档。"
     },
     {
-      "id": "thinking-adaptive",
-      "label": "自适应思考开关",
-      "group": "思考开关",
-      "description": "由上游自己决定思考深度",
-      "vendorHints": [
-        "minimax"
+      "id": "switch-thinking-forced",
+      "label": "仅思考开关（强制开启）",
+      "group": "仅思考开关",
+      "description": "只有 thinking.type 开启，强制思考不可关闭",
+      "levels": [
+        "medium"
       ],
+      "fields": {
+        "medium": {
+          "thinking": {
+            "type": "enabled"
+          }
+        }
+      },
+      "off": null,
+      "target": "top",
+      "defaultLevel": "medium",
+      "defaultEnabled": true,
+      "toggleOnly": true,
+      "tip": "适用：GLM-4.7。强制开启思考，无强度档、不可关闭。"
+    },
+    {
+      "id": "switch-adaptive",
+      "label": "自适应思考开关（可关闭）",
+      "group": "仅思考开关",
+      "description": "由上游自适应决定思考深度，可关闭",
       "levels": [
         "medium"
       ],
@@ -651,16 +1113,14 @@
       "target": "top",
       "defaultLevel": "medium",
       "defaultEnabled": true,
-      "toggleOnly": true
+      "toggleOnly": true,
+      "tip": "适用：MiniMax-M3。由上游自适应决定思考深度，可关闭。"
     },
     {
-      "id": "qwen-switch",
-      "label": "Qwen 思考开关",
-      "group": "思考开关",
-      "description": "只开关思考，没有强度档",
-      "vendorHints": [
-        "qwen"
-      ],
+      "id": "switch-qwen",
+      "label": "Qwen 思考开关（可关闭）",
+      "group": "仅思考开关",
+      "description": "只有 enable_thinking 开/关，没有强度档",
       "levels": [
         "medium"
       ],
@@ -675,17 +1135,79 @@
       "target": "top",
       "defaultLevel": "medium",
       "defaultEnabled": true,
-      "toggleOnly": true
+      "toggleOnly": true,
+      "tip": "适用：Qwen3.7 / 3.6 / 3.5 / 3 系列、Qwen-Plus / Flash。只有 enable_thinking 开/关。"
+    },
+    {
+      "id": "switch-qwen-forced",
+      "label": "Qwen 思考开关（强制开启）",
+      "group": "仅思考开关",
+      "description": "只有 enable_thinking 开启，强制思考不可关闭",
+      "levels": [
+        "medium"
+      ],
+      "fields": {
+        "medium": {
+          "enable_thinking": true
+        }
+      },
+      "off": null,
+      "target": "top",
+      "defaultLevel": "medium",
+      "defaultEnabled": true,
+      "toggleOnly": true,
+      "tip": "适用：Qwen3.7-Max-Preview、Qwen3.8-2.4T-A95B。强制开启思考，不可关闭。"
+    },
+    {
+      "id": "switch-hunyuan",
+      "label": "混元推理深度（high / no_think）",
+      "group": "特殊协议",
+      "description": "混元顶层 reasoning_effort 固定 high，关闭用 no_think",
+      "levels": [
+        "high"
+      ],
+      "fields": {
+        "high": {
+          "reasoning_effort": "high"
+        }
+      },
+      "off": {
+        "reasoning_effort": "no_think"
+      },
+      "target": "top",
+      "defaultLevel": "high",
+      "defaultEnabled": true,
+      "toggleOnly": true,
+      "tip": "适用：腾讯混元 Hy4 / Hy4-Flash / Hy4-Preview / Hy3。固定 high，关闭用 no_think。"
+    },
+    {
+      "id": "switch-ernie-fixed",
+      "label": "文心固定 high（不可调）",
+      "group": "特殊协议",
+      "description": "文心固定开启思考 + reasoning_effort=high，不可调不可关",
+      "levels": [
+        "high"
+      ],
+      "fields": {
+        "high": {
+          "thinking": {
+            "type": "enabled"
+          },
+          "reasoning_effort": "high"
+        }
+      },
+      "off": null,
+      "target": "top",
+      "defaultLevel": "high",
+      "defaultEnabled": true,
+      "toggleOnly": true,
+      "tip": "适用：ERNIE 5.5 Flash Preview。固定开启思考 + high，不可调、不可关闭。"
     },
     {
       "id": "anthropic-adaptive",
-      "label": "Claude 自适应思考（4.6+）",
-      "group": "Anthropic",
-      "description": "Claude 4.6+：自适应思考 + 强度",
-      "vendorHints": [
-        "claude",
-        "anthropic"
-      ],
+      "label": "Claude 自适应思考（可关闭）",
+      "group": "Claude（Anthropic）",
+      "description": "Claude 自适应思考 + output_config.effort，可关闭",
       "levels": [
         "low",
         "medium",
@@ -743,21 +1265,905 @@
       "target": "top",
       "defaultLevel": "high",
       "defaultEnabled": true,
-      "toggleOnly": false
+      "toggleOnly": false,
+      "tip": "适用：Claude Opus 4.7 / 4.8、Sonnet 5 等自适应代际。五档 effort，可关闭（4.7/4.8 默认关）。"
+    },
+    {
+      "id": "anthropic-adaptive-4",
+      "label": "Claude 4.6 自适应四档（可关闭）",
+      "group": "Claude（Anthropic）",
+      "description": "Claude 4.6 自适应思考 + output_config.effort 四档，可关闭",
+      "levels": [
+        "low",
+        "medium",
+        "high",
+        "max"
+      ],
+      "fields": {
+        "low": {
+          "thinking": {
+            "type": "adaptive"
+          },
+          "output_config": {
+            "effort": "low"
+          }
+        },
+        "medium": {
+          "thinking": {
+            "type": "adaptive"
+          },
+          "output_config": {
+            "effort": "medium"
+          }
+        },
+        "high": {
+          "thinking": {
+            "type": "adaptive"
+          },
+          "output_config": {
+            "effort": "high"
+          }
+        },
+        "max": {
+          "thinking": {
+            "type": "adaptive"
+          },
+          "output_config": {
+            "effort": "max"
+          }
+        }
+      },
+      "off": {
+        "thinking": {
+          "type": "disabled"
+        }
+      },
+      "target": "top",
+      "defaultLevel": "high",
+      "defaultEnabled": true,
+      "toggleOnly": false,
+      "tip": "适用：Claude Opus 4.6、Sonnet 4.6。四档 effort（不支持 xhigh），可关闭。"
+    },
+    {
+      "id": "anthropic-adaptive-forced",
+      "label": "Claude 自适应思考（强制开启）",
+      "group": "Claude（Anthropic）",
+      "description": "Claude 自适应思考 + output_config.effort，强制思考不可关闭",
+      "levels": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "fields": {
+        "low": {
+          "thinking": {
+            "type": "adaptive"
+          },
+          "output_config": {
+            "effort": "low"
+          }
+        },
+        "medium": {
+          "thinking": {
+            "type": "adaptive"
+          },
+          "output_config": {
+            "effort": "medium"
+          }
+        },
+        "high": {
+          "thinking": {
+            "type": "adaptive"
+          },
+          "output_config": {
+            "effort": "high"
+          }
+        },
+        "xhigh": {
+          "thinking": {
+            "type": "adaptive"
+          },
+          "output_config": {
+            "effort": "xhigh"
+          }
+        },
+        "max": {
+          "thinking": {
+            "type": "adaptive"
+          },
+          "output_config": {
+            "effort": "max"
+          }
+        }
+      },
+      "off": null,
+      "target": "top",
+      "defaultLevel": "high",
+      "defaultEnabled": true,
+      "toggleOnly": false,
+      "tip": "适用：Claude Fable 5、Mythos 5 等强制思考代际。五档 effort，不可关闭。"
+    },
+    {
+      "id": "anthropic-manual",
+      "label": "Claude 旧模型预算（可关闭）",
+      "group": "Claude（Anthropic）",
+      "description": "Claude 4.5 及更早手动 thinking budget_tokens，可关闭",
+      "levels": [
+        "low",
+        "medium",
+        "high",
+        "max"
+      ],
+      "fields": {
+        "low": {
+          "thinking": {
+            "type": "enabled",
+            "budget_tokens": 4096
+          }
+        },
+        "medium": {
+          "thinking": {
+            "type": "enabled",
+            "budget_tokens": 8192
+          }
+        },
+        "high": {
+          "thinking": {
+            "type": "enabled",
+            "budget_tokens": 16384
+          }
+        },
+        "max": {
+          "thinking": {
+            "type": "enabled",
+            "budget_tokens": 32768
+          }
+        }
+      },
+      "off": {
+        "thinking": {
+          "type": "disabled"
+        }
+      },
+      "target": "top",
+      "defaultLevel": "medium",
+      "defaultEnabled": true,
+      "toggleOnly": false,
+      "tip": "适用：Claude 4.5 及更早。手动 thinking budget_tokens，可关闭。"
+    },
+    {
+      "id": "gemini-effort-4",
+      "label": "Gemini 极简/低/中/高四档（不可关闭）",
+      "group": "Gemini（Google）",
+      "description": "Gemini 顶层 reasoning_effort 极简/低/中/高四档，不可关闭",
+      "levels": [
+        "minimal",
+        "low",
+        "medium",
+        "high"
+      ],
+      "fields": {
+        "minimal": {
+          "reasoning_effort": "minimal"
+        },
+        "low": {
+          "reasoning_effort": "low"
+        },
+        "medium": {
+          "reasoning_effort": "medium"
+        },
+        "high": {
+          "reasoning_effort": "high"
+        }
+      },
+      "off": null,
+      "target": "top",
+      "defaultLevel": "medium",
+      "defaultEnabled": true,
+      "toggleOnly": false,
+      "tip": "适用：Gemini 3.6 Flash、3.5 Flash-Lite。极简/低/中/高四档，不可关闭。"
+    },
+    {
+      "id": "gemini-effort-off",
+      "label": "Gemini 低/中/高三档（可关闭）",
+      "group": "Gemini（Google）",
+      "description": "Gemini 顶层 reasoning_effort 低/中/高，关闭时发 none",
+      "levels": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "fields": {
+        "low": {
+          "reasoning_effort": "low"
+        },
+        "medium": {
+          "reasoning_effort": "medium"
+        },
+        "high": {
+          "reasoning_effort": "high"
+        }
+      },
+      "off": {
+        "reasoning_effort": "none"
+      },
+      "target": "top",
+      "defaultLevel": "medium",
+      "defaultEnabled": true,
+      "toggleOnly": false,
+      "tip": "适用：Gemini 2.5 Flash / Flash-Lite。低/中/高三档，可用 none 关闭。"
+    },
+    {
+      "id": "openrouter-reasoning",
+      "label": "OpenRouter 统一推理（可关闭）",
+      "group": "嵌套推理（reasoning）",
+      "description": "OpenRouter 嵌套 reasoning.effort 六档，可关闭",
+      "levels": [
+        "minimal",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "fields": {
+        "minimal": {
+          "reasoning": {
+            "effort": "minimal"
+          }
+        },
+        "low": {
+          "reasoning": {
+            "effort": "low"
+          }
+        },
+        "medium": {
+          "reasoning": {
+            "effort": "medium"
+          }
+        },
+        "high": {
+          "reasoning": {
+            "effort": "high"
+          }
+        },
+        "xhigh": {
+          "reasoning": {
+            "effort": "xhigh"
+          }
+        },
+        "max": {
+          "reasoning": {
+            "effort": "max"
+          }
+        }
+      },
+      "off": {
+        "reasoning": {
+          "enabled": false
+        }
+      },
+      "target": "top",
+      "defaultLevel": "medium",
+      "defaultEnabled": true,
+      "toggleOnly": false,
+      "tip": "适用：OpenRouter 聚合渠道模型。六档 reasoning.effort，可关闭（按模型元数据裁剪）。"
+    },
+    {
+      "id": "spark-reasoning",
+      "label": "星火 X2.5 四档（可关闭）",
+      "group": "嵌套推理（reasoning）",
+      "description": "星火嵌套 reasoning.effort 四档，关闭时发 none",
+      "levels": [
+        "low",
+        "medium",
+        "high",
+        "max"
+      ],
+      "fields": {
+        "low": {
+          "reasoning": {
+            "effort": "low"
+          }
+        },
+        "medium": {
+          "reasoning": {
+            "effort": "medium"
+          }
+        },
+        "high": {
+          "reasoning": {
+            "effort": "high"
+          }
+        },
+        "max": {
+          "reasoning": {
+            "effort": "max"
+          }
+        }
+      },
+      "off": {
+        "reasoning": {
+          "effort": "none"
+        }
+      },
+      "target": "top",
+      "defaultLevel": "high",
+      "defaultEnabled": true,
+      "toggleOnly": false,
+      "tip": "适用：讯飞星火 Spark-X2.5。低/中/高/极限四档，可用 none 关闭。"
     },
     {
       "id": "none",
-      "label": "无思考（不声明旋钮）",
+      "label": "不声明思考（清除配置）",
       "group": "其他",
       "description": "没有思考旋钮，填了也不生效",
-      "vendorHints": [],
       "levels": [],
       "fields": {},
       "off": null,
       "target": "top",
       "defaultLevel": "medium",
       "defaultEnabled": false,
-      "toggleOnly": false
+      "toggleOnly": false,
+      "tip": "不声明任何思考参数，请求不携带思考字段；适用于没有思考旋钮的模型。"
+    }
+  ],
+  "reasoningModels": [
+    {
+      "id": "gpt-6.2-sol",
+      "preset": "effort-5",
+      "default": "medium",
+      "defaultEnabled": true
+    },
+    {
+      "id": "gpt-6-luna",
+      "preset": "effort-5-off",
+      "default": "medium",
+      "defaultEnabled": true
+    },
+    {
+      "id": "gpt-6.3-astra",
+      "preset": "effort-5",
+      "default": "medium",
+      "defaultEnabled": true
+    },
+    {
+      "id": "gpt-6.1-terra",
+      "preset": "effort-5-off",
+      "default": "medium",
+      "defaultEnabled": true
+    },
+    {
+      "id": "gpt-6.1-sol",
+      "preset": "effort-5",
+      "default": "medium",
+      "defaultEnabled": true
+    },
+    {
+      "id": "claude-opus-4-8",
+      "preset": "anthropic-adaptive",
+      "default": "high",
+      "defaultEnabled": false
+    },
+    {
+      "id": "claude-opus-4-7",
+      "preset": "anthropic-adaptive",
+      "default": "high",
+      "defaultEnabled": false
+    },
+    {
+      "id": "claude-sonnet-5",
+      "preset": "anthropic-adaptive",
+      "default": "high",
+      "defaultEnabled": true
+    },
+    {
+      "id": "claude-opus-4-6",
+      "preset": "anthropic-adaptive-4",
+      "default": "high",
+      "defaultEnabled": true
+    },
+    {
+      "id": "claude-sonnet-4-6",
+      "preset": "anthropic-adaptive-4",
+      "default": "high",
+      "defaultEnabled": true
+    },
+    {
+      "id": "claude-fable-5",
+      "preset": "anthropic-adaptive-forced",
+      "default": "high",
+      "defaultEnabled": true
+    },
+    {
+      "id": "claude-mythos-5",
+      "preset": "anthropic-adaptive-forced",
+      "default": "high",
+      "defaultEnabled": true
+    },
+    {
+      "id": "claude-opus-4-5",
+      "preset": "anthropic-manual",
+      "default": "medium",
+      "defaultEnabled": true
+    },
+    {
+      "id": "claude-sonnet-4-5",
+      "preset": "anthropic-manual",
+      "default": "medium",
+      "defaultEnabled": true
+    },
+    {
+      "id": "gemini-4-argon",
+      "preset": "effort-3-low-medium-high",
+      "default": "medium",
+      "defaultEnabled": true
+    },
+    {
+      "id": "gemini-3.8-flash",
+      "preset": "effort-3-low-medium-high",
+      "default": "medium",
+      "defaultEnabled": true
+    },
+    {
+      "id": "gemini-3.1-pro-preview",
+      "preset": "effort-3-low-medium-high",
+      "default": "high",
+      "defaultEnabled": true
+    },
+    {
+      "id": "gemini-3.6-flash",
+      "preset": "gemini-effort-4",
+      "default": "medium",
+      "defaultEnabled": true
+    },
+    {
+      "id": "gemini-3.5-flash-lite",
+      "preset": "gemini-effort-4",
+      "default": "minimal",
+      "defaultEnabled": true
+    },
+    {
+      "id": "gemini-2.5-flash",
+      "preset": "gemini-effort-off",
+      "default": "medium",
+      "defaultEnabled": true
+    },
+    {
+      "id": "gemini-2.5-flash-lite",
+      "preset": "gemini-effort-off",
+      "default": "medium",
+      "defaultEnabled": true
+    },
+    {
+      "id": "gemini-2.5-pro",
+      "preset": "effort-3-low-medium-high",
+      "default": "medium",
+      "defaultEnabled": true
+    },
+    {
+      "id": "deepseek-v4-pro",
+      "preset": "thinking-effort-2",
+      "default": "high",
+      "defaultEnabled": true
+    },
+    {
+      "id": "deepseek-v4-flash",
+      "aliases": [
+        "deepseek-flash"
+      ],
+      "preset": "thinking-effort-2",
+      "default": "high",
+      "defaultEnabled": true
+    },
+    {
+      "id": "deepseek-v4.1-flash",
+      "preset": "thinking-effort-3",
+      "default": "high",
+      "defaultEnabled": true
+    },
+    {
+      "id": "deepseek-v4-pro",
+      "vendors": [
+        "builtin-qwen-aliyun",
+        "alibaba",
+        "bailian",
+        "qwen",
+        "dashscope"
+      ],
+      "preset": "qwen-deepseek-effort",
+      "default": "high",
+      "defaultEnabled": true,
+      "note": "百炼直供字段为 enable_thinking + reasoning_effort"
+    },
+    {
+      "id": "deepseek-v4-flash",
+      "vendors": [
+        "builtin-qwen-aliyun",
+        "alibaba",
+        "bailian",
+        "qwen",
+        "dashscope"
+      ],
+      "preset": "qwen-deepseek-effort",
+      "default": "high",
+      "defaultEnabled": true,
+      "note": "百炼直供字段为 enable_thinking + reasoning_effort"
+    },
+    {
+      "id": "qwen4-max",
+      "preset": "qwen-4-effort",
+      "default": "high",
+      "defaultEnabled": true
+    },
+    {
+      "id": "qwen4-35b-a3b",
+      "preset": "qwen-4-effort",
+      "default": "high",
+      "defaultEnabled": true
+    },
+    {
+      "id": "qwen3.8-max",
+      "preset": "qwen-3-8-effort",
+      "default": "xhigh",
+      "defaultEnabled": true
+    },
+    {
+      "id": "qwen3.8-flash",
+      "preset": "qwen-3-8-effort",
+      "default": "xhigh",
+      "defaultEnabled": true
+    },
+    {
+      "id": "qwen3.8-omni-flash",
+      "preset": "qwen-omni-effort",
+      "default": "xhigh",
+      "defaultEnabled": true
+    },
+    {
+      "id": "qwen3.7-max",
+      "preset": "switch-qwen",
+      "default": "medium",
+      "defaultEnabled": true
+    },
+    {
+      "id": "qwen3.7-plus",
+      "preset": "switch-qwen",
+      "default": "medium",
+      "defaultEnabled": true
+    },
+    {
+      "id": "qwen3.7-flash",
+      "preset": "switch-qwen",
+      "default": "medium",
+      "defaultEnabled": true
+    },
+    {
+      "id": "qwen3.6-plus",
+      "preset": "switch-qwen",
+      "default": "medium",
+      "defaultEnabled": true
+    },
+    {
+      "id": "qwen3.6-flash",
+      "preset": "switch-qwen",
+      "default": "medium",
+      "defaultEnabled": true
+    },
+    {
+      "id": "qwen3.7-max-preview",
+      "preset": "switch-qwen-forced",
+      "default": "medium",
+      "defaultEnabled": true
+    },
+    {
+      "id": "qwen3.8-2.4t-a95b",
+      "preset": "switch-qwen-forced",
+      "default": "medium",
+      "defaultEnabled": true
+    },
+    {
+      "id": "qwen-plus",
+      "preset": "switch-qwen",
+      "default": "medium",
+      "defaultEnabled": false
+    },
+    {
+      "id": "qwen-flash",
+      "preset": "switch-qwen",
+      "default": "medium",
+      "defaultEnabled": false
+    },
+    {
+      "id": "doubao-seed-2-1-pro",
+      "preset": "thinking-effort-3-lmh",
+      "default": "high",
+      "defaultEnabled": true
+    },
+    {
+      "id": "doubao-seed-2-1-lite",
+      "preset": "thinking-effort-3-lmh",
+      "default": "high",
+      "defaultEnabled": true
+    },
+    {
+      "id": "doubao-seed-2-1-turbo",
+      "preset": "thinking-effort-3-lmh",
+      "default": "high",
+      "defaultEnabled": true
+    },
+    {
+      "id": "doubao-seed-evolving",
+      "preset": "thinking-effort-3-lmh",
+      "default": "high",
+      "defaultEnabled": true
+    },
+    {
+      "id": "doubao-seed-2-0-lite",
+      "preset": "thinking-effort-3-lmh",
+      "default": "medium",
+      "defaultEnabled": true
+    },
+    {
+      "id": "doubao-seed-2-2-turbo",
+      "preset": "thinking-effort-3",
+      "default": "high",
+      "defaultEnabled": true
+    },
+    {
+      "id": "glm-5.4",
+      "aliases": [
+        "glm-5-4"
+      ],
+      "preset": "thinking-effort-3-forced",
+      "default": "max",
+      "defaultEnabled": true
+    },
+    {
+      "id": "glm-5.3",
+      "aliases": [
+        "glm-5-3"
+      ],
+      "preset": "thinking-effort-3-forced",
+      "default": "max",
+      "defaultEnabled": true
+    },
+    {
+      "id": "glm-5.3-flash",
+      "aliases": [
+        "glm-5-3-flash"
+      ],
+      "preset": "thinking-effort-3-forced",
+      "default": "max",
+      "defaultEnabled": true
+    },
+    {
+      "id": "glm-5.3-flashx",
+      "aliases": [
+        "glm-5-3-flashx"
+      ],
+      "preset": "thinking-effort-3-forced",
+      "default": "max",
+      "defaultEnabled": true
+    },
+    {
+      "id": "glm-5.2",
+      "aliases": [
+        "glm-5-2"
+      ],
+      "preset": "thinking-effort-2",
+      "default": "max",
+      "defaultEnabled": true
+    },
+    {
+      "id": "glm-5",
+      "preset": "switch-thinking",
+      "default": "medium",
+      "defaultEnabled": true
+    },
+    {
+      "id": "glm-5-turbo",
+      "preset": "switch-thinking",
+      "default": "medium",
+      "defaultEnabled": true
+    },
+    {
+      "id": "glm-5.1",
+      "aliases": [
+        "glm-5-1"
+      ],
+      "preset": "switch-thinking",
+      "default": "medium",
+      "defaultEnabled": true
+    },
+    {
+      "id": "glm-4.6",
+      "aliases": [
+        "glm-4-6"
+      ],
+      "preset": "switch-thinking",
+      "default": "medium",
+      "defaultEnabled": true
+    },
+    {
+      "id": "glm-4.7",
+      "aliases": [
+        "glm-4-7"
+      ],
+      "preset": "switch-thinking-forced",
+      "default": "medium",
+      "defaultEnabled": true
+    },
+    {
+      "id": "kimi-k3",
+      "preset": "effort-3-low-high-max",
+      "default": "max",
+      "defaultEnabled": true
+    },
+    {
+      "id": "kimi-k3.1-pro",
+      "preset": "effort-3-low-high-max",
+      "default": "max",
+      "defaultEnabled": true
+    },
+    {
+      "id": "kimi-k3.1-pro-highspeed",
+      "preset": "effort-3-low-high-max",
+      "default": "max",
+      "defaultEnabled": true
+    },
+    {
+      "id": "kimi-k3.2-flash",
+      "preset": "effort-5",
+      "default": "max",
+      "defaultEnabled": true
+    },
+    {
+      "id": "minimax-m4",
+      "preset": "effort-5",
+      "default": "max",
+      "defaultEnabled": true
+    },
+    {
+      "id": "minimax-m4-highspeed",
+      "preset": "effort-5",
+      "default": "max",
+      "defaultEnabled": true
+    },
+    {
+      "id": "minimax-m3.1-flash",
+      "preset": "effort-5",
+      "default": "max",
+      "defaultEnabled": true
+    },
+    {
+      "id": "minimax-m3",
+      "preset": "switch-adaptive",
+      "default": "medium",
+      "defaultEnabled": true
+    },
+    {
+      "id": "grok-4.7",
+      "preset": "effort-4-grok",
+      "default": "high",
+      "defaultEnabled": true
+    },
+    {
+      "id": "grok-4.6",
+      "preset": "effort-4-grok",
+      "default": "low",
+      "defaultEnabled": true
+    },
+    {
+      "id": "grok-4.3",
+      "preset": "effort-3-grok-legacy",
+      "default": "low",
+      "defaultEnabled": true
+    },
+    {
+      "id": "grok-4-0709",
+      "preset": "effort-3-grok-legacy",
+      "default": "low",
+      "defaultEnabled": true
+    },
+    {
+      "id": "grok-3-mini",
+      "preset": "effort-3-grok-legacy",
+      "default": "low",
+      "defaultEnabled": true
+    },
+    {
+      "id": "mistral-large-4",
+      "preset": "effort-3-low-medium-high",
+      "default": "high",
+      "defaultEnabled": true
+    },
+    {
+      "id": "ernie-5.0",
+      "preset": "effort-2-high-max",
+      "default": "high",
+      "defaultEnabled": true
+    },
+    {
+      "id": "ernie-5.5-flash-preview",
+      "preset": "switch-ernie-fixed",
+      "default": "high",
+      "defaultEnabled": true
+    },
+    {
+      "id": "hy4",
+      "preset": "switch-hunyuan",
+      "default": "high",
+      "defaultEnabled": true
+    },
+    {
+      "id": "hy4-flash",
+      "preset": "switch-hunyuan",
+      "default": "high",
+      "defaultEnabled": true
+    },
+    {
+      "id": "hy4-preview",
+      "preset": "switch-hunyuan",
+      "default": "high",
+      "defaultEnabled": true
+    },
+    {
+      "id": "hy3",
+      "preset": "switch-hunyuan",
+      "default": "high",
+      "defaultEnabled": true
+    },
+    {
+      "id": "spark-x2.5",
+      "preset": "spark-reasoning",
+      "default": "high",
+      "defaultEnabled": true,
+      "note": "默认档待真机确认"
+    },
+    {
+      "id": "step-5",
+      "preset": "effort-5",
+      "default": "high",
+      "defaultEnabled": true
+    },
+    {
+      "id": "step-5-preview",
+      "preset": "effort-3-low-medium-high",
+      "default": "high",
+      "defaultEnabled": true,
+      "note": "默认档待真机确认"
+    },
+    {
+      "id": "step-3.7-flash",
+      "preset": "effort-3-low-medium-high",
+      "default": "high",
+      "defaultEnabled": true,
+      "note": "默认档待真机确认"
+    },
+    {
+      "id": "step-3.5-flash-2603",
+      "aliases": [
+        "step-3.5-flash"
+      ],
+      "preset": "effort-2-low-high",
+      "default": "high",
+      "defaultEnabled": true,
+      "note": "默认档待真机确认"
+    },
+    {
+      "id": "deepseek-v4.1-flash",
+      "vendors": [
+        "builtin-stepfun",
+        "stepfun",
+        "stepfun-gateway"
+      ],
+      "preset": "effort-3-low-high-max-off",
+      "default": "high",
+      "defaultEnabled": true,
+      "note": "StepFun 网关版关闭用 reasoning_effort:none"
     }
   ],
   "templates": {

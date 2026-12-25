@@ -20,23 +20,25 @@ type Ref struct {
 
 // GenerateInput 是 `NodeMediaGenerateInput` 的服务端投影（只取构体需要的字段）。
 type GenerateInput struct {
-	MediaType       string         `json:"mediaType"`
-	Prompt          string         `json:"prompt"`
-	NodeID          string         `json:"nodeId"`
-	OutputDirectory string         `json:"outputDirectory"`
-	Ratio           string         `json:"ratio"`
-	Duration        *int           `json:"duration"`
-	Resolution      string         `json:"resolution"`
-	GenerateAudio   *bool          `json:"generateAudio"`
-	Mode            any            `json:"mode"`
-	Images          []Ref          `json:"images"`
-	Videos          []Ref          `json:"videos"`
-	Audios          []Ref          `json:"audios"`
-	FirstFrame      *Ref           `json:"firstFrame"`
-	LastFrame       *Ref           `json:"lastFrame"`
-	ReferenceAudio  *Ref           `json:"referenceAudio"`
-	ParamOverrides  map[string]any `json:"paramOverrides"`
-	Other           map[string]any `json:"other"`
+	MediaType       string `json:"mediaType"`
+	Prompt          string `json:"prompt"`
+	NodeID          string `json:"nodeId"`
+	OutputDirectory string `json:"outputDirectory"`
+	Ratio           string `json:"ratio"`
+	Duration        *int   `json:"duration"`
+	Resolution      string `json:"resolution"`
+	GenerateAudio   *bool  `json:"generateAudio"`
+	Mode            any    `json:"mode"`
+	Images          []Ref  `json:"images"`
+	// Mask 是原生透明蒙版编辑输入（独立于参考图，不计参考图张数）。
+	Mask           *Ref           `json:"mask"`
+	Videos         []Ref          `json:"videos"`
+	Audios         []Ref          `json:"audios"`
+	FirstFrame     *Ref           `json:"firstFrame"`
+	LastFrame      *Ref           `json:"lastFrame"`
+	ReferenceAudio *Ref           `json:"referenceAudio"`
+	ParamOverrides map[string]any `json:"paramOverrides"`
+	Other          map[string]any `json:"other"`
 }
 
 // Source 是待 finalize 上传/编码的参考素材。
@@ -55,6 +57,7 @@ type Draft struct {
 	VideoMode             string
 	GenerateAudioOverride *bool
 	RawRefs               []string
+	MaskURL               string
 	LastFrameRawRef       *string
 	PrimaryReferenceIndex *int
 	ReferenceVideoSources []Source
@@ -165,6 +168,9 @@ func BuildDraft(input GenerateInput) (Draft, error) {
 		if input.Duration != nil {
 			draft.DurationSec = input.Duration
 		}
+	}
+	if input.MediaType == "image" && input.Mask != nil {
+		draft.MaskURL = strings.TrimSpace(input.Mask.Path)
 	}
 	if input.Ratio != "" {
 		draft.AspectRatio = input.Ratio

@@ -51,8 +51,8 @@ const (
 
 // 兜底常量：仅用于配置键缺失时避免除零/永久锁定，取值与 seed 默认值一致。
 const (
-	defSessionAbsolute  = 7 * 24 * time.Hour
-	defSessionIdle      = 12 * time.Hour
+	defSessionAbsolute  = 30 * 24 * time.Hour
+	defSessionIdle      = 7 * 24 * time.Hour
 	defSessionTouch     = 5 * time.Minute
 	defSessionMaxActive = 10
 

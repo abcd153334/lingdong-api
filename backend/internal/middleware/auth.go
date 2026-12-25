@@ -205,14 +205,15 @@ func authenticate(c *gin.Context) (*model.User, *model.UserSession, bool) {
 // 不再有 claims：会话实体本身就是权威，任何"从令牌里读到的信息"
 // 都可能是过期的快照。
 func setUserContext(c *gin.Context, u *model.User, sess *model.UserSession) {
+	// 续期（内部按 touch_interval 节流，绝大多数请求不会写库）；先更新再写上下文。
+	session.New(db.DB).Touch(c.Request.Context(), sess)
 	c.Set("user_id", u.ID)
 	c.Set("role", int(u.Role))
 	c.Set("username", u.Username)
 	c.Set("session_id", sess.ID)
 	c.Set("session_expires_at", sess.ExpiresAt)
+	c.Set("session_idle_expires_at", session.IdleExpiresAt(sess))
 	c.Set("auth_channel", "session")
-	// 续期（内部按 touch_interval 节流，绝大多数请求不会写库）。
-	session.New(db.DB).Touch(c.Request.Context(), sess)
 }
 
 // SessionID 返回当前请求的会话 id（未登录为 0）。

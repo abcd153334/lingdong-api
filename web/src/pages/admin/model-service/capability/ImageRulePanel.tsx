@@ -7,7 +7,7 @@ import { SwitchRow } from '@/components/common/SwitchRow'
 import { CapSection } from './CapSection'
 import { fillPresetPixels } from './imagePresets'
 import { OptionChips } from './OptionChips'
-import { enabledValues, ensureImageRules, type CapabilityRules } from './rules'
+import { enabledValues, ensureImageRules, validateImageMaskField, type CapabilityRules } from './rules'
 
 export function ImageRulePanel({
   rules,
@@ -66,6 +66,7 @@ export function ImageRulePanel({
     else toast('像素矩阵已是预设值')
   }
 
+  const maskFieldError = validateImageMaskField(image.maskField)
   const matrixReady = tiers.length > 0 && aspects.length > 0
   const missingCount = matrixReady
     ? tiers.reduce(
@@ -205,12 +206,42 @@ export function ImageRulePanel({
       </CapSection>
 
       <CapSection icon="sliders" title="行为">
+        <div className="form-grid">
+          <Field
+            label="蒙版字段"
+            hint={maskFieldError}
+            hintWarn={Boolean(maskFieldError)}
+          >
+            <Input
+              value={image.maskField}
+              placeholder="留空按渠道默认"
+              disabled={disabled}
+              onChange={(e) => patch({ maskField: e.target.value })}
+              onBlur={() => {
+                const trimmed = image.maskField.trim()
+                patch({ maskField: trimmed })
+              }}
+            />
+          </Field>
+        </div>
         <div className="cap-switch-grid">
           <SwitchRow
             label="支持图片编辑"
             checked={image.edit}
-            onChange={(on) => patch({ edit: on })}
+            onChange={(on) => patch(on ? { edit: true } : { edit: false, editMask: false, editRegion: false })}
             disabled={disabled}
+          />
+          <SwitchRow
+            label="原生蒙版编辑（透明=可修改）"
+            checked={image.edit === true && image.editMask === true}
+            onChange={(on) => patch({ editMask: on })}
+            disabled={disabled || !image.edit}
+          />
+          <SwitchRow
+            label="坐标区域编辑（bbox）"
+            checked={image.edit === true && image.editRegion === true}
+            onChange={(on) => patch({ editRegion: on })}
+            disabled={disabled || !image.edit}
           />
           <SwitchRow
             label="参考图必填"

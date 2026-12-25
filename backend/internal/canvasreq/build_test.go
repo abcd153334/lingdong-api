@@ -64,7 +64,7 @@ func TestValidate(t *testing.T) {
 		}
 	}
 	// 未声明键不报错（与桌面 buildContractBody 一致），但必须能被识别出来。
-	if dropped := UnsupportedKeys(model, values); len(dropped) != 1 || dropped[0] != "ghost" {
+	if dropped := UnsupportedKeys(model, modelcontract.ImageGenerate, values); len(dropped) != 1 || dropped[0] != "ghost" {
 		t.Fatalf("undeclared keys wrong: %+v", dropped)
 	}
 }

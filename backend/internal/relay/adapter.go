@@ -125,6 +125,11 @@ type RelayRequest struct {
 	// 一边不认，症状是「同一个请求同步 200、异步 400」。
 	// 适配器拿它只做一件事：翻译成该上游认识的写法（Ark 要 WxH、OpenAI 要原生枚举）。
 	ImageSize *billing.ImageSize
+
+	// MaskURL 是网关按模型配置抽取出的蒙版公网直链（已从 Body 剥离全部蒙版入参键）。
+	MaskURL string
+	// MaskField 是模型能力配置的蒙版出站字段名（唯一真相源，缺省 mask_url）。
+	MaskField string
 }
 
 // NotifyAccepted 安全触发「上游已接受」回调（nil 安全：适配器不必判空）。
@@ -296,6 +301,9 @@ type TaskSubmitRequest struct {
 	// 为什么必须落库：提交与轮询是两次调用，中间没有任何共享状态；多路径协议（可灵 5 条
 	// 提交路径对应不同查询路径）若不带回子协议，轮询必然查错端点，产物永远拿不到。
 	SubKind string
+	// MaskURL 是平台按模型配置抽取出的蒙版公网直链；MaskField 是模型配置的出站字段名。
+	MaskURL   string
+	MaskField string
 	// AutoDuration 表示上游应使用「智能时长」（如 Ark 的 duration=-1）。
 	//
 	// 为什么必须由平台显式告知、不能让适配器从 Body 猜：

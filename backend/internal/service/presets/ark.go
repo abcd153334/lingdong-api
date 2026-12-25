@@ -14,7 +14,7 @@ const arkPresetMarkerKey = "builtin_presets.volcengine_ark"
 
 // arkPresetVersion 是预设内容版本。改价目/能力/模型清单时**必须 +1**，
 // 否则已写过的实例永远不会拿到新结构（标记命中即跳过）。
-const arkPresetVersion = 6
+const arkPresetVersion = 8
 
 // arkChannelSeed 是内置渠道的固定事实。
 //
@@ -105,6 +105,7 @@ func arkModelSeeds() []presetModel {
 		Counts:       []int64{1},
 		Aspects:      seedreamAspects(),
 		Pixels:       seedreamPixels([]string{"1K", "1.5K", "2K"}),
+		EditMask:     ptr(false), EditRegion: ptr(true),
 	}, seedream55ExtraParams())
 	// 输入图 0.05 元/张；RefImageFree 不配置 = 无免费张数。
 	seedream55.Spec.RefImagePrice = ptr(money.MustParse("0.05"))
@@ -171,6 +172,7 @@ func arkModelSeeds() []presetModel {
 		"1K": money.MustParse("0.30"), "1.5K": money.MustParse("0.30"), "2K": money.MustParse("0.45"),
 	}, "2K", 17, &presetCapability{
 		RefImagesMax: 10, Counts: []int64{1}, Aspects: seedreamAspects(), Pixels: seedreamPixels([]string{"1K", "1.5K", "2K"}),
+		EditMask: ptr(false), EditRegion: ptr(true),
 	}, seedreamProExtraParams())
 	// 首张输入图免费，第 2 张起 0.02 元/张。
 	seedreamPro.Spec.RefImagePrice = ptr(money.MustParse("0.02"))
@@ -181,6 +183,7 @@ func arkModelSeeds() []presetModel {
 		"1K": money.MustParse("0.12"), "1.5K": money.MustParse("0.12"), "2K": money.MustParse("0.12"),
 	}, "2K", 17, &presetCapability{
 		RefImagesMax: 10, Counts: []int64{1}, Aspects: seedreamAspects(), Pixels: seedreamPixels([]string{"1K", "1.5K", "2K"}),
+		EditMask: ptr(false), EditRegion: ptr(true),
 	}, seedreamProExtraParams())
 	seedreamLite := img("doubao-seedream-5-0-260128", "Seedream 5.0 lite", []apidoc.Cap{
 		apidoc.CapT2I, apidoc.CapI2I, apidoc.CapImageGroup,
@@ -189,6 +192,7 @@ func arkModelSeeds() []presetModel {
 		"2K": money.MustParse("0.22"), "3K": money.MustParse("0.22"), "4K": money.MustParse("0.22"),
 	}, "2K", 15, &presetCapability{
 		RefImagesMax: 14, Counts: []int64{1}, Aspects: seedreamAspects(), Pixels: seedreamPixels([]string{"2K", "3K", "4K"}),
+		EditMask: ptr(false), EditRegion: ptr(true),
 	}, seedreamLiteExtraParams())
 	return []presetModel{
 		// —— 图像 ——

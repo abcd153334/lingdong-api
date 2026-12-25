@@ -145,6 +145,9 @@ type presetCapability struct {
 	Qualities []string `json:"qualities,omitempty"`
 	// Edit 覆盖图生图能力（上游支持参考图/编辑端点时声明）。
 	Edit *bool `json:"edit,omitempty"`
+	// EditMask / EditRegion 覆盖透明蒙版与坐标区域编辑协议选择。
+	EditMask   *bool `json:"edit_mask,omitempty"`
+	EditRegion *bool `json:"edit_region,omitempty"`
 	// Async 覆盖图片异步任务能力（上游 images/generations 支持 async:true 时声明）。
 	Async *bool `json:"async,omitempty"`
 	// Audio / Native 覆盖视频的有声与原生报文能力。

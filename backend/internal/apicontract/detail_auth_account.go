@@ -160,8 +160,8 @@ var detailAuthAccount = map[string]Detail{
 			body("captcha_answer", TypeString, ReqOptional, "图形验证码答案（5 位数字）"),
 		},
 		Returns: []Return{
-			ret("token", TypeString, "会话票（`lds_` 前缀），后续请求放在 Authorization: Bearer 里").
-				WithNote("已开启二次验证时**不下发**，改为返回 mfa_required + challenge"),
+			ret("token", TypeString, "会话票（桌面/CLI 为 `lds_` 前缀；`X-LD-Auth-Mode: web` 时为 `lda_` 会话引用令牌），后续请求放在 Authorization: Bearer 里").
+				WithNote("已开启二次验证时**不下发**，改为返回 mfa_required + challenge；`X-LD-Auth-Mode: cookie` 仅同源 Web 使用，不返回 token"),
 			ret("token_type", TypeString, "恒为 Bearer"),
 			ret("expires_in", TypeInteger, "会话有效期（秒）").
 				WithNote("mfa_required=true 时表示挑战的有效期"),
@@ -195,7 +195,7 @@ var detailAuthAccount = map[string]Detail{
 				WithNote("同一个输入框，服务端自己分辨").WithExample("123456"),
 		},
 		Returns: []Return{
-			ret("token", TypeString, "会话票（`lds_` 前缀）"),
+			ret("token", TypeString, "会话票（桌面/CLI 为 `lds_`；`X-LD-Auth-Mode: web` 时为 `lda_`）"),
 			ret("token_type", TypeString, "恒为 Bearer"),
 			ret("expires_in", TypeInteger, "会话有效期（秒）"),
 			ret("user", TypeObject, "账号信息，字段同 GET /api/user/self"),

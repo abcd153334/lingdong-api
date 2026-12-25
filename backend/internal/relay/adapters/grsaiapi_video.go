@@ -56,11 +56,13 @@ type grsaiBody struct {
 	Seconds  json.RawMessage `json:"seconds"`
 	Duration json.RawMessage `json:"duration"`
 
-	Image          json.RawMessage `json:"image"`
-	Images         json.RawMessage `json:"images"`
-	Audios         json.RawMessage `json:"audios"`
-	Videos         json.RawMessage `json:"videos"`
-	MaskURL        string          `json:"mask_url"`
+	Image  json.RawMessage `json:"image"`
+	Images json.RawMessage `json:"images"`
+	Audios json.RawMessage `json:"audios"`
+	Videos json.RawMessage `json:"videos"`
+	// maskURL / maskField 由网关按模型能力配置抽取并注入（唯一真相源）。
+	maskURL        string
+	maskField      string
 	Quality        string          `json:"quality"`
 	Background     string          `json:"background"`
 	ResponseFormat string          `json:"response_format"`

@@ -86,9 +86,21 @@ func submitGrsai(t *testing.T, cfg *relay.ChannelConfig, modelID, body string, s
 func submitGrsaiAt(t *testing.T, cfg *relay.ChannelConfig, modelID, body string,
 	seconds int64, omit bool, endpoint string) (string, *relay.TaskSubmitRequest, error) {
 	t.Helper()
+	return submitGrsaiAtMaskField(t, cfg, modelID, body, seconds, omit, endpoint, "")
+}
+
+// submitGrsaiAtMaskField 与 submitGrsaiAt 相同，但模拟网关按模型配置注入蒙版字段。
+func submitGrsaiAtMaskField(t *testing.T, cfg *relay.ChannelConfig, modelID, body string,
+	seconds int64, omit bool, endpoint, maskField string) (string, *relay.TaskSubmitRequest, error) {
+	t.Helper()
+	clean, maskURL, xerr := relay.ExtractMask([]byte(body), maskField)
+	if xerr != nil {
+		return "", nil, xerr
+	}
 	req := &relay.TaskSubmitRequest{
-		ModelID: modelID, UpstreamModel: modelID, Body: []byte(body),
+		ModelID: modelID, UpstreamModel: modelID, Body: clean,
 		Seconds: seconds, OmitDuration: omit, EndpointKey: endpoint,
+		MaskURL: maskURL, MaskField: maskField,
 	}
 	id, err := Grsai{}.SubmitTask(context.Background(), cfg, req)
 	return id, req, err
@@ -466,7 +478,7 @@ func TestGrsaiBuiltinModelsSubmit(t *testing.T) {
 	}
 }
 
-// TestGrsaiImageRefAndMask 守住图像的素材与蒙版映射（两种写法归一成一个出站名）。
+// TestGrsaiImageRefAndMask 守住图像的素材与蒙版映射（入站两种写法归一，出站按上游字段名 mask）。
 func TestGrsaiImageRefAndMask(t *testing.T) {
 	srv, rec := startGrsai(t, func(w http.ResponseWriter, _ *http.Request) {
 		grsaiJSON(w, 200, grsaiSubmitOK)
@@ -475,13 +487,14 @@ func TestGrsaiImageRefAndMask(t *testing.T) {
 	          "image":"https://cdn.example.com/ref.png",
 	          "mask":"https://cdn.example.com/mask.png",
 	          "quality":"high"}`
-	if _, _, err := submitGrsai(t, grsaiCfg(srv.URL, nil), "gpt-image-2.6", body, 0, false); err != nil {
+	if _, _, err := submitGrsaiAtMaskField(t, grsaiCfg(srv.URL, nil), "gpt-image-2.6", body,
+		0, false, "video/generations", "mask"); err != nil {
 		t.Fatalf("提交应成功：%v", err)
 	}
 	grsaiWantField(t, rec.body, "images", []any{"https://cdn.example.com/ref.png"})
-	// mask 归一成平台字段名 mask_url；出站不该再出现 mask。
-	grsaiWantField(t, rec.body, "mask_url", "https://cdn.example.com/mask.png")
-	grsaiWantAbsent(t, rec.body, "mask", "image")
+	// 模型配置 maskField=mask：入站 mask/mask_url 归一抽取后，按配置字段 mask 出站。
+	grsaiWantField(t, rec.body, "mask", "https://cdn.example.com/mask.png")
+	grsaiWantAbsent(t, rec.body, "mask_url", "image")
 	grsaiWantField(t, rec.body, "quality", "high")
 }
 
@@ -1008,8 +1021,14 @@ func TestGrsaiSyncImageBridge(t *testing.T) {
 	          "mask_url":"` + maskURL + `","size":"2K","aspect_ratio":"16:9",
 	          "response_format":"b64_json","outputFormat":"png","n":3}`
 
+	// 模拟网关：按模型配置字段 mask 抽取蒙版并注入 RelayRequest。
+	clean, extractedMask, xerr := relay.ExtractMask([]byte(body), "mask")
+	if xerr != nil {
+		t.Fatalf("蒙版抽取失败：%v", xerr)
+	}
 	resp, err := (Grsai{}).Forward(context.Background(), grsaiCfg(ts.URL, nil),
-		&relay.RelayRequest{Model: "gpt-image-2.6-flare", ModelID: "gpt-image-2.6-flare", Body: []byte(body)},
+		&relay.RelayRequest{Model: "gpt-image-2.6-flare", ModelID: "gpt-image-2.6-flare",
+			Body: clean, MaskURL: extractedMask, MaskField: "mask"},
 		"/v1/images/generations")
 	if err != nil {
 		t.Fatalf("同步桥应成功：%v", err)
@@ -1017,11 +1036,11 @@ func TestGrsaiSyncImageBridge(t *testing.T) {
 
 	// ① 出站：素材 / 蒙版 / 尺寸都按平台口径翻译
 	grsaiWantField(t, submit, "images", []any{refURL})
-	grsaiWantField(t, submit, "mask_url", maskURL)
+	grsaiWantField(t, submit, "mask", maskURL)
 	grsaiWantField(t, submit, "aspectRatio", "2048x1152")
 	grsaiWantField(t, submit, "outputFormat", "png")
 	// ② 平台本地消费的键不下发（n 尤其危险：上游不认它）
-	grsaiWantAbsent(t, submit, "n", "response_format", "size", "aspect_ratio", "mask", "image")
+	grsaiWantAbsent(t, submit, "n", "response_format", "size", "aspect_ratio", "mask_url", "image")
 
 	// ③ 响应：OpenAI 形状 + b64（response_format 真生效）
 	var out struct {

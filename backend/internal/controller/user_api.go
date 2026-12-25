@@ -15,18 +15,21 @@ package controller
 // 分支一旦写反，浏览器拿到的 Cookie 就出现在一个没有 CSRF 校验的组里。
 
 import (
+	"strings"
+
 	"github.com/gin-gonic/gin"
 
 	"lingdong-api/internal/db"
 	"lingdong-api/internal/middleware"
 	"lingdong-api/internal/model"
+	"lingdong-api/internal/pkg/authcookie"
 	"lingdong-api/internal/pkg/errs"
 	"lingdong-api/internal/pkg/keyscope"
 	"lingdong-api/internal/pkg/response"
 	"lingdong-api/internal/service/auth"
-	"lingdong-api/internal/service/authcfg"
 	"lingdong-api/internal/service/authevent"
 	"lingdong-api/internal/service/session"
+	"lingdong-api/internal/service/webauth"
 )
 
 // UserRegister 处理 POST /api/user/register。
@@ -62,11 +65,14 @@ func UserRegister(c *gin.Context) {
 
 // UserLogin 处理 POST /api/user/login：**只在响应体里回 token，不发 Cookie**。
 //
-// 这既是它存在的理由，也是它最大的风险，必须写清楚：
-//   - 响应体里的 token 是明文，JS 可读（不像 HttpOnly Cookie）。门户前端必须走
-//     `/api/portal/auth/login`；独立 Web 应用允许走本接口（Bearer 面、不读 Cookie），
-//     但必须按认证契约保护：短时持久化到 IndexedDB、不写 Cookie/localStorage、退出与失效立即清理。
-//   - 它同时面向 CLI、移动端、第三方后端，这些客户端本来就没有 HttpOnly 的容器。
+// 响应形态按 `X-LD-Auth-Mode` 分流，避免浏览器/桌面互相污染：
+//   - `cookie`（仅精确同源）：写 HttpOnly Cookie + CSRF，供同源 Web 通过
+//     `/api/session/bridge` 桥接内存 lda_；
+//   - `web`（独立 Web 应用）：直接返回 lda_ 会话引用令牌，由 Web 按部署关系
+//     保存（同源走 Cookie 桥、跨域存 IndexedDB），不写任何 Cookie；
+//   - 无头（桌面/CLI/第三方）：保持原 lds_ 会话票响应。
+//
+// 门户登录页仍必须走 `/api/portal/auth/login`；本接口不提供任何顶层跳转或授权页。
 //
 // 会话固定防护仍然成立：若客户端带着旧票（`Authorization: Bearer lds_...`）重新登录，
 // 旧会话会在新会话建立时被撤销 —— 与 Cookie 路径共用 `auth.Login` 的同一段逻辑。
@@ -76,10 +82,17 @@ func UserLogin(c *gin.Context) {
 		response.FailDef(c, errs.InvalidParam)
 		return
 	}
+	cookieMode := cookieModeRequested(c)
+	webMode := !cookieMode && webModeRequested(c)
 	// 只把会话票当作"旧票"：Bearer 里若是一把 API KEY，它不是会话，谈不上取代。
 	oldTicket := middleware.BearerToken(c)
 	if !session.IsTicket(oldTicket) {
 		oldTicket = ""
+	}
+	if cookieMode && oldTicket == "" {
+		if t := authcookie.Ticket(c); session.IsTicket(t) {
+			oldTicket = t
+		}
 	}
 	res, err := auth.New(db.DB).Login(c.Request.Context(), auth.LoginInput{
 		Account:       req.Account,
@@ -94,7 +107,23 @@ func UserLogin(c *gin.Context) {
 		respondErr(c, err)
 		return
 	}
-	respondUserToken(c, res)
+	respondUserToken(c, res, cookieMode, webMode)
+}
+
+// cookieModeRequested 只在精确同源浏览器请求上下文中允许 Cookie 登录模式；
+// 桌面、CLI、跨域页面不会因这个头改变原有 Bearer 响应。
+// 与 SameOriginCSRF 共用 middleware.ExactSameOrigin，保证登录与会话桥判据一致。
+func cookieModeRequested(c *gin.Context) bool {
+	if !strings.EqualFold(strings.TrimSpace(c.GetHeader("X-LD-Auth-Mode")), "cookie") {
+		return false
+	}
+	return middleware.ExactSameOrigin(c)
+}
+
+// webModeRequested 识别独立 Web 应用的登录请求，返回 lda_ 会话引用令牌。
+// 不写 Cookie；跨域来源由全局 CORS 白名单与 CSRFPublic 约束。
+func webModeRequested(c *gin.Context) bool {
+	return strings.EqualFold(strings.TrimSpace(c.GetHeader("X-LD-Auth-Mode")), "web")
 }
 
 // UserLoginMFA 处理 POST /api/user/login/mfa：登录第二步（同 Cookie 路径的语义）。
@@ -110,14 +139,15 @@ func UserLoginMFA(c *gin.Context) {
 		respondErr(c, err)
 		return
 	}
-	respondUserToken(c, res)
+	cookieMode := cookieModeRequested(c)
+	respondUserToken(c, res, cookieMode, !cookieMode && webModeRequested(c))
 }
 
 // respondUserToken 是 token 形态登录的统一出口。
 //
 // `csrf_token` 刻意不下发：它对 Bearer 客户端没有任何用处（CSRF 只与
 // "浏览器自动附带凭证"有关），发出去只会诱使有人把它当第二个密钥存起来。
-func respondUserToken(c *gin.Context, res *auth.LoginResult) {
+func respondUserToken(c *gin.Context, res *auth.LoginResult, cookieMode, webMode bool) {
 	// 凭证/挑战都不允许被浏览器或中间代理缓存。
 	c.Header("Cache-Control", "no-store")
 	c.Header("Pragma", "no-cache")
@@ -130,13 +160,56 @@ func respondUserToken(c *gin.Context, res *auth.LoginResult) {
 		})
 		return
 	}
-	ttl := int(authcfg.Session().AbsoluteTTL.Seconds())
-	response.OK(c, gin.H{
+	ttl := session.RemainingTTL(res.Session)
+	if ttl <= 0 {
+		if cookieMode {
+			authcookie.Clear(c)
+		}
+		response.FailDef(c, errs.SessionExpired)
+		return
+	}
+	if res.Session != nil {
+		c.Set("session_expires_at", res.Session.ExpiresAt)
+		c.Set("session_idle_expires_at", session.IdleExpiresAt(res.Session))
+	}
+	if cookieMode {
+		// 同源 Web：长期凭证只进 HttpOnly Cookie，响应体不暴露 lds_。
+		authcookie.SetSession(c, res.Ticket, res.CSRF, ttl)
+		payload := gin.H{
+			"auth_mode":  "cookie",
+			"expires_in": ttl,
+			"user":       auth.ViewOf(res.User),
+		}
+		appendSessionExpiry(c, payload)
+		response.OK(c, payload)
+		return
+	}
+	if webMode {
+		// 独立 Web：返回与会话绑定的 lda_ 引用令牌；每次请求仍回查 user_sessions。
+		token, err := webauth.IssueToken(res.User.ID, res.Session.ID, res.Session.ExpiresAt)
+		if err != nil {
+			response.FailDef(c, errs.AuthUnavailable)
+			return
+		}
+		payload := gin.H{
+			"auth_mode":  "web",
+			"token":      token,
+			"token_type": "Bearer",
+			"expires_in": ttl,
+			"user":       auth.ViewOf(res.User),
+		}
+		appendSessionExpiry(c, payload)
+		response.OK(c, payload)
+		return
+	}
+	payload := gin.H{
 		"token":      res.Ticket,
 		"token_type": "Bearer",
 		"expires_in": ttl,
 		"user":       auth.ViewOf(res.User),
-	})
+	}
+	appendSessionExpiry(c, payload)
+	response.OK(c, payload)
 }
 
 // UserLogout 处理 POST /api/user/logout：撤销**当前这张票**。
@@ -152,8 +225,10 @@ func UserLogout(c *gin.Context) {
 			return
 		}
 	}
-	// 不清会话 Cookie：这条路径不读 Cookie，清它反而会误伤
-	// 同一浏览器上的门户会话（用户可能只是想注销脚本那把票）。
+	// 同源 Web 的 Cookie 模式会随响应清 Cookie；未携带 Cookie 的桌面/脚本路径不受影响。
+	if authcookie.Ticket(c) != "" {
+		authcookie.Clear(c)
+	}
 	authevent.Record(ctx, authevent.Event{
 		UID: uid, Event: authevent.EventLogout, Result: authevent.ResultSuccess,
 		IP: c.ClientIP(), SessionID: sid,
@@ -221,6 +296,9 @@ func UserChangePassword(c *gin.Context) {
 		UID: uid, Event: authevent.EventPasswordChange, Result: authevent.ResultSuccess,
 		IP: c.ClientIP(), SessionID: middleware.SessionID(c),
 	})
+	if authcookie.Ticket(c) != "" {
+		authcookie.Clear(c)
+	}
 	response.OK(c, gin.H{"revoked_all": true})
 }
 

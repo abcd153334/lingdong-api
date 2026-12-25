@@ -25,8 +25,8 @@ func TestGrsaiSeedNewModels(t *testing.T) {
 	if g.MarkerKey == "" {
 		t.Fatal("没有找到 grsai 出厂组")
 	}
-	if g.Version != 6 {
-		t.Fatalf("grsai 组版本应为 6（新增模型/能力约束需补到存量库），实际 %d", g.Version)
+	if g.Version != 8 {
+		t.Fatalf("grsai 组版本应为 8（蒙版能力三态与协议默认收口需补到存量库），实际 %d", g.Version)
 	}
 	byID := map[string]presetModel{}
 	for _, m := range g.Models {

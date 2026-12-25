@@ -96,6 +96,12 @@ export function CapabilityDialog({
   const kind = !loading && current ? rules.kind || '' : ''
   const issues: ContractIssue[] = !loading && current ? current.issues ?? [] : []
   const presets = useMemo(() => fields?.reasoningPresets ?? [], [fields])
+  const reasoningLevels = useMemo<Array<[string, string]>>(() => {
+    const options = fields?.capabilities?.fields?.['llm.reasoning.levels']?.options ?? []
+    return options
+      .filter(option => option.value && option.value !== 'none')
+      .map(option => [option.value, option.label || option.value] as [string, string])
+  }, [fields])
 
   function updateRules(next: CapabilityRules): void {
     setRules(next)
@@ -264,6 +270,7 @@ export function CapabilityDialog({
               key={model?.id}
               rules={rules}
               presets={presets}
+              reasoningLevels={reasoningLevels}
               onChange={updateRules}
               disabled={saving}
             />

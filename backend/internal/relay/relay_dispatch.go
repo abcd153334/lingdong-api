@@ -1,6 +1,7 @@
 package relay
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -12,14 +13,17 @@ import (
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 
+	"lingdong-api/internal/db"
 	"lingdong-api/internal/gateway"
 	"lingdong-api/internal/model"
+	"lingdong-api/internal/modelcap"
 	"lingdong-api/internal/pkg/errs"
 	"lingdong-api/internal/pkg/logger"
 	"lingdong-api/internal/pkg/metrics"
 	"lingdong-api/internal/pkg/siteurl"
 	"lingdong-api/internal/service/billing"
 	"lingdong-api/internal/service/channellimit"
+	"lingdong-api/internal/service/contract"
 )
 
 // dispatch 按候选顺序派发并处理 failover / 结算 (v2.0 §4.6.2 / §4.6.5)。
@@ -50,6 +54,8 @@ func dispatch(c *gin.Context, kind endpointKind, sess *billing.Session, candidat
 	// 每换一个候选就重传一次文件等于把用户的图重复落到存储、重复占上传配额。
 	// 用懒计算 + 单次缓存：只有真的碰到「要求直链」的适配器才会触发上传。
 	mp := multipartMaterializer{body: body, contentType: contentType}
+	// 图片蒙版字段按模型能力配置解析一次（多候选复用同一规则）。
+	explicitMaskField := contract.ExplicitImageMaskField(db.DB, modelID)
 
 	// 渠道限流（P2-4）：每轮尝试先占额度，成功返回前释放。
 	// held 在函数返回时兜底释放——限流槽位一旦泄漏就是永久性的（并发额度不会自愈），
@@ -190,8 +196,36 @@ func dispatch(c *gin.Context, kind endpointKind, sess *billing.Session, candidat
 			r.Release()
 			continue
 		}
+		maskURL := ""
+		candidateMaskField := modelcap.ResolveImageMaskField(explicitMaskField, cand.AdapterID)
+		if isImageKind(kind) {
+			cleanBody, extracted, maskErr := ExtractMask(attemptBody, candidateMaskField)
+			if maskErr != nil {
+				var ce *CallerParamError
+				if errors.As(maskErr, &ce) {
+					releaseSession(c, sess, http.StatusBadRequest, Candidate{}, "", time.Now(), ce.Msg, cm)
+					gateway.FailDef(c, errs.InvalidParam.WithMessage(ce.Msg))
+					return
+				}
+				lastErr = maskErr.Error()
+				r.Release()
+				continue
+			}
+			attemptBody = cleanBody
+			maskURL = extracted
+			// 平台内部/通用透传适配器统一按配置字段携带蒙版（出站唯一定义）。
+			if maskURL != "" {
+				var obj map[string]json.RawMessage
+				if json.Unmarshal(attemptBody, &obj) == nil {
+					obj[candidateMaskField], _ = json.Marshal(maskURL)
+					if encoded, err := json.Marshal(obj); err == nil {
+						attemptBody = encoded
+					}
+				}
+			}
+		}
 		req := &RelayRequest{Model: cand.UpstreamModel, ModelID: modelID, Body: attemptBody, ContentType: attemptCT,
-			ImageSize: imageSizeFor(imageSize, kind)}
+			ImageSize: imageSizeFor(imageSize, kind), MaskURL: maskURL, MaskField: candidateMaskField}
 		// 渠道媒体方言编译：每次候选尝试都从原始规范 body 重新编译，failover 不二次编码。
 		if ukind == kindChat && cfg.DeclErr == nil {
 			compiled, cerr := compileMediaInputBody(req.Body, req.ContentType, cfg.Decl)

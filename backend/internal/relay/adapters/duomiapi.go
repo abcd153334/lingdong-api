@@ -624,6 +624,8 @@ func (DuoMi) SubmitTask(ctx context.Context, cfg *relay.ChannelConfig, req *rela
 	// 原始报文只在这里挂一次：所有出站组装点（nano/gpt-image/kling/seedance/suno）
 	// 都从 body.raw 取「未声明的顶层键」，不再层层传参（漏传不报错，只会静默丢字段）。
 	body.raw = req.Body
+	body.maskURL = strings.TrimSpace(req.MaskURL)
+	body.maskField = req.MaskField
 
 	// content[] 只属于火山方舟原生报文。这里拒收而不是透传：
 	// 多米系上游没有一条认这个字段，转发过去会被当未知键丢掉 ——

@@ -1,12 +1,39 @@
 package contract
 
 import (
+	"encoding/json"
 	"errors"
+	"strings"
 
 	"gorm.io/gorm"
 
+	"lingdong-api/internal/model"
 	"lingdong-api/internal/modelcontract"
 )
+
+// ExplicitImageMaskField 直读 model_capabilities.rules 中管理员显式配置的 image.maskField。
+// 空值返回 ""，供出站按候选 cand.AdapterID 逐个解析；不可与契约编译后的 MaskField 混用。
+func ExplicitImageMaskField(db *gorm.DB, modelID string) string {
+	if db == nil || strings.TrimSpace(modelID) == "" {
+		return ""
+	}
+	var row model.ModelCapabilityConfig
+	if err := db.Select("rules").First(&row, "model_id = ?", modelID).Error; err != nil {
+		return ""
+	}
+	if len(row.Rules) == 0 {
+		return ""
+	}
+	var parsed struct {
+		Image *struct {
+			MaskField string `json:"maskField"`
+		} `json:"image"`
+	}
+	if err := json.Unmarshal(row.Rules, &parsed); err != nil || parsed.Image == nil {
+		return ""
+	}
+	return strings.TrimSpace(parsed.Image.MaskField)
+}
 
 // ParamOf 返回模型契约中指定 key 的参数；没有契约或没有该参数返回 nil。
 //

@@ -362,7 +362,7 @@ func seedSystemConfig(gdb *gorm.DB) error {
 			"ip_fail_limit": 20, "ip_fail_window_sec": 600, "delay_max_ms": 800,
 		})},
 		{Key: "auth_session", Value: model.MustJSON(map[string]any{
-			"absolute_ttl_sec": 604800, "idle_ttl_sec": 43200,
+			"absolute_ttl_sec": 2592000, "idle_ttl_sec": 604800,
 			"max_active": 10, "touch_interval_sec": 300,
 		})},
 		// contact_verify 默认 off：email.enabled 出厂为 false，若默认 required

@@ -179,7 +179,7 @@ func TestDuomiGPTImageForwardsN(t *testing.T) {
 	}
 }
 
-// TestDuomiGPTImageMaskURLPassthrough 平台只有 mask_url 一个名字：出站不许出现 mask。
+// TestDuomiGPTImageMaskURLPassthrough 未配置时默认字段为 mask_url：入站别名不得带出第二个键。
 func TestDuomiGPTImageMaskURLPassthrough(t *testing.T) {
 	srv, rec := startDuomi(t, func(w http.ResponseWriter, _ *http.Request) {
 		duomiJSON(w, 200, `{"id":"t2"}`)
@@ -194,14 +194,14 @@ func TestDuomiGPTImageMaskURLPassthrough(t *testing.T) {
 		t.Fatalf("mask_url 应原样下发，实际 %#v", got)
 	}
 	if _, ok := rec.body["mask"]; ok {
-		t.Fatal("出站不该出现 mask：平台字段名只有 mask_url")
+		t.Fatal("出站不该出现别名 mask：只允许配置字段")
 	}
 	// 蒙版仍必须是公网直链：data: 内联上游取不到，早拒比让任务失败省一次成本。
 	wantDuomiCaller(t, mustDuomiErr(t, cfg, "gpt-image-2",
 		`{"model":"gpt-image-2","prompt":"a","mask_url":"data:image/png;base64,AAA"}`), "data:")
 }
 
-// TestDuomiGPTImageMaskAliasNormalized 入站写 `mask` 时归一成 mask_url，出站不留 mask。
+// TestDuomiGPTImageMaskAliasNormalized 入站写 `mask` 时按配置字段抽取，出站不留别名。
 func TestDuomiGPTImageMaskAliasNormalized(t *testing.T) {
 	srv, rec := startDuomi(t, func(w http.ResponseWriter, _ *http.Request) {
 		duomiJSON(w, 200, `{"id":"t2"}`)
@@ -213,10 +213,10 @@ func TestDuomiGPTImageMaskAliasNormalized(t *testing.T) {
 		t.Fatalf("mask 别名应被接受：%v", err)
 	}
 	if got := rec.body["mask_url"]; got != "https://cdn/m.png" {
-		t.Fatalf("mask 归一后应以 mask_url 下发，实际 %#v", got)
+		t.Fatalf("mask 别名应按配置字段 mask_url 下发，实际 %#v", got)
 	}
 	if _, ok := rec.body["mask"]; ok {
-		t.Fatal("出站不该出现 mask")
+		t.Fatal("出站不该出现别名 mask")
 	}
 }
 

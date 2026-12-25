@@ -15,7 +15,6 @@ import (
 	"lingdong-api/internal/db"
 	"lingdong-api/internal/model"
 	"lingdong-api/internal/pkg/errs"
-	"lingdong-api/internal/pkg/sitecfg"
 	"lingdong-api/internal/pkg/siteurl"
 )
 
@@ -245,20 +244,23 @@ func hashInviteToken(token string) []byte {
 }
 
 // inviteURL 构造 Web 邀请链接（hash 路由 fragment，不进 HTTP 访问日志）。
+//
+// Web 端以自身页面地址构造链接为主；这里只服务非浏览器调用方（桌面/CLI）与兼容返回：
+// 受信 Web 来源 → 同源 /canvas/ 页面 → LD_ALLOWED_ORIGINS 第一条 → 请求入口基址。
+// 不再回落 site_url（它只服务门户/管理台），避免生成打开到门户根的链接。
 func inviteURL(c *gin.Context, token string) string {
 	base := ""
 	if webBase, ok := siteurl.BrowserBaseForWeb(c); ok {
 		base = strings.TrimRight(webBase, "/")
 	}
 	if base == "" {
-		s := sitecfg.Load()
-		base = strings.TrimRight(strings.TrimSpace(s.SiteURL), "/")
-	}
-	if base == "" {
-		base = strings.TrimRight(siteurl.FromRequest(c), "/")
+		base = strings.TrimRight(siteurl.TrustedWebBase(), "/")
 	}
 	if base == "" {
 		base = strings.TrimRight(siteurl.Base(c), "/")
+	}
+	if base == "" {
+		base = strings.TrimRight(siteurl.FromRequest(c), "/")
 	}
 	return base + "/#/invite/" + token
 }

@@ -66,6 +66,11 @@ func SaveConfig(db *gorm.DB, modelID string, rulesRaw, extraRaw []byte, userID u
 			return nil, err
 		}
 	}
+	if rules.Image != nil {
+		if err := modelcap.ValidateImageMaskField(rules.Image.MaskField); err != nil {
+			return nil, err
+		}
+	}
 	storedRules, err := json.Marshal(rules)
 	if err != nil {
 		return nil, err

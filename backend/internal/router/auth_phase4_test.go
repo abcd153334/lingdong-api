@@ -206,7 +206,7 @@ func TestSessionExpiresAtAndCookieSliding(t *testing.T) {
 		t.Fatalf("会话绝对有效期必须为正，实际 %d 秒", ttl)
 	}
 
-	// ① 门户 /me：返回 session_expires_at，并刷新会话/CSRF Cookie 的 MaxAge（值不变）
+	// ① 门户 /me：返回 session_expires_at，并按会话剩余绝对有效期刷新会话/CSRF Cookie 的 MaxAge
 	meRec := getWithCookies(t, r, "/api/portal/me", sess, csrf)
 	if meRec.Code != http.StatusOK {
 		t.Fatalf("/api/portal/me 应 200，实际 %d %s", meRec.Code, meRec.Body.String())
@@ -216,15 +216,15 @@ func TestSessionExpiresAtAndCookieSliding(t *testing.T) {
 	if refreshed == nil || refreshed.Value != sess.Value {
 		t.Fatalf("/api/portal/me 必须原值刷新 %s Cookie，实际 %+v", session.CookieName, refreshed)
 	}
-	if refreshed.MaxAge != ttl {
-		t.Fatalf("%s Cookie MaxAge 应刷新为 %d，实际 %d", session.CookieName, ttl, refreshed.MaxAge)
+	if refreshed.MaxAge > ttl || refreshed.MaxAge < ttl-5 {
+		t.Fatalf("%s Cookie MaxAge 应在剩余绝对有效期内（%d~%d），实际 %d", session.CookieName, ttl-5, ttl, refreshed.MaxAge)
 	}
 	refreshedCSRF := cookieOf(meRec, session.CSRFCookieName)
 	if refreshedCSRF == nil || refreshedCSRF.Value != csrf.Value {
 		t.Fatalf("/api/portal/me 必须原值刷新 %s Cookie，实际 %+v", session.CSRFCookieName, refreshedCSRF)
 	}
-	if refreshedCSRF.MaxAge != ttl {
-		t.Fatalf("%s Cookie MaxAge 应刷新为 %d，实际 %d", session.CSRFCookieName, ttl, refreshedCSRF.MaxAge)
+	if refreshedCSRF.MaxAge > ttl || refreshedCSRF.MaxAge < ttl-5 {
+		t.Fatalf("%s Cookie MaxAge 应在剩余绝对有效期内（%d~%d），实际 %d", session.CSRFCookieName, ttl-5, ttl, refreshedCSRF.MaxAge)
 	}
 
 	// ② 没有 CSRF Cookie 时跳过刷新，不能生成不匹配的新令牌

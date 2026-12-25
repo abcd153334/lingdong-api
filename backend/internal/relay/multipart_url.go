@@ -221,8 +221,8 @@ func (m *multipartMaterializer) materialize(ctx context.Context, c *gin.Context)
 		}
 		switch name {
 		case "mask", "mask_url":
-			// 蒙版文件字段：平台名是 mask_url；OpenAI 官方 form 字段叫 mask，
-			// 两个写法都在这里落成 mask_url，出站报文里不会再出现 mask。
+			// 蒙版文件字段：入站兼容 mask / mask_url；这里统一落成中间键 mask_url，
+			// 紧随其后的 ExtractMask 会按模型能力配置 maskField 重新落位，最终出站字段唯一。
 			out["mask_url"] = url
 		case "image", "image[]":
 			imageURLs = append(imageURLs, url)

@@ -285,10 +285,15 @@ func buildCanvasTaskExecution(ctx context.Context, uid uint64, in canvasMediaInp
 }
 
 func runCanvasTaskImage(ctx context.Context, v *tasks.TaskView, in canvasMediaInput, prep *prepared) {
+	maskURL := ""
+	if in.Mask != nil {
+		maskURL = strings.TrimSpace(in.Mask.Path)
+	}
 	values, err := canvasmedia.ImageValues(*prep.element, canvasmedia.ImageRequest{
 		Prompt:      in.Prompt,
 		Size:        in.Size,
 		AspectRatio: in.Ratio,
+		MaskURL:     maskURL,
 		Images:      refURLs(in.Images),
 		Params:      prep.draft.ParamOverrides,
 	})

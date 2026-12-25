@@ -54,6 +54,72 @@ func CSRF() gin.HandlerFunc {
 	}
 }
 
+// SameOriginCSRF 是「精确同源 Cookie 端点」的专用写请求校验。
+//
+// 与 CSRF() 的差异：不接受 LD_ALLOWED_ORIGINS / dev 私有网段等跨源放宽，
+// 只允许 Sec-Fetch-Site: same-origin 或 Origin 精确等于当前请求 origin；用于
+// /api/session/bridge 与会话登出，避免把同源 Cookie 桥扩成跨源入口。
+func SameOriginCSRF() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if safeMethods[c.Request.Method] {
+			c.Next()
+			return
+		}
+		if !exactSameOrigin(c) {
+			response.FailDef(c, errs.CSRFRejected.WithMessage("请求来源校验失败，请刷新页面后重试"))
+			return
+		}
+		/*
+		 * 没有会话 Cookie 的匿名同源请求没有 CSRF 面：放行给 handler 返回 401，
+		 * 避免匿名用户首屏恢复被 403 csrf_rejected 误判为“登录状态异常”。
+		 * 来源仍必须是精确同源；跨源匿名请求在上面已被拒绝。
+		 */
+		if strings.TrimSpace(authcookie.Ticket(c)) == "" {
+			c.Next()
+			return
+		}
+		want := authcookie.CSRF(c)
+		got := strings.TrimSpace(c.GetHeader(session.CSRFHeaderName))
+		if want == "" || subtle.ConstantTimeCompare([]byte(want), []byte(got)) != 1 {
+			response.FailDef(c, errs.CSRFRejected.WithMessage("页面已过期，请刷新后重试"))
+			return
+		}
+		c.Next()
+	}
+}
+
+// ExactSameOrigin 导出给同源 Cookie 登录模式复用同一套精确同源判定，
+// 避免“登录按 A 判据、会话桥按 B 判据”出现登录成功但桥接 403。
+func ExactSameOrigin(c *gin.Context) bool { return exactSameOrigin(c) }
+
+func exactSameOrigin(c *gin.Context) bool {
+	reqOrigin := strings.TrimSpace(siteurl.FromRequest(c))
+	if reqOrigin == "" {
+		return false
+	}
+	reqURL, err := url.Parse(reqOrigin)
+	if err != nil || reqURL.Host == "" {
+		return false
+	}
+	rawOrigin := strings.TrimSpace(c.GetHeader("Origin"))
+	originSame := false
+	if rawOrigin != "" {
+		originURL, err := url.Parse(rawOrigin)
+		if err != nil || originURL.Host == "" ||
+			(originURL.Scheme != "http" && originURL.Scheme != "https") ||
+			(originURL.Path != "" && originURL.Path != "/") ||
+			originURL.RawQuery != "" || originURL.Fragment != "" || originURL.User != nil {
+			return false
+		}
+		// 按 scheme + hostname + 归一端口比较，兼容默认端口显隐差异。
+		originSame = strings.EqualFold(originURL.Scheme, reqURL.Scheme) && sameOrigin(originURL, reqOrigin)
+	}
+	if site := strings.ToLower(strings.TrimSpace(c.GetHeader("Sec-Fetch-Site"))); site != "" {
+		return site == "same-origin" && (rawOrigin == "" || originSame)
+	}
+	return rawOrigin != "" && originSame
+}
+
 // CSRFForCookie 只对「Cookie 会话鉴权」的写请求做 CSRF 校验。
 //
 // 用于同时接受 Bearer 与 Cookie 的双通道路由组：Bearer 面没有 Cookie 罐，

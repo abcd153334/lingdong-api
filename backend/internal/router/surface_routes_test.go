@@ -19,6 +19,8 @@ var consoleOnlyPrefixes = []string{
 	"/api/admin/",
 	"/api/docs/",
 	"/api/auth/",
+	// 同源 Web 会话桥：只服务同源 Cookie + CSRF，不是对外 API 面。
+	"/api/session/",
 	// 画布 Cookie 端：只服务浏览器控制台（Cookie 会话 + CSRF），不是对外 API 面。
 	// 画布静态产物同理（`/canvas` 与 `/canvas/`）。`/api/canvas-desktop/` 是 Web/桌面共用的
 	// Bearer 面，已在 API 允许表，不属于 consoleOnly。

@@ -49,6 +49,43 @@ func TestValidateCanvasRefsImageCount(t *testing.T) {
 	}
 }
 
+func TestValidateCanvasRefsMaskRequiresEditMask(t *testing.T) {
+	element := testElement(1, false)
+	editMask := true
+	element.Capabilities.Image = &modelcontract.CapabilitiesImage{Edit: true, EditMask: &editMask}
+	mask := ref("mask.png", "image/png")
+	in := canvasMediaInput{
+		MediaType: "image",
+		Images:    []canvasmedia.Ref{ref("src.png", "image/png")},
+		Mask:      &mask,
+	}
+	if err := validateCanvasRefs(element, in, canvasmedia.Draft{}); err != nil {
+		t.Fatalf("开启透明蒙版编辑后应允许提交透明蒙版：%v", err)
+	}
+	// 仅有 edit 没有 editMask：拒绝。
+	element.Capabilities.Image.EditMask = nil
+	if err := validateCanvasRefs(element, in, canvasmedia.Draft{}); err == nil || !strings.Contains(err.Error(), "不支持透明蒙版编辑") {
+		t.Fatalf("未开启透明蒙版能力应拒绝：%v", err)
+	}
+	element.Capabilities.Image.EditMask = &editMask
+	// 缺源图：拒绝。
+	noSrc := canvasMediaInput{MediaType: "image", Mask: &mask}
+	if err := validateCanvasRefs(element, noSrc, canvasmedia.Draft{}); err == nil || !strings.Contains(err.Error(), "源图") {
+		t.Fatalf("缺源图应拒绝：%v", err)
+	}
+	// 非 PNG 蒙版：拒绝。
+	jpegMask := ref("mask.jpg", "image/jpeg")
+	badMime := canvasMediaInput{MediaType: "image", Images: in.Images, Mask: &jpegMask}
+	if err := validateCanvasRefs(element, badMime, canvasmedia.Draft{}); err == nil || !strings.Contains(err.Error(), "PNG") {
+		t.Fatalf("非 PNG 蒙版应拒绝：%v", err)
+	}
+	element.Capabilities.Image.Edit = false
+	err := validateCanvasRefs(element, in, canvasmedia.Draft{})
+	if err == nil || !strings.Contains(err.Error(), "未开启图片编辑能力") {
+		t.Fatalf("未开启编辑能力应拒绝蒙版：%v", err)
+	}
+}
+
 func TestValidateCanvasRefsMediaType(t *testing.T) {
 	element := testElement(2, false)
 	in := canvasMediaInput{

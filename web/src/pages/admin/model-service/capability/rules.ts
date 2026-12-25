@@ -15,8 +15,36 @@ export interface RefCount {
   max: number
 }
 
+/** 图片蒙版请求字段默认值（唯一真相源的默认，与后端 modelcap.DefaultImageMaskField 一致）。 */
+export const DEFAULT_IMAGE_MASK_FIELD = 'mask_url'
+
+const IMAGE_MASK_FIELD_RE = /^[A-Za-z_][A-Za-z0-9_.-]{0,63}$/
+const IMAGE_MASK_RESERVED = new Set([
+  'model', 'prompt', 'image', 'images', 'size', 'quality',
+  'background', 'n', 'response_format', 'aspect_ratio', 'async',
+])
+
+/** 校验蒙版字段名；返回空串表示合法（空值合法，表示出站按候选适配器默认字段）。 */
+export function validateImageMaskField(value: string): string {
+  const trimmed = value.trim()
+  if (!trimmed) return ''
+  if (!IMAGE_MASK_FIELD_RE.test(trimmed)) {
+    return '蒙版字段非法：仅允许字母/下划线开头，后续允许字母、数字、_ . -，长度不超过 64'
+  }
+  if (IMAGE_MASK_RESERVED.has(trimmed)) {
+    return `蒙版字段「${trimmed}」与平台保留键冲突`
+  }
+  return ''
+}
+
 export interface ImageRules {
   edit: boolean
+  /** 原生透明蒙版编辑（透明=可修改区域）；仅 edit=true 时有效。 */
+  editMask?: boolean
+  /** 坐标区域编辑（<bbox> + prompt）；仅 edit=true 时有效。 */
+  editRegion?: boolean
+  /** 上游请求体蒙版字段名（可选覆盖；留空由出站按候选适配器解析：Grsai 为 mask，其余为 mask_url）。 */
+  maskField?: string
   /** 是否真的提供独立 /v1/images/edits；Ark 为 false（图生图走 generations）。 */
   editShape?: boolean
   async?: boolean
@@ -115,25 +143,17 @@ export interface ExtraParam {
   order?: number
 }
 
-export const REASONING_LEVELS: Array<[string, string]> = [
-  ['minimal', '极低'],
-  ['low', '低'],
-  ['medium', '中'],
-  ['high', '高'],
-  ['xhigh', '极高'],
-  ['max', '最高'],
-]
-
 export function enabledValues(options: CapOption[] | undefined): string[] {
   return (options ?? []).filter(option => option.enabled !== false).map(option => option.value)
 }
 
-export function ensureImageRules(rules: CapabilityRules): ImageRules {
+export function ensureImageRules(rules: CapabilityRules): ImageRules & { maskField: string } {
   return {
     // 先展开已有对象：group/layer/stream/search/native 等新字段不能被默认值覆盖丢失。
     ...rules.image,
     edit: rules.image?.edit ?? false,
     async: rules.image?.async ?? false,
+    maskField: rules.image?.maskField?.trim() || '',
     tiers: rules.image?.tiers ?? [],
     aspects: rules.image?.aspects ?? [],
     pixels: rules.image?.pixels ?? {},

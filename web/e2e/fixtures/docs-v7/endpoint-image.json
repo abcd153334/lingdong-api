@@ -129,7 +129,7 @@
       "in": "body",
       "required": "optional",
       "default": "—",
-      "desc": "蒙版直链：透明区域 = 允许修改的区域。\n公网 http(s) 直链，尺寸需与原图一致；出站字段名恒为 mask_url（按官方 SDK 惯性写的 mask 会被平台归一，不重复下发）。",
+      "desc": "蒙版直链：透明区域 = 允许修改的区域。\n公网 http(s) 直链，尺寸需与原图一致；平台字段名为 mask_url（按官方 SDK 惯性写的 mask 会被平台归一）。",
       "value_source": "none",
       "tier": "S"
     },

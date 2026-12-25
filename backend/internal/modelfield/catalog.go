@@ -27,7 +27,7 @@ type ReasoningPreset struct {
 	Label          string                    `json:"label"`
 	Group          string                    `json:"group"`
 	Description    string                    `json:"description"`
-	VendorHints    []string                  `json:"vendorHints"`
+	Tip            string                    `json:"tip"`
 	Levels         []string                  `json:"levels"`
 	Fields         map[string]map[string]any `json:"fields"`
 	Off            map[string]any            `json:"off"`
@@ -35,6 +35,24 @@ type ReasoningPreset struct {
 	DefaultLevel   string                    `json:"defaultLevel"`
 	DefaultEnabled bool                      `json:"defaultEnabled"`
 	ToggleOnly     bool                      `json:"toggleOnly"`
+}
+
+// ReasoningModel 是模型级内置思考声明：只引用预设 ID + 覆盖默认值，不复制 fields。
+type ReasoningModel struct {
+	ID             string   `json:"id"`
+	Aliases        []string `json:"aliases,omitempty"`
+	Vendors        []string `json:"vendors,omitempty"`
+	Preset         string   `json:"preset"`
+	Default        string   `json:"default,omitempty"`
+	DefaultEnabled *bool    `json:"defaultEnabled,omitempty"`
+	Note           string   `json:"note,omitempty"`
+}
+
+type reasoningLevelField struct {
+	Options []struct {
+		Value string `json:"value"`
+		Label string `json:"label"`
+	} `json:"options"`
 }
 
 // TemplateTarget 是模板参数的落位（body/query/form）。
@@ -115,6 +133,7 @@ type catalogFile struct {
 	} `json:"capabilities"`
 	Templates        map[string]ModelTemplate `json:"templates"`
 	ReasoningPresets []ReasoningPreset        `json:"reasoningPresets"`
+	ReasoningModels  []ReasoningModel         `json:"reasoningModels"`
 }
 
 // CatalogView 是管理台表单的渲染源：分组、字段、能力路径、类型模板和预设。
@@ -131,6 +150,7 @@ var (
 	loaded      catalogFile
 	loadErr     error
 	catalogHash string
+	levelLabels map[string]string
 )
 
 func load() (catalogFile, error) {
@@ -144,6 +164,18 @@ func load() (catalogFile, error) {
 		catalogHash = "sha256:" + hex.EncodeToString(sum[:])
 		if err := json.Unmarshal(data, &loaded); err != nil {
 			loadErr = fmt.Errorf("解析字段目录失败: %w", err)
+			return
+		}
+		levelLabels = map[string]string{}
+		if raw, ok := loaded.Capabilities.Fields["llm.reasoning.levels"]; ok {
+			var field reasoningLevelField
+			if err := json.Unmarshal(raw, &field); err == nil {
+				for _, option := range field.Options {
+					if option.Value != "" && option.Label != "" {
+						levelLabels[option.Value] = option.Label
+					}
+				}
+			}
 		}
 	})
 	return loaded, loadErr
@@ -162,6 +194,21 @@ func ReasoningPresets() []ReasoningPreset {
 		return nil
 	}
 	return c.ReasoningPresets
+}
+
+// ReasoningModels 返回模型级内置思考声明（只引用预设 ID + 覆盖默认值）。
+func ReasoningModels() []ReasoningModel {
+	c, err := load()
+	if err != nil {
+		return nil
+	}
+	return c.ReasoningModels
+}
+
+// ReasoningLevelLabels 返回档位中文标签（唯一来源：目录 fields["llm.reasoning.levels"].options）。
+func ReasoningLevelLabels() map[string]string {
+	_, _ = load()
+	return levelLabels
 }
 
 // Catalog 返回表单渲染目录；服务端不手写字段，管理台只按此渲染。
