@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "latest": {
+    "version": "v3.5.0",
+    "tag": "v3.5.0",
+    "published_at": "2026-12-26",
+    "notes": "release: v3.5.0 storage lifecycle hardening and cleanup\nfix(storage): avoid blob lock upgrade deadlock; prune empty local dirs\nfix(storage): batch verified deletes, persistent pending delete queue, fair GC prefix rotation",
+    "commit": "67cda18d35a77a8728c07093edb039c6cc66bb0a",
+    "url": "https://github.com/abcd153334/lingdong-api/releases/tag/v3.5.0",
+    "archive_url": "https://github.com/abcd153334/lingdong-api/archive/refs/tags/v3.5.0.tar.gz"
+  }
+}
