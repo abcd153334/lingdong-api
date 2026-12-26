@@ -51,6 +51,28 @@ func (s *Service) LinkProjectBlob(ctx context.Context, projectID, blobID string)
 	})
 }
 
+// ReserveProjectUpload 为项目 blob 两步上传做权威配额准入并写入待绑定预留。
+//
+// 锁序与 putPath 一致：项目行（FOR KEY SHARE）→ 用户配额 advisory → 写 pending。
+func (s *Service) ReserveProjectUpload(ctx context.Context, projectID string, ownerID uint64, size int64) (string, error) {
+	var id string
+	err := s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockProjectForRefTx(tx, projectID); err != nil {
+			return err
+		}
+		pid, err := storageusage.AdmitProjectUploadTx(tx, ownerID, projectID, size)
+		if err != nil {
+			return err
+		}
+		id = pid
+		return nil
+	})
+	if err != nil {
+		return "", joinQuotaErr(err)
+	}
+	return id, nil
+}
+
 // ProjectHasBlob 判断 blob 是否归属该项目；项目读取权限的唯一裁决口径。
 func (s *Service) ProjectHasBlob(ctx context.Context, projectID, blobID string) (bool, error) {
 	if strings.TrimSpace(projectID) == "" || len(blobID) != 64 {
@@ -559,6 +581,10 @@ func (s *Service) putPath(ctx context.Context, projectID, rawPath, kind, blobID 
 		if err := touchBlobLastUsedTx(tx, blobID); err != nil {
 			return err
 		}
+		// 绑定即把待绑定上传转为 live ref（内部/豁免路径同样清除，之后按豁免规则处理）。
+		if err := storageusage.ClearUploadPendingTx(tx, projectID, []string{blobID}); err != nil {
+			return err
+		}
 		var existing model.WorkspacePath
 		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 			Where("project_id = ? AND path = ?", projectID, p).First(&existing).Error
@@ -602,8 +628,21 @@ func (s *Service) putPath(ctx context.Context, projectID, rawPath, kind, blobID 
 		} else {
 			return err
 		}
-		// 内部运行时路径（.agent/.preview）只更新路径索引，不递增项目 revision、不发通用投影事件。
+		// 内部运行时路径（.agent/.preview）只更新路径索引，不递增项目 revision、不发通用投影事件；
+		// 但不计用户 billable 不等于无限存储：每个项目内部态占用必须有硬上限。
 		if internal {
+			if mode != quotaSkip {
+				if lerr := storageusage.LockProjectInternalTx(tx, projectID); lerr != nil {
+					return lerr
+				}
+				usedInternal, ierr := storageusage.InternalProjectBytesTx(tx, projectID)
+				if ierr != nil {
+					return ierr
+				}
+				if usedInternal > storageusage.MaxProjectInternalBytes {
+					return errs.CanvasStorageQuota.WithMessage("项目内部运行态存储超过上限")
+				}
+			}
 			return nil
 		}
 		// 写后权威配额校验：在持有用户 advisory 锁时重算净额，自动覆盖同路径替换旧 blob 的释放。
@@ -675,6 +714,38 @@ func (s *Service) PutPathSkipQuota(ctx context.Context, projectID, rawPath, kind
 // internalPath 为 true 时（.agent/.preview）只删除索引，不广播通用投影事件。
 func (s *Service) DeletePath(ctx context.Context, projectID, rawPath string) error {
 	return s.deletePath(ctx, projectID, rawPath, "")
+}
+
+// PruneExpiredAgentSessions 清理超过保留期的 .agent/sessions/** 路径索引（内部运行态回收）。
+// 只按路径索引删除，不广播投影事件；对应 blob 由 Blob GC 在无引用后回收。
+func (s *Service) PruneExpiredAgentSessions(ctx context.Context, before time.Time, limit int) (int, error) {
+	if limit <= 0 || limit > 1000 {
+		limit = 200
+	}
+	var rows []struct {
+		ProjectID string `gorm:"column:project_id"`
+		Path      string `gorm:"column:path"`
+	}
+	if err := s.DB.WithContext(ctx).
+		Table("workspace_paths").
+		Select("project_id, path").
+		Where("lower(path) LIKE '.agent/sessions/%' AND updated_at < ?", before).
+		Order("updated_at ASC").
+		Limit(limit).
+		Scan(&rows).Error; err != nil {
+		return 0, err
+	}
+	deleted := 0
+	for _, row := range rows {
+		if err := s.deletePath(ctx, row.ProjectID, row.Path, ""); err != nil {
+			if errors.Is(err, errs.CanvasRevisionConflict) {
+				continue
+			}
+			return deleted, err
+		}
+		deleted++
+	}
+	return deleted, nil
 }
 
 // DeletePathWithExpectedHash 按 blob hash 做原子 CAS 删除（worker 会话删除 ifMatch）。
@@ -832,6 +903,7 @@ func (s *Service) PutPathsBatch(ctx context.Context, projectID string, writes []
 	blobSet := make(map[string]struct{})
 	hasBillable := false
 	hasVisible := false
+	hasInternal := false
 	for _, w := range writes {
 		p, err := NormalizeProjectPath(w.Path)
 		if err != nil {
@@ -853,6 +925,9 @@ func (s *Service) PutPathsBatch(ctx context.Context, projectID string, writes []
 			blobSet[blobID] = struct{}{}
 		}
 		internal := IsInternalPath(p)
+		if internal {
+			hasInternal = true
+		}
 		quotaExempt := isQuotaExemptPath(p)
 		if !internal {
 			hasVisible = true
@@ -913,6 +988,21 @@ func (s *Service) PutPathsBatch(ctx context.Context, projectID string, writes []
 		}
 		if err := tx.CreateInBatches(&rows, 200).Error; err != nil {
 			return err
+		}
+		if err := storageusage.ClearUploadPendingTx(tx, projectID, blobIDs); err != nil {
+			return err
+		}
+		if hasInternal {
+			if err := storageusage.LockProjectInternalTx(tx, projectID); err != nil {
+				return err
+			}
+			usedInternal, ierr := storageusage.InternalProjectBytesTx(tx, projectID)
+			if ierr != nil {
+				return ierr
+			}
+			if usedInternal > storageusage.MaxProjectInternalBytes {
+				return errs.CanvasStorageQuota.WithMessage("项目内部运行态存储超过上限")
+			}
 		}
 		if hasBillable && ownerID > 0 {
 			if qerr := storageusage.EnsureWithinQuotaTx(tx, ownerID); qerr != nil {

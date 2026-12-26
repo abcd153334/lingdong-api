@@ -538,6 +538,7 @@ func models() []any {
 		&model.TaskOutbox{},
 		&model.Blob{},
 		&model.ProjectBlob{},
+		&model.ProjectUploadPending{},
 		&model.WorkspacePath{},
 		&model.ProjectOutput{},
 		&model.CanvasTaskMessage{},

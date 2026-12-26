@@ -53,5 +53,9 @@ func Jobs() []Job {
 		NewCanvasProjectOrphanJob(),
 		// 画布 blob 生命周期：无引用 blob 墓碑化、确认删除对象后清行、桶无主对象对账。
 		NewCanvasBlobGCJob(),
+		// 作品发布分片会话：周期清理过期会话/分片对象（不再只靠新建会话惰性触发）。
+		NewWorkUploadSessionGCJob(),
+		// 智能体会话内部运行态：清理超期 .agent/sessions/**，避免长期占满内部上限。
+		NewAgentSessionCleanupJob(),
 	}
 }

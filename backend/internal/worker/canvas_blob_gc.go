@@ -10,6 +10,7 @@ import (
 	"lingdong-api/internal/collab/blobs"
 	"lingdong-api/internal/db"
 	"lingdong-api/internal/pkg/logger"
+	"lingdong-api/internal/service/storageusage"
 )
 
 const (
@@ -53,6 +54,10 @@ func (j *CanvasBlobGCJob) Run(ctx context.Context) error {
 	purged, err := svc.PurgeDeletingBlobs(ctx, blobGCBatch)
 	if err != nil {
 		return err
+	}
+	// 清理流式上传中断留下的空 blob_id 僵尸预留（24h 后释放，避免永久占额度）。
+	if _, err := storageusage.CleanupStaleUploadPending(ctx, db.DB, now.Add(-storageusage.PendingReservationTTL)); err != nil {
+		logger.L().Warn("清理僵尸上传预留失败，下轮重试", zap.Error(err))
 	}
 	deleted := purged.Deleted
 	// 桶扫描：本地后端或不支持列举时直接跳过；按天节拍避免每 10 分钟全量列举。

@@ -260,6 +260,23 @@ type ProjectBlob struct {
 
 func (ProjectBlob) TableName() string { return "project_blobs" }
 
+// ProjectUploadPending 是项目 blob 上传的「预留 + 待绑定」账本。
+//
+// 客户端两步上传（POST /blobs → PUT /paths 或聊天消息落库）之间，对象已写入
+// 但尚无 live ref；本表记录这段窗口的字节，使配额预检/写后校验与实际上传量一致。
+// BlobID 为空表示正在流式上传的预留，Put 成功后回填 sha256；路径/聊天绑定或
+// Blob 回收时删除对应行。它不改变 ProjectBlob 的归属语义，也不参与路径豁免判断。
+type ProjectUploadPending struct {
+	ID        string    `gorm:"primaryKey;size:26"`
+	ProjectID string    `gorm:"size:26;not null"`
+	BlobID    string    `gorm:"size:64;not null;default:''"`
+	SizeBytes int64     `gorm:"not null"`
+	CreatedAt time.Time `gorm:"type:timestamptz;not null"`
+	UpdatedAt time.Time `gorm:"type:timestamptz;not null"`
+}
+
+func (ProjectUploadPending) TableName() string { return "project_upload_pending" }
+
 // Blob 是内容寻址不可变对象元数据（字节在对象存储）。
 type Blob struct {
 	Sha256 string `gorm:"column:sha256;size:64;primaryKey"`

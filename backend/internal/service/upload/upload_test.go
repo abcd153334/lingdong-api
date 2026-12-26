@@ -164,7 +164,7 @@ func withTestDB(t *testing.T) *gorm.DB {
 		t.Fatalf("连接测试 schema 失败: %v", err)
 	}
 	if err := gdb.AutoMigrate(&model.User{}, &model.APIKey{}, &model.Upload{}, &model.File{}, &model.LongTermFile{},
-		&model.CanvasProject{}, &model.ProjectMember{}, &model.Blob{}, &model.WorkspacePath{},
+		&model.CanvasProject{}, &model.ProjectMember{}, &model.Blob{}, &model.ProjectUploadPending{}, &model.WorkspacePath{},
 		&model.ProjectOutput{}, &model.ProjectChatMessage{}, &model.DocSnapshot{}, &model.DocUpdate{},
 		&model.TaskOutbox{}, &model.CanvasMediaItem{}, &model.LlmChatAttachment{}); err != nil {
 		t.Fatalf("迁移测试表失败: %v", err)

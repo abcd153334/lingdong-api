@@ -46,7 +46,7 @@ func withStorageUsageDB(t *testing.T) *gorm.DB {
 	}
 	if err := gdb.AutoMigrate(
 		&model.User{}, &model.LongTermFile{}, &model.CanvasProject{}, &model.ProjectMember{},
-		&model.Blob{}, &model.ProjectBlob{}, &model.WorkspacePath{}, &model.ProjectOutput{},
+		&model.Blob{}, &model.ProjectBlob{}, &model.ProjectUploadPending{}, &model.WorkspacePath{}, &model.ProjectOutput{},
 		&model.ProjectChatMessage{}, &model.Upload{}, &model.File{},
 		&model.DocSnapshot{}, &model.DocUpdate{}, &model.TaskOutbox{},
 	); err != nil {
@@ -239,6 +239,93 @@ func TestSnapshotDerivesUsageByOriginAndProjectBlobs(t *testing.T) {
 	ab, err := AppBytes(ctx, 0)
 	if err != nil || ab.BillableBytes != 1300 {
 		t.Fatalf("AppBytes 不正确: %+v err=%v", ab, err)
+	}
+}
+
+// TestSnapshotPendingUploadCountedAndAdmission 守待绑定上传账本：
+//   - 未绑定 blob 的 pending 计入 used_bytes 与预检；
+//   - 同 blob 与 live billable ref 去重，不重复计；
+//   - 准入按 owner advisory 串行，重复预留导致超配额被拒绝。
+func TestSnapshotPendingUploadCountedAndAdmission(t *testing.T) {
+	gdb := withStorageUsageDB(t)
+	withQuotaConfig(t, 1, 30) // 1MB
+	uid := seedUsageUser(t, gdb)
+	ctx := context.Background()
+	now := time.Now().UTC()
+
+	const pid = "PRJPENDING"
+	if err := gdb.Create(&model.CanvasProject{ID: pid, Name: "待绑定项目", Status: model.CanvasProjectStatusEnabled, CreatedAt: now, UpdatedAt: now}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := gdb.Create(&model.ProjectMember{ProjectID: pid, UserID: uid, Role: model.ProjectRoleOwner, JoinedAt: now, UpdatedAt: now}).Error; err != nil {
+		t.Fatal(err)
+	}
+	const pendingBlob = "p"
+	shaPending := shaOf(pendingBlob)
+	addBlob(t, gdb, shaPending, 300<<10)
+	if err := gdb.Create(&model.ProjectUploadPending{
+		ID: "PENDING1", ProjectID: pid, BlobID: shaPending, SizeBytes: 300 << 10, CreatedAt: now, UpdatedAt: now,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	sn, err := Snapshot(ctx, uid)
+	if err != nil {
+		t.Fatalf("Snapshot 失败: %v", err)
+	}
+	if sn.Projects.PendingBytes != 300<<10 || sn.UsedBytes != 300<<10 || sn.Projects.BillableBytes != 0 {
+		t.Fatalf("待绑定占用应计入 used/pending: %+v", sn)
+	}
+	var qe *QuotaError
+	err = PreflightProjectUpload(ctx, uid, 800<<10)
+	if !errors.As(err, &qe) || qe.Used != 300<<10 || qe.Need != 800<<10 {
+		t.Fatalf("预检应包含 pending 并拒绝超额: %+v err=%v", qe, err)
+	}
+
+	// 已进入 live billable ref 的同一 blob 不重复计入。
+	if err := gdb.Create(&model.WorkspacePath{
+		ProjectID: pid, Path: "assets/a.png", Kind: "file", BlobID: shaPending, Version: 1, UpdatedAt: now,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	sn, err = Snapshot(ctx, uid)
+	if err != nil {
+		t.Fatalf("Snapshot 失败: %v", err)
+	}
+	if sn.Projects.PendingBytes != 0 || sn.Projects.BillableBytes != 300<<10 || sn.UsedBytes != 300<<10 {
+		t.Fatalf("pending 与 live billable 应去重: %+v", sn)
+	}
+	if err := gdb.Where("id = ?", "PENDING1").Delete(&model.ProjectUploadPending{}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := gdb.Where("project_id = ?", pid).Delete(&model.WorkspacePath{}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// 准入事务：首笔 600KB 预留成功，第二笔 600KB 因 pending 占用被拒。
+	var firstID string
+	if err := gdb.Transaction(func(tx *gorm.DB) error {
+		id, aerr := AdmitProjectUploadTx(tx, uid, pid, 600<<10)
+		firstID = id
+		return aerr
+	}); err != nil || firstID == "" {
+		t.Fatalf("首笔准入失败: id=%q err=%v", firstID, err)
+	}
+	err = gdb.Transaction(func(tx *gorm.DB) error {
+		_, aerr := AdmitProjectUploadTx(tx, uid, pid, 600<<10)
+		return aerr
+	})
+	if !errors.Is(err, ErrQuotaExceeded) {
+		t.Fatalf("并发/重复预留应超配额被拒，实际 %v", err)
+	}
+	// 释放预留后重新准入成功。
+	if err := ReleaseUploadPending(ctx, gdb, firstID); err != nil {
+		t.Fatalf("释放预留失败: %v", err)
+	}
+	if err := gdb.Transaction(func(tx *gorm.DB) error {
+		_, aerr := AdmitProjectUploadTx(tx, uid, pid, 600<<10)
+		return aerr
+	}); err != nil {
+		t.Fatalf("释放后应可准入: %v", err)
 	}
 }
 

@@ -42,7 +42,7 @@ func workerScopeDB(t *testing.T) *gorm.DB {
 	if err != nil {
 		t.Fatalf("连接测试 schema 失败: %v", err)
 	}
-	if err := gdb.AutoMigrate(&model.CanvasProject{}, &model.ProjectMember{}, &model.CanvasTask{}, &model.CanvasTaskMessage{}, &model.CanvasCall{}, &model.Blob{}, &model.WorkspacePath{}); err != nil {
+	if err := gdb.AutoMigrate(&model.CanvasProject{}, &model.ProjectMember{}, &model.CanvasTask{}, &model.CanvasTaskMessage{}, &model.CanvasCall{}, &model.Blob{}, &model.ProjectUploadPending{}, &model.WorkspacePath{}); err != nil {
 		t.Fatalf("迁移测试表失败: %v", err)
 	}
 	prev := db.DB

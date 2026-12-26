@@ -339,6 +339,11 @@ func CleanupWorkUploadSessions(ctx context.Context, gdb *gorm.DB, workID string)
 	}
 }
 
+// CleanupExpiredWorkUploadSessions 是过期发布分片会话的周期清理入口（worker 调用）。
+func CleanupExpiredWorkUploadSessions(ctx context.Context, gdb *gorm.DB, limit int) {
+	cleanupExpiredWorkUploadSessions(ctx, gdb, limit)
+}
+
 // cleanupExpiredWorkUploadSessions 惰性清理过期会话（每张表清理有界批次，避免无界扫描）。
 func cleanupExpiredWorkUploadSessions(ctx context.Context, gdb *gorm.DB, limit int) {
 	if limit <= 0 {

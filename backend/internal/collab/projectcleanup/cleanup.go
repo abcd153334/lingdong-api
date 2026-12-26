@@ -27,6 +27,7 @@ var projectScopedTables = []string{
 	"canvas_tasks",
 	"workspace_paths",
 	"project_blobs",
+	"project_upload_pending",
 	"project_outputs",
 	"canvas_run_events",
 	"task_outbox",

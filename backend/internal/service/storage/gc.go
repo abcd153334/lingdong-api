@@ -66,6 +66,8 @@ var (
 	gcShapeLongTermLegacy = regexp.MustCompile(`^longterm/\d+/[0-9A-Za-z]{26}/[A-Za-z0-9._-]{1,80}$`)
 	// 分享作品：works/<workULID>/<kind>/<assetULID>.<ext>；kind 固定三段。
 	gcShapeWorks = regexp.MustCompile(`^works/[0-9A-Za-z]{26}/(cover|video|project)/[0-9A-Za-z]{26}\.[a-z0-9]{2,8}$`)
+	// 作品发布分片：works-upload/<sessionULID>/<chunkIndex>；与 works_upload.go chunkObjectKey 对齐。
+	gcShapeWorksUpload = regexp.MustCompile(`^works-upload/[0-9A-Za-z]{26}/[0-9]+$`)
 	// 应用插件包/图标：app-default/(packages|icons)/<YYYYMMDD>/<26位小写id>.<ext>。
 	gcShapeAppDefaultMedia = regexp.MustCompile(`^app-default/(packages|icons)/\d{8}/[0-9a-z]{26}\.[a-z0-9]{2,8}$`)
 	// 画布不可变 blob：blobs/<64位小写 sha256>，以及复活/新代使用的 blobs/<sha>/<26位代际>。
@@ -85,6 +87,8 @@ func gcShapeOK(key string) bool {
 		return gcShapeLongTerm.MatchString(key) || gcShapeLongTermLegacy.MatchString(key)
 	case strings.HasPrefix(key, "works/"):
 		return gcShapeWorks.MatchString(key)
+	case strings.HasPrefix(key, "works-upload/"):
+		return gcShapeWorksUpload.MatchString(key)
 	case strings.HasPrefix(key, "app-default/"):
 		return gcShapeAppDefaultMedia.MatchString(key)
 	case strings.HasPrefix(key, "blobs/"):

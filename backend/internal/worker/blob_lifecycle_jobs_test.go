@@ -44,7 +44,7 @@ func blobJobTestDB(t *testing.T) *gorm.DB {
 	}
 	if err := gdb.AutoMigrate(
 		&model.CanvasProject{}, &model.Blob{}, &model.WorkspacePath{},
-		&model.ProjectOutput{}, &model.ProjectChatMessage{}, &model.ProjectBlob{},
+		&model.ProjectOutput{}, &model.ProjectChatMessage{}, &model.ProjectBlob{}, &model.ProjectUploadPending{},
 		&model.LongTermFile{}, &model.LlmChatAttachment{},
 		&model.CanvasMediaItem{}, &model.CanvasMediaPendingDelete{}, &model.StoragePendingDelete{}, &model.Icon{},
 	); err != nil {

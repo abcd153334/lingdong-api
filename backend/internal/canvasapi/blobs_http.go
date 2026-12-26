@@ -1,12 +1,14 @@
 package canvasapi
 
 import (
+	"context"
 	"io"
 	"mime"
 	"net/http"
 	"path"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -23,10 +25,11 @@ import (
 func blobService() *blobs.Service { return blobs.NewService(db.DB) }
 
 type blobView struct {
-	Sha256 string `json:"sha256"`
-	Size   int64  `json:"size"`
-	Mime   string `json:"mime"`
-	URL    string `json:"url"`
+	Sha256    string `json:"sha256"`
+	Size      int64  `json:"size"`
+	Mime      string `json:"mime"`
+	URL       string `json:"url"`
+	PendingID string `json:"pendingId,omitempty"`
 }
 
 func blobURL(projectID, sha string) string {
@@ -55,27 +58,48 @@ func uploadProjectBlob(c *gin.Context) {
 		failErr(c, err)
 		return
 	}
-	// 写对象前只读预检：未开通/已满/本次超限直接拒绝，避免白写对象。
-	if err := storageusage.PreflightProjectUpload(c.Request.Context(), ownerID, size); err != nil {
-		failErr(c, err)
-		return
-	}
-	mime := strings.TrimSpace(strings.Split(c.GetHeader("Content-Type"), ";")[0])
-	if len(mime) > 128 {
-		mime = "application/octet-stream"
-	}
-	blob, err := blobService().Put(c.Request.Context(), ownerID, io.LimitReader(c.Request.Body, blobs.MaxBlobBytes+1), size, mime, "canvas_upload")
+	// 写对象前先做权威准入并写入待绑定预留：并发上传共享同一 pending 账本，
+	// 防止“对象已写但路径未绑定”期间绕过配额。
+	ctx := c.Request.Context()
+	reservationID, err := blobService().ReserveProjectUpload(ctx, acc.Project.ID, ownerID, size)
 	if err != nil {
 		failErr(c, err)
 		return
 	}
-	if err := blobService().LinkProjectBlob(c.Request.Context(), acc.Project.ID, blob.Sha256); err != nil {
+	keepPending := false
+	defer func() {
+		if keepPending || reservationID == "" {
+			return
+		}
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = storageusage.ReleaseUploadPending(cleanupCtx, db.DB, reservationID)
+	}()
+	mime := strings.TrimSpace(strings.Split(c.GetHeader("Content-Type"), ";")[0])
+	if len(mime) > 128 {
+		mime = "application/octet-stream"
+	}
+	blob, err := blobService().Put(ctx, ownerID, io.LimitReader(c.Request.Body, blobs.MaxBlobBytes+1), size, mime, "canvas_upload")
+	if err != nil {
 		failErr(c, err)
 		return
 	}
+	if err := storageusage.AttachUploadPendingBlob(ctx, db.DB, reservationID, blob.Sha256, blob.Size); err != nil {
+		// 已写对象但落账失败：保留 pending 继续占额度，避免出现无账对象。
+		keepPending = true
+		failErr(c, err)
+		return
+	}
+	if err := blobService().LinkProjectBlob(ctx, acc.Project.ID, blob.Sha256); err != nil {
+		// 归属/项目异常时同样保留 pending，由项目删除级联或 Blob GC 清理。
+		keepPending = true
+		failErr(c, err)
+		return
+	}
+	keepPending = true
 	response.OK(c, blobView{
 		Sha256: blob.Sha256, Size: blob.Size, Mime: blob.Mime,
-		URL: blobURL(acc.Project.ID, blob.Sha256),
+		URL: blobURL(acc.Project.ID, blob.Sha256), PendingID: reservationID,
 	})
 }
 

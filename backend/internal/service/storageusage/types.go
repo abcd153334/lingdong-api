@@ -3,7 +3,8 @@
 // 口径（全仓唯一公式）：
 //
 //	billable_used_bytes = longterm_files 活跃字节（expires_at > now）
-//	                    + 用户名下项目的去重 blob 字节（排除 .agent/.preview/project.json）
+//	                    + 用户名下项目的去重 live billable blob 字节（排除 .agent/.preview/project.json）
+//	                    + 用户名下项目待绑定上传字节（project_upload_pending，与 live 去重）
 //	quota_bytes         = 分组 storage_mb << 20
 //
 // 不在本包之外复制统计口径：upload、blobs、canvasapi、worker 与管理台一律委托这里。
@@ -76,6 +77,8 @@ type LongTermUsage struct {
 type ProjectUsage struct {
 	UsedBytes     int64 `json:"used_bytes"`
 	BillableBytes int64 `json:"billable_bytes"`
+	// PendingBytes 是已上传/上传中但尚未绑定路径或聊天引用的待绑定占用（计入顶层 used_bytes）。
+	PendingBytes  int64 `json:"pending_bytes"`
 	InternalBytes int64 `json:"internal_bytes"`
 	DocumentBytes int64 `json:"document_bytes"`
 	ProjectCount  int64 `json:"project_count"`

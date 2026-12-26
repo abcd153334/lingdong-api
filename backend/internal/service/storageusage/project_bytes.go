@@ -39,13 +39,11 @@ func appScope(appID uint64) projectScope {
 	return projectScope{cte: `SELECT id FROM canvas_projects WHERE app_id = ?`, arg: appID}
 }
 
-// projectBytesQuery 是项目字节统计的唯一 SQL 生成器：
-//   - live ref 来自 workspace_paths、未归档 project_outputs、未删/未撤回聊天附件；
-//   - 按 blob_id 聚合，任一 ref 可计费即整块占用的 blob 计费，避免同 blob 多路径重复计；
-//   - 只统计活跃 blob（deleting_at IS NULL）。
-//   - groupByProject=false 时全局去重（用户/应用总量）；true 时按项目分别去重（列表展示）。
-func projectBytesQuery(scope projectScope, groupByProject bool) string {
-	refs := `WITH scoped_projects AS (` + scope.cte + `),
+// projectRefsCTE 是项目 live ref 的唯一 CTE 片段（供项目字节统计与待绑定去重复用）。
+// refs 包含：workspace_paths、未归档 project_outputs、未删/未撤回聊天附件，
+// 并保留逐 ref 的 billable 标记（路径豁免规则只在 sprintfPathBillable 一处）。
+func projectRefsCTE(scope projectScope) string {
+	return `scoped_projects AS (` + scope.cte + `),
 	refs AS (
 		SELECT wp.project_id AS project_id, wp.blob_id,
 		       ` + sprintfPathBillable("wp") + ` AS billable
@@ -66,6 +64,15 @@ func projectBytesQuery(scope projectScope, groupByProject bool) string {
 		WHERE pcm.deleted_at IS NULL AND pcm.recalled_at IS NULL
 		  AND COALESCE(att->>'blobId', '') <> ''
 	)`
+}
+
+// projectBytesQuery 是项目字节统计的唯一 SQL 生成器：
+//   - live ref 来自 workspace_paths、未归档 project_outputs、未删/未撤回聊天附件；
+//   - 按 blob_id 聚合，任一 ref 可计费即整块占用的 blob 计费，避免同 blob 多路径重复计；
+//   - 只统计活跃 blob（deleting_at IS NULL）。
+//   - groupByProject=false 时全局去重（用户/应用总量）；true 时按项目分别去重（列表展示）。
+func projectBytesQuery(scope projectScope, groupByProject bool) string {
+	refs := "WITH " + projectRefsCTE(scope)
 	if groupByProject {
 		return refs + `,
 	dedup AS (

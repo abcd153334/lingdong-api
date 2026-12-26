@@ -900,6 +900,20 @@ var indexes = []struct {
 		sql:  `CREATE INDEX IF NOT EXISTS idx_project_blobs_created ON project_blobs (created_at)`,
 	},
 	{
+		// 待绑定额度账本：按项目清理与按 blob 绑定/回收清理。
+		name: "idx_project_upload_pending_project",
+		sql:  `CREATE INDEX IF NOT EXISTS idx_project_upload_pending_project ON project_upload_pending (project_id)`,
+	},
+	{
+		name: "idx_project_upload_pending_blob",
+		sql:  `CREATE INDEX IF NOT EXISTS idx_project_upload_pending_blob ON project_upload_pending (blob_id) WHERE blob_id <> ''`,
+	},
+	{
+		// 清理流式上传中断留下的空 blob_id 僵尸预留（按创建时间扫描）。
+		name: "idx_project_upload_pending_created",
+		sql:  `CREATE INDEX IF NOT EXISTS idx_project_upload_pending_created ON project_upload_pending (created_at) WHERE blob_id = ''`,
+	},
+	{
 		// live ref：workspace_paths.blob_id（空 blob 不参与）。
 		name: "idx_workspace_paths_blob",
 		sql:  `CREATE INDEX IF NOT EXISTS idx_workspace_paths_blob ON workspace_paths (blob_id) WHERE blob_id <> ''`,

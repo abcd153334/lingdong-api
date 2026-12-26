@@ -172,6 +172,9 @@ func (s *Service) claimOneBlob(ctx context.Context, sha string, cutoff, linkCuto
 		if err := tx.Where("blob_id = ?", sha).Delete(&model.ProjectBlob{}).Error; err != nil {
 			return err
 		}
+		if err := tx.Where("blob_id = ?", sha).Delete(&model.ProjectUploadPending{}).Error; err != nil {
+			return err
+		}
 		claimed = true
 		claimedBytes = blob.Size
 		return nil

@@ -1,4 +1,4 @@
-﻿package storageusage
+package storageusage
 
 import (
 	"context"
@@ -101,9 +101,14 @@ func snapshotTx(tx *gorm.DB, userID uint64) (UsageSnapshot, error) {
 	if internal < 0 {
 		internal = 0
 	}
+	pending, err := pendingBytesForOwnerTx(tx, userID)
+	if err != nil {
+		return UsageSnapshot{}, err
+	}
 	out.Projects = ProjectUsage{
 		UsedBytes:     pb.UsedBytes,
 		BillableBytes: pb.BillableBytes,
+		PendingBytes:  pending,
 		InternalBytes: internal,
 		DocumentBytes: docBytes,
 		ProjectCount:  projCount,
@@ -134,7 +139,11 @@ func snapshotTx(tx *gorm.DB, userID uint64) (UsageSnapshot, error) {
 		ArtifactsCount: art.Cnt,
 	}
 
-	billable := out.LongTerm.UsedBytes + out.Projects.BillableBytes
+	// 用量展示与配额校验共用同一公式，禁止在快照里手写第二份加法。
+	billable, err := billableUsedTx(tx, userID)
+	if err != nil {
+		return UsageSnapshot{}, err
+	}
 	out.UsedBytes = billable
 	out.FileCount = out.LongTerm.FileCount
 	out.State = StateOf(out.Enabled, billable, out.quotaBytes())

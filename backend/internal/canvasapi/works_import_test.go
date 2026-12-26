@@ -28,6 +28,7 @@ import (
 	"lingdong-api/internal/pkg/errs"
 	appsvc "lingdong-api/internal/service/app"
 	"lingdong-api/internal/service/storage"
+	"lingdong-api/internal/service/storageusage"
 )
 
 const worksImportTestSchema = "ld_test_canvas_works_import"
@@ -61,10 +62,11 @@ func worksImportTestDB(t *testing.T) *gorm.DB {
 		&model.ProjectChatMessage{}, &model.ProjectChatRead{}, &model.UserNotification{},
 		&model.DocUpdate{}, &model.DocSnapshot{}, &model.CollabRoom{},
 		&model.CanvasTask{}, &model.CanvasTaskBatch{}, &model.NodeGenerationGuard{},
-		&model.TaskOutbox{}, &model.Blob{}, &model.ProjectBlob{}, &model.WorkspacePath{},
+		&model.TaskOutbox{}, &model.Blob{}, &model.ProjectBlob{}, &model.ProjectUploadPending{}, &model.WorkspacePath{},
 		&model.ProjectOutput{}, &model.CanvasTaskMessage{}, &model.CanvasTaskCall{},
 		&model.CanvasRunEvent{}, &model.CanvasCall{},
 		&model.CanvasMediaGroup{}, &model.CanvasMediaItem{}, &model.CanvasMediaPendingDelete{},
+		&model.StoragePendingDelete{},
 		&dm.Work{}, &dm.WorkAsset{}, &dm.WorkUploadSession{}, &dm.WorkUploadChunk{},
 	); err != nil {
 		t.Fatalf("迁移测试表失败: %v", err)
@@ -258,6 +260,31 @@ func TestImportWorkPackageAndDedupe(t *testing.T) {
 	}
 	if existing, _, err := existingWorkImportProject(ctx, appID, uid, workID); err != nil || existing != "" {
 		t.Fatalf("映射清理后应允许重新导入: pid=%q err=%v", existing, err)
+	}
+}
+
+// TestImportWorkPackagePreflightUsesPlannedBytes 守：导入必须按真实待写入字节预检，
+// 超限时在创建项目/写任何 blob 之前拒绝。
+func TestImportWorkPackagePreflightUsesPlannedBytes(t *testing.T) {
+	gdb := worksImportTestDB(t)
+	worksImportTestEnv(t)
+	appID, uid := seedImportBase(t, gdb)
+	// 1MB 配额，zip 内未压缩条目 2MB 必须被预检拒绝（旧实现传 0 会跳过体积比较）。
+	conf.System().Set("group_discount", json.RawMessage(`{"default":{"discount":1000000,"storage_mb":1,"retention_days":30}}`))
+	const workID = "01WORKIMPORTTEST000000009"
+	seedImportWork(t, gdb, appID, uid, workID, worksImportZip(t, map[string]string{
+		"project.json":   `{"name":"超限项目","mode":"canvas","schema_version":1,"settings":{}}`,
+		"assets/big.bin": strings.Repeat("x", 2<<20),
+	}))
+	_, err := importWorkPackage(context.Background(), uid, workID)
+	if !errors.Is(err, storageusage.ErrQuotaExceeded) {
+		t.Fatalf("超限导入应在写对象前被预检拒绝，实际 %v", err)
+	}
+	var projects, blobs int64
+	gdb.Model(&projectRow{}).Count(&projects)
+	gdb.Model(&model.Blob{}).Count(&blobs)
+	if projects != 0 || blobs != 0 {
+		t.Fatalf("预检拒绝不得创建项目或 blob，projects=%d blobs=%d", projects, blobs)
 	}
 }
 

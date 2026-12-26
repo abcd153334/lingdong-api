@@ -419,6 +419,10 @@ func sendChatMessage(c *gin.Context) {
 			if err := tx.Exec(`UPDATE blobs SET last_used_at = now() WHERE sha256 IN ? AND deleting_at IS NULL`, blobIDs).Error; err != nil {
 				return err
 			}
+			// 聊天附件落库即从待绑定上传转为 live ref，避免 pending 与 live 重复计量。
+			if err := storageusage.ClearUploadPendingTx(tx, pid, blobIDs); err != nil {
+				return err
+			}
 			ownerID, oerr := projectOwnerIDTx(tx, pid)
 			if oerr != nil {
 				return oerr

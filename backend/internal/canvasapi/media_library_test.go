@@ -253,7 +253,7 @@ func mediaTestDB(t *testing.T) *gorm.DB {
 	if err := gdb.AutoMigrate(&model.User{}, &model.LongTermFile{},
 		&model.CanvasMediaGroup{}, &model.CanvasMediaItem{},
 		&model.CanvasMediaPendingDelete{},
-		&model.CanvasProject{}, &model.ProjectMember{}, &model.Blob{}, &model.WorkspacePath{},
+		&model.CanvasProject{}, &model.ProjectMember{}, &model.Blob{}, &model.ProjectUploadPending{}, &model.WorkspacePath{},
 		&model.ProjectOutput{}, &model.ProjectChatMessage{}, &model.DocSnapshot{}, &model.DocUpdate{},
 		&model.TaskOutbox{}, &model.Upload{}, &model.File{}); err != nil {
 		t.Fatalf("迁移测试表失败: %v", err)

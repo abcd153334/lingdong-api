@@ -23,7 +23,7 @@ func AdvisoryLockTx(tx *gorm.DB, userID uint64) error {
 		quotaLockPrefix+strconv.FormatUint(userID, 10)).Error
 }
 
-// billableUsedTx 在事务内重算「长期活跃 + 项目可计费」总量。
+// billableUsedTx 在事务内重算「长期活跃 + 项目可计费 + 待绑定上传」总量。
 func billableUsedTx(tx *gorm.DB, userID uint64) (int64, error) {
 	var lt int64
 	if err := tx.Raw(`SELECT COALESCE(SUM(size_bytes), 0) FROM longterm_files
@@ -34,7 +34,11 @@ func billableUsedTx(tx *gorm.DB, userID uint64) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	return lt + pb.BillableBytes, nil
+	pending, err := pendingBytesForOwnerTx(tx, userID)
+	if err != nil {
+		return 0, err
+	}
+	return lt + pb.BillableBytes + pending, nil
 }
 
 // EnsureLongTermUploadTx 在事务内做长期上传的权威配额校验（advisory 锁 → 策略 → 全量用量）。

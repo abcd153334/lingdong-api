@@ -177,9 +177,6 @@ func importWorkPackageWithProgress(ctx context.Context, uid uint64, workID strin
 		return existing, nil
 	}
 
-	if err := storageusage.PreflightProjectUpload(ctx, uid, 0); err != nil {
-		return "", err
-	}
 	progress.emit("verifying", 5, 0, 0, 0, 0)
 
 	zr, cleanup, err := openWorkPackage(ctx, asset)
@@ -195,6 +192,10 @@ func importWorkPackageWithProgress(ctx context.Context, uid uint64, workID strin
 	// 画布 JSON 与节点正文不写入工作区，而是编码为项目初始 Y.Doc 快照（云画布真相唯一）。
 	canvasImport, err := prepareImportedCanvasDocs(plan.entries)
 	if err != nil {
+		return "", err
+	}
+	// 解析出实际待写入字节后再预检，避免传 0 跳过本次体积比较、写完整包才发现超限。
+	if err := storageusage.PreflightProjectUpload(ctx, uid, canvasImport.totalBytes); err != nil {
 		return "", err
 	}
 	if ctx.Err() != nil {
@@ -287,6 +288,11 @@ func importWorkPackageWithProgress(ctx context.Context, uid uint64, workID strin
 						return
 					}
 					blobID = blob.Sha256
+					// 立即登记项目归属：导入中途失败时 removeProjectCascade 才能收集这些 blob 并回收。
+					if linkErr := svc.LinkProjectBlob(runCtx, project.ID, blobID); linkErr != nil {
+						setErr(linkErr)
+						return
+					}
 				}
 				mu.Lock()
 				writes = append(writes, blobs.BatchPathWrite{Path: entry.path, Kind: "file", BlobID: blobID})

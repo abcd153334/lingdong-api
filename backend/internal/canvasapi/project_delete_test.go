@@ -66,6 +66,7 @@ func projectDeleteDB(t *testing.T) *gorm.DB {
 		&model.CanvasTask{},
 		&model.WorkspacePath{},
 		&model.ProjectBlob{},
+		&model.ProjectUploadPending{},
 		&model.ProjectOutput{},
 		&model.TaskOutbox{},
 		&model.CanvasRunEvent{},

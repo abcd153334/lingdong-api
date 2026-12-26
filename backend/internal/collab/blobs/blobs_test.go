@@ -120,8 +120,9 @@ func blobTestDB(t *testing.T) *gorm.DB {
 		t.Fatalf("打开测试 schema 失败: %v", err)
 	}
 	if err := gdb.AutoMigrate(&model.CanvasProject{}, &model.Blob{}, &model.WorkspacePath{},
-		&model.ProjectBlob{}, &model.ProjectOutput{}, &model.ProjectChatMessage{}, &model.TaskOutbox{},
-		&model.User{}, &model.ProjectMember{}, &model.LongTermFile{}); err != nil {
+		&model.ProjectBlob{}, &model.ProjectUploadPending{}, &model.ProjectOutput{}, &model.ProjectChatMessage{}, &model.TaskOutbox{},
+		&model.User{}, &model.ProjectMember{}, &model.LongTermFile{},
+		&model.DocSnapshot{}, &model.DocUpdate{}, &model.Upload{}, &model.File{}); err != nil {
 		t.Fatalf("迁移测试表失败: %v", err)
 	}
 	// 配额校验需要分组存储策略：默认分组给出足够容量，避免无关用例被 disabled 拦截。

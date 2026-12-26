@@ -49,6 +49,7 @@ func projectOrphanDB(t *testing.T) *gorm.DB {
 		&model.CanvasTaskCall{},
 		&model.WorkspacePath{},
 		&model.ProjectBlob{},
+		&model.ProjectUploadPending{},
 		&model.ProjectOutput{},
 		&model.TaskOutbox{},
 		&model.ProjectMember{},

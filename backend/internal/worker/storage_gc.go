@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"strings"
 	"sync/atomic"
@@ -59,7 +60,7 @@ func (j *StorageGCJob) Run(ctx context.Context) error {
 	if !localMode && ref.Bucket == "" {
 		return nil
 	}
-	prefixes := []string{"files/", "artifacts/", "icons/", "longterm/", "works/", "app-default/", "blobs/"}
+	prefixes := []string{"files/", "artifacts/", "icons/", "longterm/", "works/", "works-upload/", "app-default/", "blobs/"}
 	if os.Getenv("LD_STORAGE_GC_SELFTEST") == "1" {
 		prefixes = append(prefixes, "_selftest/")
 	}
@@ -146,6 +147,34 @@ func tableKeysExist(ctx context.Context, backend, bucket string, keys []string) 
 			}
 			continue
 		}
+		if table == "works-upload-chunks" {
+			// work_upload_chunks 没有 storage_key 列：key 由 session_id + chunk_index 派生。
+			var rows []struct {
+				SessionID  string `gorm:"column:session_id"`
+				ChunkIndex int    `gorm:"column:chunk_index"`
+			}
+			q := db.DB.WithContext(ctx).Table("work_upload_chunks").Select("session_id, chunk_index")
+			if backend != "" {
+				q = q.Where("storage_backend = ?", backend)
+			}
+			if bucket != "" {
+				q = q.Where("storage_bucket = ?", bucket)
+			}
+			if err := q.Scan(&rows).Error; err != nil {
+				return nil, err
+			}
+			wanted := make(map[string]struct{}, len(ks))
+			for _, k := range ks {
+				wanted[k] = struct{}{}
+			}
+			for _, row := range rows {
+				key := fmt.Sprintf("works-upload/%s/%d", row.SessionID, row.ChunkIndex)
+				if _, ok := wanted[key]; ok {
+					out[key] = true
+				}
+			}
+			continue
+		}
 		backendCol, bucketCol := storageColsOf(table)
 		var found []string
 		q := db.DB.WithContext(ctx).Table(table).Where("storage_key IN ?", ks)
@@ -186,6 +215,8 @@ func tableOfKey(key string) string {
 		return "longterm_files"
 	case strings.HasPrefix(key, "works/"):
 		return "app_default_work_assets"
+	case strings.HasPrefix(key, "works-upload/"):
+		return "works-upload-chunks"
 	case strings.HasPrefix(key, "app-default/"):
 		return "app_default_media"
 	case strings.HasPrefix(key, "blobs/"):
