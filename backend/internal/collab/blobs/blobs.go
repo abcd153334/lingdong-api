@@ -89,7 +89,12 @@ func lockProjectForRefTx(tx *gorm.DB, projectID string) error {
 	return nil
 }
 
-// lockBlobForRefTx 锁定活跃 blob 行（FOR SHARE）且拒绝墓碑。
+// lockBlobForRefTx 锁定活跃 blob 行（FOR UPDATE）且拒绝墓碑。
+//
+// 为什么是 FOR UPDATE 而不是 FOR SHARE：引用建立后同一事务会
+// `UPDATE blobs SET last_used_at`；多个并发上传同内容时，FOR SHARE 持有者
+// 同时升级为行排他锁会互相死锁（PostgreSQL 40P01）。直接取排他锁与
+// 项目删除 GC 的 FOR UPDATE 同序（项目行 → blob 行），并发安全。
 //
 // 空 blobID（目录路径）跳过；不存在或处于回收墓碑都视为无效引用。
 func lockBlobForRefTx(tx *gorm.DB, blobID string) error {
@@ -97,7 +102,7 @@ func lockBlobForRefTx(tx *gorm.DB, blobID string) error {
 		return nil
 	}
 	var ids []string
-	if err := tx.Raw(`SELECT sha256 FROM blobs WHERE sha256 = ? AND deleting_at IS NULL FOR SHARE`, blobID).
+	if err := tx.Raw(`SELECT sha256 FROM blobs WHERE sha256 = ? AND deleting_at IS NULL FOR UPDATE`, blobID).
 		Scan(&ids).Error; err != nil {
 		return err
 	}
@@ -527,7 +532,7 @@ func (s *Service) putPath(ctx context.Context, projectID, rawPath, kind, blobID 
 	internal := IsInternalPath(p)
 	quotaExempt := isQuotaExemptPath(p)
 	err = s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		// 统一锁序：项目行（FOR KEY SHARE）→ 用户配额 advisory 锁 → blob 行（FOR SHARE）。
+		// 统一锁序：项目行（FOR KEY SHARE）→ 用户配额 advisory 锁 → blob 行（FOR UPDATE）。
 		if err := lockProjectForRefTx(tx, projectID); err != nil {
 			return err
 		}

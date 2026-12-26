@@ -209,6 +209,16 @@ func (s *localStore) Delete(_ context.Context, key string) error {
 	if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
 		return err
 	}
+	// 删除后向上清理空父目录（不删存储根）：过期清理留下的空目录长期累积。
+	root := filepath.Clean(s.root)
+	for dir := filepath.Dir(p); dir != root; dir = filepath.Dir(dir) {
+		if !strings.HasPrefix(dir, root+string(os.PathSeparator)) {
+			break
+		}
+		if err := os.Remove(dir); err != nil {
+			break
+		}
+	}
 	return nil
 }
 
