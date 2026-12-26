@@ -158,6 +158,8 @@ export const queryKeys = {
   adminAppNoticesAll: (id: number) => ["admin", "apps", id, "notices"] as const,
   adminAppAds: (id: number, params: AdminAppAdsParams) =>
     ["admin", "apps", id, "ads", params] as const,
+  adminAppAdsTrash: (id: number, params: AdminAppAdTrashParams) =>
+    ["admin", "apps", id, "ads", "trash", params] as const,
   adminAppAdsAll: (id: number) => ["admin", "apps", id, "ads"] as const,
   adminAppReleases: (id: number, params: AdminAppReleasesParams) =>
     ["admin", "apps", id, "releases", params] as const,
@@ -2589,6 +2591,8 @@ export interface AdminAppAdsParams extends PageQuery {
   slot?: AdminHomeAdSlot | "";
 }
 
+export interface AdminAppAdTrashParams extends PageQuery {}
+
 export interface AdminAppReleasesParams extends PageQuery {
   status?: number;
 }
@@ -2916,6 +2920,16 @@ export function useAdminAppAdsQuery(id: number, params: AdminAppAdsParams, enabl
   });
 }
 
+/** 应用首页广告回收站（已软删，按删除时间倒序）。 */
+export function useAdminAppAdTrashQuery(id: number, params: AdminAppAdTrashParams, enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.adminAppAdsTrash(id, params),
+    queryFn: () => apiClient.getPage<AdminAppAd>(`/admin/apps/${id}/ads/trash`, { ...params }),
+    enabled: enabled && id > 0,
+    placeholderData: (previous) => previous,
+  });
+}
+
 export function useCreateAppAdMutation() {
   const qc = useQueryClient();
   return useMutation({
@@ -2954,6 +2968,17 @@ export function useDeleteAppAdMutation() {
   return useMutation({
     mutationFn: ({ id, aid }: { id: number; aid: number }) =>
       apiClient.delete<void>(`/admin/apps/${id}/ads/${aid}`),
+    onSuccess: (_data, { id }) => {
+      void qc.invalidateQueries({ queryKey: queryKeys.adminAppAdsAll(id) });
+    },
+  });
+}
+
+export function useRestoreAppAdMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, aid }: { id: number; aid: number }) =>
+      apiClient.post<AdminAppAd>(`/admin/apps/${id}/ads/${aid}/restore`),
     onSuccess: (_data, { id }) => {
       void qc.invalidateQueries({ queryKey: queryKeys.adminAppAdsAll(id) });
     },

@@ -16,21 +16,16 @@ import {
 import { DEFAULT_PAGE_SIZE } from "@/lib/apiClient";
 import type { AdminAppAd, AdminAppItem, AdminHomeAdSlot } from "@/types";
 import {
-  AD_LINK_TYPE_LABEL,
   AD_PLATFORM_LABEL,
   DEFAULT_AD_SLOT,
+  adLinkSummary,
   adSlotFilterOptions,
   adSlotLabel,
 } from "../ad-meta";
 import { AdEditorDrawer } from "./AdEditorDrawer";
+import { AdTrashDrawer } from "./AdTrashDrawer";
 
 const SLOT_FILTER_OPTIONS = adSlotFilterOptions();
-
-function linkSummary(a: AdminAppAd): string {
-  if (a.link_type === "none") return "不跳转";
-  const mode = a.open_mode === "same" ? "当前窗口" : "新窗口";
-  return `${AD_LINK_TYPE_LABEL[a.link_type]} · ${a.link_url} · ${mode}`;
-}
 
 /** 编辑会话：关闭时保留上一会话内容用于滑出动画，再次打开时 session 递增并重建表单。 */
 interface AdEditorState {
@@ -59,6 +54,7 @@ export function AdsTab({ app }: { app: AdminAppItem }) {
   const setStatus = useSetAppAdStatusMutation();
   const remove = useDeleteAppAdMutation();
   const [editor, setEditor] = useState<AdEditorState>(CLOSED_EDITOR);
+  const [trashOpen, setTrashOpen] = useState(false);
   const sessionSeq = useRef(0);
 
   const items = list.data?.items ?? [];
@@ -91,7 +87,7 @@ export function AdsTab({ app }: { app: AdminAppItem }) {
   const askDelete = async (a: AdminAppAd) => {
     const ok = await confirmDialog({
       title: "删除该广告？",
-      body: `「${a.title}」将被删除，终端将立即不再展示它。`,
+      body: `「${a.title}」将不再展示，可在回收站恢复。`,
       okText: "删除",
       okVariant: "danger",
     });
@@ -99,7 +95,7 @@ export function AdsTab({ app }: { app: AdminAppItem }) {
     try {
       await remove.mutateAsync({ id: app.id, aid: a.id });
       if (items.length === 1 && page > 1) setPage(page - 1);
-      toastOk("广告已删除");
+      toastOk("已移入回收站");
     } catch (e) {
       toastApiError(e, "删除失败");
     }
@@ -119,6 +115,9 @@ export function AdsTab({ app }: { app: AdminAppItem }) {
             }}
             items={SLOT_FILTER_OPTIONS}
           />
+          <button type="button" className="btn btn-text btn-sm" onClick={() => setTrashOpen(true)}>
+            回收站
+          </button>
           <button type="button" className="btn btn-primary btn-sm" onClick={() => openEditor(null)}>
             新建广告
           </button>
@@ -141,7 +140,7 @@ export function AdsTab({ app }: { app: AdminAppItem }) {
               <div className="main">
                 <div className="title">{a.title}</div>
                 <div className="small muted">
-                  {linkSummary(a)} · 排序 {a.sort_order}
+                  {adLinkSummary(a)} · 排序 {a.sort_order}
                 </div>
               </div>
               <Tag tone="info">{adSlotLabel(a.slot)}</Tag>
@@ -182,6 +181,7 @@ export function AdsTab({ app }: { app: AdminAppItem }) {
         onClose={closeEditor}
         onCreated={() => setPage(1)}
       />
+      <AdTrashDrawer appId={app.id} open={trashOpen} onClose={() => setTrashOpen(false)} />
     </div>
   );
 }

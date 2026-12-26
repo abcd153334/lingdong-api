@@ -1,6 +1,6 @@
 package controller
 
-// 应用级首页广告（终端可见）。按 app_id 隔离，硬删；与公告/品牌分开。
+// 应用级首页广告（终端可见）。按 app_id 隔离，软删入回收站；与公告/品牌分开。
 
 import (
 	"strconv"
@@ -46,10 +46,11 @@ type adminAppAdItem struct {
 	SortOrder   int    `json:"sort_order"`
 	Enabled     bool   `json:"enabled"`
 	CreatedAt   string `json:"created_at"`
+	DeletedAt   string `json:"deleted_at,omitempty"`
 }
 
 func adminAdItemOf(r model.AppAd) adminAppAdItem {
-	return adminAppAdItem{
+	item := adminAppAdItem{
 		ID: r.ID, Slot: r.Slot, Title: r.Title,
 		ImageIcon: r.ImageIcon, ImageURL: adminIconPath(r.ImageIcon),
 		ImageWidth: r.ImageWidth, ImageHeight: r.ImageHeight,
@@ -57,6 +58,10 @@ func adminAdItemOf(r model.AppAd) adminAppAdItem {
 		Platforms: r.Platforms, SortOrder: r.SortOrder, Enabled: r.Enabled,
 		CreatedAt: r.CreatedAt.UTC().Format(time.RFC3339),
 	}
+	if r.DeletedAt.Valid {
+		item.DeletedAt = r.DeletedAt.Time.UTC().Format(time.RFC3339)
+	}
+	return item
 }
 
 func adminAdInputOf(req adminAppAdReq) appsvc.AdInput {
@@ -186,7 +191,7 @@ func AdminAppAdStatus(c *gin.Context) {
 	response.OK(c, nil)
 }
 
-// AdminAppAdDelete 处理 DELETE /api/admin/apps/:id/ads/:aid（物理删除，先记录完整行审计）。
+// AdminAppAdDelete 处理 DELETE /api/admin/apps/:id/ads/:aid（移入回收站，先记录完整行审计）。
 func AdminAppAdDelete(c *gin.Context) {
 	a, ok := appOf(c)
 	if !ok {
@@ -216,4 +221,51 @@ func AdminAppAdDelete(c *gin.Context) {
 	audit.RecordOrWarn(db.DB, c.GetUint64("user_id"), audit.ActionAppAdDelete, "app_ad",
 		strconv.FormatUint(aid, 10), detail)
 	response.OK(c, nil)
+}
+
+// AdminAppAdTrashList 处理 GET /api/admin/apps/:id/ads/trash（回收站列表）。
+func AdminAppAdTrashList(c *gin.Context) {
+	a, ok := appOf(c)
+	if !ok {
+		return
+	}
+	p, err := pagination.Parse(c)
+	if err != nil {
+		response.FailDef(c, errs.InvalidParam)
+		return
+	}
+	rows, total, err := appsvc.ListDeletedAds(c.Request.Context(), db.DB, a.ID, p.Offset(), p.Limit())
+	if err != nil {
+		response.FailDef(c, errs.Internal)
+		return
+	}
+	items := make([]adminAppAdItem, 0, len(rows))
+	for _, r := range rows {
+		items = append(items, adminAdItemOf(r))
+	}
+	response.OK(c, pagination.New(items, total, p))
+}
+
+// AdminAppAdRestore 处理 POST /api/admin/apps/:id/ads/:aid/restore（从回收站恢复）。
+func AdminAppAdRestore(c *gin.Context) {
+	a, ok := appOf(c)
+	if !ok {
+		return
+	}
+	aid, ok := uintParam(c, "aid")
+	if !ok {
+		response.FailDef(c, errs.InvalidParam)
+		return
+	}
+	row, err := appsvc.RestoreAd(c.Request.Context(), db.DB, a.ID, aid)
+	if err != nil {
+		failAppErr(c, err)
+		return
+	}
+	audit.RecordOrWarn(db.DB, c.GetUint64("user_id"), audit.ActionAppAdRestore, "app_ad",
+		strconv.FormatUint(aid, 10), map[string]any{
+			"app_id": a.ID, "slot": row.Slot, "title": row.Title,
+			"platforms": row.Platforms, "enabled": row.Enabled,
+		})
+	response.OK(c, adminAdItemOf(*row))
 }

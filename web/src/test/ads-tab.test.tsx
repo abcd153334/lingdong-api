@@ -9,8 +9,10 @@ const state = vi.hoisted(() => ({
   params: [] as unknown[],
   status: vi.fn(async () => undefined),
   remove: vi.fn(async () => undefined),
+  restore: vi.fn(async () => undefined),
   confirm: vi.fn(async (..._args: unknown[]) => true),
   items: [] as AdminAppAd[],
+  trashItems: [] as AdminAppAd[],
 }));
 
 vi.mock("@/lib/api", () => ({
@@ -22,8 +24,14 @@ vi.mock("@/lib/api", () => ({
       isError: false,
     };
   },
+  useAdminAppAdTrashQuery: () => ({
+    data: { items: state.trashItems, total: state.trashItems.length },
+    isPending: false,
+    isError: false,
+  }),
   useSetAppAdStatusMutation: () => ({ mutateAsync: state.status, isPending: false }),
   useDeleteAppAdMutation: () => ({ mutateAsync: state.remove, isPending: false }),
+  useRestoreAppAdMutation: () => ({ mutateAsync: state.restore, isPending: false }),
 }));
 
 vi.mock("@/components/common/ConfirmDialog", () => ({
@@ -83,8 +91,10 @@ beforeEach(() => {
   state.params = [];
   state.status.mockClear();
   state.remove.mockClear();
+  state.restore.mockClear();
   state.confirm.mockClear();
   state.items = [AD];
+  state.trashItems = [];
 });
 
 describe("AdsTab", () => {
@@ -119,5 +129,18 @@ describe("AdsTab", () => {
     state.items = [];
     render(<AdsTab app={APP} />);
     expect(screen.getByText("还没有广告")).toBeTruthy();
+  });
+
+  it("回收站展示软删广告并支持恢复", async () => {
+    const user = userEvent.setup();
+    state.trashItems = [
+      { ...AD, id: 9, title: "已删广告", deleted_at: "2026-12-26T00:54:03Z" },
+    ];
+    render(<AdsTab app={APP} />);
+
+    await user.click(screen.getByRole("button", { name: "回收站" }));
+    expect(screen.getByText("已删广告")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "恢复" }));
+    expect(state.restore).toHaveBeenCalledWith({ id: 7, aid: 9 });
   });
 });

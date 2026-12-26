@@ -1,11 +1,15 @@
 package model
 
-import "time"
+import (
+	"time"
+
+	"gorm.io/gorm"
+)
 
 // AppAd 是应用级首页广告配置：按 app_id 隔离，供桌面端与 Web 端首页按平台筛选展示。
 //
 // 与 AppNotice 分开：公告是文本通知，广告是带图片/链接/打开方式/平台的运营位。
-// 无 DeletedAt（硬删，删除前写审计），无时间窗（本轮仅 enabled 上下架 + sort_order 排序）。
+// 删除采用软删除（移入回收站，可恢复；controller 写完整行审计），无时间窗（本轮仅 enabled 上下架 + sort_order 排序）。
 type AppAd struct {
 	ID    uint64 `gorm:"primaryKey"`
 	AppID uint64 `gorm:"not null"`
@@ -28,9 +32,10 @@ type AppAd struct {
 	// SortOrder 越小越靠前，同值按 id ASC。
 	SortOrder int `gorm:"not null;default:0"`
 	// Enabled 为上下架开关；带 default:true 时新建必须用 map 显式写 enabled（同 AppNotice）。
-	Enabled   bool      `gorm:"not null;default:true"`
-	CreatedAt time.Time `gorm:"type:timestamptz"`
-	UpdatedAt time.Time `gorm:"type:timestamptz"`
+	Enabled   bool           `gorm:"not null;default:true"`
+	CreatedAt time.Time      `gorm:"type:timestamptz"`
+	UpdatedAt time.Time      `gorm:"type:timestamptz"`
+	DeletedAt gorm.DeletedAt `gorm:"index;type:timestamptz"`
 }
 
 func (AppAd) TableName() string { return "app_ads" }

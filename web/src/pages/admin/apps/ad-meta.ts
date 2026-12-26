@@ -5,6 +5,7 @@
  * 新增/调整广告位最容易出现“列表有、筛选有、新建表单没有”的多真相源问题。
  */
 import type {
+  AdminAppAd,
   AdminHomeAdLinkType,
   AdminHomeAdPlatform,
   AdminHomeAdSlot,
@@ -52,4 +53,11 @@ export function adSlotFilterOptions(): Array<["" | AdminHomeAdSlot, string]> {
 
 export function adSlotLabel(slot: AdminHomeAdSlot): string {
   return AD_SLOT_META.find((s) => s.value === slot)?.label ?? slot;
+}
+
+/** 广告跳转摘要（列表与回收站共用）。 */
+export function adLinkSummary(a: Pick<AdminAppAd, "link_type" | "link_url" | "open_mode">): string {
+  if (a.link_type === "none") return "不跳转";
+  const mode = a.open_mode === "same" ? "当前窗口" : "新窗口";
+  return `${AD_LINK_TYPE_LABEL[a.link_type]} · ${a.link_url} · ${mode}`;
 }

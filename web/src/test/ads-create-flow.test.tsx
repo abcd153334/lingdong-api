@@ -17,8 +17,14 @@ vi.mock("@/lib/api", () => ({
     isPending: false,
     isError: false,
   }),
+  useAdminAppAdTrashQuery: () => ({
+    data: { items: [], total: 0 },
+    isPending: false,
+    isError: false,
+  }),
   useSetAppAdStatusMutation: () => ({ mutateAsync: vi.fn(async () => undefined), isPending: false }),
   useDeleteAppAdMutation: () => ({ mutateAsync: vi.fn(async () => undefined), isPending: false }),
+  useRestoreAppAdMutation: () => ({ mutateAsync: vi.fn(async () => undefined), isPending: false }),
   useCreateAppAdMutation: () => ({
     mutate: (vars: unknown, opts?: { onSuccess?: (v: unknown) => void }) => {
       state.created.push(vars);

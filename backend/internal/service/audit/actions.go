@@ -46,19 +46,20 @@ const (
 	// 为什么拆这么细：应用后台的动作会直接影响**终端用户看到什么**，
 	// 与"改个后台名字"不是一个追责等级。尤其是 app.maintenance ——
 	// 一次误开就是全应用 503，必须能单独筛出来。
-	ActionAppBrandUpdate   = "app.brand.update"
+	ActionAppBrandUpdate    = "app.brand.update"
 	ActionAppBrandDocUpdate = "app.brand.doc.update"
-	ActionAppNoticeCreate  = "app.notice.create"
-	ActionAppNoticeUpdate  = "app.notice.update"
-	ActionAppNoticeDelete  = "app.notice.delete"
-	ActionAppAdCreate      = "app.ad.create"
-	ActionAppAdUpdate      = "app.ad.update"
-	ActionAppAdDelete      = "app.ad.delete"
-	ActionAppReleaseCreate = "app.release.create"
-	ActionAppReleaseUpdate = "app.release.update"
-	ActionAppReleaseStatus = "app.release.status"
-	ActionAppReleaseDelete = "app.release.delete"
-	ActionAppMaintenance   = "app.maintenance"
+	ActionAppNoticeCreate   = "app.notice.create"
+	ActionAppNoticeUpdate   = "app.notice.update"
+	ActionAppNoticeDelete   = "app.notice.delete"
+	ActionAppAdCreate       = "app.ad.create"
+	ActionAppAdUpdate       = "app.ad.update"
+	ActionAppAdDelete       = "app.ad.delete"
+	ActionAppAdRestore      = "app.ad.restore"
+	ActionAppReleaseCreate  = "app.release.create"
+	ActionAppReleaseUpdate  = "app.release.update"
+	ActionAppReleaseStatus  = "app.release.status"
+	ActionAppReleaseDelete  = "app.release.delete"
+	ActionAppMaintenance    = "app.maintenance"
 	// 应用插件管理与插件资产上传。插件目录面向外部用户，改动必须可追责。
 	ActionAppContentPluginUpdate = "app.content_plugin.update"
 	ActionAppContentAssetUpload  = "app.content_asset.upload"
@@ -231,7 +232,7 @@ var AllowedActions = []string{
 	ActionAppBrandUpdate,
 	ActionAppBrandDocUpdate,
 	ActionAppNoticeCreate, ActionAppNoticeUpdate, ActionAppNoticeDelete,
-	ActionAppAdCreate, ActionAppAdUpdate, ActionAppAdDelete,
+	ActionAppAdCreate, ActionAppAdUpdate, ActionAppAdDelete, ActionAppAdRestore,
 	ActionAppReleaseCreate, ActionAppReleaseUpdate, ActionAppReleaseStatus, ActionAppReleaseDelete,
 	ActionAppMaintenance,
 	ActionAppContentPluginUpdate, ActionAppContentAssetUpload,

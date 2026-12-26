@@ -15,7 +15,7 @@ import (
 )
 
 // 应用级首页广告服务。与公告独立：广告是带图片/链接/打开方式/平台的运营位，
-// 按 app_id 隔离，硬删（删除前由 controller 写审计）。
+// 按 app_id 隔离，软删（移入回收站，controller 写审计），避免误删不可恢复。
 const publicAdLimit = 50
 
 var ErrAdNotFound = errors.New("app: 广告不存在")
@@ -351,7 +351,7 @@ func SetAdEnabled(ctx context.Context, gdb *gorm.DB, appID, id uint64, enabled b
 	})
 }
 
-// DeleteAd 物理删除。
+// DeleteAd 软删除（移入回收站，可由 RestoreAd 恢复）。
 func DeleteAd(ctx context.Context, gdb *gorm.DB, appID, id uint64) error {
 	res := gdb.WithContext(ctx).Model(&model.AppAd{}).Where("id = ? AND app_id = ?", id, appID).Delete(&model.AppAd{})
 	if res.Error != nil {
@@ -361,6 +361,60 @@ func DeleteAd(ctx context.Context, gdb *gorm.DB, appID, id uint64) error {
 		return ErrAdNotFound
 	}
 	return nil
+}
+
+// ListDeletedAds 分页列出某应用回收站中的广告（按删除时间倒序）。
+func ListDeletedAds(ctx context.Context, gdb *gorm.DB, appID uint64, offset, limit int) ([]model.AppAd, int64, error) {
+	q := gdb.WithContext(ctx).Unscoped().Model(&model.AppAd{}).
+		Where("app_id = ? AND deleted_at IS NOT NULL", appID)
+	var total int64
+	if err := q.Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+	rows := make([]model.AppAd, 0, limit)
+	if err := q.Order("deleted_at DESC, id DESC").Offset(offset).Limit(limit).Find(&rows).Error; err != nil {
+		return nil, 0, err
+	}
+	return rows, total, nil
+}
+
+// RestoreAd 从回收站恢复广告：保留原 enabled 状态；若恢复启用中的顶部通栏会冲突则拒绝。
+func RestoreAd(ctx context.Context, gdb *gorm.DB, appID, id uint64) (*model.AppAd, error) {
+	var restored *model.AppAd
+	err := gdb.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockAppForAdMutation(tx, appID); err != nil {
+			return err
+		}
+		var cur model.AppAd
+		if err := tx.Unscoped().Where("id = ? AND app_id = ? AND deleted_at IS NOT NULL", id, appID).
+			Limit(1).Find(&cur).Error; err != nil {
+			return err
+		}
+		if cur.ID == 0 {
+			return ErrAdNotFound
+		}
+		if err := CheckTopBannerConflict(ctx, tx, appID, cur.Slot, cur.Platforms, cur.Enabled, id); err != nil {
+			return err
+		}
+		now := tx.NowFunc()
+		res := tx.Unscoped().Model(&model.AppAd{}).
+			Where("id = ? AND app_id = ? AND deleted_at IS NOT NULL", id, appID).
+			Updates(map[string]any{"deleted_at": nil, "updated_at": now})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return ErrAdNotFound
+		}
+		cur.DeletedAt = gorm.DeletedAt{}
+		cur.UpdatedAt = now
+		restored = &cur
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return restored, nil
 }
 
 // EffectiveAds 取此刻可下发的广告（enabled=true），按排序与 id ASC。
@@ -386,7 +440,7 @@ func AdsOf(ctx context.Context, gdb *gorm.DB, appID uint64, iconURL func(token s
 	for _, r := range rows {
 		out = append(out, AdView{
 			ID: r.ID, Slot: r.Slot, Title: r.Title,
-			ImageURL: iconURL(r.ImageIcon),
+			ImageURL:   iconURL(r.ImageIcon),
 			ImageWidth: r.ImageWidth, ImageHeight: r.ImageHeight,
 			LinkType: r.LinkType, LinkURL: r.LinkURL,
 			OpenMode: r.OpenMode, Platforms: r.Platforms, SortOrder: r.SortOrder,
