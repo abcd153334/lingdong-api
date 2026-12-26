@@ -187,11 +187,156 @@ func TestImportV2AndLegacyDesktopPackages(t *testing.T) {
 	for _, r := range legacyRows {
 		legacyPaths[r.Path] = true
 	}
-	if !legacyPaths["画布1.json"] || !legacyPaths["assets/n1/a.txt"] {
+	if !legacyPaths["assets/n1/a.txt"] {
 		t.Fatalf("旧桌面包应剥离 canvas/ 前缀: %v", legacyPaths)
+	}
+	// 合法画布文档进初始 Y.Doc，不占工作区路径。
+	if legacyPaths["画布1.json"] {
+		t.Fatalf("旧桌面包的画布文档不应写入工作区路径: %v", legacyPaths)
+	}
+	legacyRecords, err := loadProjectCanvasRecords(ctx, pid2)
+	if err != nil || len(legacyRecords) != 1 || legacyRecords[0].ID != "画布1.json" {
+		t.Fatalf("旧桌面包画布应进入初始 Y.Doc: records=%+v err=%v", legacyRecords, err)
 	}
 	if legacyPaths["canvas/画布1.json"] || legacyPaths["thumbs/x.png"] || legacyPaths["llm-chat/session.json"] {
 		t.Fatalf("旧桌面包私有/前缀路径不应写入: %v", legacyPaths)
+	}
+}
+
+// TestImportCanvasDocBecomesYDoc 断言导入包中的画布 JSON 与节点正文编码进项目初始 Y.Doc（不再写工作区），
+// 且再次打包时由 Y.Doc 物化出同一份画布文档与正文（即使工作区残留过期文件也以 Y.Doc 为准）。
+func TestImportCanvasDocBecomesYDoc(t *testing.T) {
+	gdb := worksImportTestDB(t)
+	worksImportTestEnv(t)
+	appID, uid := seedImportBase(t, gdb)
+	ctx := context.Background()
+	const workID = "01WORKIMPORTDOC0000000001"
+	seedImportWork(t, gdb, appID, uid, workID, worksImportZip(t, map[string]string{
+		"project.json":                `{"name":"文档往返","mode":"canvas","schema_version":1,"settings":{"aspectRatio":"16:9"}}`,
+		"canvas/画布1.json":             `{"lingdongCanvas":true,"nodes":[{"id":"n1","type":"textNode","position":{"x":10,"y":20},"width":300,"height":200,"data":{"label":"节点一","textPath":"assets/n1/content.md","foo":"bar"}}],"edges":[],"viewport":{"x":5,"y":6,"zoom":1.5}}`,
+		"canvas/assets/n1/content.md": "正文内容",
+		"canvas/assets/n1/pic.png":    "png-bytes",
+	}))
+	pid, err := importWorkPackage(ctx, uid, workID)
+	if err != nil {
+		t.Fatalf("导入失败: %v", err)
+	}
+	records, err := loadProjectCanvasRecords(ctx, pid)
+	if err != nil {
+		t.Fatalf("读取 Y.Doc 失败: %v", err)
+	}
+	if len(records) != 1 || records[0].ID != "画布1.json" || len(records[0].Nodes) != 1 {
+		t.Fatalf("Y.Doc 画布/节点不符: %+v", records)
+	}
+	node := records[0].Nodes[0]
+	if node.ID != "n1" || node.Text == nil || *node.Text != "正文内容" || node.Label == nil || *node.Label != "节点一" {
+		t.Fatalf("Y.Doc 节点/正文不符: %+v", node)
+	}
+	if records[0].Viewport.Zoom != 1.5 {
+		t.Fatalf("Y.Doc 视口不符: %+v", records[0].Viewport)
+	}
+
+	var rows []model.WorkspacePath
+	if err := gdb.Where("project_id = ?", pid).Find(&rows).Error; err != nil {
+		t.Fatal(err)
+	}
+	workspacePaths := map[string]bool{}
+	for _, r := range rows {
+		workspacePaths[r.Path] = true
+	}
+	if workspacePaths["画布1.json"] || workspacePaths["assets/n1/content.md"] {
+		t.Fatalf("画布 JSON 与节点正文不应写入工作区路径: %v", workspacePaths)
+	}
+	if !workspacePaths["assets/n1/pic.png"] {
+		t.Fatalf("素材应写入工作区路径: %v", workspacePaths)
+	}
+
+	// 写入过期的工作区画布/正文，打包应仍以 Y.Doc 物化结果为准。
+	stale := []blobs.BatchPathWrite{
+		{Path: "画布1.json", Kind: "file", BlobID: seedPackageBlob(t, ctx, uid, []byte(`{"lingdongCanvas":true,"nodes":[],"edges":[]}`))},
+		{Path: "assets/n1/content.md", Kind: "file", BlobID: seedPackageBlob(t, ctx, uid, []byte("过期正文"))},
+	}
+	if err := blobService().PutPathsBatch(ctx, pid, stale, uid); err != nil {
+		t.Fatalf("写入过期工作区文件失败: %v", err)
+	}
+	pkg, err := packageWorkspaceZip(ctx, pid, nil)
+	if err != nil {
+		t.Fatalf("打包失败: %v", err)
+	}
+	defer pkg.cleanup()
+	entries := readZipEntries(t, pkg.path)
+	if got := string(entries["canvas/assets/n1/content.md"]); got != "正文内容" {
+		t.Fatalf("正文应以 Y.Doc 为准: %q", got)
+	}
+	var doc workCanvasV1Document
+	if err := json.Unmarshal(entries["canvas/画布1.json"], &doc); err != nil {
+		t.Fatalf("物化画布 JSON 非法: %v", err)
+	}
+	if !doc.LingdongCanvas || len(doc.Nodes) != 1 || doc.Nodes[0].ID != "n1" || doc.Nodes[0].Data["textPath"] != "assets/n1/content.md" {
+		t.Fatalf("物化画布节点不符: %+v", doc)
+	}
+	if doc.Nodes[0].Data["foo"] != "bar" || doc.Nodes[0].Data["label"] != "节点一" {
+		t.Fatalf("物化节点业务字段丢失: %+v", doc.Nodes[0].Data)
+	}
+	if got := string(entries["canvas/assets/n1/pic.png"]); got != "png-bytes" {
+		t.Fatalf("素材打包内容不符: %q", got)
+	}
+}
+
+// TestReimportRepairsLegacyWorkspaceOnlyProject 断言旧版导入（仅写工作区画布 JSON、协作文档为空）的项目
+// 再次拉取时会把工作区画布补写进 Y.Doc；已有协作文档的项目重新拉取保持幂等且不重复写文档。
+func TestReimportRepairsLegacyWorkspaceOnlyProject(t *testing.T) {
+	gdb := worksImportTestDB(t)
+	worksImportTestEnv(t)
+	appID, uid := seedImportBase(t, gdb)
+	ctx := context.Background()
+	project, err := insertProjectWithOwner(uid, appID, "旧导入项目", map[string]any{"aspectRatio": "9:16"})
+	if err != nil {
+		t.Fatalf("建项目失败: %v", err)
+	}
+	canvasJSON := []byte(`{"lingdongCanvas":true,"nodes":[{"id":"n1","type":"remote-textNode","data":{"label":"旧节点","textPath":"assets/n1/content.md"}}],"edges":[]}`)
+	batch := []blobs.BatchPathWrite{
+		{Path: "画布1.json", Kind: "file", BlobID: seedPackageBlob(t, ctx, uid, canvasJSON)},
+		{Path: "assets/n1/content.md", Kind: "file", BlobID: seedPackageBlob(t, ctx, uid, []byte("旧正文"))},
+	}
+	if err := blobService().PutPathsBatch(ctx, project.ID, batch, uid); err != nil {
+		t.Fatalf("写旧项目工作区失败: %v", err)
+	}
+	const workID = "01WORKIMPORTLEGACYREPAIR01"
+	seedImportWork(t, gdb, appID, uid, workID, worksImportZip(t, map[string]string{
+		"project.json":    `{"name":"旧导入项目","mode":"canvas","schema_version":1}`,
+		"canvas/画布1.json": `{"lingdongCanvas":true,"nodes":[],"edges":[]}`,
+	}))
+	if err := gdb.Create(&model.CanvasWorkImport{AppID: appID, UserID: uid, WorkID: workID, ProjectID: project.ID, CreatedAt: time.Now()}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if records, err := loadProjectCanvasRecords(ctx, project.ID); err != nil || len(records) != 0 {
+		t.Fatalf("修复前协作文档应为空: records=%+v err=%v", records, err)
+	}
+	pid, err := importWorkPackage(ctx, uid, workID)
+	if err != nil || pid != project.ID {
+		t.Fatalf("重新拉取应返回既有项目并补齐画布: pid=%q err=%v", pid, err)
+	}
+	records, err := loadProjectCanvasRecords(ctx, project.ID)
+	if err != nil || len(records) != 1 || len(records[0].Nodes) != 1 {
+		t.Fatalf("旧项目画布应补写进 Y.Doc: records=%+v err=%v", records, err)
+	}
+	node := records[0].Nodes[0]
+	if node.ID != "n1" || node.Text == nil || *node.Text != "旧正文" {
+		t.Fatalf("旧工作区节点正文应写入 Y.Doc: %+v", node)
+	}
+	// 再次拉取：已有画布，不追加新文档版本/增量。
+	var snapsBefore, updatesBefore int64
+	gdb.Model(&model.DocSnapshot{}).Where("project_id = ?", project.ID).Count(&snapsBefore)
+	gdb.Model(&model.DocUpdate{}).Where("project_id = ?", project.ID).Count(&updatesBefore)
+	if _, err := importWorkPackage(ctx, uid, workID); err != nil {
+		t.Fatalf("再次拉取失败: %v", err)
+	}
+	var snapsAfter, updatesAfter int64
+	gdb.Model(&model.DocSnapshot{}).Where("project_id = ?", project.ID).Count(&snapsAfter)
+	gdb.Model(&model.DocUpdate{}).Where("project_id = ?", project.ID).Count(&updatesAfter)
+	if snapsAfter != snapsBefore || updatesAfter != updatesBefore {
+		t.Fatalf("已有画布时不应重复写文档: snaps %d→%d updates %d→%d", snapsBefore, snapsAfter, updatesBefore, updatesAfter)
 	}
 }
 

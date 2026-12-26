@@ -200,8 +200,19 @@ func TestImportWorkPackageAndDedupe(t *testing.T) {
 	for _, item := range items {
 		paths[item.Path] = item.BlobID
 	}
-	if paths["画布1.json"] == "" || paths["assets/n1/a.txt"] == "" {
+	if paths["assets/n1/a.txt"] == "" {
 		t.Fatalf("导入缺少工作区文件: %#v", paths)
+	}
+	// 画布文档不再写入工作区路径，而是作为项目初始 Y.Doc 快照（云端画布唯一真相）。
+	if _, ok := paths["画布1.json"]; ok {
+		t.Fatalf("画布文档不应写入工作区路径: %#v", paths)
+	}
+	records, err := loadProjectCanvasRecords(ctx, pid)
+	if err != nil {
+		t.Fatalf("读取导入项目画布文档失败: %v", err)
+	}
+	if len(records) != 1 || records[0].ID != "画布1.json" {
+		t.Fatalf("导入包画布应编码进初始 Y.Doc: %+v", records)
 	}
 	if _, ok := paths[".agent/should-skip.txt"]; ok {
 		t.Fatal("作品包排除目录不得导入")

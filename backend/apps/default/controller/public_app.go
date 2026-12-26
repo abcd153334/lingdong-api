@@ -17,6 +17,7 @@ import (
 	"lingdong-api/internal/db"
 	coremodel "lingdong-api/internal/model"
 	"lingdong-api/internal/pkg/errs"
+	"lingdong-api/internal/pkg/httpx"
 	"lingdong-api/internal/pkg/response"
 	"lingdong-api/internal/pkg/siteurl"
 	appsvc "lingdong-api/internal/service/app"
@@ -62,12 +63,13 @@ func AppAssetPublic(c *gin.Context) {
 	if len(rec.SHA256) >= 32 {
 		etag = `"` + rec.SHA256[:32] + `"`
 	}
-	if match := strings.TrimSpace(c.GetHeader("If-None-Match")); match != "" && match == etag {
-		c.Status(http.StatusNotModified)
-		return
-	}
 	c.Header("ETag", etag)
 	c.Header("Cache-Control", "public, max-age=31536000, immutable")
+	if httpx.ETagMatch(c.GetHeader("If-None-Match"), etag) {
+		c.Status(http.StatusNotModified)
+		c.Writer.WriteHeaderNow()
+		return
+	}
 
 	ref := service.RefOf(rec)
 	if u, ok := storage.PublicURL(ref); ok {
@@ -137,8 +139,9 @@ func respondCached(c *gin.Context, payload any, maxAge int) {
 	etag := `W/"` + hex.EncodeToString(sum[:16]) + `"`
 	c.Header("ETag", etag)
 	c.Header("Cache-Control", fmt.Sprintf("public, max-age=%d", maxAge))
-	if match := strings.TrimSpace(c.GetHeader("If-None-Match")); match != "" && match == etag {
+	if httpx.ETagMatch(c.GetHeader("If-None-Match"), etag) {
 		c.Status(http.StatusNotModified)
+		c.Writer.WriteHeaderNow()
 		return
 	}
 	if c.Request.Method == http.MethodHead {

@@ -73,20 +73,6 @@ func failUploadErrCanvas(c *gin.Context, err error) {
 	}
 }
 
-// assetETagMatches 解析 If-None-Match 列表（支持 W/ 弱校验与 *）。
-func assetETagMatches(header, etag string) bool {
-	for _, part := range strings.Split(header, ",") {
-		tag := strings.TrimSpace(part)
-		if tag == "*" {
-			return true
-		}
-		if strings.TrimPrefix(tag, "W/") == etag {
-			return true
-		}
-	}
-	return false
-}
-
 func contentRange(start, size, total int64) string {
 	end := start + size - 1
 	if size <= 0 || end >= total {

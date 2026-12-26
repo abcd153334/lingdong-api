@@ -14,6 +14,7 @@ import (
 	"lingdong-api/internal/collab/blobs"
 	"lingdong-api/internal/db"
 	"lingdong-api/internal/pkg/errs"
+	"lingdong-api/internal/pkg/httpx"
 	"lingdong-api/internal/pkg/response"
 	"lingdong-api/internal/pkg/safecontent"
 	"lingdong-api/internal/service/storageusage"
@@ -177,7 +178,7 @@ func getProjectBlobByPath(c *gin.Context) {
 	} else {
 		c.Header("Content-Disposition", "attachment")
 	}
-	if match := c.GetHeader("If-None-Match"); match != "" && assetETagMatches(match, etag) {
+	if match := c.GetHeader("If-None-Match"); httpx.ETagMatch(match, etag) {
 		c.Status(http.StatusNotModified)
 		return
 	}

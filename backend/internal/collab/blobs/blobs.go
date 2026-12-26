@@ -194,8 +194,9 @@ func joinQuotaErr(err error) error {
 
 // Put 流式计算 sha256 并写入不可变 blob；同 hash 已在存且活跃时刷新 last_used_at 并返回（幂等）。
 //
-// 对象先于 DB 行写入；DB 写入失败不直接同步删对象（并发同 sha 写入可能被误删），
-// 由 Blob GC 的桶扫描在安全宽限期后回收无主对象。
+// 物理对象与内容身份分离：活跃行直接复用；命中墓碑或不存在时写入新代对象
+// （`blobs/<sha>/<ulid>`）并用单条 UPSERT 原子复活/建行。旧墓碑的清理只作用于
+// 旧 storage_key，不会阻塞同内容再次上传，也不会误删新代对象。
 func (s *Service) Put(ctx context.Context, ownerID uint64, r io.Reader, size int64, mime, source string) (*model.Blob, error) {
 	if size <= 0 {
 		return nil, errs.InvalidParam.WithMessage("文件内容为空")
@@ -224,89 +225,93 @@ func (s *Service) Put(ctx context.Context, ownerID uint64, r io.Reader, size int
 		return nil, errs.InvalidParam.WithMessage("文件长度与声明不一致")
 	}
 	sum := hex.EncodeToString(hasher.Sum(nil))
-	key := "blobs/" + sum
+
+	// 快路径：已有活跃行直接复用，不写对象。
+	if existing, err := s.touchLiveBlob(ctx, sum); err != nil {
+		return nil, err
+	} else if existing != nil {
+		return existing, nil
+	}
+
+	if _, err := tmp.Seek(0, io.SeekStart); err != nil {
+		return nil, errs.Internal
+	}
+	key := blobGenerationKey(sum)
+	ref, err := storage.PutActive(ctx, key, tmp, size, mime)
+	if err != nil {
+		return nil, err
+	}
+	blobMime := mime
+	if blobMime == "" {
+		blobMime = "application/octet-stream"
+	}
+	now := time.Now()
 	for attempt := 0; attempt < 2; attempt++ {
-		// 已存在行：活跃则刷新最近使用时间；墓碑则等待清理完成后重新上传。
-		existing, retry, err := s.touchExistingBlob(ctx, sum)
-		if err != nil {
+		res := s.DB.WithContext(ctx).Exec(`
+			INSERT INTO blobs (sha256, size, mime, backend, bucket, storage_key, owner_id, source, created_at, last_used_at, deleting_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+			ON CONFLICT (sha256) DO UPDATE SET
+				size = EXCLUDED.size,
+				mime = EXCLUDED.mime,
+				backend = EXCLUDED.backend,
+				bucket = EXCLUDED.bucket,
+				storage_key = EXCLUDED.storage_key,
+				owner_id = EXCLUDED.owner_id,
+				source = EXCLUDED.source,
+				last_used_at = EXCLUDED.last_used_at,
+				deleting_at = NULL
+			WHERE blobs.deleting_at IS NOT NULL`,
+			sum, size, blobMime, ref.Backend, ref.Bucket, ref.Key, ownerID, source, now, now)
+		if res.Error != nil {
+			return nil, res.Error
+		}
+		var got model.Blob
+		if err := s.DB.WithContext(ctx).Where("sha256 = ? AND deleting_at IS NULL", sum).First(&got).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) && res.RowsAffected == 0 && attempt == 0 {
+				// 冲突行在查回前被清理：同一对象 key 重新 UPSERT 一次。
+				continue
+			}
 			return nil, err
 		}
-		if existing != nil {
-			return existing, nil
+		if res.RowsAffected == 0 && got.StorageKey != ref.Key {
+			// 并发 Put 先写入并占据了活跃行；本次新代对象未被采用，留待桶扫描按宽限期回收。
+			return &got, nil
 		}
-		if retry {
-			return nil, errs.StorageUnavailable.WithMessage("文件正在清理，请稍后重试")
-		}
-		if _, err := tmp.Seek(0, io.SeekStart); err != nil {
-			return nil, errs.Internal
-		}
-		ref, err := storage.PutActive(ctx, key, tmp, size, mime)
-		if err != nil {
-			return nil, err
-		}
-		blobMime := mime
-		if blobMime == "" {
-			blobMime = "application/octet-stream"
-		}
-		now := time.Now()
-		blob := model.Blob{
-			Sha256: sum, Size: size, Mime: blobMime,
-			Backend: ref.Backend, Bucket: ref.Bucket, StorageKey: ref.Key,
-			OwnerID: ownerID, Source: source, CreatedAt: now, LastUsedAt: now,
-		}
-		if err := s.DB.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&blob).Error; err != nil {
-			return nil, err
-		}
-		// 并发写入同 hash：回读唯一记录；若写入期间被桶扫描占墓碑并清理，再重试一次上传。
-		existing, retry, err = s.touchExistingBlob(ctx, sum)
-		if err != nil {
-			return nil, err
-		}
-		if existing != nil {
-			return existing, nil
-		}
-		if retry {
-			return nil, errs.StorageUnavailable.WithMessage("文件正在清理，请稍后重试")
-		}
+		return &got, nil
 	}
 	return nil, errs.StorageUnavailable.WithMessage("文件正在写入，请稍后重试")
 }
 
-// touchExistingBlob 查询并刷新活跃 blob 的 last_used_at。
-// 返回 (active, deletingRetry, err)：行不存在返回 nil,false,nil；处于墓碑等待有界时间后返回 nil,true,nil。
-func (s *Service) touchExistingBlob(ctx context.Context, sha string) (*model.Blob, bool, error) {
-	deadline := time.Now().Add(2 * time.Second)
-	for {
-		var existing model.Blob
-		err := s.DB.WithContext(ctx).Where("sha256 = ?", sha).First(&existing).Error
-		if err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return nil, false, nil
-			}
-			return nil, false, err
+// blobGenerationKey 生成一代物理对象 key：`blobs/<sha>/<26位 ULID>`。
+//
+// 代际后缀保证同一内容被回收/复活多次时互不覆盖：墓碑清理只删快照里的旧 key，
+// 新代对象永远使用新 key，因此不会出现「刚复活就被旧 purge 删掉」。
+func blobGenerationKey(sha string) string {
+	return "blobs/" + sha + "/" + ulid.New()
+}
+
+// touchLiveBlob 刷新活跃 blob 的 last_used_at；行不存在或已进墓碑时返回 nil。
+func (s *Service) touchLiveBlob(ctx context.Context, sha string) (*model.Blob, error) {
+	var existing model.Blob
+	err := s.DB.WithContext(ctx).Where("sha256 = ? AND deleting_at IS NULL", sha).First(&existing).Error
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, nil
 		}
-		if existing.DeletingAt == nil {
-			now := time.Now()
-			res := s.DB.WithContext(ctx).Model(&model.Blob{}).
-				Where("sha256 = ? AND deleting_at IS NULL", sha).
-				Update("last_used_at", now)
-			if res.Error != nil {
-				return nil, false, res.Error
-			}
-			if res.RowsAffected > 0 {
-				existing.LastUsedAt = now
-				return &existing, false, nil
-			}
-		}
-		if time.Now().After(deadline) {
-			return nil, true, nil
-		}
-		select {
-		case <-ctx.Done():
-			return nil, false, ctx.Err()
-		case <-time.After(50 * time.Millisecond):
-		}
+		return nil, err
 	}
+	now := time.Now()
+	res := s.DB.WithContext(ctx).Model(&model.Blob{}).
+		Where("sha256 = ? AND deleting_at IS NULL", sha).
+		Update("last_used_at", now)
+	if res.Error != nil {
+		return nil, res.Error
+	}
+	if res.RowsAffected == 0 {
+		return nil, nil
+	}
+	existing.LastUsedAt = now
+	return &existing, nil
 }
 
 // Open 打开 blob 内容流。

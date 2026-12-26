@@ -46,7 +46,7 @@ func blobJobTestDB(t *testing.T) *gorm.DB {
 		&model.CanvasProject{}, &model.Blob{}, &model.WorkspacePath{},
 		&model.ProjectOutput{}, &model.ProjectChatMessage{}, &model.ProjectBlob{},
 		&model.LongTermFile{}, &model.LlmChatAttachment{},
-		&model.CanvasMediaItem{}, &model.CanvasMediaPendingDelete{},
+		&model.CanvasMediaItem{}, &model.CanvasMediaPendingDelete{}, &model.Icon{},
 	); err != nil {
 		t.Fatalf("迁移测试表失败: %v", err)
 	}
@@ -140,5 +140,27 @@ func TestLlmChatAttachmentCleanupJob(t *testing.T) {
 	}
 	if gcJob.LastCount() != 0 {
 		t.Fatalf("空表 LastCount=%d", gcJob.LastCount())
+	}
+}
+
+func TestTableKeysExistIconsDerivesObjectKey(t *testing.T) {
+	gdb := blobJobTestDB(t)
+	icon := model.Icon{
+		ID: "01ARZ3NDEKTSV4RRFFQ69G5FAV", Ext: "png", MIME: "image/png", Size: 1,
+		SHA256: strings.Repeat("a", 64), StorageBackend: "cos", StorageBucket: "b",
+		Purpose: "icon", CreatedAt: time.Now().UTC(),
+	}
+	if err := gdb.Create(&icon).Error; err != nil {
+		t.Fatal(err)
+	}
+	got, err := tableKeysExist(context.Background(), "cos", "b", []string{
+		"icons/" + icon.ID + ".png",
+		"icons/" + icon.ID + ".jpg",
+	})
+	if err != nil {
+		t.Fatalf("icons 表查询不应因缺少 storage_key 列报错: %v", err)
+	}
+	if !got["icons/"+icon.ID+".png"] || got["icons/"+icon.ID+".jpg"] {
+		t.Fatalf("icons key 匹配结果不符: %+v", got)
 	}
 }

@@ -169,6 +169,10 @@ func importWorkPackageWithProgress(ctx context.Context, uid uint64, workID strin
 		return "", err
 	}
 	if existing != "" {
+		// 旧版导入只写了工作区画布 JSON、未写协作文档：重新拉取时补写初始画布文档。
+		if err := ensureImportedCanvasDoc(ctx, existing, uid); err != nil {
+			return "", err
+		}
 		progress.emit("importing", 100, 0, 0, 0, 0)
 		return existing, nil
 	}
@@ -185,6 +189,11 @@ func importWorkPackageWithProgress(ctx context.Context, uid uint64, workID strin
 	defer cleanup()
 
 	plan, err := inspectWorkPackage(zr)
+	if err != nil {
+		return "", err
+	}
+	// 画布 JSON 与节点正文不写入工作区，而是编码为项目初始 Y.Doc 快照（云画布真相唯一）。
+	canvasImport, err := prepareImportedCanvasDocs(plan.entries)
 	if err != nil {
 		return "", err
 	}
@@ -224,8 +233,9 @@ func importWorkPackageWithProgress(ctx context.Context, uid uint64, workID strin
 	}()
 
 	svc := blobService()
-	totalFiles := len(plan.entries)
-	totalBytes := plan.totalBytes
+	entries := canvasImport.remaining
+	totalFiles := len(entries)
+	totalBytes := canvasImport.totalBytes
 	progress.emit("importing", 10, 0, totalBytes, 0, totalFiles)
 
 	runCtx, cancel := context.WithCancel(ctx)
@@ -262,7 +272,7 @@ func importWorkPackageWithProgress(ctx context.Context, uid uint64, workID strin
 				if runCtx.Err() != nil {
 					return
 				}
-				entry := plan.entries[index]
+				entry := entries[index]
 				blobID := ""
 				if entry.size > 0 {
 					rc, openErr := entry.file.Open()
@@ -292,7 +302,7 @@ func importWorkPackageWithProgress(ctx context.Context, uid uint64, workID strin
 		}()
 	}
 dispatch:
-	for index := range plan.entries {
+	for index := range entries {
 		if runCtx.Err() != nil {
 			break
 		}
@@ -321,6 +331,9 @@ dispatch:
 		if err := svc.PutPathsBatch(ctx, project.ID, writes[start:end], uid); err != nil {
 			return "", err
 		}
+	}
+	if err := seedImportedCanvasDoc(project.ID, canvasImport.docState); err != nil {
+		return "", err
 	}
 	if err := recordWorkImport(ctx, app.ID, uid, workID, project.ID, !repairedOld); err != nil {
 		return "", err

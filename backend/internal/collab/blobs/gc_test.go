@@ -487,37 +487,78 @@ func TestSweepOrphanBlobObjectsClaimsOnlyOldValidUnreferencedObjects(t *testing.
 	}
 }
 
-// TestPutRefreshesLastUsedAt 守 Put 命中已有活跃 blob 时刷新 last_used_at，避免复用后立即被 GC。
-func TestPutHitTombstoneWaitsAndRetries(t *testing.T) {
+// TestPutResurrectsTombstoneWithNewGeneration 守墓碑不再阻塞同内容上传：
+// Put 写入新代 key 并原子复活行，旧 tombstone 行/对象不会阻止或覆盖新写入。
+func TestPutResurrectsTombstoneWithNewGeneration(t *testing.T) {
 	gdb := blobTestDB(t)
 	ctx := context.Background()
 	stub, srv := newBlobS3Stub(t)
 	withBlobS3Config(t, srv.URL)
-	sum := sha256.Sum256([]byte("waiting-payload"))
+	payload := "resurrect-payload"
+	sum := sha256.Sum256([]byte(payload))
 	sha := hex.EncodeToString(sum[:])
 	old := time.Now().UTC().Add(-72 * time.Hour)
-	seedBlob(t, gdb, sha, int64(len("waiting-payload")), old, &old)
+	seedBlob(t, gdb, sha, int64(len(payload)), old, &old)
+	stub.objects["blobs/"+sha] = []byte(payload)
 
-	// 1) 墓碑长期不清理：有界等待后返回可重试错误，不误判成功。
-	_, err := NewService(gdb).Put(ctx, 1, strings.NewReader("waiting-payload"), int64(len("waiting-payload")), "text/plain", "test")
-	if err == nil {
-		t.Fatal("墓碑未清理时 Put 必须返回可重试错误")
-	}
-
-	// 2) 等待期间墓碑行被 purge 删除：重试上传成功并重新建行。
-	go func() {
-		time.Sleep(300 * time.Millisecond)
-		_ = gdb.Where("sha256 = ?", sha).Delete(&model.Blob{}).Error
-	}()
-	got, err := NewService(gdb).Put(ctx, 1, strings.NewReader("waiting-payload"), int64(len("waiting-payload")), "text/plain", "test")
+	got, err := NewService(gdb).Put(ctx, 1, strings.NewReader(payload), int64(len(payload)), "text/plain", "test")
 	if err != nil {
-		t.Fatalf("墓碑清理后重试上传应成功: %v", err)
+		t.Fatalf("墓碑命中时上传必须立即复活而非阻塞: %v", err)
 	}
 	if got.Sha256 != sha || got.DeletingAt != nil {
-		t.Fatalf("重建 blob 不符: %+v", got)
+		t.Fatalf("复活 blob 状态不符: %+v", got)
 	}
-	if _, ok := stub.objects["blobs/"+sha]; !ok {
-		t.Fatal("重试上传后对象应写入存储")
+	if got.StorageKey == "blobs/"+sha || !strings.HasPrefix(got.StorageKey, "blobs/"+sha+"/") {
+		t.Fatalf("复活应使用新代 key: %q", got.StorageKey)
+	}
+	if string(stub.objects[got.StorageKey]) != payload {
+		t.Fatal("新代对象应写入存储")
+	}
+	var row model.Blob
+	if err := gdb.Where("sha256 = ?", sha).First(&row).Error; err != nil {
+		t.Fatalf("复活行不存在: %v", err)
+	}
+	if row.DeletingAt != nil || row.StorageKey != got.StorageKey {
+		t.Fatalf("数据库行未切到新代: %+v", row)
+	}
+}
+
+// TestPutConcurrentResurrectionKeepsWinner 守并发同内容上传：只保留一个活跃行与一个被采用的对象。
+func TestPutConcurrentResurrectionKeepsWinner(t *testing.T) {
+	gdb := blobTestDB(t)
+	ctx := context.Background()
+	stub, srv := newBlobS3Stub(t)
+	withBlobS3Config(t, srv.URL)
+	payload := "concurrent-payload"
+	sum := sha256.Sum256([]byte(payload))
+	sha := hex.EncodeToString(sum[:])
+	old := time.Now().UTC().Add(-72 * time.Hour)
+	seedBlob(t, gdb, sha, int64(len(payload)), old, &old)
+	stub.objects["blobs/"+sha] = []byte(payload)
+
+	svc := NewService(gdb)
+	type result struct {
+		blob *model.Blob
+		err  error
+	}
+	results := make(chan result, 2)
+	for i := 0; i < 2; i++ {
+		go func() {
+			got, err := svc.Put(ctx, 1, strings.NewReader(payload), int64(len(payload)), "text/plain", "test")
+			results <- result{got, err}
+		}()
+	}
+	var first, second result
+	first = <-results
+	second = <-results
+	for i, r := range []result{first, second} {
+		if r.err != nil || r.blob == nil || r.blob.DeletingAt != nil || r.blob.Sha256 != sha {
+			t.Fatalf("并发 Put #%d 失败: %+v", i, r)
+		}
+	}
+	var rows []model.Blob
+	if err := gdb.Where("sha256 = ?", sha).Find(&rows).Error; err != nil || len(rows) != 1 || rows[0].DeletingAt != nil {
+		t.Fatalf("应只有一条活跃行: %+v %v", rows, err)
 	}
 }
 
@@ -539,17 +580,60 @@ func TestPutRefreshesLastUsedAt(t *testing.T) {
 
 func TestBlobShaOfObjectKey(t *testing.T) {
 	sha := testSha('a')
-	if got, ok := blobShaOfObjectKey("blobs/" + sha); !ok || got != sha {
-		t.Fatalf("合法 key 识别失败: %q %v", got, ok)
+	gen := strings.Repeat("A", 26)
+	for _, key := range []string{"blobs/" + sha, "blobs/" + sha + "/" + gen} {
+		if got, ok := blobShaOfObjectKey(key); !ok || got != sha {
+			t.Fatalf("合法 key 识别失败: %q %q %v", key, got, ok)
+		}
 	}
 	for _, k := range []string{
 		"blobs/" + strings.Repeat("A", 64),
 		"blobs/short",
 		"blobs/" + sha + "/x",
+		"blobs/" + sha + "/" + strings.Repeat("A", 25),
+		"blobs/" + sha + "/" + strings.Repeat("A", 27),
+		"blobs/" + sha + "/" + strings.Repeat("A", 26) + "/x",
 		"files/" + sha,
 	} {
 		if _, ok := blobShaOfObjectKey(k); ok {
 			t.Fatalf("非法 key 不应识别: %s", k)
 		}
+	}
+}
+
+// TestSweepReclaimsObsoleteGenerationObjects 守行已指向新代 key 时，旧代对象会被回收且当前对象保留。
+func TestSweepReclaimsObsoleteGenerationObjects(t *testing.T) {
+	gdb := blobTestDB(t)
+	ctx := context.Background()
+	stub, srv := newBlobS3Stub(t)
+	withBlobS3Config(t, srv.URL)
+	now := time.Now().UTC()
+	old := now.Add(-72 * time.Hour)
+	sha := testSha('d')
+	gen := strings.Repeat("B", 26)
+	oldKey := "blobs/" + sha
+	newKey := "blobs/" + sha + "/" + gen
+	stub.objects[oldKey] = []byte("old")
+	stub.objects[newKey] = []byte("new")
+	stub.modified[oldKey] = old
+	stub.modified[newKey] = old
+	if err := gdb.Create(&model.Blob{
+		Sha256: sha, Size: 3, Backend: "s3", Bucket: "b", StorageKey: newKey,
+		CreatedAt: old, LastUsedAt: old,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	res, err := NewService(gdb).SweepOrphanBlobObjects(ctx, BucketSweepOptions{MinAge: BlobObjectMinAge, Now: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Reclaimed != 1 {
+		t.Fatalf("应回收 1 个旧代对象: %+v", res)
+	}
+	if _, ok := stub.objects[oldKey]; ok {
+		t.Fatal("旧代对象应被删除")
+	}
+	if _, ok := stub.objects[newKey]; !ok {
+		t.Fatal("当前代对象不得删除")
 	}
 }

@@ -48,7 +48,16 @@ func newCOSStore(name string, ch map[string]interface{}) (Store, error) {
 	if err := netguard.ValidateURL(raw, netguard.PolicyFromEnv()); err != nil {
 		return nil, err
 	}
-	client := cos.NewClient(&cos.BaseURL{BucketURL: u}, guardedClient())
+	hc := guardedClient()
+	// 凭据必须挂在 HTTP Transport 上：cos.NewClient 只接收 *http.Client，
+	// 不传 AuthorizationTransport 时所有请求都是匿名请求（读/写仅能靠桶公开 ACL 侥幸成功，
+	// 而 List/Head/Delete 会 403，导致所有清理任务失败）。
+	hc.Transport = &cos.AuthorizationTransport{
+		SecretID:  secretID,
+		SecretKey: secretKey,
+		Transport: hc.Transport,
+	}
+	client := cos.NewClient(&cos.BaseURL{BucketURL: u}, hc)
 	// SDK 默认重试 3 次。关掉：Put 传的是非 Seeker 的 *io.LimitedReader，本来就只有
 	// 1 次机会；Get/Delete 的重试叠加上层补转存会变成「一次故障重放很多次」，
 	// 重试策略统一交给上层（f=0 补转存、清理任务下轮）。

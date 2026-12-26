@@ -12,6 +12,7 @@ import (
 	"lingdong-api/internal/assets/brandicon"
 	"lingdong-api/internal/db"
 	"lingdong-api/internal/pkg/errs"
+	"lingdong-api/internal/pkg/httpx"
 	"lingdong-api/internal/pkg/response"
 	"lingdong-api/internal/pkg/uploadcfg"
 	"lingdong-api/internal/service/audit"
@@ -145,7 +146,7 @@ func iconNotModified(c *gin.Context, etag, mime string) bool {
 	c.Header("X-Content-Type-Options", "nosniff")
 	c.Header("Content-Disposition", "inline")
 	c.Header("ETag", etag)
-	if match := c.GetHeader("If-None-Match"); match != "" && strings.Contains(match, etag) {
+	if httpx.ETagMatch(c.GetHeader("If-None-Match"), etag) {
 		c.Status(http.StatusNotModified)
 		return true
 	}

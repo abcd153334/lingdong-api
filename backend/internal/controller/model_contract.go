@@ -12,6 +12,7 @@ import (
 	"lingdong-api/internal/model"
 	"lingdong-api/internal/modelcontract"
 	"lingdong-api/internal/pkg/errs"
+	"lingdong-api/internal/pkg/httpx"
 	"lingdong-api/internal/pkg/response"
 	"lingdong-api/internal/service/apikey"
 	"lingdong-api/internal/service/contract"
@@ -162,7 +163,7 @@ func writeContractJSON(c *gin.Context, tag string, body []byte, private bool) {
 	}
 	if tag != "" {
 		c.Header("ETag", tag)
-		if inm := strings.TrimSpace(c.Request.Header.Get("If-None-Match")); inm != "" && etagHit(inm, tag) {
+		if httpx.ETagMatch(c.Request.Header.Get("If-None-Match"), tag) {
 			c.Status(http.StatusNotModified)
 			c.Writer.WriteHeaderNow()
 			return

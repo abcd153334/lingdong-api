@@ -17,6 +17,7 @@ import (
 	"lingdong-api/internal/apicontract"
 	"lingdong-api/internal/db"
 	"lingdong-api/internal/pkg/errs"
+	"lingdong-api/internal/pkg/httpx"
 	"lingdong-api/internal/pkg/logger"
 	"lingdong-api/internal/pkg/response"
 	"lingdong-api/internal/pkg/siteurl"
@@ -110,15 +111,16 @@ func servePublicWorkAsset(c *gin.Context, policyKey, kind string) {
 func serveWorkAssetFile(c *gin.Context, asset *model.WorkAsset, cacheControl string) {
 	ref := storage.Ref{Backend: asset.StorageBackend, Bucket: asset.StorageBucket, Key: asset.StorageKey}
 	etag := `"` + asset.SHA256 + `"`
-	if match := strings.TrimSpace(c.GetHeader("If-None-Match")); match != "" && match == etag {
-		c.Status(http.StatusNotModified)
-		return
-	}
 	c.Header("ETag", etag)
 	c.Header("Cache-Control", cacheControl)
 	// 所有分支都要声明可区间读：缺它时播放器会把资源当成不可 seek，
 	// 表现为「能播但拖不动」或直接放弃加载（mp4 的 moov 在尾部时更明显）。
 	c.Header("Accept-Ranges", "bytes")
+	if httpx.ETagMatch(c.GetHeader("If-None-Match"), etag) {
+		c.Status(http.StatusNotModified)
+		c.Writer.WriteHeaderNow()
+		return
+	}
 	contentType := asset.ContentType
 	if contentType == "" {
 		contentType = "application/octet-stream"

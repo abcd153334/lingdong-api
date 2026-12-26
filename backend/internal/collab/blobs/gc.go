@@ -241,12 +241,12 @@ func (s *Service) PurgeDeletingBlobs(ctx context.Context, limit int) (*PurgeResu
 		if err != nil || outcome != storage.DeleteGone {
 			out.Failed++
 			_ = s.DB.WithContext(ctx).Model(&model.Blob{}).
-				Where("sha256 = ? AND deleting_at IS NOT NULL", b.Sha256).
+				Where("sha256 = ? AND deleting_at IS NOT NULL AND storage_key = ?", b.Sha256, b.StorageKey).
 				Update("deleting_at", time.Now()).Error
 			continue
 		}
 		res := s.DB.WithContext(ctx).
-			Where("sha256 = ? AND deleting_at IS NOT NULL", b.Sha256).
+			Where("sha256 = ? AND deleting_at IS NOT NULL AND storage_key = ?", b.Sha256, b.StorageKey).
 			Delete(&model.Blob{})
 		if res.Error != nil {
 			out.Failed++
@@ -272,15 +272,15 @@ type BucketSweepResult struct {
 	Supported bool
 	Scanned   int
 	Claimed   int
+	// Reclaimed 是「行仍指向新代 storage_key，旧代对象直接确认删除」的数量。
+	Reclaimed int
 	Skipped   int
 }
 
-// SweepOrphanBlobObjects 扫描当前激活存储位置（云桶或本地目录）的 blobs/ 前缀，
-// 把无 DB 行的老对象登记为墓碑行。
-//
-// 不直接删对象：先 INSERT 墓碑行（ON CONFLICT DO NOTHING）占住 sha，
-// 并发 Put 遇到墓碑会等待清理后再上传，避免“桶扫描删掉刚被并发写入并即将建行的对象”。
-// 实体删除由 PurgeDeletingBlobs 统一经 DeleteRefVerified 完成。
+// SweepOrphanBlobObjects 扫描当前激活存储位置（云桶或本地目录）的 blobs/ 前缀：
+//   - 无 DB 行的老对象先登记墓碑（ON CONFLICT DO NOTHING），由 PurgeDeletingBlobs 统一确认删除；
+//   - 行已指向其他代 storage_key 的旧代对象（复活/改用新代后遗留）直接经 DeleteRefVerified 回收，
+//     该 key 唯一且不会再被写入，不存在与并发 Put 抢占同一 key 的问题。
 func (s *Service) SweepOrphanBlobObjects(ctx context.Context, opts BucketSweepOptions) (*BucketSweepResult, error) {
 	out := &BucketSweepResult{}
 	st, err := storage.Active()
@@ -317,8 +317,28 @@ func (s *Service) SweepOrphanBlobObjects(ctx context.Context, opts BucketSweepOp
 				out.Skipped++
 				continue
 			}
-			if opts.Limit > 0 && out.Claimed >= opts.Limit {
+			if opts.Limit > 0 && out.Claimed+out.Reclaimed >= opts.Limit {
 				return out, nil
+			}
+			var existing model.Blob
+			qerr := s.DB.WithContext(ctx).Where("sha256 = ?", sha).First(&existing).Error
+			if qerr == nil {
+				if existing.StorageKey == obj.Key {
+					out.Skipped++
+					continue
+				}
+				// 旧代对象：行已经指向新代 key，旧 key 无主且不可能再被写入。
+				if _, derr := storage.DeleteRefVerified(ctx, storage.Ref{
+					Backend: st.Name(), Bucket: st.Bucket(), Key: obj.Key,
+				}); derr != nil {
+					out.Skipped++
+					continue
+				}
+				out.Reclaimed++
+				continue
+			}
+			if !errors.Is(qerr, gorm.ErrRecordNotFound) {
+				return out, qerr
 			}
 			tombstone := model.Blob{
 				Sha256: sha, Size: obj.Size, Mime: "application/octet-stream",
@@ -345,14 +365,27 @@ func (s *Service) SweepOrphanBlobObjects(ctx context.Context, opts BucketSweepOp
 	return out, nil
 }
 
-// blobShaOfObjectKey 严格匹配 blobs/<64位小写hex>，其它形状一律不动。
+// blobShaOfObjectKey 匹配 `blobs/<64位小写hex>` 或代际 key `blobs/<64位小写hex>/<26位 alnum>`。
 func blobShaOfObjectKey(key string) (string, bool) {
 	if !strings.HasPrefix(key, "blobs/") {
 		return "", false
 	}
-	sha := strings.TrimPrefix(key, "blobs/")
-	if len(sha) != 64 || !isHex(sha) {
+	rest := strings.TrimPrefix(key, "blobs/")
+	if idx := strings.IndexByte(rest, '/'); idx >= 0 {
+		gen := rest[idx+1:]
+		rest = rest[:idx]
+		if len(gen) != 26 {
+			return "", false
+		}
+		for i := 0; i < len(gen); i++ {
+			c := gen[i]
+			if !((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')) {
+				return "", false
+			}
+		}
+	}
+	if len(rest) != 64 || !isHex(rest) {
 		return "", false
 	}
-	return sha, true
+	return rest, true
 }

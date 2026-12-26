@@ -297,6 +297,8 @@ func failPackage(c *gin.Context, err error) {
 type workPackageItem struct {
 	path   string
 	blobID string
+	// data 非 nil 表示由 Y.Doc 物化出的虚拟文件（画布 JSON / 节点正文），不读对象存储。
+	data   []byte
 	size   int64
 	method string
 }
@@ -354,6 +356,15 @@ func listWorkspaceForPackage(ctx context.Context, pid string) ([]workPackageItem
 // packageWorkspaceZip 把工作区路径打为 canonical v2 zip（固定时间/排序、媒体 STORE、清单先行）并算 sha256。
 func packageWorkspaceZip(ctx context.Context, pid string, progress func(percent int, bytesDone, bytesTotal int64, filesDone, filesTotal int)) (*packagedZip, error) {
 	items, projectItem, err := listWorkspaceForPackage(ctx, pid)
+	if err != nil {
+		return nil, err
+	}
+	// 云画布的内容真相在 Y.Doc：把画布与节点正文物化进包，覆盖/剔除工作区里过期的画布文件。
+	virtual, hasCanvases, err := materializeProjectCanvasFiles(ctx, pid)
+	if err != nil {
+		return nil, err
+	}
+	items, err = mergePackagedWorkspaceItems(ctx, items, virtual, hasCanvases)
 	if err != nil {
 		return nil, err
 	}
@@ -433,6 +444,19 @@ func packageWorkspaceZip(ctx context.Context, pid string, progress func(percent 
 	for index, item := range items {
 		if ctx.Err() != nil {
 			return abort(ctx.Err())
+		}
+		if item.data != nil {
+			if err := writeBytes(workPackageCanvasPrefix+item.path, item.method, item.data); err != nil {
+				return abort(err)
+			}
+			doneBytes += int64(len(item.data))
+			if doneBytes > worksvc.MaxProjectBytes {
+				return abort(errs.FileTooLarge.WithMessage("项目包超过大小上限"))
+			}
+			if progress != nil {
+				progress(percentOf(doneBytes, totalInput), doneBytes, totalInput, index+1, len(items))
+			}
+			continue
 		}
 		if item.blobID == "" {
 			if progress != nil {

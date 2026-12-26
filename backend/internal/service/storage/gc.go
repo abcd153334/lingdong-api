@@ -68,8 +68,8 @@ var (
 	gcShapeWorks = regexp.MustCompile(`^works/[0-9A-Za-z]{26}/(cover|video|project)/[0-9A-Za-z]{26}\.[a-z0-9]{2,8}$`)
 	// 应用插件包/图标：app-default/(packages|icons)/<YYYYMMDD>/<26位小写id>.<ext>。
 	gcShapeAppDefaultMedia = regexp.MustCompile(`^app-default/(packages|icons)/\d{8}/[0-9a-z]{26}\.[a-z0-9]{2,8}$`)
-	// 画布不可变 blob：blobs/<64位小写 sha256>。
-	gcShapeBlobs = regexp.MustCompile(`^blobs/[0-9a-f]{64}$`)
+	// 画布不可变 blob：blobs/<64位小写 sha256>，以及复活/新代使用的 blobs/<sha>/<26位代际>。
+	gcShapeBlobs = regexp.MustCompile(`^blobs/[0-9a-f]{64}(/[0-9A-Za-z]{26})?$`)
 )
 
 // gcShapeOK 判定 key 是否属于受管形状。

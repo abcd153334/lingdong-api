@@ -11,6 +11,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"lingdong-api/internal/pkg/errs"
+	"lingdong-api/internal/pkg/httpx"
 	"lingdong-api/internal/pkg/response"
 	"lingdong-api/internal/service/docdocs"
 )
@@ -30,21 +31,6 @@ import (
 func weakTag(body []byte) string {
 	sum := sha256.Sum256(body)
 	return `W/"` + hex.EncodeToString(sum[:16]) + `"`
-}
-
-// etagHit 判断 If-None-Match 是否命中（允许 `*` 与逗号列表，忽略 W/ 前缀）。
-func etagHit(header, tag string) bool {
-	header = strings.TrimSpace(header)
-	if header == "*" {
-		return true
-	}
-	bare := strings.TrimPrefix(tag, "W/")
-	for _, part := range strings.Split(header, ",") {
-		if strings.TrimPrefix(strings.TrimSpace(part), "W/") == bare {
-			return true
-		}
-	}
-	return false
 }
 
 // writeETag 写入 ETag；命中 `If-None-Match` 时回 304 并返回 true。
@@ -70,7 +56,7 @@ func etagWrite(c *gin.Context, body []byte, weak bool) bool {
 	if !weak {
 		tag = strings.TrimPrefix(tag, "W/")
 	}
-	if inm := strings.TrimSpace(c.GetHeader("If-None-Match")); inm != "" && etagHit(inm, tag) {
+	if httpx.ETagMatch(c.GetHeader("If-None-Match"), tag) {
 		c.Header("ETag", tag)
 		c.Status(http.StatusNotModified)
 		return true

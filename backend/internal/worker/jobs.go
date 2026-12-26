@@ -23,7 +23,7 @@ func Jobs() []Job {
 		NewOrderExpireJob(), NewOrderQueryJob(), NewOrderRefundQueryJob(), NewUsageRollupJob(), NewUsageArchiveJob(),
 		NewChannelProbeJob(), NewReconcileJob(),
 		NewTaskRetentionJob(), NewCapacityJob(), NewCallIOPurgeJob(),
-		// 孤儿对账：默认不跑（LD_STORAGE_GC 未设置即返回），设置了也默认 dry-run。
+		// 孤儿对账：默认 enforce（受管前缀/严格形状/48h/台账四道闸）；LD_STORAGE_GC=dry|off 可降级。
 		NewStorageGCJob(),
 		// 计价配置体检：坏价目行只在启动日志出现过一次，运行期必须能被看板发现。
 		NewSpecPriceGuardJob(),

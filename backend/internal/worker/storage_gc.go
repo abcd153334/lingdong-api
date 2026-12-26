@@ -20,8 +20,9 @@ const storageGCInterval = 24 * time.Hour
 
 // StorageGCJob 做「桶里有、库里没有」的对象对账。
 //
-// 默认**不跑**（LD_STORAGE_GC 未设置），设置了也默认 dry-run：
-// 删除是自治行为，必须先让运维看清它会删什么，再显式切成 enforce。
+// 默认 enforce（受管前缀白名单 + 严格 key 形状 + 48h 最小年龄 + 台账存在性四道闸）：
+// 删除失败/进程崩溃留下的对象必须能被自动收敛，否则会永久占用存储。
+// 需要只观察不删除时设 LD_STORAGE_GC=dry，需要完全关闭时设 LD_STORAGE_GC=off。
 type StorageGCJob struct{ last atomic.Int64 }
 
 // NewStorageGCJob 构造对账任务。
@@ -36,7 +37,7 @@ func (*StorageGCJob) Interval() time.Duration { return storageGCInterval }
 // Run 执行一轮对账。
 //
 // 环境变量（唯一开关来源）：
-//   - LD_STORAGE_GC=dry|enforce（未设置 = 不跑）
+//   - LD_STORAGE_GC=enforce|dry|off（未设置 = enforce）
 //   - LD_STORAGE_GC_SELFTEST=1（额外扫描 _selftest/ 前缀，供真机验证兜底清理）
 func (j *StorageGCJob) Run(ctx context.Context) error {
 	ref, err := storage.ActiveRef()
@@ -45,17 +46,14 @@ func (j *StorageGCJob) Run(ctx context.Context) error {
 	}
 	localMode := ref.Bucket == "" && ref.Backend == "none"
 	mode := strings.ToLower(strings.TrimSpace(os.Getenv("LD_STORAGE_GC")))
-	if localMode {
-		// 本地后端没有版本化/跨租户共享风险，且磁盘孤儿直接占用宿主机空间：
-		// 默认 enforce（仍受受管前缀、严格形状、48h 年龄三重保护），不新增环境开关。
+	if mode == "off" {
+		return nil
+	}
+	if mode == "" {
 		mode = "enforce"
-	} else {
-		if mode == "" {
-			return nil
-		}
-		if ref.Bucket == "" {
-			return nil
-		}
+	}
+	if !localMode && ref.Bucket == "" {
+		return nil
 	}
 	prefixes := []string{"files/", "artifacts/", "icons/", "longterm/", "works/", "app-default/", "blobs/"}
 	if os.Getenv("LD_STORAGE_GC_SELFTEST") == "1" {
@@ -99,6 +97,34 @@ func tableKeysExist(ctx context.Context, backend, bucket string, keys []string) 
 		}
 	}
 	for table, ks := range byTable {
+		if table == "icons" {
+			// icons 表没有 storage_key 列：对象 key 由 id/ext 派生（icons/<id>.<ext>）。
+			var rows []struct {
+				ID  string
+				Ext string
+			}
+			q := db.DB.WithContext(ctx).Table("icons").Select("id, ext")
+			if backend != "" {
+				q = q.Where("storage_backend = ?", backend)
+			}
+			if bucket != "" {
+				q = q.Where("storage_bucket = ?", bucket)
+			}
+			if err := q.Scan(&rows).Error; err != nil {
+				return nil, err
+			}
+			wanted := make(map[string]struct{}, len(ks))
+			for _, k := range ks {
+				wanted[k] = struct{}{}
+			}
+			for _, row := range rows {
+				key := "icons/" + row.ID + "." + row.Ext
+				if _, ok := wanted[key]; ok {
+					out[key] = true
+				}
+			}
+			continue
+		}
 		backendCol, bucketCol := storageColsOf(table)
 		var found []string
 		q := db.DB.WithContext(ctx).Table(table).Where("storage_key IN ?", ks)

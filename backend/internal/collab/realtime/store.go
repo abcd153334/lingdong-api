@@ -166,6 +166,82 @@ func (s *PGRoomStore) AppendUpdate(projectID, instanceID string, epoch int64, au
 	return seq, err
 }
 
+// SeedInitialDoc 为新建项目写入初始 userDoc 快照（作品包导入使用）。
+// 仅当项目尚无任何文档快照时生效（幂等）；collab_rooms 预置 snapshot_version=1，
+// 后续 Room Claim 取得写租约后按同一版本序列追加增量/快照。
+func (s *PGRoomStore) SeedInitialDoc(projectID string, state []byte) error {
+	if projectID == "" || len(state) == 0 {
+		return nil
+	}
+	gdb := s.conn()
+	if gdb == nil {
+		return ErrStoreUnavail
+	}
+	now := time.Now()
+	return gdb.Transaction(func(tx *gorm.DB) error {
+		var snaps int64
+		if err := tx.Model(&model.DocSnapshot{}).Where("project_id = ?", projectID).Count(&snaps).Error; err != nil {
+			return err
+		}
+		if snaps > 0 {
+			return nil
+		}
+		var room model.CollabRoom
+		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("project_id = ?", projectID).First(&room).Error
+		switch {
+		case errors.Is(err, gorm.ErrRecordNotFound):
+			if err := tx.Create(&model.CollabRoom{ProjectID: projectID, SnapshotVersion: 1, UpdatedAt: now}).Error; err != nil {
+				return err
+			}
+		case err != nil:
+			return err
+		default:
+			if err := tx.Model(&model.CollabRoom{}).Where("project_id = ?", projectID).
+				Updates(map[string]any{"snapshot_version": 1, "updated_at": now}).Error; err != nil {
+				return err
+			}
+		}
+		return tx.Create(&model.DocSnapshot{
+			ProjectID: projectID, Version: 1, State: state, LastSeq: 0, CreatedAt: now,
+		}).Error
+	})
+}
+
+// AppendDocUpdate 直接向项目文档追加一条增量（不经房间写租约），用于服务端修复历史导入项目的缺失画布。
+// collab_rooms 尚无记录时创建；last_seq 在行锁下递增，与房间增量序列保持一致。
+func (s *PGRoomStore) AppendDocUpdate(projectID string, authorID uint64, update []byte) (int64, error) {
+	gdb := s.conn()
+	if gdb == nil {
+		return 0, ErrStoreUnavail
+	}
+	now := time.Now()
+	var seq int64
+	err := gdb.Transaction(func(tx *gorm.DB) error {
+		var room model.CollabRoom
+		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("project_id = ?", projectID).First(&room).Error
+		switch {
+		case errors.Is(err, gorm.ErrRecordNotFound):
+			seq = 1
+			if err := tx.Create(&model.CollabRoom{ProjectID: projectID, LastSeq: seq, UpdatedAt: now}).Error; err != nil {
+				return err
+			}
+		case err != nil:
+			return err
+		default:
+			seq = room.LastSeq + 1
+			if err := tx.Model(&model.CollabRoom{}).Where("project_id = ?", projectID).
+				Updates(map[string]any{"last_seq": seq, "updated_at": now}).Error; err != nil {
+				return err
+			}
+		}
+		return tx.Create(&model.DocUpdate{
+			ProjectID: projectID, Seq: seq, Update: update, AuthorID: authorID, CreatedAt: now,
+		}).Error
+	})
+	return seq, err
+}
+
 func (s *PGRoomStore) SaveSnapshot(projectID, instanceID string, epoch int64, state []byte, lastSeq int64, keepWindow int64) (int64, error) {
 	gdb := s.conn()
 	if gdb == nil {
