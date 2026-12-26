@@ -9,7 +9,8 @@ import (
 // AppAd 是应用级首页广告配置：按 app_id 隔离，供桌面端与 Web 端首页按平台筛选展示。
 //
 // 与 AppNotice 分开：公告是文本通知，广告是带图片/链接/打开方式/平台的运营位。
-// 删除采用软删除（移入回收站，可恢复；controller 写完整行审计），无时间窗（本轮仅 enabled 上下架 + sort_order 排序）。
+// 删除是物理删除（service/app.DeleteAd 使用 Unscoped），无回收站、无时间窗。
+// 保留 DeletedAt 仅用于兼容线上已有可空列并过滤旧版本可能留下的软删行。
 type AppAd struct {
 	ID    uint64 `gorm:"primaryKey"`
 	AppID uint64 `gorm:"not null"`
@@ -32,9 +33,10 @@ type AppAd struct {
 	// SortOrder 越小越靠前，同值按 id ASC。
 	SortOrder int `gorm:"not null;default:0"`
 	// Enabled 为上下架开关；带 default:true 时新建必须用 map 显式写 enabled（同 AppNotice）。
-	Enabled   bool           `gorm:"not null;default:true"`
-	CreatedAt time.Time      `gorm:"type:timestamptz"`
-	UpdatedAt time.Time      `gorm:"type:timestamptz"`
+	Enabled   bool      `gorm:"not null;default:true"`
+	CreatedAt time.Time `gorm:"type:timestamptz"`
+	UpdatedAt time.Time `gorm:"type:timestamptz"`
+	// 历史兼容列（旧版本软删用）；业务删除一律物理删除，禁止新增恢复接口。
 	DeletedAt gorm.DeletedAt `gorm:"index;type:timestamptz"`
 }
 

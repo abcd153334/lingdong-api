@@ -23,7 +23,6 @@ import {
   adSlotLabel,
 } from "../ad-meta";
 import { AdEditorDrawer } from "./AdEditorDrawer";
-import { AdTrashDrawer } from "./AdTrashDrawer";
 
 const SLOT_FILTER_OPTIONS = adSlotFilterOptions();
 
@@ -54,7 +53,6 @@ export function AdsTab({ app }: { app: AdminAppItem }) {
   const setStatus = useSetAppAdStatusMutation();
   const remove = useDeleteAppAdMutation();
   const [editor, setEditor] = useState<AdEditorState>(CLOSED_EDITOR);
-  const [trashOpen, setTrashOpen] = useState(false);
   const sessionSeq = useRef(0);
 
   const items = list.data?.items ?? [];
@@ -87,7 +85,7 @@ export function AdsTab({ app }: { app: AdminAppItem }) {
   const askDelete = async (a: AdminAppAd) => {
     const ok = await confirmDialog({
       title: "删除该广告？",
-      body: `「${a.title}」将不再展示，可在回收站恢复。`,
+      body: `「${a.title}」将被删除，终端将立即不再展示它。`,
       okText: "删除",
       okVariant: "danger",
     });
@@ -95,7 +93,7 @@ export function AdsTab({ app }: { app: AdminAppItem }) {
     try {
       await remove.mutateAsync({ id: app.id, aid: a.id });
       if (items.length === 1 && page > 1) setPage(page - 1);
-      toastOk("已移入回收站");
+      toastOk("广告已删除");
     } catch (e) {
       toastApiError(e, "删除失败");
     }
@@ -107,6 +105,7 @@ export function AdsTab({ app }: { app: AdminAppItem }) {
         <span className="small muted">未配置或停用时不渲染首页广告位；按平台筛选展示。</span>
         <div className="ad-filter-row">
           <Select
+            className="ad-slot-filter"
             aria-label="按广告位筛选"
             value={slotFilter}
             onChange={(e) => {
@@ -115,9 +114,6 @@ export function AdsTab({ app }: { app: AdminAppItem }) {
             }}
             items={SLOT_FILTER_OPTIONS}
           />
-          <button type="button" className="btn btn-text btn-sm" onClick={() => setTrashOpen(true)}>
-            回收站
-          </button>
           <button type="button" className="btn btn-primary btn-sm" onClick={() => openEditor(null)}>
             新建广告
           </button>
@@ -181,7 +177,6 @@ export function AdsTab({ app }: { app: AdminAppItem }) {
         onClose={closeEditor}
         onCreated={() => setPage(1)}
       />
-      <AdTrashDrawer appId={app.id} open={trashOpen} onClose={() => setTrashOpen(false)} />
     </div>
   );
 }

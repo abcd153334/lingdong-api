@@ -296,6 +296,19 @@
   display: flex;
   align-items: center;
   gap: 8px;
+  flex: none;
+}
+/* 筛选框与主按钮同高（30px），保证“新建广告”与其他页签顶部按钮对齐 */
+.ad-slot-filter {
+  width: auto;
+  min-width: 124px;
+  height: 30px;
+  padding: 0 30px 0 10px;
+  font-size: var(--fs-sm);
+  border-radius: 8px;
+  background-position:
+    calc(100% - 13px) calc(50% - 2px),
+    calc(100% - 8px) calc(50% - 2px);
 }
 .ad-thumb {
   width: 72px;

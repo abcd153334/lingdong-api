@@ -55,7 +55,7 @@ export function adSlotLabel(slot: AdminHomeAdSlot): string {
   return AD_SLOT_META.find((s) => s.value === slot)?.label ?? slot;
 }
 
-/** 广告跳转摘要（列表与回收站共用）。 */
+/** 广告跳转摘要（列表行展示）。 */
 export function adLinkSummary(a: Pick<AdminAppAd, "link_type" | "link_url" | "open_mode">): string {
   if (a.link_type === "none") return "不跳转";
   const mode = a.open_mode === "same" ? "当前窗口" : "新窗口";

@@ -12,7 +12,7 @@ import {
   useSaveAdminConfigMutation,
 } from "@/lib/api";
 import { isDevExecutor, releaseConnOf, useReleaseWatch } from "@/lib/useReleaseWatch";
-import { APP_VERSION, claimReload } from "@/lib/version";
+import { APP_VERSION, reloadPage } from "@/lib/version";
 import type { ReleaseJob, ReleasePhase } from "@/types";
 
 import { ReleaseHero } from "./release/ReleaseHero";
@@ -133,18 +133,8 @@ export function ReleaseDialog({ open, onClose }: { open: boolean; onClose: () =>
     !runningTag.startsWith(lastJob.target_tag) &&
     !lastJob.target_tag.startsWith(runningTag);
 
-  // ---- 刷新判据：版本不等 + 每版一次 ----
-  // 生产（agent 执行器）更新成功后自动整页刷新，换掉旧 JS chunk；每版只刷一次。
-  // 本地（dev 执行器）**不自动刷**：整页刷新会打断 vite dev server，改为下面给按钮。
-  const serverVer = info?.current.version ?? "";
-  useEffect(() => {
-    if (!serverVer) return;
-    if (devExecutor) return;
-    if (claimReload(APP_VERSION, serverVer)) window.location.reload();
-  }, [serverVer, devExecutor]);
-
-  // 自动检查已统一由 useReleaseWatch 在页面加载/数据过期时发起；弹窗只保留
-  // blocked 状态下的手动「重新检查」，不再承担“让侧栏红点亮起来”的职责。
+  // 自动检查与发版整页刷新已统一由常驻的 useReleaseWatch 负责（单一判据、单点调用），
+  // 弹窗不再保留第二份 claimReload effect，只保留 blocked 状态下的手动「重新检查」和 dev 刷新按钮。
   useEffect(() => {
     if (!open) setForce(false);
   }, [open]);
@@ -325,7 +315,7 @@ export function ReleaseDialog({ open, onClose }: { open: boolean; onClose: () =>
     actions.push({
       label: "刷新页面",
       variant: "primary",
-      onClick: () => window.location.reload(),
+      onClick: () => reloadPage(),
     });
   } else if (phase === "manual_required") {
     // 人工处理态**不给一键重试**：机器可能停在新旧之间或"旧代码 + 新数据"，

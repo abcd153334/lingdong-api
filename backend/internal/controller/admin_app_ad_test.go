@@ -33,9 +33,7 @@ func adAdminEngine() *gin.Engine {
 		c.Next()
 	})
 	r.GET("/api/admin/apps/:id/ads", AdminAppAdList)
-	r.GET("/api/admin/apps/:id/ads/trash", AdminAppAdTrashList)
 	r.POST("/api/admin/apps/:id/ads", AdminAppAdCreate)
-	r.POST("/api/admin/apps/:id/ads/:aid/restore", AdminAppAdRestore)
 	r.PUT("/api/admin/apps/:id/ads/:aid", AdminAppAdUpdate)
 	r.PATCH("/api/admin/apps/:id/ads/:aid/status", AdminAppAdStatus)
 	r.DELETE("/api/admin/apps/:id/ads/:aid", AdminAppAdDelete)
@@ -179,18 +177,14 @@ func TestAdminAppAdCRUDAndAudit(t *testing.T) {
 		t.Fatalf("启用应 200，实际 %d: %s", rec.Code, rec.Body.String())
 	}
 
-	// 删除：软删除（移入回收站）且审计记录完整行。
+	// 删除：物理删除且审计记录完整行。
 	rec = adReq(t, eng, http.MethodDelete, adURL(app.ID, itoa64(item.ID)), nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("删除应 200，实际 %d: %s", rec.Code, rec.Body.String())
 	}
 	var cnt int64
-	if err := gdb.Model(&model.AppAd{}).Where("id = ?", item.ID).Count(&cnt).Error; err != nil || cnt != 0 {
-		t.Fatalf("正常查询应过滤软删行，剩余 %d (%v)", cnt, err)
-	}
-	var deleted model.AppAd
-	if err := gdb.Unscoped().Where("id = ?", item.ID).First(&deleted).Error; err != nil || !deleted.DeletedAt.Valid {
-		t.Fatalf("软删行应保留且 deleted_at 非空: err=%v row=%+v", err, deleted)
+	if err := gdb.Unscoped().Model(&model.AppAd{}).Where("id = ?", item.ID).Count(&cnt).Error; err != nil || cnt != 0 {
+		t.Fatalf("应物理删除（Unscoped 也不应残留），剩余 %d (%v)", cnt, err)
 	}
 	var audits []model.AdminAudit
 	if err := gdb.Where("action = ?", audit.ActionAppAdDelete).Find(&audits).Error; err != nil || len(audits) != 1 {
@@ -200,71 +194,10 @@ func TestAdminAppAdCRUDAndAudit(t *testing.T) {
 		t.Fatalf("删除审计未记录完整行: %s", audits[0].Detail)
 	}
 
-	// 回收站列表能看到软删行，恢复后回到正常列表并写审计。
-	rec = adReq(t, eng, http.MethodGet, adURL(app.ID, "trash"), nil)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("回收站列表应 200，实际 %d: %s", rec.Code, rec.Body.String())
-	}
-	var trash struct {
-		Items []adminAppAdItem `json:"items"`
-		Total int64            `json:"total"`
-	}
-	if err := json.Unmarshal(decodeEnvelope(t, rec.Body.Bytes()).Data, &trash); err != nil {
-		t.Fatalf("解析回收站失败: %v", err)
-	}
-	if trash.Total != 1 || len(trash.Items) != 1 || trash.Items[0].ID != item.ID || trash.Items[0].DeletedAt == "" {
-		t.Fatalf("回收站应包含已删广告: %+v", trash)
-	}
-	rec = adReq(t, eng, http.MethodPost, adURL(app.ID, itoa64(item.ID)+"/restore"), nil)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("恢复应 200，实际 %d: %s", rec.Code, rec.Body.String())
-	}
-	if err := gdb.Model(&model.AppAd{}).Where("id = ?", item.ID).Count(&cnt).Error; err != nil || cnt != 1 {
-		t.Fatalf("恢复后应重新出现在正常列表，剩余 %d (%v)", cnt, err)
-	}
-	if err := gdb.Model(&model.AdminAudit{}).Where("action = ?", audit.ActionAppAdRestore).Count(&cnt).Error; err != nil || cnt != 1 {
-		t.Fatalf("恢复应写 1 条审计，实际 %d (%v)", cnt, err)
-	}
-
-	// 再次删除后重复删除返回 app_ad_not_found。
-	rec = adReq(t, eng, http.MethodDelete, adURL(app.ID, itoa64(item.ID)), nil)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("再次删除应 200，实际 %d: %s", rec.Code, rec.Body.String())
-	}
+	// 删除后再次操作返回 app_ad_not_found。
 	rec = adReq(t, eng, http.MethodDelete, adURL(app.ID, itoa64(item.ID)), nil)
 	if rec.Code != http.StatusNotFound || decodeEnvelope(t, rec.Body.Bytes()).ErrorCode != "app_ad_not_found" {
 		t.Fatalf("重复删除应 404 app_ad_not_found，实际 %d: %s", rec.Code, rec.Body.String())
-	}
-}
-
-func TestAdminAppAdRestoreConflictAndCrossApp(t *testing.T) {
-	gdb := withAppDB(t)
-	appA := seedAdApp(t, gdb, adminAdTestAlias)
-	appB := seedAdApp(t, gdb, "ad-test-b")
-	seedAdIcon(t, gdb, adTestIconID, "ad_banner")
-	eng := adAdminEngine()
-
-	first := seedRealAdIcon(t, gdb, appA.ID, adTestIconToken, "网页通栏", "home_top_banner", "web", true, 1)
-	if rec := adReq(t, eng, http.MethodDelete, adURL(appA.ID, itoa64(first.ID)), nil); rec.Code != http.StatusOK {
-		t.Fatalf("删除应 200，实际 %d: %s", rec.Code, rec.Body.String())
-	}
-	// 跨应用恢复必须按 app_id 隔离并保持软删。
-	rec := adReq(t, eng, http.MethodPost, adURL(appB.ID, itoa64(first.ID)+"/restore"), nil)
-	if rec.Code != http.StatusNotFound || decodeEnvelope(t, rec.Body.Bytes()).ErrorCode != "app_ad_not_found" {
-		t.Fatalf("跨应用恢复应 404 app_ad_not_found，实际 %d: %s", rec.Code, rec.Body.String())
-	}
-	var still model.AppAd
-	if err := gdb.Unscoped().Where("id = ?", first.ID).First(&still).Error; err != nil || !still.DeletedAt.Valid {
-		t.Fatalf("跨应用恢复不得改变原应用软删行: err=%v row=%+v", err, still)
-	}
-	// 删除后另一条同平台顶部通栏可创建；恢复旧启用通栏时应因冲突拒绝且仍留在回收站。
-	seedRealAdIcon(t, gdb, appA.ID, adTestIconToken, "新网页通栏", "home_top_banner", "web", true, 2)
-	rec = adReq(t, eng, http.MethodPost, adURL(appA.ID, itoa64(first.ID)+"/restore"), nil)
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("冲突时恢复应 400，实际 %d: %s", rec.Code, rec.Body.String())
-	}
-	if err := gdb.Unscoped().Where("id = ?", first.ID).First(&still).Error; err != nil || !still.DeletedAt.Valid {
-		t.Fatalf("冲突拒绝后应仍保持软删: err=%v row=%+v", err, still)
 	}
 }
 

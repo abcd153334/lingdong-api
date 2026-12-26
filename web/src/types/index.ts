@@ -3028,8 +3028,6 @@ export interface AdminAppAd {
   sort_order: number;
   enabled: boolean;
   created_at: string;
-  /** 仅回收站条目返回：软删除时间（RFC3339 UTC）。 */
-  deleted_at?: string;
 }
 
 export interface AppAdPayload {

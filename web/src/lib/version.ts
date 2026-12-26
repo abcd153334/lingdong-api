@@ -24,6 +24,11 @@ const PREFIX = "ld:reloaded:";
  * - 版本相同 → 不刷（这就是"重开弹窗不再刷新"的根因修复）；
  * - 已经为该版本刷过一次 → 不刷（防止刷新失败后无限循环）。
  */
+/** 整页刷新的唯一调用点（集中在此，便于测试替换，避免组件各自直接调 location.reload）。 */
+export function reloadPage(): void {
+  window.location.reload();
+}
+
 export function claimReload(
   pageVer: string,
   serverVer: string,

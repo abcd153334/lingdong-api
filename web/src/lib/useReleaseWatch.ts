@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { apiClient } from "@/lib/apiClient";
 import { queryKeys, useReleaseCheckMutation } from "@/lib/api";
+import { APP_VERSION, claimReload, reloadPage } from "@/lib/version";
 import type { ReleaseInfo, ReleasePhase } from "@/types";
 
 /**
@@ -73,6 +74,16 @@ export function useReleaseWatch() {
     staleKicked.current = Date.now();
     check.mutate();
   }, [query.data, check.mutate]);
+
+  // 发版后换 chunk：页面版本 ≠ 服务端版本时整页刷新一次（每版只认领一次）。
+  // 放在常驻的 useReleaseWatch 里，而不是只在版本弹窗打开时才检查；
+  // dev 执行器（本地 vite dev）不自动刷新，避免打断开发。
+  const serverVer = query.data?.current?.version ?? "";
+  const devExecutor = isDevExecutor(query.data);
+  useEffect(() => {
+    if (!serverVer || devExecutor) return;
+    if (claimReload(APP_VERSION, serverVer)) reloadPage();
+  }, [serverVer, devExecutor]);
 
   return query;
 }
