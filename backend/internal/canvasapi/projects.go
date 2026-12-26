@@ -35,6 +35,7 @@ type projectView struct {
 	CoverPath    string         `json:"coverPath"`
 	UpdatedAt    string         `json:"updatedAt"`
 	CreatedAt    string         `json:"createdAt"`
+	LastOpenedAt string         `json:"lastOpenedAt,omitempty"`
 	// 团队协作字段：项目列表团队标签/角色/筛选的数据来源。
 	Role                    string                        `json:"role,omitempty"`
 	OwnerID                 uint64                        `json:"ownerId,omitempty"`
@@ -48,6 +49,10 @@ type projectView struct {
 
 func toView(p *projectRow, coverPath string) projectView {
 	pol := normalizedMemberPolicy(p.MemberGenerationPolicy)
+	lastOpenedAt := ""
+	if p.LastOpenedAt != nil {
+		lastOpenedAt = p.LastOpenedAt.UTC().Format(time.RFC3339)
+	}
 	return projectView{
 		ID:                      p.ID,
 		Name:                    p.Name,
@@ -61,6 +66,7 @@ func toView(p *projectRow, coverPath string) projectView {
 		CoverPath:               coverPath,
 		UpdatedAt:               p.UpdatedAt.UTC().Format(time.RFC3339),
 		CreatedAt:               p.CreatedAt.UTC().Format(time.RFC3339),
+		LastOpenedAt:            lastOpenedAt,
 		MemberGenerationEnabled: p.MemberGenerationEnabled,
 		MemberGenerationPolicy:  pol,
 		PayerMode:               pol.PayerMode,
@@ -150,9 +156,10 @@ func listProjects(c *gin.Context) {
 	uid := c.GetUint64("user_id")
 	var rows []projectRow
 	// 按成员关系列出（owner 与受邀成员都能看到）；停用项目仍出现，前端标注状态。
+	// 最近活跃时间与客户端同口径：max(last_opened_at, updated_at)，缺省回退 updated_at。
 	if err := db.DB.Model(&projectRow{}).
 		Joins("JOIN project_members pm ON pm.project_id = canvas_projects.id AND pm.user_id = ?", uid).
-		Order("canvas_projects.updated_at DESC").Limit(200).Find(&rows).Error; err != nil {
+		Order("GREATEST(COALESCE(canvas_projects.last_opened_at, canvas_projects.updated_at), canvas_projects.updated_at) DESC, canvas_projects.updated_at DESC, canvas_projects.id DESC").Limit(200).Find(&rows).Error; err != nil {
 		response.FailDef(c, errs.Internal)
 		return
 	}
@@ -341,6 +348,28 @@ func patchProject(c *gin.Context) {
 	v := toView(&fresh, coverPathOf(fresh.ID))
 	applyTeamMeta(&v, loadTeamMetaForProjects(db.DB, uid, []string{fresh.ID})[fresh.ID])
 	response.OK(c, v)
+}
+
+// touchProject POST /api/canvas/projects/:pid/touch
+//
+// 记录用户打开/关闭项目时间（用于首页最近项目排序；不改内容 updated_at、不递增 revision、不重物化）。
+// 任何有效成员（含只读 viewer）均可 touch；停用/非成员由 ACL 统一拒绝，客户端静默忽略。
+func touchProject(c *gin.Context) {
+	uid := c.GetUint64("user_id")
+	acc, err := acl.RequireCapability(db.DB, uid, c.Param("pid"), acl.CapRead)
+	if err != nil {
+		failErr(c, err)
+		return
+	}
+	now := time.Now()
+	// UpdateColumn 跳过 GORM 自动更新时间/钩子：不能污染内容 updated_at。
+	if err := db.DB.Model(&projectRow{}).
+		Where("id = ?", acc.Project.ID).
+		UpdateColumn("last_opened_at", now).Error; err != nil {
+		failErr(c, err)
+		return
+	}
+	response.OK(c, gin.H{"lastOpenedAt": now.UTC().Format(time.RFC3339)})
 }
 
 // deleteProject DELETE /api/canvas/projects/:pid

@@ -41,6 +41,18 @@ type PGRoomStore struct {
 
 func NewPGRoomStore(gdb *gorm.DB) *PGRoomStore { return &PGRoomStore{DB: gdb} }
 
+// projectContentTouchInterval 文档实时增量刷新项目 modified 时间的节流窗口：
+// 拖拽/连续输入会高频产生 Y.Doc 增量，节流后仍能及时反映内容修改，避免每次增量都写 project 行。
+const projectContentTouchInterval = time.Second
+
+// touchProjectContentUpdatedAtTx 在文档内容变化时刷新 canvas_projects.updated_at（内容修改时间）。
+// 只写 updated_at：不触碰 revision、last_opened_at，也不触发投影/物化；1 秒内重复增量由条件更新跳过。
+func touchProjectContentUpdatedAtTx(tx *gorm.DB, projectID string, now time.Time) error {
+	return tx.Model(&model.CanvasProject{}).
+		Where("id = ? AND updated_at < ?", projectID, now.Add(-projectContentTouchInterval)).
+		UpdateColumn("updated_at", now).Error
+}
+
 // conn 返回可用连接：构造时未绑定则回落到全局 db.DB（单例延迟初始化场景）。
 func (s *PGRoomStore) conn() *gorm.DB {
 	if s != nil && s.DB != nil {
@@ -161,7 +173,7 @@ func (s *PGRoomStore) AppendUpdate(projectID, instanceID string, epoch int64, au
 		if res.RowsAffected == 0 {
 			return ErrFenced
 		}
-		return nil
+		return touchProjectContentUpdatedAtTx(tx, projectID, now)
 	})
 	return seq, err
 }
@@ -235,9 +247,12 @@ func (s *PGRoomStore) AppendDocUpdate(projectID string, authorID uint64, update 
 				return err
 			}
 		}
-		return tx.Create(&model.DocUpdate{
+		if err := tx.Create(&model.DocUpdate{
 			ProjectID: projectID, Seq: seq, Update: update, AuthorID: authorID, CreatedAt: now,
-		}).Error
+		}).Error; err != nil {
+			return err
+		}
+		return touchProjectContentUpdatedAtTx(tx, projectID, now)
 	})
 	return seq, err
 }

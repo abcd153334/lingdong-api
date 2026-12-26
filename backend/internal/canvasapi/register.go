@@ -24,6 +24,7 @@ func Register(g *gin.RouterGroup) {
 	g.GET("/projects/:pid", getProject)
 	g.GET("/projects/:pid/model-policy", projectModelPolicy)
 	g.PATCH("/projects/:pid", patchProject)
+	g.POST("/projects/:pid/touch", touchProject)
 	g.DELETE("/projects/:pid", deleteProject)
 	g.POST("/projects/:pid/cover", setProjectCover)
 

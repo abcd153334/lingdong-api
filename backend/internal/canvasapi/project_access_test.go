@@ -43,7 +43,12 @@ func projectAccessDB(t *testing.T) *gorm.DB {
 	if err != nil {
 		t.Fatalf("连接测试 schema 失败: %v", err)
 	}
-	if err := gdb.AutoMigrate(&model.CanvasProject{}, &model.ProjectMember{}); err != nil {
+	if err := gdb.AutoMigrate(
+		&model.CanvasProject{},
+		&model.ProjectMember{},
+		&model.CollabRoom{},
+		&model.DocUpdate{},
+	); err != nil {
 		t.Fatalf("迁移测试表失败: %v", err)
 	}
 	prev := db.DB
