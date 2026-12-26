@@ -16,6 +16,7 @@ import (
 	"gorm.io/gorm"
 
 	dm "lingdong-api/apps/default/model"
+	storagemodel "lingdong-api/internal/model"
 	"lingdong-api/internal/pkg/logger"
 	"lingdong-api/internal/pkg/ulid"
 	"lingdong-api/internal/pkg/uploadcfg"
@@ -231,7 +232,7 @@ func PutAsset(ctx context.Context, gdb *gorm.DB, appID, userID uint64, workID, k
 	if err := gdb.WithContext(ctx).Where("work_id = ? AND kind = ?", workID, kind).First(&old).Error; err == nil {
 		hadOld = true
 	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
-		deleteRef(ctx, ref)
+		deleteRef(ctx, gdb, ref, "works_put_compensate")
 		return nil, err
 	}
 
@@ -244,11 +245,11 @@ func PutAsset(ctx context.Context, gdb *gorm.DB, appID, userID uint64, workID, k
 		return tx.Create(asset).Error
 	})
 	if err != nil {
-		deleteRef(ctx, ref)
+		deleteRef(ctx, gdb, ref, "works_put_compensate")
 		return nil, err
 	}
 	if hadOld {
-		deleteRef(ctx, storage.Ref{Backend: old.StorageBackend, Bucket: old.StorageBucket, Key: old.StorageKey})
+		deleteRef(ctx, gdb, storage.Ref{Backend: old.StorageBackend, Bucket: old.StorageBucket, Key: old.StorageKey}, "works_asset_replace")
 	}
 	return &AssetResult{ID: assetID, Kind: kind, SizeBytes: size, SHA256: sum}, nil
 }
@@ -324,37 +325,107 @@ func DeleteMine(ctx context.Context, gdb *gorm.DB, appID, userID uint64, workID 
 	return hardDeleteWork(ctx, gdb, &w)
 }
 
-// hardDeleteWork 删除作品、全部资产行与对象；对象删除失败交给 GC 兜底。
+// hardDeleteWork 删除作品、全部资产行与对象；对象删除失败登记到持久待删队列。
 func hardDeleteWork(ctx context.Context, gdb *gorm.DB, w *dm.Work) error {
 	var assets []dm.WorkAsset
 	if err := gdb.WithContext(ctx).Where("work_id = ?", w.ID).Find(&assets).Error; err != nil {
 		return err
 	}
+	now := time.Now().UTC()
+	pending := make([]storagemodel.StoragePendingDelete, 0, len(assets))
+	for _, a := range assets {
+		if a.StorageKey == "" {
+			continue
+		}
+		pending = append(pending, storagemodel.StoragePendingDelete{
+			ID:         ulid.New(),
+			Backend:    a.StorageBackend,
+			Bucket:     a.StorageBucket,
+			StorageKey: a.StorageKey,
+			Reason:     "works_delete",
+			CreatedAt:  now,
+			UpdatedAt:  now,
+		})
+	}
 	err := gdb.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Where("work_id = ?", w.ID).Delete(&dm.WorkAsset{}).Error; err != nil {
 			return err
 		}
-		return tx.Where("id = ?", w.ID).Delete(&dm.Work{}).Error
+		if err := tx.Where("id = ?", w.ID).Delete(&dm.Work{}).Error; err != nil {
+			return err
+		}
+		if len(pending) == 0 {
+			return nil
+		}
+		return tx.Create(&pending).Error
 	})
 	if err != nil {
 		return err
 	}
 	CleanupWorkUploadSessions(ctx, gdb, w.ID)
-	for _, a := range assets {
-		deleteRef(ctx, storage.Ref{Backend: a.StorageBackend, Bucket: a.StorageBucket, Key: a.StorageKey})
+	if len(pending) == 0 {
+		return nil
+	}
+	refs := make([]storage.Ref, len(pending))
+	for i, row := range pending {
+		refs[i] = storage.Ref{Backend: row.Backend, Bucket: row.Bucket, Key: row.StorageKey}
+	}
+	results := storage.DeleteRefsVerified(ctx, refs)
+	for i, row := range pending {
+		res := results[i]
+		if res.Err == nil && res.Outcome == storage.DeleteGone {
+			if derr := gdb.WithContext(ctx).Where("id = ?", row.ID).
+				Delete(&storagemodel.StoragePendingDelete{}).Error; derr != nil {
+				logger.L().Warn("作品待删登记清理失败，等待重试",
+					zap.String("id", row.ID), zap.Error(derr))
+			}
+			continue
+		}
+		errText := "unverified"
+		if res.Err != nil {
+			errText = res.Err.Error()
+		}
+		_ = gdb.WithContext(ctx).Model(&storagemodel.StoragePendingDelete{}).
+			Where("id = ?", row.ID).
+			Updates(map[string]any{
+				"attempts":   gorm.Expr("attempts + 1"),
+				"last_error": truncateRunes(errText, 240),
+				"updated_at": time.Now().UTC(),
+			}).Error
+		logger.L().Warn("作品对象删除失败，已登记待删队列",
+			zap.String("backend", row.Backend), zap.String("bucket", row.Bucket),
+			zap.String("key", row.StorageKey), zap.String("error", errText))
 	}
 	return nil
 }
 
-// deleteRef 删除对象；失败只记日志（对象信息已在库里有记录，GC 会兜底）。
-func deleteRef(ctx context.Context, ref storage.Ref) {
+// deleteRef 删除单个对象；失败时登记持久待删队列，由 worker 反复重试。
+func deleteRef(ctx context.Context, gdb *gorm.DB, ref storage.Ref, reason string) {
 	if ref.Key == "" {
 		return
 	}
-	if _, err := storage.DeleteRefVerified(ctx, ref); err != nil {
-		logger.L().Warn("作品对象删除失败，等待 GC 对账",
+	if out, err := storage.DeleteRefVerified(ctx, ref); err == nil && out == storage.DeleteGone {
+		return
+	} else {
+		errText := "unverified"
+		if err != nil {
+			errText = err.Error()
+		}
+		if gdb != nil {
+			now := time.Now().UTC()
+			row := &storagemodel.StoragePendingDelete{
+				ID: ulid.New(), Backend: ref.Backend, Bucket: ref.Bucket, StorageKey: ref.Key,
+				Reason: reason, Attempts: 1, LastError: truncateRunes(errText, 240),
+				CreatedAt: now, UpdatedAt: now,
+			}
+			if qerr := gdb.WithContext(ctx).Create(row).Error; qerr != nil {
+				logger.L().Warn("作品对象待删登记写入失败",
+					zap.String("key", ref.Key), zap.Error(qerr))
+			}
+		}
+		logger.L().Warn("作品对象删除失败，已登记待删队列",
 			zap.String("backend", ref.Backend), zap.String("bucket", ref.Bucket),
-			zap.String("key", ref.Key), zap.Error(err))
+			zap.String("key", ref.Key), zap.String("error", errText))
 	}
 }
 

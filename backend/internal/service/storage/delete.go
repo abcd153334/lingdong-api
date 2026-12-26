@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 )
 
 // DeleteOutcome 是「删除 + 复核」的结论。
@@ -18,6 +19,13 @@ const (
 	// DeleteUnverified 表示无法确认删除是否生效（对象仍在 / 复核失败 / 桶不可用）。
 	DeleteUnverified DeleteOutcome = "unverified"
 )
+
+// VerifiedDeleteResult 是批量删除复核中单条对象的结论。
+type VerifiedDeleteResult struct {
+	Ref     Ref
+	Outcome DeleteOutcome
+	Err     error
+}
 
 // DeleteRefVerified 按记录删除对象，并用 Head 复核结果。
 //
@@ -42,6 +50,11 @@ func DeleteRefVerified(ctx context.Context, ref Ref) (DeleteOutcome, error) {
 	if err != nil {
 		return DeleteUnverified, err
 	}
+	return deleteRefWithBucketState(ctx, st, ref, state)
+}
+
+// deleteRefWithBucketState 是 DeleteRefVerified 在已取得桶状态后的执行部分。
+func deleteRefWithBucketState(ctx context.Context, st Store, ref Ref, state BucketState) (DeleteOutcome, error) {
 	if !state.Exists {
 		return DeleteUnverified, fmt.Errorf("%w: 桶 %s 不存在", ErrBackendGone, quoteName(ref.Bucket))
 	}
@@ -66,4 +79,70 @@ func DeleteRefVerified(ctx context.Context, ref Ref) (DeleteOutcome, error) {
 		return DeleteUnverified, fmt.Errorf("%w: 复核失败: %v", ErrDeleteUnverified, herr)
 	}
 	return DeleteGone, nil
+}
+
+// deleteRefsConcurrency 是批量删除的外部请求并发上限。
+const deleteRefsConcurrency = 8
+
+// DeleteRefsVerified 对一批对象执行与 DeleteRefVerified 相同的「删除 + 复核」，
+// 但同一桶只做一次 CheckBucket，并把 Delete/Head 并发执行。
+//
+// 不缓存桶状态跨调用：桶配置/权限可能发生变化，缓存只在一批内生效，
+// 既消除单对象 3 次串行请求的放大，也不会让长期运行的进程持有过期状态。
+func DeleteRefsVerified(ctx context.Context, refs []Ref) []VerifiedDeleteResult {
+	results := make([]VerifiedDeleteResult, len(refs))
+	if len(refs) == 0 {
+		return results
+	}
+	type bucketKey struct{ backend, bucket string }
+	type checkedBucket struct {
+		state BucketState
+		err   error
+	}
+	type target struct {
+		idx   int
+		ref   Ref
+		st    Store
+		state BucketState
+		cerr  error
+	}
+	targets := make([]target, 0, len(refs))
+	states := map[bucketKey]checkedBucket{}
+	for i, ref := range refs {
+		results[i].Ref = ref
+		st, err := ForRef(ref)
+		if err != nil {
+			results[i].Outcome = DeleteUnverified
+			results[i].Err = err
+			continue
+		}
+		key := bucketKey{backend: ref.Backend, bucket: ref.Bucket}
+		cb, ok := states[key]
+		if !ok {
+			cb.state, cb.err = st.CheckBucket(ctx)
+			states[key] = cb
+		}
+		targets = append(targets, target{idx: i, ref: ref, st: st, state: cb.state, cerr: cb.err})
+	}
+	sem := make(chan struct{}, deleteRefsConcurrency)
+	var wg sync.WaitGroup
+	for _, t := range targets {
+		t := t
+		wg.Add(1)
+		sem <- struct{}{}
+		go func() {
+			defer wg.Done()
+			defer func() { <-sem }()
+			if t.cerr != nil {
+				results[t.idx].Outcome = DeleteUnverified
+				results[t.idx].Err = t.cerr
+				return
+			}
+			out, err := deleteRefWithBucketState(ctx, t.st, t.ref, t.state)
+			results[t.idx].Outcome = out
+			results[t.idx].Err = err
+		}()
+	}
+	wg.Wait()
+	return results
 }

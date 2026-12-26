@@ -23,7 +23,11 @@ const storageGCInterval = 24 * time.Hour
 // 默认 enforce（受管前缀白名单 + 严格 key 形状 + 48h 最小年龄 + 台账存在性四道闸）：
 // 删除失败/进程崩溃留下的对象必须能被自动收敛，否则会永久占用存储。
 // 需要只观察不删除时设 LD_STORAGE_GC=dry，需要完全关闭时设 LD_STORAGE_GC=off。
-type StorageGCJob struct{ last atomic.Int64 }
+type StorageGCJob struct {
+	last atomic.Int64
+	// next 记录下一轮从哪个前缀开始（轮转），避免单前缀孤儿超批量时后续前缀长期饿死。
+	next atomic.Int64
+}
 
 // NewStorageGCJob 构造对账任务。
 func NewStorageGCJob() *StorageGCJob { return &StorageGCJob{} }
@@ -59,6 +63,7 @@ func (j *StorageGCJob) Run(ctx context.Context) error {
 	if os.Getenv("LD_STORAGE_GC_SELFTEST") == "1" {
 		prefixes = append(prefixes, "_selftest/")
 	}
+	prefixes = j.rotatedPrefixes(prefixes)
 	rep, err := storage.RunStorageGC(ctx, storage.GCOptions{
 		Buckets:  []storage.Ref{ref},
 		Prefixes: prefixes,
@@ -83,6 +88,22 @@ func (j *StorageGCJob) Run(ctx context.Context) error {
 
 // LastCount 返回上一轮真正删掉的对象数。
 func (j *StorageGCJob) LastCount() int { return int(j.last.Load()) }
+
+// rotatedPrefixes 每轮把起始前缀后移一位：单前缀积压超过 Limit 时，
+// 后续轮次从下一个前缀开始，保证所有受管前缀都能在有限轮次内被扫到。
+func (j *StorageGCJob) rotatedPrefixes(prefixes []string) []string {
+	if len(prefixes) <= 1 {
+		return prefixes
+	}
+	start := int((j.next.Add(1) - 1) % int64(len(prefixes)))
+	if start == 0 {
+		return prefixes
+	}
+	out := make([]string, 0, len(prefixes))
+	out = append(out, prefixes[start:]...)
+	out = append(out, prefixes[:start]...)
+	return out
+}
 
 // tableKeysExist 回答「这批 key 里哪些在库里有行」。
 //

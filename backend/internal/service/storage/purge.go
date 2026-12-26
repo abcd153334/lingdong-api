@@ -86,7 +86,25 @@ func PurgeExpired(ctx context.Context, batch int, ops PurgeOps) (PurgeStats, err
 	}
 	st.Scanned = len(rows)
 
-	for _, row := range rows {
+	// 先批量做外部对象「删除 + 复核」（同桶只 CheckBucket 一次、并发删除），
+	// 再按原顺序落库；数据库失败保留行，下轮对象已不存在（Gone）可安全重放。
+	remoteIdx := make([]int, 0, len(rows))
+	remoteRefs := make([]Ref, 0, len(rows))
+	for i, row := range rows {
+		if row.Ref.Key == "" {
+			continue
+		}
+		remoteIdx = append(remoteIdx, i)
+		remoteRefs = append(remoteRefs, row.Ref)
+	}
+	results := DeleteRefsVerified(ctx, remoteRefs)
+	outcomes := make([]VerifiedDeleteResult, len(rows))
+
+	for k, i := range remoteIdx {
+		outcomes[i] = results[k]
+	}
+
+	for i, row := range rows {
 		// key 为空 = 当初就没写成对象（写路径 bug 或极早期数据）。
 		// 没有对象可删，直接删记录：否则这一行会永久卡在候选集头部。
 		if row.Ref.Key == "" {
@@ -105,7 +123,7 @@ func PurgeExpired(ctx context.Context, batch int, ops PurgeOps) (PurgeStats, err
 			continue
 		}
 
-		outcome, derr := DeleteRefVerified(ctx, row.Ref)
+		outcome, derr := outcomes[i].Outcome, outcomes[i].Err
 		if outcome != DeleteGone {
 			if errors.Is(derr, ErrDeleteUnverified) {
 				st.Unverified++

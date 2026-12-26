@@ -46,7 +46,7 @@ func blobJobTestDB(t *testing.T) *gorm.DB {
 		&model.CanvasProject{}, &model.Blob{}, &model.WorkspacePath{},
 		&model.ProjectOutput{}, &model.ProjectChatMessage{}, &model.ProjectBlob{},
 		&model.LongTermFile{}, &model.LlmChatAttachment{},
-		&model.CanvasMediaItem{}, &model.CanvasMediaPendingDelete{}, &model.Icon{},
+		&model.CanvasMediaItem{}, &model.CanvasMediaPendingDelete{}, &model.StoragePendingDelete{}, &model.Icon{},
 	); err != nil {
 		t.Fatalf("迁移测试表失败: %v", err)
 	}

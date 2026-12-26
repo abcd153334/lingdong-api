@@ -234,10 +234,13 @@ func (s *Service) PurgeDeletingBlobs(ctx context.Context, limit int) (*PurgeResu
 		return nil, err
 	}
 	out := &PurgeResult{}
-	for _, b := range rows {
-		outcome, err := storage.DeleteRefVerified(ctx, storage.Ref{
-			Backend: b.Backend, Bucket: b.Bucket, Key: b.StorageKey,
-		})
+	refs := make([]storage.Ref, len(rows))
+	for i, b := range rows {
+		refs[i] = storage.Ref{Backend: b.Backend, Bucket: b.Bucket, Key: b.StorageKey}
+	}
+	results := storage.DeleteRefsVerified(ctx, refs)
+	for i, b := range rows {
+		outcome, err := results[i].Outcome, results[i].Err
 		if err != nil || outcome != storage.DeleteGone {
 			out.Failed++
 			_ = s.DB.WithContext(ctx).Model(&model.Blob{}).

@@ -548,6 +548,8 @@ func models() []any {
 		&model.CanvasMediaItem{},
 		// 素材硬删的待清理登记：素材行删除与登记同事务，存储真删失败由 worker 兜底。
 		&model.CanvasMediaPendingDelete{},
+		// 通用对象待删登记：业务行删除与登记同事务，对象删除失败由 worker 反复重试。
+		&model.StoragePendingDelete{},
 		// 画布执行面保留表（D2）：同步调用与执行节点注册表。
 		&model.CanvasCall{},
 		&model.CanvasWorkerInstance{},

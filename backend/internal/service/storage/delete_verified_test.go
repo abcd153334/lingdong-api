@@ -31,11 +31,12 @@ func urlValues(m map[string][]string) url.Values {
 // 为什么不用真实云：本组用例要覆盖「删除谎报成功」「桶名写错」这类
 // 真实后端**不可能制造**的故障形态；真实云的删除是强一致的，测不出来。
 type s3Stub struct {
-	mu        sync.Mutex
-	objects   map[string][]byte
-	lastPath  string
-	bucketOK  bool
-	versioned bool
+	mu               sync.Mutex
+	objects          map[string][]byte
+	lastPath         string
+	bucketOK         bool
+	versioned        bool
+	versioningChecks int
 	// deleteNoop 模拟「DELETE 返回 204 但对象还在」（网关/策略/版本控制的合成形态）。
 	deleteNoop bool
 	// deleteStatus 非 0 时 DELETE 直接回该状态码（对象不动），模拟删错桶。
@@ -53,6 +54,7 @@ func newS3Stub(t *testing.T) (*s3Stub, *httptest.Server) {
 
 		// 桶级请求：path-style 下是 /{bucket} 或 /{bucket}/ 且带 ?versioning
 		if r.URL.Query().Has("versioning") {
+			st.versioningChecks++
 			w.Header().Set("Content-Type", "application/xml")
 			status := "Suspended"
 			if st.versioned {
@@ -274,5 +276,32 @@ func TestCanonicalQuery(t *testing.T) {
 	}
 	if got := canonicalQuery(nil); got != "" {
 		t.Fatalf("空查询应为空串，实际 %q", got)
+	}
+}
+
+func TestDeleteRefsVerifiedReusesBucketCheck(t *testing.T) {
+	stub, srv := newS3Stub(t)
+	withStorageConfig(t, strings.Replace(stubStorageCfg, "%s", srv.URL, 1))
+	ctx := context.Background()
+	refs := make([]Ref, 0, 4)
+	for _, key := range []string{"files/1/x/a.png", "files/1/x/b.png", "files/1/x/c.png", "files/1/x/d.png"} {
+		ref := Ref{Backend: "s3", Bucket: "b1", Key: key}
+		stub.objects["/b1/"+key] = []byte("x")
+		refs = append(refs, ref)
+	}
+	results := DeleteRefsVerified(ctx, refs)
+	if len(results) != len(refs) {
+		t.Fatalf("结果数量不符: %d", len(results))
+	}
+	for i, res := range results {
+		if res.Outcome != DeleteGone || res.Err != nil {
+			t.Fatalf("第 %d 条应删除成功: %+v", i, res)
+		}
+		if _, ok := stub.objects["/b1/"+refs[i].Key]; ok {
+			t.Fatalf("第 %d 条对象仍存在", i)
+		}
+	}
+	if stub.versioningChecks != 1 {
+		t.Fatalf("同桶 4 条应只 CheckBucket 一次，实际 %d 次", stub.versioningChecks)
 	}
 }

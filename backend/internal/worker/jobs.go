@@ -47,6 +47,8 @@ func Jobs() []Job {
 		NewLongTermIntegrityJob(),
 		// 长期文件待清理队列：owner 行已删但对象/长期文件行未清掉的，反复真删到确认消失。
 		NewCanvasMediaPendingDeleteJob(),
+		// 通用对象待删队列：业务行已删但对象删除失败的登记，反复真删到确认消失。
+		NewStoragePendingDeleteJob(),
 		// 画布项目残留兜底：项目已删除但执行面行/媒体映射/磁盘目录仍在的，按项目收敛清理。
 		NewCanvasProjectOrphanJob(),
 		// 画布 blob 生命周期：无引用 blob 墓碑化、确认删除对象后清行、桶无主对象对账。
