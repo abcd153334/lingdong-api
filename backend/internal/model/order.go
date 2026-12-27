@@ -55,8 +55,11 @@ type Order struct {
 	PayProtocol string `gorm:"size:16;not null;default:''"`
 
 	// —— 支付产物 ——
-	PayURL         string `gorm:"type:text"`                   // 移动端跳转地址
-	QRRef          string `gorm:"type:text"`                   // url_qrcode 原值（可能是 URL，也可能是内容）
+	PayURL string `gorm:"type:text"` // 移动端跳转地址
+	QRRef  string `gorm:"type:text"` // url_qrcode 原值（可能是 URL，也可能是内容）
+	// QRPayload 是已解析的二维码载荷缓存（mode/content/data_url 的 JSON）。
+	// 唯一真相源：同一订单只解析一次上游，后续取码直接命中；解析失败保持 NULL（下次可重试）。
+	QRPayload      JSON   `gorm:"column:qr_payload;type:jsonb"`
 	ChannelOrderID string `gorm:"size:64;not null;default:''"` // 上游内部单号
 	// ChannelPaymentID 是**原路退款真正要用的凭据**，与 ChannelOrderID 不是一回事：
 	// Stripe 建单返回的是 Checkout Session（cs_...），退款接口要的是 PaymentIntent（pi_...）。

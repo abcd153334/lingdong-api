@@ -109,6 +109,11 @@ type PortalCreateResult struct {
 	// AutoRedirect 表示 PayURL 是 hosted 收银台页（Stripe 一类），
 	// 拿到地址即跳转，不必等用户点「打开支付页面」。
 	AutoRedirect bool `json:"auto_redirect"`
+	// PayFailed 表示本次响应对应一笔「上游建单失败、无支付信息」的待付订单。
+	// 只透出布尔值：PayError 原文可能带渠道名/商户号，按本文件白名单不得下发。
+	PayFailed bool `json:"pay_failed,omitempty"`
+	// PayRetryable 表示客户端可以用同一个幂等号重试这笔订单（尝试次数未耗尽）。
+	PayRetryable bool `json:"pay_retryable,omitempty"`
 }
 
 // PortalCreateResultOf 投影下单结果。
@@ -125,6 +130,8 @@ func PortalCreateResultOf(r *CreateResult) *PortalCreateResult {
 		CashierURL: r.CashierURL, PayURL: r.PayURL, QRRef: r.QRRef,
 		ExpiresIn:    r.ExpiresIn,
 		AutoRedirect: autoRedirect(r.PayProtocol),
+		PayFailed:    r.PayError != "",
+		PayRetryable: r.PayRetryable,
 	}
 }
 

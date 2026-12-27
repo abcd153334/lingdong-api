@@ -124,6 +124,14 @@ const (
 	// 这类事件本身不改金额（订单已是终态，幂等短路），但每出现一次都可能是
 	// 上游串单 / 重复扣款 / 把别人的单推到我们头上，必须有人看得见。
 	NamePayDuplicatePaid = "pay_duplicate_paid_total"
+	// NamePayUpstreamTotal 统计支付渠道出网调用的结果（按 op + result 分档，值域封闭）。
+	//
+	// 为什么按 op 拆开：下单、查单、取码探测、取码图片是四条不同的路径，
+	// 混成一个成功率就无法判断「是通道整体挂了，还是只有取码慢」。
+	// result 取值：ok/timeout/dns/tls/connect/network/status/invalid。
+	NamePayUpstreamTotal = "pay_upstream_total"
+	// NamePayUpstreamDuration 是支付渠道出网调用耗时分布（秒，按 op 分档）。
+	NamePayUpstreamDuration = "pay_upstream_duration_seconds"
 	// NameTaskRecheckTotal 统计终态复查的每轮结果（按 result 分档，标签基数封闭）。
 	//
 	// 必须分档而不是只数总数：`hit`（上游还在跑）/ `settled`（捞回并补收）/
@@ -202,17 +210,17 @@ const (
 
 // defs 是指标元数据表（name → Def）。
 var defs = map[string]Def{
-	NameGatewayRequests:     {TypeCounter, "网关请求总数（按路由模板与 HTTP 状态码）"},
-	NameGatewayLatency:      {TypeHistogram, "网关请求耗时分布（秒）"},
-	NameTaskInflight:        {TypeGauge, "处于 queued/running 的异步任务数"},
-	NameHTTPInflight:        {TypeGauge, "当前在途业务 HTTP 请求数（不含 /metrics 与 /api/health）"},
-	NameWorkerLeader:        {TypeGauge, "本实例是否持有 Worker leader 锁（1/0）"},
-	NameWorkerPollingPaused: {TypeGauge, "Worker 定时任务是否暂停（按 reason 分档；standby 节点恒为 1）"},
-	NameRedisReady:          {TypeGauge, "Redis 是否可用（1/0；连续失败 3 次才置 0）"},
-	NameTaskSettleFailures:  {TypeCounter, "异步任务结算失败次数（按失败环节）"},
-	NameTaskStatusUnmatched: {TypeCounter, "上游任务状态词未被识别的次数（按适配器）"},
-	NameChannelFailures:     {TypeCounter, "渠道级失败次数（仅计入渠道健康的失败）"},
-	NameCanvasSSEDropped:    {TypeCounter, "画布 SSE 因订阅缓冲已满而丢弃的事件帧数"},
+	NameGatewayRequests:      {TypeCounter, "网关请求总数（按路由模板与 HTTP 状态码）"},
+	NameGatewayLatency:       {TypeHistogram, "网关请求耗时分布（秒）"},
+	NameTaskInflight:         {TypeGauge, "处于 queued/running 的异步任务数"},
+	NameHTTPInflight:         {TypeGauge, "当前在途业务 HTTP 请求数（不含 /metrics 与 /api/health）"},
+	NameWorkerLeader:         {TypeGauge, "本实例是否持有 Worker leader 锁（1/0）"},
+	NameWorkerPollingPaused:  {TypeGauge, "Worker 定时任务是否暂停（按 reason 分档；standby 节点恒为 1）"},
+	NameRedisReady:           {TypeGauge, "Redis 是否可用（1/0；连续失败 3 次才置 0）"},
+	NameTaskSettleFailures:   {TypeCounter, "异步任务结算失败次数（按失败环节）"},
+	NameTaskStatusUnmatched:  {TypeCounter, "上游任务状态词未被识别的次数（按适配器）"},
+	NameChannelFailures:      {TypeCounter, "渠道级失败次数（仅计入渠道健康的失败）"},
+	NameCanvasSSEDropped:     {TypeCounter, "画布 SSE 因订阅缓冲已满而丢弃的事件帧数"},
 	NameCanvasSSESubscribers: {TypeGauge, "当前画布 SSE 订阅连接数"},
 	NameCanvasPrevizRuns:     {TypeCounter, "白模预演运行次数（按 status=queued/succeeded/failed/canceled）"},
 	NameCanvasPrevizDuration: {TypeHistogram, "白模预演单轮执行时长分布（秒）"},
@@ -239,6 +247,10 @@ var defs = map[string]Def{
 		"查单响应未带签名/无法重算签名的次数（按渠道；到账仍按响应结果处理）"},
 	NamePayDuplicatePaid: {TypeCounter,
 		"同一订单收到不同交易号的已支付通知次数（按渠道；不改金额，但要人工核）"},
+	NamePayUpstreamTotal: {TypeCounter,
+		"支付渠道出网调用结果（按 op + result 分档；result=ok/timeout/dns/tls/connect/network/status/invalid）"},
+	NamePayUpstreamDuration: {TypeHistogram,
+		"支付渠道出网调用耗时分布（秒，按 op 分档）"},
 	NameTaskRecheckTotal: {TypeCounter,
 		"终态复查每轮的结果（hit/settled/free/miss/skipped/error/artifacts_lost/upstream_failed）"},
 	NameTaskRecheckCharge: {TypeCounter, "迟到成功补收的累计金额（微）"},

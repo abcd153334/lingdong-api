@@ -126,7 +126,9 @@ func xunhuCreate(ctx context.Context, ch Channel, req CreateRequest) (*CreateRes
 	}
 	fields["hash"] = xunhuSign(fields, ch.Params.AppSecret)
 
+	start := time.Now()
 	body, status, err := postForm(ctx, endpoint, fields, xunhuCreateTimeout)
+	observePayUpstream("create", start, err, status)
 	if err != nil {
 		return nil, err
 	}
@@ -194,7 +196,9 @@ func xunhuQuery(ctx context.Context, ch Channel, outTradeNo, channelOrderID stri
 	}
 	fields["hash"] = xunhuSign(fields, ch.Params.AppSecret)
 
+	start := time.Now()
 	body, status, err := postForm(ctx, endpoint, fields, xunhuQueryTimeout)
+	observePayUpstream("query", start, err, status)
 	if err != nil {
 		return nil, err
 	}

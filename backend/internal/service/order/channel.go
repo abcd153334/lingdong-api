@@ -189,6 +189,7 @@ func resultOf(o *model.Order) *CreateResult {
 		PayMethod: o.PayMethod, PayMethodLabel: payment.MethodLabel(o.PayMethod), PayProtocol: o.PayProtocol,
 		CashierURL: o.PayURL, PayURL: o.PayURL, QRRef: o.QRRef,
 		ExpiresIn: expiresIn(o), PayError: o.PayError,
+		PayRetryable: o.Status == "pending" && o.PayURL == "" && o.QRRef == "" && o.PayAttempts < maxPayAttempts,
 	}
 }
 
