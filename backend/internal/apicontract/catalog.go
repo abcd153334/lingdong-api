@@ -316,7 +316,8 @@ var catalog = []Endpoint{
 		Method: "GET", Path: "/api/user/orders/:id/qrcode", Auth: AuthReader,
 		Media: MediaJSON,
 		Notes: "qr 为 dataURL 或二维码内容（mode 区分），渲染成图后供用户扫码；" +
-			"订单无二维码时返回 mode=none，二维码失效返回 pay_qr_unavailable",
+			"订单无二维码时返回 mode=none；暂时不可用（取码超时等）返回 503 pay_gateway_unavailable（可重试），" +
+			"二维码地址无效返回 410 pay_qr_unavailable（需重新生成订单）",
 	},
 
 	// ---------------- 任务 ----------------

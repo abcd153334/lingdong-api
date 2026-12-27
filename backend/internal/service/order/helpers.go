@@ -16,39 +16,55 @@ import (
 	"lingdong-api/internal/pkg/sitecfg"
 )
 
-// lockTopup 下单并发保护：SETNX topup:{uid} EX 30（Redis 不可用时放行）。
-func lockTopup(ctx context.Context, userID uint64) (func(), bool) {
+// 订单相关 Redis 短锁的 TTL。
+const (
+	// topupLockTTL 覆盖「同一用户并发下新单」的整段处理（前置校验 + 锁内额度事务）。
+	topupLockTTL = 30 * time.Second
+	// orderPayCreateLockTTL 覆盖「同一订单向上游创建支付」：RetryPay 最多 查单 3s + 建单 5s + DB。
+	orderPayCreateLockTTL = 20 * time.Second
+	// orderPlaceJobTimeout 是下单进入落单/上游/回写后的固定预算（与客户端连接解耦）。
+	orderPlaceJobTimeout = 15 * time.Second
+	// orderRetryPayJobTimeout 是重试支付的固定预算（查单 3s + 建单 5s + DB）。
+	orderRetryPayJobTimeout = 15 * time.Second
+	// qrResolveTimeout 是单次二维码解析（含一次重试）的预算。
+	qrResolveTimeout = 12 * time.Second
+)
+
+// acquireRedisLock 尝试获取短锁；Redis 不可用或出错时放行（noop, true）。
+//
+// 释放一律使用与调用方无关的后台上下文：请求被取消时若沿用请求 ctx，
+// DEL 会失败并把锁留到 TTL 过期，后续重试会被误判为「处理中」。
+func acquireRedisLock(ctx context.Context, key string, ttl time.Duration) (func(), bool) {
 	noop := func() {}
 	if !db.RedisReady() {
 		return noop, true
 	}
-	key := fmt.Sprintf("topup:%d", userID)
-	ok, err := db.RDB.SetNX(ctx, key, "1", 30*time.Second).Result()
+	ok, err := db.RDB.SetNX(ctx, key, "1", ttl).Result()
 	if err != nil {
 		return noop, true
 	}
 	if !ok {
 		return nil, false
 	}
-	return func() { _ = db.RDB.Del(ctx, key).Err() }, true
+	return func() {
+		rctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = db.RDB.Del(rctx, key).Err()
+	}, true
 }
 
-// lockRetry 是「同一订单重试创建支付」的短锁（15s）。
-// 与 lockTopup 分开：用户可能同时有「新下单」和「重试旧单」两个动作，不应互相阻塞。
-func lockRetry(ctx context.Context, orderID uint64) (func(), bool) {
-	noop := func() {}
-	if !db.RedisReady() {
-		return noop, true
-	}
-	key := fmt.Sprintf("payretry:%d", orderID)
-	ok, err := db.RDB.SetNX(ctx, key, "1", 15*time.Second).Result()
-	if err != nil {
-		return noop, true
-	}
-	if !ok {
-		return nil, false
-	}
-	return func() { _ = db.RDB.Del(ctx, key).Err() }, true
+// lockTopup 下单并发保护：同一用户同时只允许一笔新单进入额度校验。
+func lockTopup(ctx context.Context, userID uint64) (func(), bool) {
+	return acquireRedisLock(ctx, fmt.Sprintf("topup:%d", userID), topupLockTTL)
+}
+
+// lockOrderPayCreate 是「同一订单向上游创建支付」的唯一锁。
+//
+// 为什么必须订单级且两处共用：placeOrder 持 lockTopup(user)、RetryPay 若另用
+// 别的锁，同一 client_order_no 的并发请求（首个建单在途 + 重放触发 RetryPay）
+// 就会同时调用 payment.Create，在上游留下同号重复订单。
+func lockOrderPayCreate(ctx context.Context, orderID uint64) (func(), bool) {
+	return acquireRedisLock(ctx, fmt.Sprintf("paycreate:%d", orderID), orderPayCreateLockTTL)
 }
 
 // clientIPOf 取请求来源 IP（写审计与风控用；为空时返回空串）。

@@ -38,6 +38,7 @@
 | 软件 | Docker 24+、Docker Compose v2、git、curl |
 | 配置 | 2 核 4G 起步；磁盘可用空间 ≥ 20G |
 | 权限 | 能执行 `sudo`（安装软件、管理 Docker） |
+| 出网 DNS | 宿主机与容器必须能稳定解析外网域名（如支付渠道 `api.xunhupay.com`）：不要把不可达 DNS（如 `4.4.4.4`）写入 `/etc/resolv.conf`；若该机 UDP 53 丢包明显，在 `/etc/resolv.conf` 追加 `options use-vc` 让 Go 解析器走 TCP DNS（实测稳定）；修改宿主机 DNS 后需重建 backend 容器（`docker compose --env-file .env up -d --no-deps --force-recreate backend`）才会写入容器 |
 | 端口 | 本机 `8088` 不被占用；要对外提供 HTTPS 时再准备 `80/443` |
 
 先检查：

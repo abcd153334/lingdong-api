@@ -85,8 +85,8 @@ func PortalOrderViews(vs []View) []PortalOrderView {
 // 与原 CreateResult 的差别只有「删掉渠道三件套、把协议换成行为标志」：
 //   - AutoRedirect 取代前端对 pay_protocol == "stripe" 的判断 ——
 //     「哪种协议要自动跳转」属于后端知识，前端不该维护这张映射表；
-//   - PayError 删掉：网关原始报错可能带渠道名与商户号，
-//     用户端统一显示「支付方式暂不可用，请重试」。
+//   - PayError 删掉：网关原始报错可能带渠道名与商户号；
+//     用户端只拿脱敏布尔 PayFailed / PayRetryable 判断失败与是否可同号重试。
 type PortalCreateResult struct {
 	ID         uint64 `json:"id"`
 	OutTradeNo string `json:"out_trade_no"`
@@ -109,6 +109,11 @@ type PortalCreateResult struct {
 	// AutoRedirect 表示 PayURL 是 hosted 收银台页（Stripe 一类），
 	// 拿到地址即跳转，不必等用户点「打开支付页面」。
 	AutoRedirect bool `json:"auto_redirect"`
+	// PayFailed 表示本次响应对应一笔「上游建单失败、无支付信息」的待付订单。
+	// 只透出布尔值：PayError 原文可能带渠道名/商户号，按本文件白名单不得下发。
+	PayFailed bool `json:"pay_failed,omitempty"`
+	// PayRetryable 表示客户端可以用同一个幂等号重试这笔订单（尝试次数未耗尽）。
+	PayRetryable bool `json:"pay_retryable,omitempty"`
 }
 
 // PortalCreateResultOf 投影下单结果。
@@ -125,6 +130,8 @@ func PortalCreateResultOf(r *CreateResult) *PortalCreateResult {
 		CashierURL: r.CashierURL, PayURL: r.PayURL, QRRef: r.QRRef,
 		ExpiresIn:    r.ExpiresIn,
 		AutoRedirect: autoRedirect(r.PayProtocol),
+		PayFailed:    r.PayError != "",
+		PayRetryable: r.PayRetryable,
 	}
 }
 

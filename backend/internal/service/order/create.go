@@ -177,19 +177,57 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*CreateResult, er
 // `RetryPay`、`resultOf`、支付信息列语义 —— 全在 service 内部。放到 controller
 // 就等于在 handler 里重新推导一遍"什么算可付"，两处判据必然漂移。
 //
-// 语义保证：只要 (user_id, client_order_no) 命中一行，本函数**一定**返回 200
+// 语义保证：只要 (user_id, app_id, client_order_no) 命中一行，本函数**一定**返回 200
 // 与那一行的真实状态，不返回冲突错误。理由很实际 —— 调用方之所以重放，
 // 是因为它没收到上一次的响应；此时再给它一个 409，它既不知道钱有没有出去，
 // 也不知道该查哪一单。
+//
+// 入口先查同号订单再进入 Create：重放不能先经过额度/用户锁校验（原 pending 单
+// 已计入在途额度，会被先拦成 BalanceLimitExceeded/TopupInProgress 而到不了唯一索引）。
 func (s *Service) CreateForClient(ctx context.Context, in CreateInput) (*CreateResult, error) {
+	// 入口先查同号订单：重放不能先走 Create 的额度/用户锁校验 ——
+	// 原 pending 单已计入在途额度，重试同号会在到达唯一索引前先被
+	// BalanceLimitExceeded/TopupInProgress 拦住，回放分支永远不可达。
+	if in.ClientOrderNo != "" {
+		replay, err := s.replayIfExists(ctx, in.UserID, in.AppID, in.ClientOrderNo)
+		if err != nil {
+			return nil, err
+		}
+		if replay != nil {
+			return replay, nil
+		}
+	}
 	res, err := s.Create(ctx, in)
 	if err == nil {
 		return res, nil
 	}
-	if in.ClientOrderNo == "" || !errors.Is(err, ErrClientOrderNoTaken) {
+	// 并发首次下单：两个请求都未查到同号，后到者在 Create 内可能撞唯一索引、
+	// 被额度/锁拦下（先到者已落单）。只要同号订单现已存在，就回放它。
+	if in.ClientOrderNo != "" &&
+		(errors.Is(err, ErrClientOrderNoTaken) || errors.Is(err, errs.BalanceLimitExceeded) || errors.Is(err, errs.TopupInProgress)) {
+		replay, rerr := s.replayIfExists(ctx, in.UserID, in.AppID, in.ClientOrderNo)
+		if rerr != nil {
+			return nil, rerr
+		}
+		if replay != nil {
+			return replay, nil
+		}
+	}
+	return nil, err
+}
+
+// replayIfExists 查幂等号对应的订单：存在则按状态回放，不存在返回 (nil, nil)。
+func (s *Service) replayIfExists(ctx context.Context, userID, appID uint64, clientOrderNo string) (*CreateResult, error) {
+	var n int64
+	if err := s.db.WithContext(ctx).Model(&model.Order{}).
+		Where("user_id = ? AND app_id = ? AND client_order_no = ?", userID, appID, clientOrderNo).
+		Count(&n).Error; err != nil {
 		return nil, err
 	}
-	return s.replayByClientOrderNo(ctx, in.UserID, in.AppID, in.ClientOrderNo)
+	if n == 0 {
+		return nil, nil
+	}
+	return s.replayByClientOrderNo(ctx, userID, appID, clientOrderNo)
 }
 
 // replayByClientOrderNo 回查幂等号对应的原单，并按状态给出可继续推进的响应。
@@ -330,9 +368,11 @@ func (s *Service) placeOrder(ctx context.Context, in placeInput) (*CreateResult,
 		// 窗口取 2 小时而不是 expire_at：expire_at 可能为 NULL（手工插单兜底），
 		// 而关单 worker 每 5 分钟跑一次，正常 pending 寿命远小于 2 小时。
 		// 超过 2 小时还挂着的单属于异常（worker 停了），不该永久锁死用户额度。
+		// 只排除「已明确失败」的单（pay_error 非空）：它们不可支付，不该占用户额度；
+		// 仍在创建中的单（pay_error 为空）必须继续占额，否则并发下单会绕开上限。
 		var pending int64
 		if err := tx.Model(&model.Order{}).
-			Where("user_id = ? AND status = ? AND created_at > ?",
+			Where("user_id = ? AND status = ? AND created_at > ? AND pay_error = ''",
 				in.userID, model.OrderPending, time.Now().Add(-pendingOccupyWindow)).
 			Select("COALESCE(SUM(credited), 0)").Scan(&pending).Error; err != nil {
 			return err
@@ -344,6 +384,16 @@ func (s *Service) placeOrder(ctx context.Context, in placeInput) (*CreateResult,
 	}); err != nil {
 		return nil, err
 	}
+
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	// 一旦进入「落单 → 调上游 → 回写」，就必须把它做完：
+	// 客户端断开/超时若沿用到这里的 ctx，回写支付信息与失败标记会失败，
+	// 留下「上游已建单、本地无支付信息」的状态。WithoutCancel 保留 ctx 值
+	// （clientIP/returnURL），并给出固定预算。
+	jobCtx, cancelJob := context.WithTimeout(context.WithoutCancel(ctx), orderPlaceJobTimeout)
+	defer cancelJob()
 
 	outTradeNo := "LD" + ulid.New()
 	// 单号契约：虎皮椒要求 ≤32 且仅 [0-9A-Za-z_-*]。LD+ULID = 28 位，全部合法。
@@ -363,24 +413,30 @@ func (s *Service) placeOrder(ctx context.Context, in placeInput) (*CreateResult,
 		ExpireAt: &expireAt,
 	}
 	// 先落库：上游建单成功而本地写库失败 = 丢钱；本地先落库最坏只是一个可被 TTL 收尾的 pending。
-	if err := s.db.WithContext(ctx).Create(&o).Error; err != nil {
+	if err := s.db.WithContext(jobCtx).Create(&o).Error; err != nil {
 		return nil, err
 	}
+	// 订单级建单锁：与 RetryPay 共用，保证同一订单同一时刻只有一个上游建单请求。
+	orderRelease, locked := lockOrderPayCreate(jobCtx, o.ID)
+	if !locked {
+		return nil, errs.TopupInProgress
+	}
+	defer orderRelease()
 
-	res, createErr := payment.Create(ctx, ch, payment.CreateRequest{
+	res, createErr := payment.Create(jobCtx, ch, payment.CreateRequest{
 		OutTradeNo: outTradeNo, AmountCent: in.amountCent, Method: method,
 		// 下单透传币种：与订单落库的 Currency 同源（conf.SiteCurrency），
 		// 保证 Stripe 按订单币种收款，避免「¥72 被按 $72 建单」的 7.2 倍错位。
 		Currency: o.Currency,
 		Subject:  in.subject, NotifyURL: notifyURL, ReturnURL: returnURL,
-		ClientIP: clientIPOf(ctx), Attach: strconv.FormatUint(o.ID, 10),
+		ClientIP: clientIPOf(jobCtx), Attach: strconv.FormatUint(o.ID, 10),
 		// 传**绝对时间**而不是「now+TTL」：官方直连会把订单 TTL 直接写成上游的
 		// time_expire / qr_code_timeout_express，用相对时间会让上游有效期与本地
 		// expire_at 分叉（本地已过期、二维码还能付）。
 		ExpireAt: expireAt,
 	})
 	if createErr != nil {
-		s.markPayError(ctx, o.ID, createErr)
+		s.markPayError(jobCtx, o.ID, createErr)
 		logger.L().Warn("创建支付失败",
 			zap.Uint64("order_id", o.ID), zap.String("channel", ch.ID),
 			zap.Int64("amount_cent", in.amountCent), zap.Error(createErr))
@@ -390,7 +446,7 @@ func (s *Service) placeOrder(ctx context.Context, in placeInput) (*CreateResult,
 	// 幂等回写：`pay_url = '' AND qr_ref = ''` 保证并发重试只有一次写入生效。
 	// 必须同时判两列：官方直连的支付信息只在 qr_ref 里（pay_url 恒为空），
 	// 只判 pay_url 等于没有守卫。
-	if err := s.db.WithContext(ctx).Model(&model.Order{}).
+	if err := s.db.WithContext(jobCtx).Model(&model.Order{}).
 		Where("id = ? AND pay_url = '' AND qr_ref = ''", o.ID).
 		Updates(map[string]any{
 			"pay_url":          res.PayURL,

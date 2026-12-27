@@ -488,19 +488,21 @@ const (
 	//   OrderNotPayable  订单不可再发起支付（409，已终态或已过期）
 	//   PayQRUnavailable 二维码不可用（410，过期或上游返回异常）
 	//   AmountTooLarge   单笔金额超上限（400，防 float 溢出与不合理大额）
-	CodePayGatewayError    = "pay_gateway_error"
-	CodePayGatewayBusy     = "pay_gateway_busy"
-	CodePayOrderExists     = "pay_order_exists"
-	CodePayNotConfigured   = "pay_not_configured"
-	CodeOrderNotPayable    = "order_not_payable"
-	CodePayQRUnavailable   = "pay_qr_unavailable"
-	CodeAmountTooLarge     = "amount_too_large"
-	CodeRedeemInvalid      = "redeem_invalid"
-	CodeRedeemUsed         = "redeem_used"
-	CodeRedeemExpired      = "redeem_expired"
-	CodeRedeemCodeConflict = "redeem_code_conflict" // 批量生成时单码冲突重试耗尽（S16）
-	CodeAffBelowMin        = "aff_below_min"
-	CodeAffNothing         = "aff_nothing_to_transfer"
+	CodePayGatewayError = "pay_gateway_error"
+	CodePayGatewayBusy  = "pay_gateway_busy"
+	// CodePayGatewayUnavailable 支付服务暂时不可用（取码外呼超时/失败等），可重试（503）。
+	CodePayGatewayUnavailable = "pay_gateway_unavailable"
+	CodePayOrderExists        = "pay_order_exists"
+	CodePayNotConfigured      = "pay_not_configured"
+	CodeOrderNotPayable       = "order_not_payable"
+	CodePayQRUnavailable      = "pay_qr_unavailable"
+	CodeAmountTooLarge        = "amount_too_large"
+	CodeRedeemInvalid         = "redeem_invalid"
+	CodeRedeemUsed            = "redeem_used"
+	CodeRedeemExpired         = "redeem_expired"
+	CodeRedeemCodeConflict    = "redeem_code_conflict" // 批量生成时单码冲突重试耗尽（S16）
+	CodeAffBelowMin           = "aff_below_min"
+	CodeAffNothing            = "aff_nothing_to_transfer"
 
 	// 系统配置与通知域（S10）
 	CodeNotifyChannelDisabled = "notify_channel_disabled" // 通知通道未启用/未配置
@@ -811,10 +813,11 @@ var (
 	PackageInUse           = Def{CodePackageInUse, 409, "该套餐已被订单引用，无法删除；请改为「停用」"}
 	PayGatewayError        = Def{CodePayGatewayError, 502, "支付网关暂不可用，请稍后重试"}
 	PayGatewayBusy         = Def{CodePayGatewayBusy, 429, "支付网关繁忙，请稍后重试"}
+	PayGatewayUnavailable  = Def{CodePayGatewayUnavailable, 503, "支付服务暂不可用，请稍后重试"}
 	PayOrderExists         = Def{CodePayOrderExists, 409, "该订单已创建，请点击「核对支付」获取支付信息"}
 	PayNotConfigured       = Def{CodePayNotConfigured, 400, "支付暂不可用，请稍后重试"}
 	OrderNotPayable        = Def{CodeOrderNotPayable, 409, "订单不可再发起支付（已支付或已过期）"}
-	PayQRUnavailable       = Def{CodePayQRUnavailable, 410, "支付二维码已失效，请刷新后重试"}
+	PayQRUnavailable       = Def{CodePayQRUnavailable, 410, "支付二维码无法获取，请重新生成订单"}
 	AmountTooLarge         = Def{CodeAmountTooLarge, 400, "单笔充值金额超出上限"}
 	RedeemInvalid          = Def{CodeRedeemInvalid, 400, "兑换码不存在"}
 	RedeemUsed             = Def{CodeRedeemUsed, 400, "兑换码已被使用"}
@@ -1157,7 +1160,8 @@ var registry = map[string]Def{
 	PackageUnavailable.Code: PackageUnavailable, PackageNameExists.Code: PackageNameExists,
 	PackageInUse.Code:    PackageInUse,
 	PayGatewayError.Code: PayGatewayError, PayGatewayBusy.Code: PayGatewayBusy,
-	PayOrderExists.Code: PayOrderExists, PayNotConfigured.Code: PayNotConfigured,
+	PayGatewayUnavailable.Code: PayGatewayUnavailable,
+	PayOrderExists.Code:        PayOrderExists, PayNotConfigured.Code: PayNotConfigured,
 	OrderNotPayable.Code: OrderNotPayable, PayQRUnavailable.Code: PayQRUnavailable,
 	AmountTooLarge.Code: AmountTooLarge,
 	RedeemUsed.Code:     RedeemUsed, RedeemExpired.Code: RedeemExpired,

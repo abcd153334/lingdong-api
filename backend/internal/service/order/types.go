@@ -176,6 +176,9 @@ type CreateResult struct {
 	QRRef          string `json:"qr_ref"`
 	ExpiresIn      int    `json:"expires_in"`
 	PayError       string `json:"pay_error,omitempty"`
+	// PayRetryable 表示「订单 pending、尚无支付信息、且上游尝试次数未耗尽」。
+	// 供用户端投影为布尔字段（不透出 pay_error 原文本）。
+	PayRetryable bool `json:"pay_retryable,omitempty"`
 }
 
 // WalletConfig 是门户钱包页所需的配置快照（只读）。

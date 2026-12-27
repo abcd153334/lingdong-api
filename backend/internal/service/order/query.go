@@ -226,14 +226,18 @@ func (s *Service) RetryPay(ctx context.Context, userID, orderID uint64) (*Create
 		return resultOf(&o), nil
 	}
 
-	release, ok := lockRetry(ctx, orderID)
+	release, ok := lockOrderPayCreate(ctx, orderID)
 	if !ok {
 		return nil, errs.TopupInProgress
 	}
 	defer release()
 
+	// 进入订单级建单锁后，客户端断开不应让已发出的查单/建单/回写半途而废。
+	jobCtx, cancelJob := context.WithTimeout(context.WithoutCancel(ctx), orderRetryPayJobTimeout)
+	defer cancelJob()
+
 	// 双检：等锁期间可能已被另一个请求填好。
-	if err := s.db.WithContext(ctx).First(&o, orderID).Error; err != nil {
+	if err := s.db.WithContext(jobCtx).First(&o, orderID).Error; err != nil {
 		return nil, err
 	}
 	if o.PayURL != "" || o.QRRef != "" {
@@ -251,18 +255,18 @@ func (s *Service) RetryPay(ctx context.Context, userID, orderID uint64) (*Create
 	}
 
 	// 先查单：上游若已建单，要么直接入账、要么说明「确实未支付」才继续 Create。
-	if n, qerr := payment.Query(ctx, ch, o.OutTradeNo, o.ChannelOrderID); qerr == nil && n != nil {
+	if n, qerr := payment.Query(jobCtx, ch, o.OutTradeNo, o.ChannelOrderID); qerr == nil && n != nil {
 		if n.Kind == payment.NotifyPaid {
-			s.settle(ctx, ch, n, "query")
+			s.settle(jobCtx, ch, n, "query")
 			return nil, errs.OrderNotPayable
 		}
 	}
 
-	notifyURL, returnURL, err := payURLs(ctx, ch)
+	notifyURL, returnURL, err := payURLs(jobCtx, ch)
 	if err != nil {
 		return nil, err
 	}
-	res, createErr := payment.Create(ctx, ch, payment.CreateRequest{
+	res, createErr := payment.Create(jobCtx, ch, payment.CreateRequest{
 		OutTradeNo: o.OutTradeNo, AmountCent: o.AmountCent, Method: method,
 		// 重试沿用订单**固化**的币种（currencyOf(&o)），不能读当前站点币种：
 		// 运营若在订单存续期间切换结算币种，重试必须仍按原币种收款，否则回调对不上。
@@ -271,7 +275,7 @@ func (s *Service) RetryPay(ctx context.Context, userID, orderID uint64) (*Create
 		ExpireAt: expireAtOf(&o),
 	})
 	if createErr != nil {
-		s.markPayError(ctx, o.ID, createErr)
+		s.markPayError(jobCtx, o.ID, createErr)
 		logger.L().Warn("重试创建支付失败",
 			zap.Uint64("order_id", o.ID), zap.String("channel", ch.ID), zap.Error(createErr))
 		return nil, mapGatewayErr(createErr)
@@ -279,7 +283,7 @@ func (s *Service) RetryPay(ctx context.Context, userID, orderID uint64) (*Create
 
 	// 幂等守卫必须同时看 pay_url 与 qr_ref：官方直连的 pay_url 恒为空
 	// （支付信息只有 qr_ref），只判 pay_url 会让守卫永远成立、并发写互相覆盖。
-	if err := s.db.WithContext(ctx).Model(&model.Order{}).
+	if err := s.db.WithContext(jobCtx).Model(&model.Order{}).
 		Where("id = ? AND pay_url = '' AND qr_ref = ''", o.ID).
 		Updates(map[string]any{
 			"pay_url":          res.PayURL,
@@ -298,7 +302,7 @@ func (s *Service) RetryPay(ctx context.Context, userID, orderID uint64) (*Create
 	return resultOf(&o), nil
 }
 
-// QRCodeFor 返回订单二维码的展示数据（图片已由后端代理成 data URL）。
+// QRCodeFor 返回订单二维码的展示数据（内容型或后端代理的 data URL；解析结果缓存在 orders.qr_payload）。
 //
 // 属主校验同上；同时返回剩余有效期，前端据此切换「二维码已过期」的文案。
 // appID 非 0 时额外限定订单归属的应用（托管密钥的隔离维度）。
@@ -318,12 +322,10 @@ func (s *Service) QRCodeFor(ctx context.Context, userID, appID, orderID uint64) 
 	if o.QRRef == "" {
 		return &payment.QRPayload{Mode: payment.QRModeNone}, left, nil
 	}
-	// 必须按**下单时的协议快照**判定形态：官方直连的 qr_ref 是内容
-	// （支付宝的 https://qr.alipay.com/... 会被 scheme 嗅探误判成图片地址）。
-	payload, err := payment.ResolveQRFor(ctx, payment.Protocol(o.PayProtocol), o.QRRef)
+	payload, err := s.qrPayloadFor(ctx, &o)
 	if err != nil {
 		logger.L().Warn("获取二维码失败", zap.Uint64("order_id", o.ID), zap.Error(err))
-		return nil, left, errs.PayQRUnavailable
+		return nil, left, qrErrDef(err)
 	}
 	return payload, left, nil
 }

@@ -472,13 +472,14 @@ var detailUsageBilling = map[string]Detail{
 				WithNote("image=直接渲染 data_url；content=用前端二维码库按 content 生成；" +
 					"none=该订单没有二维码（跳转式收银台），请改用 cashier_url / pay_url"),
 			ret("qr.data_url", TypeString, "二维码图片（data URL，mode=image 时有值）"),
-			ret("qr.content", TypeString, "二维码内容原值（mode=content 时有值）"),
+			ret("qr.content", TypeString, "二维码内容原值（mode=content 时有值，由客户端本地渲染成矢量二维码）"),
 			ret("expires_in", TypeInteger, "二维码剩余有效期（秒）"),
 		},
 		Errors: []ErrCode{
 			errCode("invalid_param", "订单 ID 非法"),
 			errCode("order_not_found", "订单不存在或不属于当前账号（两者不区分）"),
-			errCode("pay_qr_unavailable", "二维码暂时无法获取，请稍后重取"),
+			errCode("pay_gateway_unavailable", "支付服务暂时不可用（取码超时/网络抖动），可用同一订单重试"),
+			errCode("pay_qr_unavailable", "二维码地址无效或不可渲染，重试无用，请重新生成订单"),
 			errCode("unauthorized", "缺少或无效的凭证"),
 		},
 		RespExample: map[string]any{
@@ -532,6 +533,10 @@ var detailUsageBilling = map[string]Detail{
 			ret("expires_in", TypeInteger, "支付链接有效期（秒）"),
 			ret("auto_redirect", TypeBoolean, "pay_url 是否是必须整页跳转的收银台页").
 				WithNote("true 时直接跳转，不要尝试渲染二维码"),
+			ret("pay_failed", TypeBoolean, "幂等重放时该订单此前支付服务建单失败（无支付信息）").
+				WithNote("仅幂等重放失败单时出现；pay_retryable=true 用同一幂等号重试，false 需换新号重新下单"),
+			ret("pay_retryable", TypeBoolean, "可用同一个幂等号重试该订单").
+				WithNote("true=同号重试；false=尝试次数已耗尽，请换新幂等号重新下单"),
 		},
 		Errors: []ErrCode{
 			errCode("invalid_param", "幂等号非法、金额格式错或 ≤ 0、method 缺失"),
