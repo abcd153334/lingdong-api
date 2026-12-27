@@ -16,6 +16,7 @@ import {
 } from '../contract/api'
 import { ExtraParamsPanel } from './ExtraParamsPanel'
 import { withImagePresetDefaults } from './imagePresets'
+import { AsrRulePanel } from './AsrRulePanel'
 import { ImageRulePanel } from './ImageRulePanel'
 import { LlmRulePanel } from './LlmRulePanel'
 import { MusicRulePanel } from './MusicRulePanel'
@@ -28,6 +29,7 @@ const KIND_LABEL: Record<string, string> = {
   image: '图片模型',
   video: '视频模型',
   tts: '语音模型',
+  asr: '语音识别模型',
   music: '音乐模型',
 }
 
@@ -77,8 +79,10 @@ export function CapabilityDialog({
         setData(capability)
         setFields(catalog)
         const initial = capability.rules ?? { kind: '' }
+        const fallbackKind = capability.suggestions?.kind || ''
+        const normalized = initial.kind || !fallbackKind ? initial : { ...initial, kind: fallbackKind }
         // 新建图片模型（未保存过）直接带出桌面端的内置画幅、档位和像素矩阵。
-        setRules(!capability.configured && initial.kind === 'image' ? withImagePresetDefaults(initial) : initial)
+        setRules(!capability.configured && normalized.kind === 'image' ? withImagePresetDefaults(normalized) : normalized)
         setExtra(capability.extra_params ?? [])
       } catch (e) {
         if (id !== requestId.current) return
@@ -96,6 +100,7 @@ export function CapabilityDialog({
   const kind = !loading && current ? rules.kind || '' : ''
   const issues: ContractIssue[] = !loading && current ? current.issues ?? [] : []
   const presets = useMemo(() => fields?.reasoningPresets ?? [], [fields])
+  const languages = useMemo(() => fields?.languages ?? [], [fields])
   const reasoningLevels = useMemo<Array<[string, string]>>(() => {
     const options = fields?.capabilities?.fields?.['llm.reasoning.levels']?.options ?? []
     return options
@@ -275,7 +280,9 @@ export function CapabilityDialog({
               disabled={saving}
             />
           ) : kind === 'tts' ? (
-            <TtsRulePanel key={model?.id} rules={rules} onChange={updateRules} disabled={saving} />
+            <TtsRulePanel key={model?.id} rules={rules} languages={languages} onChange={updateRules} disabled={saving} />
+          ) : kind === 'asr' ? (
+            <AsrRulePanel key={model?.id} rules={rules} languages={languages} onChange={updateRules} disabled={saving} />
           ) : kind === 'music' ? (
             <MusicRulePanel key={model?.id} rules={rules} onChange={updateRules} disabled={saving} />
           ) : (

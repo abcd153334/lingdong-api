@@ -128,6 +128,12 @@ func TestValidateCanvasVideoMode(t *testing.T) {
 	if err := validateCanvasRefs(videoElement(4, false), in, draft); err == nil || !strings.Contains(err.Error(), "只能提交一张") {
 		t.Fatalf("i2v 多图应拒绝：%v", err)
 	}
+	// i2v 附带音频/视频参考拒绝。
+	withAudio := canvasMediaInput{MediaType: "video", FirstFrame: &canvasmedia.Ref{Path: "f.png", MimeType: "image/png"}, Audios: []canvasmedia.Ref{ref("a.mp3", "audio/mpeg")}}
+	singleDraft := canvasmedia.Draft{VideoMode: "image_to_video", RawRefs: []string{"f.png"}}
+	if err := validateCanvasRefs(videoElement(1, false), withAudio, singleDraft); err == nil || !strings.Contains(err.Error(), "多参考") {
+		t.Fatalf("i2v 带音频应拒绝：%v", err)
+	}
 	// first_last：首尾帧齐全通过；缺尾帧拒绝；带视频拒绝。
 	firstLast := videoElement(0, true)
 	okDraft := canvasmedia.Draft{VideoMode: "first_last_frame", RawRefs: []string{"f.png"}, LastFrameRawRef: &last}
@@ -148,6 +154,25 @@ func TestValidateCanvasVideoMode(t *testing.T) {
 	noFrames.Capabilities.Video = &modelcontract.CapabilitiesVideo{FirstLastFrame: &firstLastFlag}
 	if err := validateCanvasRefs(noFrames, canvasMediaInput{MediaType: "video"}, okDraft); err == nil || !strings.Contains(err.Error(), "未声明首尾帧") {
 		t.Fatalf("契约缺首尾帧字段应拒绝：%v", err)
+	}
+}
+
+func TestValidateCanvasRefsVideoAudioNeedsContractParam(t *testing.T) {
+	el := videoElement(4, false)
+	maxAudio := int64(2)
+	el.Capabilities.ReferenceAudios = &modelcontract.CapabilitiesReferenceAudios{Max: &maxAudio}
+	in := canvasMediaInput{
+		MediaType: "video",
+		Images:    []canvasmedia.Ref{ref("a.png", "image/png")},
+		Audios:    []canvasmedia.Ref{ref("a.mp3", "audio/mpeg")},
+	}
+	draft := canvasmedia.Draft{VideoMode: "multi_ref", RawRefs: []string{"a.png"}}
+	if err := validateCanvasRefs(el, in, draft); err == nil || !strings.Contains(err.Error(), "未声明参考音频字段") {
+		t.Fatalf("契约缺 reference_audios 参数应拒绝：%v", err)
+	}
+	el.Params = append(el.Params, modelcontract.ParamElement{Key: "reference_audios"})
+	if err := validateCanvasRefs(el, in, draft); err != nil {
+		t.Fatalf("契约声明 reference_audios 应放行：%v", err)
 	}
 }
 

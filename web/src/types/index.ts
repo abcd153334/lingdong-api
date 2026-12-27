@@ -258,6 +258,7 @@ export type Modality =
   | "image"
   | "video"
   | "audio"
+  | "asr"
   | "music"
   | "embedding"
   | "rerank"

@@ -143,3 +143,17 @@ func TestEvaluateNeverReportsIdleWhileActive(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildLocalIndeterminate(t *testing.T) {
+	j := &model.ReleaseUpdateJob{
+		Status:    StatusFetching,
+		Mode:      ModePrepare,
+		Step:      StepBuildLocal,
+		Progress:  ProgPullStart,
+		TargetTag: "v2.5.0",
+	}
+	v := Evaluate(EvalInput{Configured: true, Checked: true, Active: j})
+	if v.Phase != PhasePreparing || !v.Indeterminate {
+		t.Fatalf("build_local 应显示 preparing + indeterminate: %+v", v)
+	}
+}

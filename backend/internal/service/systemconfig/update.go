@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"sort"
+	"sync"
 	"time"
 
 	"gorm.io/gorm"
@@ -20,99 +21,127 @@ import (
 	"lingdong-api/internal/service/storage"
 )
 
-// Update 保存配置：键集白名单 → 敏感字段还原 → 逐键语义校验 → 单事务落库 → 热更新 → 审计。
+// updateMu 让同进程内的配置保存串行：事务内已用 FOR UPDATE 串行跨实例，
+// 这里再保证「提交后写内存」的顺序不会倒置（旧保存晚写覆盖新保存）。
+var updateMu sync.Mutex
+
+// Update 保存配置：键集白名单 → 读取 DB 当前明文 → 敏感字段还原 → 逐键语义校验
+// → 单事务落库（密文）→ 热更新内存（明文）→ 审计。
 // values 为「键 → JSON 值」的扁平映射；未出现的键保持原值。
 func Update(ctx context.Context, gdb *gorm.DB, adminID uint64, values map[string]json.RawMessage) error {
 	if len(values) == 0 {
 		return errs.InvalidParam
 	}
-	prev := conf.System().All()
+	updateMu.Lock()
+	defer updateMu.Unlock()
 
-	// ① 键集白名单 + 敏感字段还原
-	next := make(map[string]json.RawMessage, len(values))
-	for k, raw := range values {
+	// 键集白名单先于事务校验，避免把未知键带进事务。
+	for k := range values {
 		if !keySet[k] {
 			return errs.InvalidParam
 		}
-		v, err := decode(raw)
-		if err != nil {
-			return errs.InvalidParam
-		}
-		var prevV any
-		if p, ok := prev[k]; ok {
-			prevV, _ = decode(p)
-		}
-		restored, rerr := restoreSensitive(v, prevV, k)
-		if rerr != nil {
-			return rerr
-		}
-		merged, err := json.Marshal(restored)
-		if err != nil {
-			return errs.InvalidParam
-		}
-		next[k] = merged
 	}
 
-	// ② 逐键语义校验
-	// 旧客户端保存计费页签时只提交裸整数（不认识 storage_mb/retention_days）。
-	// 在落库前把合计结果归一成对象，并保留已有分组的存储字段，避免静默清零。
-	if raw, ok := next["group_discount"]; ok {
-		merged, err := groupcfg.NormalizeSubmission(raw, prev["group_discount"])
-		if err != nil {
-			return errs.InvalidParam.WithMessage(err.Error())
-		}
-		next["group_discount"] = merged
-	}
-	if err := validate(ctx, gdb, adminID, next, prev); err != nil {
-		return err
-	}
+	var (
+		next      map[string]json.RawMessage // 明文（用于热更新内存与审计）
+		stored    map[string]json.RawMessage // 密文（用于落库）
+		prevPlain map[string]json.RawMessage // DB 当前明文（用于审计 diff）
+	)
 
-	// ③ 凭据封印：**只有落库用密文，内存镜像仍放明文**。
-	//
-	// 内存必须是明文：configsync 每轮用 db.LoadSystemConfig 整表重载，只要装载侧解封、
-	// 写入侧封印两头对齐，镜像里就永远是明文；漏掉任何一头，都会出现
-	// 「配置页显示正常、几十秒后所有云端写入开始 401 / 回调验签全失败」——
-	// 因为镜像里躺的是密文，被当成密钥发去了上游。
-	//
-	// 哪些键要封由 storage.SecretConfigKeys() 决定（云存储后端 + 支付渠道），
-	// 这里不写死键名：写死的那一刻就注定了「新加的凭据配置忘了封印」。
-	stored := next
-	copied := false
-	for _, key := range storage.SecretConfigKeys() {
-		raw, ok := next[key]
-		if !ok {
-			continue
-		}
-		sealed, failed, err := storage.SealSecrets(key, raw)
-		if err != nil {
-			return errs.InvalidParam.WithMessage("配置格式不合法，无法保存")
-		}
-		// 加密失败时字段已被置空（绝不落明文），照常保存等于把凭据清空 ——
-		// 必须中止，并点明是主密钥/运行环境的问题，而不是让运营去猜。
-		if len(failed) > 0 {
-			return errs.Internal.WithMessage(
-				"凭据加密失败，本次配置未保存（请检查 APP_ENCRYPTION_KEY 与服务运行环境）")
-		}
-		// 逐字节比较而不是无条件复制：封印对已是密文的输入是幂等的，
-		// 但 map 键序不保证，重排过的同值也会被判定为「变了」。只在真需要时才复制整表。
-		if string(sealed) != string(raw) {
-			if !copied {
-				stored = make(map[string]json.RawMessage, len(next))
-				for k, v := range next {
-					stored[k] = v
-				}
-				copied = true
-			}
-			stored[key] = sealed
-		}
-	}
-
-	// ④ 落库：单事务 upsert。任一键失败整次回滚 —— 配置是「一整套口径」，
-	// 半份落库（比如币种写进去了、汇率没写）比整次失败难查得多。
-	now := time.Now()
 	err := gdb.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// ① 事务内读取当前全表（FOR UPDATE）并解封为明文。
+		// 用数据库当前值而不是内存镜像：多副本/并发保存时内存可能滞后。
+		var rows []model.SystemConfig
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Find(&rows).Error; err != nil {
+			return err
+		}
+		prev := make(map[string]json.RawMessage, len(rows))
+		secretKeys := make(map[string]bool)
+		for _, key := range storage.SecretConfigKeys() {
+			secretKeys[key] = true
+		}
+		for _, r := range rows {
+			raw := json.RawMessage(r.Value)
+			if secretKeys[r.Key] {
+				plain, _, err := storage.UnsealSecrets(r.Key, raw)
+				if err == nil {
+					// 解密失败的字段会被置空；后续若提交 ****** 还原，RestoreSensitive 会报原值损坏。
+					raw = plain
+				}
+			}
+			prev[r.Key] = raw
+		}
+		prevPlain = prev
+
+		// ② 敏感字段还原（与 DB 当前明文对齐）。
+		next = make(map[string]json.RawMessage, len(values))
+		for k, raw := range values {
+			v, err := decode(raw)
+			if err != nil {
+				return errs.InvalidParam
+			}
+			var prevV any
+			if p, ok := prev[k]; ok {
+				prevV, _ = decode(p)
+			}
+			restored, rerr := storage.RestoreSensitive(v, prevV, k)
+			if rerr != nil {
+				return errs.InvalidParam.WithMessage(rerr.Error())
+			}
+			merged, err := json.Marshal(restored)
+			if err != nil {
+				return errs.InvalidParam
+			}
+			next[k] = merged
+		}
+
+		// ③ 逐键语义校验（与落库同一事务；prev 使用 DB 当前明文）。
+		if raw, ok := next["group_discount"]; ok {
+			merged, err := groupcfg.NormalizeSubmission(raw, prev["group_discount"])
+			if err != nil {
+				return errs.InvalidParam.WithMessage(err.Error())
+			}
+			next["group_discount"] = merged
+		}
+		if err := validate(ctx, tx, adminID, next, prev); err != nil {
+			return err
+		}
+
+		// ④ 凭据封印：落库用密文，内存镜像仍放明文。
+		stored = next
+		copied := false
+		for _, key := range storage.SecretConfigKeys() {
+			raw, ok := next[key]
+			if !ok {
+				continue
+			}
+			sealed, failed, err := storage.SealSecrets(key, raw)
+			if err != nil {
+				return errs.InvalidParam.WithMessage("配置格式不合法，无法保存")
+			}
+			if len(failed) > 0 {
+				return errs.Internal.WithMessage(
+					"凭据加密失败，本次配置未保存（请检查 APP_ENCRYPTION_KEY 与服务运行环境）")
+			}
+			if string(sealed) != string(raw) {
+				if !copied {
+					stored = make(map[string]json.RawMessage, len(next))
+					for k, v := range next {
+						stored[k] = v
+					}
+					copied = true
+				}
+				stored[key] = sealed
+			}
+		}
+
+		// ⑤ 落库：单事务 upsert，updated_at 使用数据库时钟避免多副本应用时钟偏差。
+		var dbNow time.Time
+		if err := tx.Raw("SELECT clock_timestamp()").Scan(&dbNow).Error; err != nil {
+			return err
+		}
 		for k, v := range stored {
-			row := model.SystemConfig{Key: k, Value: model.JSON(v), UpdatedAt: now}
+			row := model.SystemConfig{Key: k, Value: model.JSON(v), UpdatedAt: dbNow}
 			if err := tx.Clauses(clause.OnConflict{
 				Columns:   []clause.Column{{Name: "key"}},
 				DoUpdates: clause.AssignmentColumns([]string{"value", "updated_at"}),
@@ -132,22 +161,20 @@ func Update(ctx context.Context, gdb *gorm.DB, adminID uint64, values map[string
 	}
 	sort.Strings(changed)
 
-	// ⑤ 热更新：SetMany 在同一把写锁内写完整包，随后一次性通知订阅者。
-	// 逐个 Set 会留下「币种已改成 USD、汇率还是人民币」的真实窗口，此刻任何一次
-	// 冻结都会把错误口径写进快照，事后无法复现也无法追溯。
+	// ⑥ 热更新：SetMany 在同一把写锁内写完整包，随后一次性通知订阅者。
 	conf.System().SetMany(next)
-	// 请求体门带 3 秒缓存（热路径不解析配置）：保存后立刻失效，
-	// 免得「刚把上限调大、下一个请求仍被旧门拦」被当成配置没生效。
+	// 记录已应用版本（从 DB 读回同版本快照），避免后续旧重载/轮询覆盖刚保存的内存。
+	_ = configsync.ReloadNow(context.Background())
 	uploadcfg.ResetCapCache()
 
-	// ⑥ 多副本同步 + 定价缓存失效（pub/sub 实时；30s 轮询兜底）
+	// ⑦ 多副本同步 + 定价缓存失效（pub/sub 实时；短轮询兜底）
 	configsync.NotifySystem(changed)
-	billDiff := billingSwitchDiff(next, prev)
+	billDiff := billingSwitchDiff(next, prevPlain)
 	if billDiff != nil || anyRepriceKey(changed) {
 		pricing.InvalidatePricingCache()
 	}
 
-	// ⑦ 审计：一条汇总（含币种切换前后值）+ 每个受影响的域各一条子动作
+	// ⑧ 审计：一条汇总（含币种切换前后值）+ 每个受影响的域各一条子动作
 	detail := map[string]any{"keys": changed}
 	for k, v := range billDiff {
 		detail[k] = v

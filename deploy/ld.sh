@@ -54,27 +54,13 @@ case "${1-}" in
     if [ "$DEPENDENCY_MODE" = "external" ]; then
       bash "$DIR/scripts/preflight.sh" || exit 1
     fi
-    # 版本号：环境里给了 TAG 就用它；否则先试当前 checkout 的精确 tag，
-    # 不在 tag 上（默认分支 main 的常态）再退回仓库根的 VERSION。
-    #
-    # 为什么必须回退 VERSION：VERSION 经 -ldflags -X 注入二进制，是「跑的是哪一版」
-    # 的唯一判据。只认 exact tag 会把 main 克隆一律判成 dev —— 版本显示、自动更新、
-    # 回滚点全部失效。而发布流程保证 VERSION == 最新发布 tag，Tag ZIP 用的也是
-    # 同一份 VERSION，所以两种部署方式在这里必须同口径。
+    # 版本号：显式 TAG > 根 VERSION > deploy/.release > git exact tag。
+    # 在线更新只更新 VERSION 与 deploy/、不改 git checkout；旧 git tag 不能覆盖 VERSION。
     if [ -z "${TAG:-}" ]; then
-      if [ -d "$DIR/../.git" ]; then
-        TAG="$(git -C "$DIR/.." describe --tags --exact-match 2>/dev/null || true)"
-        if [ -n "$TAG" ]; then
-          export TAG
-          echo "版本：$TAG（取自当前 checkout 的 tag）"
-        fi
-      fi
-      if [ -z "${TAG:-}" ] && [ -f "$DIR/../VERSION" ]; then
-        TAG="$(tr -d '[:space:]' < "$DIR/../VERSION")"
-        if [ -n "$TAG" ]; then
-          export TAG
-          echo "版本：$TAG（当前 checkout 不在 tag 上，取自发布包 VERSION）"
-        fi
+      if resolve_deployed_version; then
+        TAG="$DEPLOYED_TAG"
+        export TAG
+        echo "版本：$TAG（来源：$DEPLOYED_TAG_SOURCE）"
       fi
     fi
     # 既不在 tag 上、也没有 VERSION：来源不明，才拒绝静默发布 dev。
@@ -105,21 +91,66 @@ case "${1-}" in
     if [ "$DEPENDENCY_MODE" = "builtin" ]; then
       bash "$DIR/scripts/ensure-db.sh"
     fi
+    # 源码/镜像一致性守卫：在线更新后旧 checkout 的 git tag 与 VERSION 可能不一致；
+    # 此时禁止用旧源码按新 TAG 重新构建（会把旧代码披上新版本号）。
+    checkout_coherent=0
+    if [ -n "${TAG:-}" ]; then
+      cur_src="$(current_checkout_version || true)"
+      if [ -z "$cur_src" ] || [ "$cur_src" = "$TAG" ]; then
+        if [ -d "$DIR/../.git" ]; then
+          git_tag="$(git -C "$DIR/.." describe --tags --exact-match 2>/dev/null || true)"
+          if [ -n "$git_tag" ] && [ "$git_tag" != "$TAG" ]; then
+            checkout_coherent=0
+          else
+            checkout_coherent=1
+          fi
+        else
+          checkout_coherent=1
+        fi
+      fi
+    fi
+    local_image="$(app_image "$TAG")"
+    local_image_exists=0
+    if [ -n "${TAG:-}" ] && docker image inspect "$local_image" >/dev/null 2>&1; then
+      local_image_exists=1
+    fi
+    release_matches=0
+    if [ -n "${TAG:-}" ] && [ -f "$DIR/.release" ]; then
+      rel_ver="$(grep -E '^version=' "$DIR/.release" 2>/dev/null | cut -d= -f2- || true)"
+      [ "$rel_ver" = "$TAG" ] && release_matches=1
+    fi
     if [ "$pull" = "1" ]; then
-      # --pull 拉预构建镜像（几十秒）。拉不到就**自动退回本地构建**：
-      # 国内服务器访问 ghcr.io 时通时不通，在这里硬失败等于把用户堵在门外。
-      # 必须把应用服务镜像一起拉齐（runner / canvas-worker），只拉 backend 会让
-      # 新编排里的其余服务在 compose up 时临时构建甚至直接失败。
+      # --pull 拉预构建镜像（几十秒）。拉不到时：源码与 TAG 一致才允许本地构建回退。
       svc_list="$(app_services)"
       if compose pull $svc_list; then
         compose up -d --remove-orphans "${args[@]+"${args[@]}"}"
-      else
+      elif [ "$checkout_coherent" = "1" ]; then
         echo "⚠ 拉取预构建镜像失败（网络或仓库权限），改用本地构建" >&2
         compose up -d --build --remove-orphans "${args[@]+"${args[@]}"}"
+      else
+        echo "FAIL 拉取镜像失败，且当前源码/checkout 与目标版本 $TAG 不一致；禁止用旧源码构建新 TAG。" >&2
+        echo "     请先执行 git fetch --tags --force && git checkout $TAG 后重试，或修复镜像仓库网络后重新执行 --pull" >&2
+        exit 1
       fi
     else
-      # 默认构建：验的是"这份 checkout 能不能跑"。镜像已存在时 Docker 会复用层缓存。
-      compose up -d --build --remove-orphans "${args[@]+"${args[@]}"}"
+      if [ "$checkout_coherent" = "1" ]; then
+        if [ ! -d "$DIR/../.git" ] && [ "$local_image_exists" = "1" ] && [ "$release_matches" = "1" ]; then
+          # 无 git 的发布包目录经在线更新后源码树仍是旧内容：优先使用本地目标镜像，避免旧源码重建。
+          compose up -d --remove-orphans "${args[@]+"${args[@]}"}"
+        else
+          # 正常源码部署：默认本地构建（Docker 复用层缓存）。
+          compose up -d --build --remove-orphans "${args[@]+"${args[@]}"}"
+        fi
+      elif [ "$local_image_exists" = "1" ]; then
+        # 在线更新后的旧 checkout：本地已有目标版本镜像，直接使用，不重建旧源码。
+        compose up -d --remove-orphans "${args[@]+"${args[@]}"}"
+      elif [ -z "${TAG:-}" ]; then
+        compose up -d --build --remove-orphans "${args[@]+"${args[@]}"}"
+      else
+        echo "FAIL 当前源码/checkout 与目标版本 $TAG 不一致，且本地没有镜像 $local_image；禁止用旧源码构建新 TAG。" >&2
+        echo "     请先执行 git fetch --tags --force && git checkout $TAG 后重试，或执行 bash deploy/ld.sh up --pull" >&2
+        exit 1
+      fi
     fi
     bash "$DIR/scripts/healthcheck.sh" --wait 900 --require-db
     # 记账：让 deploy/.release 与"正在跑的版本"一致。

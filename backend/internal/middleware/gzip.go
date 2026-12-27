@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"compress/gzip"
+	"net/http"
 	"os"
 	"strconv"
 	"strings"
@@ -74,6 +75,9 @@ type gzipResponseWriter struct {
 func (g *gzipResponseWriter) Write(b []byte) (int, error) {
 	return g.w.Write(b)
 }
+
+// Unwrap 让 http.ResponseController 能穿透包装层设置读写 deadline。
+func (g *gzipResponseWriter) Unwrap() http.ResponseWriter { return g.ResponseWriter }
 
 // GzipSmart 是惰性智能压缩：包装 Writer 时**不做任何决定**，延迟到首次写响应头时按
 // 实际 Content-Type / Content-Length 判定，不满足条件就原样透传（不包装、不改头）。
@@ -153,6 +157,10 @@ func (w *smartGzipWriter) Flush() {
 	}
 	w.ResponseWriter.Flush()
 }
+
+// Unwrap 暴露底层 gin.ResponseWriter，使 http.NewResponseController(c.Writer)
+// 能穿透本中间件设置读写 deadline（gin 的 responseWriter 自身也有 Unwrap）。
+func (w *smartGzipWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 func (w *smartGzipWriter) close() {
 	if w.gz != nil {

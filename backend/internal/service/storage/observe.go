@@ -110,5 +110,10 @@ func Effective() (backend, bucket, endpoint string, ok bool) {
 	}
 	name := strings.TrimSpace(s.Active)
 	ch := s.Channels[name]
+	if name != "" && name != "none" {
+		if err := ValidateChannel(name, ch); err != nil {
+			return name, channelString(ch, "bucket"), channelString(ch, "endpoint"), false
+		}
+	}
 	return name, channelString(ch, "bucket"), channelString(ch, "endpoint"), true
 }

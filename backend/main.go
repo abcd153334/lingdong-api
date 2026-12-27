@@ -221,6 +221,10 @@ func main() {
 		if err := presets.ReconcileBuiltinMusicCapabilities(gdb); err != nil {
 			return fmt.Errorf("内置音乐能力校正: %w", err)
 		}
+		// 千问音频能力校正（一次性）：把内置 TTS 模型音色升级为 voicecatalog 出厂目录。
+		if err := presets.ReconcileQwenAudioCapabilities(gdb); err != nil {
+			return fmt.Errorf("千问音频能力校正: %w", err)
+		}
 		// 音乐 tags 参数补全（一次性）：云端音乐契约新增风格标签，存量内置模型
 		// 追加 extra_params 后重建；只追加字段，不改管理台保存过的规则。
 		if err := presets.ReconcileBuiltinMusicTagsParam(gdb); err != nil {
@@ -261,6 +265,14 @@ func main() {
 			logger.L().Warn("渠道私有配置体检失败（服务继续启动）", zap.Error(aerr))
 		} else {
 			channelsvc.LogOptionsAudit(audit)
+		}
+		// 能力规则 kind 回填（幂等）：修复历史配置中缺失/错误的 rules.kind，避免管理台按空 kind 误判模态。
+		if err := contractderive.ReconcileRuleKinds(gdb); err != nil {
+			log.Warn("回填能力规则 kind 失败（服务继续启动）", zap.Error(err))
+		}
+		// 能力规则语种标签回填（幂等）：为存量规则补全规范中文标签并重编译契约。
+		if err := contractderive.ReconcileLanguageLabels(gdb); err != nil {
+			log.Warn("回填能力规则语种标签失败（服务继续启动）", zap.Error(err))
 		}
 		// 补齐缺失模型契约（幂等）：修复历史路径（AI 提案创建模型/改绑定未重编译）留下的缺口。
 		// 单条失败只记 WARN，不阻断启动；下一次启动或管理台保存会继续尝试。
@@ -426,7 +438,7 @@ func main() {
 
 	// Redis 健康周期重检（P2-18）：启动时 Ping 一次不够——启动时 Redis 未就绪会永久降级，
 	// 运行中 Redis 挂掉则每个请求都去等一个死连接。30s 探测一次，成功即恢复。
-	db.StartRedisHealthProbe(ctx, 30*time.Second)
+	db.StartRedisHealthProbe(ctx, 15*time.Second)
 
 	// 多实例配置一致（P1-8）：pub/sub 实时同步 + 30s 轮询兜底。
 	// InvalidateLocalCache 是**不带广播**的版本，避免两个实例互相触发无限循环。
@@ -477,7 +489,21 @@ func main() {
 
 	go func() {
 		log.Info("HTTP 服务启动", zap.String("addr", env.ListenAddr), zap.String("env", env.AppEnv))
-		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		backoff := time.Second
+		for {
+			err := srv.ListenAndServe()
+			if err == nil || errors.Is(err, http.ErrServerClosed) {
+				return
+			}
+			// 临时资源类错误（如 FD 瞬时耗尽）退避重试，避免直接杀进程导致全站断连。
+			if te, ok := err.(interface{ Temporary() bool }); ok && te.Temporary() {
+				log.Warn("HTTP 服务临时错误，退避重试", zap.Error(err), zap.Duration("after", backoff))
+				time.Sleep(backoff)
+				if backoff < 30*time.Second {
+					backoff *= 2
+				}
+				continue
+			}
 			log.Fatal("HTTP 服务异常退出", zap.Error(err))
 		}
 	}()

@@ -52,10 +52,13 @@ func (s *worksSSE) heartbeat() {
 			return
 		case <-ticker.C:
 			s.mu.Lock()
+			rc := http.NewResponseController(s.c.Writer)
+			_ = rc.SetWriteDeadline(time.Now().Add(15 * time.Second))
 			_, err := fmt.Fprint(s.c.Writer, ": ping\n\n")
 			if err == nil {
-				s.c.Writer.Flush()
+				err = rc.Flush()
 			}
+			_ = rc.SetWriteDeadline(time.Time{})
 			s.mu.Unlock()
 			if err != nil {
 				return
@@ -84,11 +87,14 @@ func (s *worksSSE) write(payload any) bool {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	rc := http.NewResponseController(s.c.Writer)
+	_ = rc.SetWriteDeadline(time.Now().Add(15 * time.Second))
 	if _, err := fmt.Fprintf(s.c.Writer, "data: %s\n\n", raw); err != nil {
 		return false
 	}
-	s.c.Writer.Flush()
-	return true
+	err = rc.Flush()
+	_ = rc.SetWriteDeadline(time.Time{})
+	return err == nil
 }
 
 type worksSSEProgress struct {

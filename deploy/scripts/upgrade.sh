@@ -93,12 +93,8 @@ require_docker
 # 这里**不自动 checkout**：本脚本就在这个工作区里，执行中改写自己会让 bash 读到半截语句
 # （同一原因让执行器副本住在 /opt/lingdong/updater）。只把偏差说清楚，由人做那一步。
 if [ -d "$DEPLOY_DIR/../.git" ]; then
-  cur_tag="$(git -C "$DEPLOY_DIR/.." describe --tags --exact-match 2>/dev/null || true)"
-  # 不在 tag 上（默认分支 main 的常态）时用仓库根 VERSION：与 ld.sh 同一口径，
-  # 否则 main 克隆每次升级都会误报"源码/编排未对齐"。
-  if [ -z "$cur_tag" ] && [ -f "$ROOT_DIR/VERSION" ]; then
-    cur_tag="$(tr -d '[:space:]' < "$ROOT_DIR/VERSION")"
-  fi
+  # 与 ld.sh 同口径：VERSION 优先于 git tag（在线更新会更新 VERSION 但不改旧 checkout）。
+  cur_tag="$(current_checkout_version || true)"
   if [ "$cur_tag" != "$TAG_ARG" ]; then
     warn "源码/编排未对齐：当前 checkout=${cur_tag:-无 tag}，目标=$TAG_ARG"
     cat <<EOF
@@ -208,9 +204,9 @@ log "切换镜像 → TAG=$TAG_ARG（$scope）"
 if [ "$APP_ONLY" = "1" ]; then
   # 仅应用容器：排除 postgres/redis，但必须覆盖全部应用服务（backend + runner + worker），
   # 只起 backend 会让新版本新增能力在升级后静默缺席。
-  compose_tag "$TAG_ARG" up -d --no-deps $APP_SERVICES
+  compose_tag "$TAG_ARG" up -d --no-deps --remove-orphans $APP_SERVICES
 else
-  compose_tag "$TAG_ARG" up -d
+  compose_tag "$TAG_ARG" up -d --remove-orphans
 fi
 
 # compose up 对"容器建出来就崩"仍然返回 0。不在这里判一下，就要白等 120s

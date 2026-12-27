@@ -21,9 +21,10 @@ func GuessFromName(name string) string {
 	case strings.Contains(n, "music"), strings.Contains(n, "song"), strings.Contains(n, "suno"),
 		strings.Contains(n, "chirp"), strings.Contains(n, "lyrics"):
 		return "music"
-	case strings.Contains(n, "tts"), strings.Contains(n, "whisper"), strings.Contains(n, "speech"),
-		strings.Contains(n, "audio"), strings.Contains(n, "voice"), strings.Contains(n, "transcribe"),
-		strings.Contains(n, "asr"):
+	case strings.Contains(n, "asr"), strings.Contains(n, "whisper"), strings.Contains(n, "transcribe"):
+		return "asr"
+	case strings.Contains(n, "tts"), strings.Contains(n, "speech"),
+		strings.Contains(n, "audio"), strings.Contains(n, "voice"):
 		return "audio"
 	case strings.Contains(n, "video"), strings.Contains(n, "sora"), strings.Contains(n, "kling"),
 		strings.Contains(n, "veo"), strings.Contains(n, "seedance"), strings.Contains(n, "wan2"),

@@ -18,6 +18,7 @@ import (
 	"lingdong-api/internal/pkg/groupcfg"
 	"lingdong-api/internal/pkg/uploadcfg"
 	"lingdong-api/internal/service/payment"
+	"lingdong-api/internal/service/storage"
 )
 
 // ---------- 纯函数用例 ----------
@@ -240,7 +241,7 @@ func TestValidateRegisterBonusBalanceLimit(t *testing.T) {
 func TestMaskRoundTrip(t *testing.T) {
 	prev := map[string]any{"password": "old-secret", "nested": map[string]any{"secret_key": "old-key"}}
 	in := map[string]any{"password": Mask, "nested": map[string]any{"secret_key": Mask}, "plain": "keep"}
-	out, _ := restoreSensitive(in, prev, "email")
+	out, _ := storage.RestoreSensitive(in, prev, "email")
 	outm := out.(map[string]any)
 	if outm["password"] != "old-secret" || outm["plain"] != "keep" {
 		t.Fatalf("还原失败: %v", outm)
@@ -249,7 +250,7 @@ func TestMaskRoundTrip(t *testing.T) {
 		t.Fatalf("嵌套还原失败: %v", outm["nested"])
 	}
 	// 原值不存在时置空（避免把占位符写进存储）。
-	out2, _ := restoreSensitive(map[string]any{"password": Mask}, map[string]any{}, "email")
+	out2, _ := storage.RestoreSensitive(map[string]any{"password": Mask}, map[string]any{}, "email")
 	out2m := out2.(map[string]any)
 	if out2m["password"] != "" {
 		t.Fatalf("无原值时应置空: %v", out2m["password"])
@@ -265,13 +266,13 @@ func TestRestoreSensitiveRejectsPartialMask(t *testing.T) {
 		"******\n-----BEGIN", // 多行 PEM 拼接
 	}
 	for _, v := range cases {
-		_, err := restoreSensitive(map[string]any{"key": v}, map[string]any{"key": "old"}, "pay_channels")
+		_, err := storage.RestoreSensitive(map[string]any{"key": v}, map[string]any{"key": "old"}, "pay_channels")
 		if err == nil {
 			t.Fatalf("拼接值 %q 应报错，实际通过", v)
 		}
 	}
 	// 精确 Mask 仍还原旧值，不误伤。
-	out, err := restoreSensitive(map[string]any{"key": Mask}, map[string]any{"key": "old"}, "pay_channels")
+	out, err := storage.RestoreSensitive(map[string]any{"key": Mask}, map[string]any{"key": "old"}, "pay_channels")
 	if err != nil {
 		t.Fatalf("精确 Mask 不应报错: %v", err)
 	}
@@ -279,7 +280,7 @@ func TestRestoreSensitiveRejectsPartialMask(t *testing.T) {
 		t.Fatalf("精确 Mask 应还原旧值，实际 %v", got)
 	}
 	// 非敏感字段值含 ****** 不受影响（例如正文里恰好有 6 个星号）。
-	if _, err := restoreSensitive(map[string]any{"content": "注意 ****** 分隔"}, nil, "announcements"); err != nil {
+	if _, err := storage.RestoreSensitive(map[string]any{"content": "注意 ****** 分隔"}, nil, "announcements"); err != nil {
 		t.Fatalf("非敏感字段不应报错: %v", err)
 	}
 }
@@ -429,9 +430,11 @@ func TestUpdateRejectsUnknownKey(t *testing.T) {
 func TestUpdateKeepsMaskedSecret(t *testing.T) {
 	gdb := withTestDB(t)
 	snapshotSystem(t)
-	conf.System().Reload(map[string]json.RawMessage{
-		"email": json.RawMessage(`{"enabled":false,"password":"real-secret","templates":{"task_done":{"subject":"s","body":"b"},"low_balance":{"subject":"s","body":"b"},"price_change":{"subject":"s","body":"b"},"reset_password":{"subject":"s","body":"b"}}}`),
-	})
+	emailSeed := `{"enabled":false,"password":"real-secret","templates":{"task_done":{"subject":"s","body":"b"},"low_balance":{"subject":"s","body":"b"},"price_change":{"subject":"s","body":"b"},"reset_password":{"subject":"s","body":"b"}}}`
+	conf.System().Reload(map[string]json.RawMessage{"email": json.RawMessage(emailSeed)})
+	if err := gdb.Create(&model.SystemConfig{Key: "email", Value: model.JSON(emailSeed)}).Error; err != nil {
+		t.Fatalf("写入 email 配置行失败: %v", err)
+	}
 	body := map[string]json.RawMessage{
 		"email": json.RawMessage(`{"enabled":false,"password":"` + Mask + `","templates":{"task_done":{"subject":"s","body":"b"},"low_balance":{"subject":"s","body":"b"},"price_change":{"subject":"s","body":"b"},"reset_password":{"subject":"s","body":"b"}}}`),
 	}
@@ -497,7 +500,7 @@ func TestRestoreSensitiveArrayReorderedById(t *testing.T) {
 		{"id":"ali","name":"虎皮椒支付宝","params":{"app_id":"ali-app","app_secret":"******"}},
 		{"id":"wx","name":"虎皮椒微信","params":{"app_id":"wx-app","app_secret":"******"}}
 	]`)
-	out, err := restoreSensitive(next, prev, "pay_channels")
+	out, err := storage.RestoreSensitive(next, prev, "pay_channels")
 	if err != nil {
 		t.Fatalf("还原不应报错: %v", err)
 	}
@@ -517,7 +520,7 @@ func TestRestoreSensitiveArrayReorderedById(t *testing.T) {
 func TestRestoreSensitiveNumericIDKeepsIndex(t *testing.T) {
 	prev := mustDecode(t, `[{"id":1,"password":"p1"},{"id":2,"password":"p2"}]`)
 	next := mustDecode(t, `[{"id":1,"password":"******"},{"id":2,"password":"******"}]`)
-	out, err := restoreSensitive(next, prev, "announcements")
+	out, err := storage.RestoreSensitive(next, prev, "announcements")
 	if err != nil {
 		t.Fatalf("还原不应报错: %v", err)
 	}
@@ -531,7 +534,7 @@ func TestRestoreSensitiveNumericIDKeepsIndex(t *testing.T) {
 func TestRestoreSensitiveDuplicateIDFallsBack(t *testing.T) {
 	prev := mustDecode(t, `[{"id":"dup","password":"a"},{"id":"dup","password":"b"}]`)
 	next := mustDecode(t, `[{"id":"dup","password":"******"},{"id":"dup","password":"******"}]`)
-	out, err := restoreSensitive(next, prev, "pay_channels")
+	out, err := storage.RestoreSensitive(next, prev, "pay_channels")
 	if err != nil {
 		t.Fatalf("还原不应报错: %v", err)
 	}
@@ -548,7 +551,7 @@ func TestRestoreSensitiveNewElementMaskEmptied(t *testing.T) {
 		{"id":"new","params":{"app_secret":"******"}},
 		{"id":"wx","params":{"app_secret":"******"}}
 	]`)
-	out, err := restoreSensitive(next, prev, "pay_channels")
+	out, err := storage.RestoreSensitive(next, prev, "pay_channels")
 	if err != nil {
 		t.Fatalf("还原不应报错: %v", err)
 	}

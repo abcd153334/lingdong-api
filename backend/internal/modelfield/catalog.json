@@ -45,10 +45,22 @@
         "order": 70
       },
       {
+        "id": "tts.voice",
+        "label": "音色设计/复刻",
+        "icon": "microphone",
+        "order": 75
+      },
+      {
         "id": "music",
         "label": "音乐能力",
         "icon": "musical-note",
         "order": 80
+      },
+      {
+        "id": "asr",
+        "label": "语音识别能力",
+        "icon": "microphone",
+        "order": 90
       }
     ],
     "modalities": {
@@ -87,8 +99,45 @@
       "tts": [
         "tts.voices",
         "tts.formats",
+        "tts.sampleRates",
         "tts.speedRange",
-        "tts.emotionModes"
+        "tts.pitchRange",
+        "tts.volumeRange",
+        "tts.emotionModes",
+        "tts.instruction",
+        "tts.instructionMaxChars",
+        "tts.languages",
+        "tts.ssml",
+        "tts.voiceDesign",
+        "tts.voiceDesign.maxPromptChars",
+        "tts.voiceDesign.minPreviewChars",
+        "tts.voiceDesign.maxPreviewChars",
+        "tts.voiceDesign.languages",
+        "tts.voiceDesign.previewFormats",
+        "tts.voiceDesign.sampleRates",
+        "tts.voiceClone",
+        "tts.voiceClone.minAudioSeconds",
+        "tts.voiceClone.maxAudioSeconds",
+        "tts.voiceClone.maxAudioBytes",
+        "tts.voiceClone.audioFormats",
+        "tts.voiceClone.languages",
+        "tts.voiceClone.enablePreprocess",
+        "tts.voiceClone.enableVolumeNormalization",
+        "tts.voiceClone.update"
+      ],
+      "asr": [
+        "asr.languages",
+        "asr.formats",
+        "asr.maxAudioSeconds",
+        "asr.maxFileBytes",
+        "asr.responseFormats",
+        "asr.timestampGranularities",
+        "asr.speakerDiarization",
+        "asr.vocabulary",
+        "asr.keepDialect",
+        "asr.translate",
+        "asr.maxLanguageHints",
+        "asr.audioUrl"
       ],
       "music": [
         "music.generate",
@@ -449,6 +498,384 @@
         "min": 0.1,
         "max": 10,
         "help": "允许的倍速范围。两端都填才生效；留空 = 不限制。"
+      },
+      "tts.sampleRates": {
+        "label": "采样率",
+        "control": "chips",
+        "group": "tts",
+        "options": [
+          {
+            "value": "8000",
+            "label": "8000 Hz"
+          },
+          {
+            "value": "12000",
+            "label": "12000 Hz"
+          },
+          {
+            "value": "16000",
+            "label": "16000 Hz"
+          },
+          {
+            "value": "22050",
+            "label": "22050 Hz"
+          },
+          {
+            "value": "24000",
+            "label": "24000 Hz"
+          },
+          {
+            "value": "44100",
+            "label": "44100 Hz"
+          },
+          {
+            "value": "48000",
+            "label": "48000 Hz"
+          }
+        ],
+        "help": "不勾 = 不声明采样率选项，由上游默认决定。"
+      },
+      "tts.pitchRange": {
+        "label": "音高区间",
+        "control": "range",
+        "group": "tts",
+        "min": 0.1,
+        "max": 10,
+        "help": "允许的音高倍率范围。两端都填才生效；留空 = 不支持音高调节。"
+      },
+      "tts.volumeRange": {
+        "label": "音量区间",
+        "control": "range",
+        "group": "tts",
+        "min": 0,
+        "max": 100,
+        "help": "允许的音量范围（如千问 0~100）。两端都填才生效；留空 = 不支持音量调节。"
+      },
+      "tts.instruction": {
+        "label": "风格指令",
+        "control": "switch",
+        "group": "tts",
+        "help": "开 = 支持自然语言风格/情感/角色指令（instruction）。"
+      },
+      "tts.instructionMaxChars": {
+        "label": "指令长度上限",
+        "control": "number",
+        "group": "tts",
+        "min": 0,
+        "max": 4000,
+        "dependsOn": "tts.instruction",
+        "help": "风格指令的最大字符数；0 = 不限制。"
+      },
+      "tts.languages": {
+        "label": "支持语种",
+        "control": "chips",
+        "group": "tts",
+        "help": "不勾 = 不声明语种选项。"
+      },
+      "tts.ssml": {
+        "label": "SSML",
+        "control": "switch",
+        "group": "tts",
+        "help": "开 = 支持以 SSML 标记输入文本。"
+      },
+      "tts.voiceDesign": {
+        "label": "音色设计",
+        "control": "switch",
+        "group": "tts.voice",
+        "help": "开 = 该模型支持通过自然语言描述设计新音色。"
+      },
+      "tts.voiceDesign.maxPromptChars": {
+        "label": "描述长度上限",
+        "control": "number",
+        "group": "tts.voice",
+        "min": 1,
+        "max": 5000,
+        "dependsOn": "tts.voiceDesign",
+        "help": "音色描述 prompt 的最大字符数。"
+      },
+      "tts.voiceDesign.minPreviewChars": {
+        "label": "试听文本下限",
+        "control": "number",
+        "group": "tts.voice",
+        "min": 0,
+        "max": 1000,
+        "dependsOn": "tts.voiceDesign",
+        "help": "试听文本最少字符数。"
+      },
+      "tts.voiceDesign.maxPreviewChars": {
+        "label": "试听文本上限",
+        "control": "number",
+        "group": "tts.voice",
+        "min": 0,
+        "max": 1000,
+        "dependsOn": "tts.voiceDesign",
+        "help": "试听文本最多字符数。"
+      },
+      "tts.voiceDesign.languages": {
+        "label": "设计语种",
+        "control": "chips",
+        "group": "tts.voice",
+        "dependsOn": "tts.voiceDesign"
+      },
+      "tts.voiceDesign.previewFormats": {
+        "label": "预览格式",
+        "control": "chips",
+        "group": "tts.voice",
+        "dependsOn": "tts.voiceDesign",
+        "options": [
+          {
+            "value": "mp3",
+            "label": "mp3"
+          },
+          {
+            "value": "wav",
+            "label": "wav"
+          },
+          {
+            "value": "pcm",
+            "label": "pcm"
+          },
+          {
+            "value": "opus",
+            "label": "opus"
+          }
+        ]
+      },
+      "tts.voiceDesign.sampleRates": {
+        "label": "预览采样率",
+        "control": "chips",
+        "group": "tts.voice",
+        "dependsOn": "tts.voiceDesign",
+        "options": [
+          {
+            "value": "24000",
+            "label": "24000 Hz"
+          },
+          {
+            "value": "44100",
+            "label": "44100 Hz"
+          }
+        ]
+      },
+      "tts.voiceClone": {
+        "label": "音色复刻",
+        "control": "switch",
+        "group": "tts.voice",
+        "help": "开 = 该模型支持上传参考音频复刻音色。"
+      },
+      "tts.voiceClone.minAudioSeconds": {
+        "label": "参考音频最短时长",
+        "control": "number",
+        "group": "tts.voice",
+        "min": 0,
+        "max": 600,
+        "dependsOn": "tts.voiceClone",
+        "help": "单位秒。"
+      },
+      "tts.voiceClone.maxAudioSeconds": {
+        "label": "参考音频最长时长",
+        "control": "number",
+        "group": "tts.voice",
+        "min": 0,
+        "max": 600,
+        "dependsOn": "tts.voiceClone",
+        "help": "单位秒。"
+      },
+      "tts.voiceClone.maxAudioBytes": {
+        "label": "参考音频大小上限",
+        "control": "number",
+        "group": "tts.voice",
+        "min": 0,
+        "max": 1073741824,
+        "dependsOn": "tts.voiceClone",
+        "help": "单位字节；0 = 不限制。"
+      },
+      "tts.voiceClone.audioFormats": {
+        "label": "参考音频格式",
+        "control": "chips",
+        "group": "tts.voice",
+        "dependsOn": "tts.voiceClone",
+        "options": [
+          {
+            "value": "mp3",
+            "label": "mp3"
+          },
+          {
+            "value": "wav",
+            "label": "wav"
+          },
+          {
+            "value": "m4a",
+            "label": "m4a"
+          },
+          {
+            "value": "ogg",
+            "label": "ogg"
+          }
+        ]
+      },
+      "tts.voiceClone.languages": {
+        "label": "复刻语种",
+        "control": "chips",
+        "group": "tts.voice",
+        "dependsOn": "tts.voiceClone"
+      },
+      "tts.voiceClone.enablePreprocess": {
+        "label": "支持预处理",
+        "control": "switch",
+        "group": "tts.voice",
+        "dependsOn": "tts.voiceClone",
+        "help": "开 = 复刻时允许对参考音频做降噪/切分等预处理。"
+      },
+      "tts.voiceClone.enableVolumeNormalization": {
+        "label": "支持音量归一化",
+        "control": "switch",
+        "group": "tts.voice",
+        "dependsOn": "tts.voiceClone",
+        "help": "开 = 复刻时允许对参考音频做音量归一化。"
+      },
+      "tts.voiceClone.update": {
+        "label": "支持更新参考音频",
+        "control": "switch",
+        "group": "tts.voice",
+        "dependsOn": "tts.voiceClone",
+        "help": "开 = 已复刻音色可替换参考音频。"
+      },
+      "asr.languages": {
+        "label": "支持语种",
+        "control": "chips",
+        "group": "asr",
+        "help": "不勾 = 不声明语种选项。"
+      },
+      "asr.formats": {
+        "label": "音频格式",
+        "control": "chips",
+        "group": "asr",
+        "options": [
+          {
+            "value": "mp3",
+            "label": "mp3"
+          },
+          {
+            "value": "wav",
+            "label": "wav"
+          },
+          {
+            "value": "m4a",
+            "label": "m4a"
+          },
+          {
+            "value": "ogg",
+            "label": "ogg"
+          },
+          {
+            "value": "webm",
+            "label": "webm"
+          },
+          {
+            "value": "flac",
+            "label": "flac"
+          }
+        ],
+        "help": "允许上传的音频格式；不勾 = 不声明。"
+      },
+      "asr.maxAudioSeconds": {
+        "label": "最大音频时长",
+        "control": "number",
+        "group": "asr",
+        "min": 0,
+        "max": 36000,
+        "help": "单位秒；0 = 不限制。"
+      },
+      "asr.maxFileBytes": {
+        "label": "最大文件大小",
+        "control": "number",
+        "group": "asr",
+        "min": 0,
+        "max": 2147483648,
+        "help": "单位字节；0 = 不限制。"
+      },
+      "asr.responseFormats": {
+        "label": "响应格式",
+        "control": "chips",
+        "group": "asr",
+        "options": [
+          {
+            "value": "json",
+            "label": "json"
+          },
+          {
+            "value": "text",
+            "label": "text"
+          },
+          {
+            "value": "verbose_json",
+            "label": "verbose_json"
+          },
+          {
+            "value": "srt",
+            "label": "srt"
+          },
+          {
+            "value": "vtt",
+            "label": "vtt"
+          }
+        ],
+        "help": "必须包含 json。"
+      },
+      "asr.timestampGranularities": {
+        "label": "时间戳粒度",
+        "control": "chips",
+        "group": "asr",
+        "options": [
+          {
+            "value": "segment",
+            "label": "分句"
+          },
+          {
+            "value": "word",
+            "label": "逐词"
+          }
+        ],
+        "help": "不勾 = 不支持时间戳粒度选择。"
+      },
+      "asr.speakerDiarization": {
+        "label": "说话人分离",
+        "control": "switch",
+        "group": "asr",
+        "help": "开 = 支持区分不同说话人。"
+      },
+      "asr.vocabulary": {
+        "label": "热词",
+        "control": "switch",
+        "group": "asr",
+        "help": "开 = 支持热词/词表提升专有名词识别率。"
+      },
+      "asr.keepDialect": {
+        "label": "保留方言",
+        "control": "switch",
+        "group": "asr",
+        "help": "开 = 支持保留方言原词输出。"
+      },
+      "asr.translate": {
+        "label": "语音翻译",
+        "control": "switch",
+        "group": "asr",
+        "help": "开 = 额外声明 /v1/audio/translations 翻译操作。"
+      },
+      "asr.maxLanguageHints": {
+        "label": "语种提示上限",
+        "control": "number",
+        "group": "asr",
+        "min": 0,
+        "max": 20,
+        "help": "一次请求最多可带的语种提示数；0 = 不限制。"
+      },
+      "asr.audioUrl": {
+        "label": "支持音频 URL",
+        "control": "switch",
+        "group": "asr",
+        "help": "开 = 允许通过 audio 字段传公网音频地址。"
       },
       "music.generate": {
         "label": "可作曲",
@@ -2501,7 +2928,10 @@
           },
           "default": "",
           "required": true,
-          "order": 10
+          "order": 10,
+          "appliesTo": [
+            "audio.speech"
+          ]
         },
         {
           "key": "voice",
@@ -2514,7 +2944,10 @@
           },
           "default": "",
           "optionsFrom": "adapter.options.voices",
-          "order": 20
+          "order": 20,
+          "appliesTo": [
+            "audio.speech"
+          ]
         },
         {
           "key": "format",
@@ -2527,7 +2960,11 @@
           },
           "default": "mp3",
           "optionsFrom": "tts.formats",
-          "order": 30
+          "order": 30,
+          "appliesTo": [
+            "audio.speech",
+            "audio.voice.design"
+          ]
         },
         {
           "key": "speed",
@@ -2542,7 +2979,413 @@
           "min": 0.5,
           "max": 2,
           "step": 0.1,
-          "order": 40
+          "order": 40,
+          "appliesTo": [
+            "audio.speech"
+          ]
+        },
+        {
+          "key": "sample_rate",
+          "label": "采样率",
+          "control": "select",
+          "type": "integer",
+          "target": {
+            "in": "body",
+            "name": "sample_rate"
+          },
+          "optionsFrom": "tts.sampleRates",
+          "order": 50,
+          "appliesTo": [
+            "audio.speech",
+            "audio.voice.design"
+          ]
+        },
+        {
+          "key": "pitch",
+          "label": "音高",
+          "control": "slider",
+          "type": "number",
+          "target": {
+            "in": "body",
+            "name": "pitch"
+          },
+          "min": 0.5,
+          "max": 2,
+          "step": 0.1,
+          "order": 60,
+          "appliesTo": [
+            "audio.speech"
+          ]
+        },
+        {
+          "key": "volume",
+          "label": "音量",
+          "control": "slider",
+          "type": "number",
+          "target": {
+            "in": "body",
+            "name": "volume"
+          },
+          "min": 0,
+          "max": 100,
+          "step": 1,
+          "order": 70,
+          "appliesTo": [
+            "audio.speech"
+          ]
+        },
+        {
+          "key": "instruction",
+          "label": "风格指令",
+          "control": "textarea",
+          "type": "string",
+          "target": {
+            "in": "body",
+            "name": "instruction"
+          },
+          "order": 80,
+          "appliesTo": [
+            "audio.speech"
+          ]
+        },
+        {
+          "key": "language",
+          "label": "语种",
+          "control": "select",
+          "type": "string",
+          "target": {
+            "in": "body",
+            "name": "language"
+          },
+          "order": 90,
+          "appliesTo": [
+            "audio.speech",
+            "audio.voice.design",
+            "audio.voice.clone"
+          ]
+        },
+        {
+          "key": "ssml",
+          "label": "SSML",
+          "control": "switch",
+          "type": "boolean",
+          "target": {
+            "in": "body",
+            "name": "ssml"
+          },
+          "order": 100,
+          "appliesTo": [
+            "audio.speech"
+          ]
+        },
+        {
+          "key": "name",
+          "label": "音色名称",
+          "control": "text",
+          "type": "string",
+          "target": {
+            "in": "body",
+            "name": "name"
+          },
+          "order": 110,
+          "appliesTo": [
+            "audio.voice.design",
+            "audio.voice.clone"
+          ]
+        },
+        {
+          "key": "prompt",
+          "label": "音色描述",
+          "control": "textarea",
+          "type": "string",
+          "target": {
+            "in": "body",
+            "name": "prompt"
+          },
+          "required": true,
+          "order": 120,
+          "appliesTo": [
+            "audio.voice.design"
+          ]
+        },
+        {
+          "key": "preview_text",
+          "label": "试听文本",
+          "control": "textarea",
+          "type": "string",
+          "target": {
+            "in": "body",
+            "name": "preview_text"
+          },
+          "order": 130,
+          "appliesTo": [
+            "audio.voice.design"
+          ]
+        },
+        {
+          "key": "audio",
+          "label": "参考音频",
+          "control": "text",
+          "type": "string",
+          "format": "audio_url",
+          "target": {
+            "in": "body",
+            "name": "audio"
+          },
+          "required": true,
+          "order": 140,
+          "appliesTo": [
+            "audio.voice.clone"
+          ]
+        },
+        {
+          "key": "max_prompt_audio_length",
+          "label": "参考音频使用时长",
+          "control": "number",
+          "type": "number",
+          "target": {
+            "in": "body",
+            "name": "max_prompt_audio_length"
+          },
+          "order": 150,
+          "appliesTo": [
+            "audio.voice.clone"
+          ]
+        },
+        {
+          "key": "enable_preprocess",
+          "label": "预处理",
+          "control": "switch",
+          "type": "boolean",
+          "target": {
+            "in": "body",
+            "name": "enable_preprocess"
+          },
+          "order": 160,
+          "appliesTo": [
+            "audio.voice.clone"
+          ]
+        },
+        {
+          "key": "enable_volume_normalization",
+          "label": "音量归一化",
+          "control": "switch",
+          "type": "boolean",
+          "target": {
+            "in": "body",
+            "name": "enable_volume_normalization"
+          },
+          "order": 170,
+          "appliesTo": [
+            "audio.voice.clone"
+          ]
+        }
+      ]
+    },
+    "asr": {
+      "features": [],
+      "operations": [
+        "audio.transcriptions"
+      ],
+      "mode": "sync",
+      "optionDefaults": {
+        "formats": [
+          "mp3",
+          "wav",
+          "m4a",
+          "ogg",
+          "webm",
+          "flac"
+        ],
+        "responseFormats": [
+          "json",
+          "text",
+          "verbose_json"
+        ]
+      },
+      "params": [
+        {
+          "key": "file",
+          "label": "音频文件",
+          "control": "file",
+          "type": "file",
+          "format": "audio_url",
+          "target": {
+            "in": "form",
+            "name": "file",
+            "encoding": "multipart"
+          },
+          "required": true,
+          "order": 10,
+          "appliesTo": [
+            "audio.transcriptions",
+            "audio.translations"
+          ]
+        },
+        {
+          "key": "audio",
+          "label": "音频地址",
+          "control": "text",
+          "type": "string",
+          "format": "audio_url",
+          "target": {
+            "in": "form",
+            "name": "audio"
+          },
+          "order": 20,
+          "appliesTo": [
+            "audio.transcriptions"
+          ]
+        },
+        {
+          "key": "language",
+          "label": "语种",
+          "control": "select",
+          "type": "string",
+          "target": {
+            "in": "form",
+            "name": "language"
+          },
+          "order": 30,
+          "appliesTo": [
+            "audio.transcriptions"
+          ]
+        },
+        {
+          "key": "language_hints",
+          "label": "语种提示",
+          "control": "chips",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "target": {
+            "in": "form",
+            "name": "language_hints"
+          },
+          "order": 40,
+          "appliesTo": [
+            "audio.transcriptions"
+          ]
+        },
+        {
+          "key": "prompt",
+          "label": "提示词",
+          "control": "textarea",
+          "type": "string",
+          "target": {
+            "in": "form",
+            "name": "prompt"
+          },
+          "order": 50,
+          "appliesTo": [
+            "audio.transcriptions",
+            "audio.translations"
+          ]
+        },
+        {
+          "key": "response_format",
+          "label": "结果格式",
+          "control": "select",
+          "type": "string",
+          "target": {
+            "in": "form",
+            "name": "response_format"
+          },
+          "default": "json",
+          "optionsFrom": "asr.responseFormats",
+          "order": 60,
+          "appliesTo": [
+            "audio.transcriptions",
+            "audio.translations"
+          ]
+        },
+        {
+          "key": "timestamp_granularities",
+          "label": "时间戳粒度",
+          "control": "chips",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "target": {
+            "in": "form",
+            "name": "timestamp_granularities"
+          },
+          "order": 70,
+          "appliesTo": [
+            "audio.transcriptions"
+          ]
+        },
+        {
+          "key": "sample_rate",
+          "label": "采样率",
+          "control": "number",
+          "type": "integer",
+          "target": {
+            "in": "form",
+            "name": "sample_rate"
+          },
+          "order": 80,
+          "appliesTo": [
+            "audio.transcriptions"
+          ]
+        },
+        {
+          "key": "hotwords",
+          "label": "热词",
+          "control": "json",
+          "type": "object",
+          "target": {
+            "in": "form",
+            "name": "hotwords"
+          },
+          "order": 90,
+          "appliesTo": [
+            "audio.transcriptions"
+          ]
+        },
+        {
+          "key": "vocabulary_id",
+          "label": "热词表 ID",
+          "control": "text",
+          "type": "string",
+          "target": {
+            "in": "form",
+            "name": "vocabulary_id"
+          },
+          "order": 100,
+          "appliesTo": [
+            "audio.transcriptions"
+          ]
+        },
+        {
+          "key": "keep_dialect",
+          "label": "保留方言",
+          "control": "switch",
+          "type": "boolean",
+          "target": {
+            "in": "form",
+            "name": "keep_dialect"
+          },
+          "order": 110,
+          "appliesTo": [
+            "audio.transcriptions"
+          ]
+        },
+        {
+          "key": "speaker_diarization",
+          "label": "说话人分离",
+          "control": "switch",
+          "type": "boolean",
+          "target": {
+            "in": "form",
+            "name": "speaker_diarization"
+          },
+          "order": 120,
+          "appliesTo": [
+            "audio.transcriptions"
+          ]
         }
       ]
     },
@@ -2630,5 +3473,431 @@
         }
       ]
     }
-  }
+  },
+  "languages": [
+    {
+      "value": "zh",
+      "label": "中文（普通话）"
+    },
+    {
+      "value": "en",
+      "label": "英语"
+    },
+    {
+      "value": "ja",
+      "label": "日语"
+    },
+    {
+      "value": "ko",
+      "label": "韩语"
+    },
+    {
+      "value": "fr",
+      "label": "法语"
+    },
+    {
+      "value": "de",
+      "label": "德语"
+    },
+    {
+      "value": "es",
+      "label": "西班牙语"
+    },
+    {
+      "value": "pt",
+      "label": "葡萄牙语"
+    },
+    {
+      "value": "ru",
+      "label": "俄语"
+    },
+    {
+      "value": "it",
+      "label": "意大利语"
+    },
+    {
+      "value": "ar",
+      "label": "阿拉伯语"
+    },
+    {
+      "value": "hi",
+      "label": "印地语"
+    },
+    {
+      "value": "th",
+      "label": "泰语"
+    },
+    {
+      "value": "vi",
+      "label": "越南语"
+    },
+    {
+      "value": "id",
+      "label": "印尼语"
+    },
+    {
+      "value": "ms",
+      "label": "马来语"
+    },
+    {
+      "value": "fil",
+      "label": "菲律宾语"
+    },
+    {
+      "value": "tl",
+      "label": "菲律宾语（他加禄语）"
+    },
+    {
+      "value": "nl",
+      "label": "荷兰语"
+    },
+    {
+      "value": "sv",
+      "label": "瑞典语"
+    },
+    {
+      "value": "da",
+      "label": "丹麦语"
+    },
+    {
+      "value": "no",
+      "label": "挪威语"
+    },
+    {
+      "value": "nn",
+      "label": "挪威语"
+    },
+    {
+      "value": "fi",
+      "label": "芬兰语"
+    },
+    {
+      "value": "pl",
+      "label": "波兰语"
+    },
+    {
+      "value": "cs",
+      "label": "捷克语"
+    },
+    {
+      "value": "sk",
+      "label": "斯洛伐克语"
+    },
+    {
+      "value": "hu",
+      "label": "匈牙利语"
+    },
+    {
+      "value": "ro",
+      "label": "罗马尼亚语"
+    },
+    {
+      "value": "bg",
+      "label": "保加利亚语"
+    },
+    {
+      "value": "hr",
+      "label": "克罗地亚语"
+    },
+    {
+      "value": "el",
+      "label": "希腊语"
+    },
+    {
+      "value": "he",
+      "label": "希伯来语"
+    },
+    {
+      "value": "tr",
+      "label": "土耳其语"
+    },
+    {
+      "value": "uk",
+      "label": "乌克兰语"
+    },
+    {
+      "value": "ur",
+      "label": "乌尔都语"
+    },
+    {
+      "value": "fa",
+      "label": "波斯语"
+    },
+    {
+      "value": "is",
+      "label": "冰岛语"
+    },
+    {
+      "value": "lt",
+      "label": "立陶宛语"
+    },
+    {
+      "value": "lv",
+      "label": "拉脱维亚语"
+    },
+    {
+      "value": "et",
+      "label": "爱沙尼亚语"
+    },
+    {
+      "value": "sl",
+      "label": "斯洛文尼亚语"
+    },
+    {
+      "value": "sq",
+      "label": "阿尔巴尼亚语"
+    },
+    {
+      "value": "sr",
+      "label": "塞尔维亚语"
+    },
+    {
+      "value": "ca",
+      "label": "加泰罗尼亚语"
+    },
+    {
+      "value": "eu",
+      "label": "巴斯克语"
+    },
+    {
+      "value": "gl",
+      "label": "加利西亚语"
+    },
+    {
+      "value": "az",
+      "label": "阿塞拜疆语"
+    },
+    {
+      "value": "ka",
+      "label": "格鲁吉亚语"
+    },
+    {
+      "value": "hy",
+      "label": "亚美尼亚语"
+    },
+    {
+      "value": "kk",
+      "label": "哈萨克语"
+    },
+    {
+      "value": "mn",
+      "label": "蒙古语"
+    },
+    {
+      "value": "my",
+      "label": "缅甸语"
+    },
+    {
+      "value": "km",
+      "label": "高棉语"
+    },
+    {
+      "value": "lo",
+      "label": "老挝语"
+    },
+    {
+      "value": "ne",
+      "label": "尼泊尔语"
+    },
+    {
+      "value": "si",
+      "label": "僧伽罗语"
+    },
+    {
+      "value": "ta",
+      "label": "泰米尔语"
+    },
+    {
+      "value": "te",
+      "label": "泰卢固语"
+    },
+    {
+      "value": "ml",
+      "label": "马拉雅拉姆语"
+    },
+    {
+      "value": "mr",
+      "label": "马拉地语"
+    },
+    {
+      "value": "or",
+      "label": "奥里亚语"
+    },
+    {
+      "value": "as",
+      "label": "阿萨姆语"
+    },
+    {
+      "value": "dv",
+      "label": "迪维希语"
+    },
+    {
+      "value": "ky",
+      "label": "吉尔吉斯语"
+    },
+    {
+      "value": "ba",
+      "label": "巴什基尔语"
+    },
+    {
+      "value": "be",
+      "label": "白俄罗斯语"
+    },
+    {
+      "value": "tt",
+      "label": "鞑靼语"
+    },
+    {
+      "value": "ia",
+      "label": "国际语"
+    },
+    {
+      "value": "mhr",
+      "label": "草原马里语"
+    },
+    {
+      "value": "tok",
+      "label": "道本语"
+    },
+    {
+      "value": "kmr",
+      "label": "北库尔德语"
+    },
+    {
+      "value": "tig",
+      "label": "提格雷语"
+    },
+    {
+      "value": "fy",
+      "label": "西弗里西亚语"
+    },
+    {
+      "value": "sw",
+      "label": "斯瓦希里语"
+    },
+    {
+      "value": "af",
+      "label": "南非荷兰语"
+    },
+    {
+      "value": "la",
+      "label": "拉丁语"
+    },
+    {
+      "value": "mt",
+      "label": "马耳他语"
+    },
+    {
+      "value": "ceb",
+      "label": "宿务语"
+    },
+    {
+      "value": "bs",
+      "label": "波斯尼亚语"
+    },
+    {
+      "value": "lb",
+      "label": "卢森堡语"
+    },
+    {
+      "value": "crs",
+      "label": "塞舌尔克里奥尔语"
+    },
+    {
+      "value": "zh-yue",
+      "label": "广东话"
+    },
+    {
+      "value": "zh-ne",
+      "label": "东北话"
+    },
+    {
+      "value": "zh-gs",
+      "label": "甘肃话"
+    },
+    {
+      "value": "zh-gz",
+      "label": "贵州话"
+    },
+    {
+      "value": "zh-ha",
+      "label": "河南话"
+    },
+    {
+      "value": "zh-he",
+      "label": "河北话"
+    },
+    {
+      "value": "zh-hb",
+      "label": "湖北话"
+    },
+    {
+      "value": "zh-hn",
+      "label": "湖南话"
+    },
+    {
+      "value": "zh-nx",
+      "label": "宁夏话"
+    },
+    {
+      "value": "zh-sx",
+      "label": "陕西话"
+    },
+    {
+      "value": "zh-shan",
+      "label": "山西话"
+    },
+    {
+      "value": "zh-sd",
+      "label": "山东话"
+    },
+    {
+      "value": "zh-qd",
+      "label": "青岛话"
+    },
+    {
+      "value": "zh-sc",
+      "label": "四川话"
+    },
+    {
+      "value": "zh-cq",
+      "label": "重庆话"
+    },
+    {
+      "value": "zh-yn",
+      "label": "云南话"
+    },
+    {
+      "value": "zh-jx",
+      "label": "江西话"
+    },
+    {
+      "value": "zh-zj",
+      "label": "浙江话"
+    },
+    {
+      "value": "zh-nb",
+      "label": "宁波话"
+    },
+    {
+      "value": "zh-sh",
+      "label": "上海话"
+    },
+    {
+      "value": "yue",
+      "label": "粤语"
+    },
+    {
+      "value": "other",
+      "label": "其他语种"
+    },
+    {
+      "value": "es-MX",
+      "label": "墨西哥西班牙语"
+    },
+    {
+      "value": "pt-BR",
+      "label": "巴西葡萄牙语"
+    }
+  ]
 }

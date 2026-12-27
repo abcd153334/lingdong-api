@@ -110,3 +110,38 @@ func TestReasoningLevelLabels(t *testing.T) {
 		t.Fatalf("level labels drift from catalog: %v", labels)
 	}
 }
+
+func TestLanguageCatalog(t *testing.T) {
+	options := LanguageOptions()
+	if len(options) < 100 {
+		t.Fatalf("languages = %d, want >=100", len(options))
+	}
+	seen := map[string]bool{}
+	for _, option := range options {
+		if option.Value == "" || option.Label == "" {
+			t.Fatalf("invalid language option: %+v", option)
+		}
+		if seen[option.Value] {
+			t.Fatalf("duplicate language code: %s", option.Value)
+		}
+		seen[option.Value] = true
+	}
+	for code, want := range map[string]string{
+		"zh":     "中文（普通话）",
+		"zh-yue": "广东话",
+		"fil":    "菲律宾语",
+		"kmr":    "北库尔德语",
+		"tok":    "道本语",
+		"yue":    "粤语",
+	} {
+		if got := LanguageLabel(code); got != want {
+			t.Fatalf("LanguageLabel(%s) = %q, want %q", code, got, want)
+		}
+	}
+	if got := LanguageLabel("unknown-code"); got != "" {
+		t.Fatalf("unknown code label = %q, want empty", got)
+	}
+	if len(Catalog().Languages) != len(options) {
+		t.Fatalf("Catalog().Languages = %d, want %d", len(Catalog().Languages), len(options))
+	}
+}

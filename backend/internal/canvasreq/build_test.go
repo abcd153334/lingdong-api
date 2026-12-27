@@ -128,3 +128,27 @@ func TestBuildBodyNormalizesTypedStringSlices(t *testing.T) {
 		t.Fatalf("string param should take first element, got %#v", body["size"])
 	}
 }
+
+func TestBuildBodyRejectsDroppedVideoRefs(t *testing.T) {
+	model := modelcontract.ModelElement{
+		Model:      "v-1",
+		Operations: []modelcontract.OperationElement{{Shape: modelcontract.VideoSubmit}},
+		Params: []modelcontract.ParamElement{
+			{Key: "prompt", Label: "提示词", Type: modelcontract.ParamTypeString,
+				Target: modelcontract.Target{In: modelcontract.Body, Name: "prompt"}},
+		},
+	}
+	if _, _, err := BuildBody(model, modelcontract.VideoSubmit, map[string]any{
+		"prompt":          "p",
+		"reference_audios": []string{"https://cdn/a.mp3"},
+	}); err == nil {
+		t.Fatal("未声明的非空 reference_audios 应报错，不得静默丢弃")
+	}
+	if _, _, err := BuildBody(model, modelcontract.VideoSubmit, map[string]any{
+		"prompt":          "p",
+		"reference_audios": []string{},
+		"generate_audio":  false,
+	}); err != nil {
+		t.Fatalf("空参考素材不应误报：%v", err)
+	}
+}

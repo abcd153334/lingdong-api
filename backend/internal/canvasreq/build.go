@@ -87,6 +87,24 @@ func BuildBody(model modelcontract.ModelElement, shape modelcontract.ShapeID, va
 	if !supportsShape(model, shape) {
 		return nil, nil, fmt.Errorf("模型 %s 不支持操作 %s", model.Model, shape)
 	}
+	if shape == modelcontract.VideoSubmit {
+		declaredForShape := make(map[string]struct{}, len(model.Params))
+		for _, param := range model.Params {
+			if param.AppliesTo != nil && !containsShape(param.AppliesTo, shape) {
+				continue
+			}
+			declaredForShape[param.Key] = struct{}{}
+		}
+		for _, key := range guardedVideoKeys {
+			if _, ok := declaredForShape[key]; ok {
+				continue
+			}
+			if !nonEmptyContractValue(values[key]) {
+				continue
+			}
+			return nil, nil, fmt.Errorf("模型 %s 的契约未声明参数「%s」，无法下发该参考素材；请更新契约或移除该输入", model.Model, key)
+		}
+	}
 	body = make(map[string]any, len(model.Params)+1)
 	query = make(map[string]string, 2)
 
@@ -118,6 +136,32 @@ func BuildBody(model modelcontract.ModelElement, shape modelcontract.ShapeID, va
 	}
 	body["model"] = model.Model
 	return body, query, nil
+}
+
+// guardedVideoKeys 是非空时必须由契约声明、不得静默丢弃的视频参考素材字段（与 TS buildContractBody 同口径）。
+var guardedVideoKeys = []string{
+	"reference_audios",
+	"reference_videos",
+	"reference_images",
+	"first_frame",
+	"last_frame",
+	"generate_audio",
+}
+
+func nonEmptyContractValue(value any) bool {
+	switch v := value.(type) {
+	case nil:
+		return false
+	case string:
+		return strings.TrimSpace(v) != ""
+	case bool:
+		return v
+	}
+	rv := reflect.ValueOf(value)
+	if rv.Kind() == reflect.Slice || rv.Kind() == reflect.Array {
+		return rv.Len() > 0
+	}
+	return true
 }
 
 // imageMaskFieldOf 读取模型能力配置的蒙版字段（缺省回唯一默认值）。

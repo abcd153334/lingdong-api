@@ -104,6 +104,7 @@ type BillingVideo struct {
 }
 
 type Capabilities struct {
+	ASR *ASR `json:"asr,omitempty"`
 	// 仅图片有意义：是否允许同一 shape 用 async:true 转任务。
 	Async           *bool                        `json:"async,omitempty"`
 	Features        []Feature                    `json:"features"`
@@ -117,23 +118,38 @@ type Capabilities struct {
 	Video           *CapabilitiesVideo           `json:"video,omitempty"`
 }
 
+type ASR struct {
+	AudioURL               *bool           `json:"audioUrl,omitempty"`
+	Formats                []FormatElement `json:"formats,omitempty"`
+	KeepDialect            *bool           `json:"keepDialect,omitempty"`
+	Languages              []FormatElement `json:"languages,omitempty"`
+	MaxAudioSeconds        *int64          `json:"maxAudioSeconds,omitempty"`
+	MaxFileBytes           *int64          `json:"maxFileBytes,omitempty"`
+	MaxLanguageHints       *int64          `json:"maxLanguageHints,omitempty"`
+	ResponseFormats        []FormatElement `json:"responseFormats"`
+	SpeakerDiarization     *bool           `json:"speakerDiarization,omitempty"`
+	TimestampGranularities []FormatElement `json:"timestampGranularities,omitempty"`
+	Translate              *bool           `json:"translate,omitempty"`
+	Vocabulary             *bool           `json:"vocabulary,omitempty"`
+}
+
+type FormatElement struct {
+	Deprecated *bool   `json:"deprecated,omitempty"`
+	Enabled    *bool   `json:"enabled,omitempty"`
+	Label      *string `json:"label,omitempty"`
+	Value      string  `json:"value"`
+}
+
 type CapabilitiesImage struct {
-	Aspects    []AspectElement `json:"aspects"`
+	Aspects    []FormatElement `json:"aspects"`
 	Counts     []int64         `json:"counts"`
 	Edit       bool            `json:"edit"`
 	EditRegion *bool           `json:"editRegion,omitempty"`
 	// 透明蒙版在请求体中的字段名（唯一真相源）；留空按默认 mask，可由管理台按模型配置。
 	MaskField string                       `json:"maskField"`
 	Pixels    map[string]map[string]string `json:"pixels"`
-	Qualities []AspectElement              `json:"qualities,omitempty"`
-	Tiers     []AspectElement              `json:"tiers"`
-}
-
-type AspectElement struct {
-	Deprecated *bool   `json:"deprecated,omitempty"`
-	Enabled    *bool   `json:"enabled,omitempty"`
-	Label      *string `json:"label,omitempty"`
-	Value      string  `json:"value"`
+	Qualities []FormatElement              `json:"qualities,omitempty"`
+	Tiers     []FormatElement              `json:"tiers"`
 }
 
 type CapabilitiesLlm struct {
@@ -173,24 +189,81 @@ type ReferenceImages struct {
 }
 
 type TTS struct {
-	EmotionModes []AspectElement `json:"emotionModes,omitempty"`
-	Formats      []AspectElement `json:"formats"`
-	SpeedRange   *SpeedRange     `json:"speedRange,omitempty"`
-	Voices       []AspectElement `json:"voices"`
+	EmotionModes        []FormatElement `json:"emotionModes,omitempty"`
+	Formats             []FormatElement `json:"formats"`
+	Instruction         *bool           `json:"instruction,omitempty"`
+	InstructionMaxChars *int64          `json:"instructionMaxChars,omitempty"`
+	Languages           []FormatElement `json:"languages,omitempty"`
+	PitchRange          *PitchRange     `json:"pitchRange,omitempty"`
+	SampleRates         []FormatElement `json:"sampleRates,omitempty"`
+	SpeedRange          *PitchRange     `json:"speedRange,omitempty"`
+	Ssml                *bool           `json:"ssml,omitempty"`
+	VoiceClone          *VoiceClone     `json:"voiceClone,omitempty"`
+	VoiceDesign         *VoiceDesign    `json:"voiceDesign,omitempty"`
+	Voices              []VoiceElement  `json:"voices"`
+	VolumeRange         *PitchRange     `json:"volumeRange,omitempty"`
 }
 
-type SpeedRange struct {
+type PitchRange struct {
 	Max float64 `json:"max"`
 	Min float64 `json:"min"`
 }
 
+type VoiceClone struct {
+	AudioFormats              []FormatElement `json:"audioFormats,omitempty"`
+	Enabled                   bool            `json:"enabled"`
+	EnablePreprocess          *bool           `json:"enablePreprocess,omitempty"`
+	EnableVolumeNormalization *bool           `json:"enableVolumeNormalization,omitempty"`
+	Languages                 []FormatElement `json:"languages,omitempty"`
+	MaxAudioBytes             *int64          `json:"maxAudioBytes,omitempty"`
+	MaxAudioSeconds           *float64        `json:"maxAudioSeconds,omitempty"`
+	MinAudioSeconds           *float64        `json:"minAudioSeconds,omitempty"`
+	Update                    *bool           `json:"update,omitempty"`
+}
+
+type VoiceDesign struct {
+	Enabled         bool            `json:"enabled"`
+	Languages       []FormatElement `json:"languages,omitempty"`
+	MaxPreviewChars *int64          `json:"maxPreviewChars,omitempty"`
+	MaxPromptChars  *int64          `json:"maxPromptChars,omitempty"`
+	MinPreviewChars *int64          `json:"minPreviewChars,omitempty"`
+	PreviewFormats  []FormatElement `json:"previewFormats,omitempty"`
+	SampleRates     []FormatElement `json:"sampleRates,omitempty"`
+}
+
+type VoiceElement struct {
+	Age         *int64          `json:"age,omitempty"`
+	Category    *string         `json:"category,omitempty"`
+	Description *string         `json:"description,omitempty"`
+	Features    *Features       `json:"features,omitempty"`
+	Gender      *Gender         `json:"gender,omitempty"`
+	Label       *string         `json:"label,omitempty"`
+	Languages   []FormatElement `json:"languages,omitempty"`
+	Previews    []Preview       `json:"previews,omitempty"`
+	Scenes      []string        `json:"scenes,omitempty"`
+	Source      *Source         `json:"source,omitempty"`
+	Traits      []string        `json:"traits,omitempty"`
+	Value       string          `json:"value"`
+}
+
+type Features struct {
+	Instruction *bool `json:"instruction,omitempty"`
+	Ssml        *bool `json:"ssml,omitempty"`
+	Timestamp   *bool `json:"timestamp,omitempty"`
+}
+
+type Preview struct {
+	Label *string `json:"label,omitempty"`
+	URL   string  `json:"url"`
+}
+
 type CapabilitiesVideo struct {
-	Aspects         []AspectElement        `json:"aspects"`
+	Aspects         []FormatElement        `json:"aspects"`
 	Audio           bool                   `json:"audio"`
 	DurationGroups  []DurationGroupElement `json:"durationGroups"`
 	FirstLastFrame  *bool                  `json:"firstLastFrame,omitempty"`
 	ReferencePolicy *ReferencePolicy       `json:"referencePolicy,omitempty"`
-	Resolutions     []AspectElement        `json:"resolutions"`
+	Resolutions     []FormatElement        `json:"resolutions"`
 }
 
 type DurationGroupElement struct {
@@ -378,9 +451,26 @@ const (
 	Xhigh   ReasoningLevel = "xhigh"
 )
 
+type Gender string
+
+const (
+	Child   Gender = "child"
+	Female  Gender = "female"
+	Male    Gender = "male"
+	Unknown Gender = "unknown"
+)
+
+type Source string
+
+const (
+	Base   Source = "base"
+	System Source = "system"
+)
+
 type ModelCapability string
 
 const (
+	ModelCapabilityASR   ModelCapability = "asr"
 	ModelCapabilityImage ModelCapability = "image"
 	ModelCapabilityLlm   ModelCapability = "llm"
 	ModelCapabilityMusic ModelCapability = "music"
@@ -391,15 +481,19 @@ const (
 type ShapeID string
 
 const (
-	AudioSpeech     ShapeID = "audio.speech"
-	ChatCompletions ShapeID = "chat.completions"
-	FilesUpload     ShapeID = "files.upload"
-	ImageEdit       ShapeID = "image.edit"
-	ImageGenerate   ShapeID = "image.generate"
-	ImageVariation  ShapeID = "image.variation"
-	LyricsGenerate  ShapeID = "lyrics.generate"
-	MusicGenerate   ShapeID = "music.generate"
-	VideoSubmit     ShapeID = "video.submit"
+	AudioSpeech         ShapeID = "audio.speech"
+	AudioTranscriptions ShapeID = "audio.transcriptions"
+	AudioTranslations   ShapeID = "audio.translations"
+	AudioVoiceClone     ShapeID = "audio.voice.clone"
+	AudioVoiceDesign    ShapeID = "audio.voice.design"
+	ChatCompletions     ShapeID = "chat.completions"
+	FilesUpload         ShapeID = "files.upload"
+	ImageEdit           ShapeID = "image.edit"
+	ImageGenerate       ShapeID = "image.generate"
+	ImageVariation      ShapeID = "image.variation"
+	LyricsGenerate      ShapeID = "lyrics.generate"
+	MusicGenerate       ShapeID = "music.generate"
+	VideoSubmit         ShapeID = "video.submit"
 )
 
 type Control string
@@ -488,6 +582,7 @@ const (
 type ShapeCapability string
 
 const (
+	ShapeCapabilityASR   ShapeCapability = "asr"
 	ShapeCapabilityFile  ShapeCapability = "file"
 	ShapeCapabilityImage ShapeCapability = "image"
 	ShapeCapabilityLlm   ShapeCapability = "llm"

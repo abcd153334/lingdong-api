@@ -102,6 +102,7 @@ function fixture(): AdminConfigValues {
       chat: "gpt-4o",
       image: "",
       audio: "",
+      asr: "",
       video: "",
       music: "",
       embedding: "",

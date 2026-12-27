@@ -11,10 +11,21 @@ import (
 	"lingdong-api/internal/service/contract"
 )
 
+// NormalizeRuleKind 让 rules.Kind 始终与模型 modality 推导出的 capability 一致。
+//
+// models.modality 是唯一真相源；rules.kind 只是供管理台选择能力面板与 ApplyCaps 使用的投影字段。
+// 历史配置可能缺失或写错 kind，读写边界统一经此归一，避免面板因 kind 为空而误判「模态不支持」。
+func NormalizeRuleKind(m model.Model, rules modelcap.Rules) modelcap.Rules {
+	if capability, ok := contract.CapabilityOf(m.Modality); ok {
+		rules.Kind = string(capability)
+	}
+	return rules
+}
+
 // SuggestRules 给出“首次配置”的建议值。管理员可任意修改；保存后不再使用。
 func SuggestRules(m model.Model, facts []BindingFacts) modelcap.Rules {
 	capability, _ := contract.CapabilityOf(m.Modality)
-	rules := modelcap.Rules{Kind: string(capability), Mode: "sync"}
+	rules := modelcap.Rules{Mode: "sync"}
 	template, _ := modelfield.Template(string(capability))
 
 	switch capability {
@@ -40,10 +51,12 @@ func SuggestRules(m model.Model, facts []BindingFacts) modelcap.Rules {
 		rules.Music = suggestMusic(facts)
 	case "tts":
 		rules.TTS = suggestTts(facts, template)
+	case "asr":
+		rules.ASR = suggestAsr(facts, template)
 	case "llm":
 		rules.LLM = suggestLlm(m, facts)
 	}
-	return rules
+	return NormalizeLanguageLabels(NormalizeRuleKind(m, rules))
 }
 
 // ApplyCaps 把种子期声明的 apidoc.Cap 覆盖到规则上。
@@ -221,7 +234,7 @@ func suggestTts(facts []BindingFacts, template modelfield.ModelTemplate) *modelc
 		formats = intersectStrings(formats, declared)
 	}
 	rules := &modelcap.TtsRules{
-		Voices:  suggestStringOptions(voices),
+		Voices:  suggestVoiceOptions(voices),
 		Formats: suggestStringOptions(formats),
 	}
 	if template.OptionDefaults.SpeedRange != nil {
@@ -234,6 +247,24 @@ func suggestTts(facts []BindingFacts, template modelfield.ModelTemplate) *modelc
 		rules.EmotionModes = suggestStringOptions(modes)
 	}
 	return rules
+}
+
+func suggestAsr(facts []BindingFacts, template modelfield.ModelTemplate) *modelcap.AsrRules {
+	formats := append([]string(nil), template.OptionDefaults.ResponseFormats...)
+	if len(formats) == 0 {
+		formats = []string{"json"}
+	}
+	if declared := fieldEnum(facts, "response_format"); len(declared) > 0 {
+		formats = intersectStrings(formats, declared)
+		if len(formats) == 0 {
+			formats = []string{"json"}
+		}
+	}
+	return &modelcap.AsrRules{
+		Languages:       suggestStringOptions(fieldEnum(facts, "language")),
+		Formats:         suggestStringOptions(template.OptionDefaults.Formats),
+		ResponseFormats: suggestStringOptions(formats),
+	}
 }
 
 func suggestLlm(m model.Model, facts []BindingFacts) *modelcap.LlmRules {
@@ -287,6 +318,16 @@ func suggestMusic(facts []BindingFacts) *modelcap.MusicRules {
 }
 
 /* ------------------------------ helpers ------------------------------ */
+
+func suggestVoiceOptions(values []string) []modelcap.VoiceOption {
+	out := make([]modelcap.VoiceOption, 0, len(values))
+	for _, value := range values {
+		if strings.TrimSpace(value) != "" {
+			out = append(out, modelcap.VoiceOption{Value: value})
+		}
+	}
+	return out
+}
 
 func suggestStringOptions(values []string) []modelcap.Option {
 	out := make([]modelcap.Option, 0, len(values))

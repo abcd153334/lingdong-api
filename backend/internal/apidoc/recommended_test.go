@@ -35,7 +35,7 @@ func TestRecommendedEndpoints(t *testing.T) {
 			if !ok {
 				t.Fatalf("模态 %s 预选了不在可声明闭集里的端点 %q", modality, k)
 			}
-			if m != modality {
+			if m != modality && !EndpointAllowsModelModality(k, modality) {
 				t.Fatalf("端点 %q 属于模态 %s，却被 %s 预选", k, m, modality)
 			}
 			found := false

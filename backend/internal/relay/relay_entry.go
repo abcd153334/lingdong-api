@@ -261,6 +261,39 @@ func relayRequestFlow(c *gin.Context, kind endpointKind, codec ingressCodec, noB
 		// multipart 的 head 不含 input；归一化后重新解析，供 specUsageOf 按字符估算。
 		_ = json.Unmarshal(wireBody, &head)
 	}
+	// 音频能力预检：按 model_capabilities.rules 在冻结前拦截参数错误与超限，
+	// 既保证错误码可分流，也避免把必然失败的请求发到上游消耗密钥限流配额。
+	if kind == kindAudioSpeech || kind == kindAudioTranscriptions || kind == kindAudioTranslations {
+		audioRules := loadAudioRules(head.Model)
+		if kind == kindAudioSpeech && audioIn != nil {
+			if def, bad := validateTTSSpeechRequest(audioRules, audioIn.fields); bad {
+				gateway.FailDef(c, def)
+				return
+			}
+		}
+		if kind == kindAudioTranscriptions || kind == kindAudioTranslations {
+			if def, bad := validateASRRequest(audioRules, body, contentType, &head); bad {
+				gateway.FailDef(c, def)
+				return
+			}
+		}
+	}
+	// 平台自定义音色解析：必须在冻结前完成（不存在/未就绪/模型不匹配都不该产生冻结）。
+	var platformVoice *VoiceRef
+	if kind == kindAudioSpeech && audioIn != nil {
+		if voiceName, ok := audioIn.fields["voice"].(string); ok && strings.TrimSpace(voiceName) != "" {
+			ref, verr := ResolvePlatformVoice(c.Request.Context(), u.ID, head.Model, voiceName)
+			if verr != nil {
+				if def, ok := errs.AsDef(verr); ok {
+					gateway.FailDef(c, def)
+				} else {
+					gateway.FailDef(c, errs.Internal)
+				}
+				return
+			}
+			platformVoice = ref
+		}
+	}
 
 	group := effectiveGroup(k, u)
 	snap := buildSnapshot(item, groupDiscount(cat, group))
@@ -293,6 +326,12 @@ func relayRequestFlow(c *gin.Context, kind endpointKind, codec ingressCodec, noB
 		}
 	}
 	specUsage := specUsageOf(kind, head, imageSize, imageMaxN(snap.SpecPrice), imageCapsOf(head.Model))
+	// ASR 按字节折算的时长是「上限」而非真实时长：超过模型 max_seconds 时按上限冻结，
+	// 不能拿上限去撞严格阈值把高码率但时长短的合法录音误拒（真实时长由音频头探测优先给出）。
+	if (kind == kindAudioTranscriptions || kind == kindAudioTranslations) && snap.SpecPrice.MaxSeconds != nil &&
+		*snap.SpecPrice.MaxSeconds > 0 && specUsage.AudioDurationSecs > *snap.SpecPrice.MaxSeconds {
+		specUsage.AudioDurationSecs = *snap.SpecPrice.MaxSeconds
+	}
 	// 注：这里以前有两道「能力闸门」（stream / layer_decomposition）。
 	// 产品决定「模型支持什么由用户与官方文档决定」后已删除：
 	// 不支持的组合由上游拒绝，平台只按实际交付结算（stream 回落整段 JSON 时
@@ -354,6 +393,23 @@ func relayRequestFlow(c *gin.Context, kind endpointKind, codec ingressCodec, noB
 		if len(candidates) == 0 {
 			gateway.FailDef(c, errs.EndpointUnsupported)
 			return
+		}
+	}
+	// 平台音色：强制路由到创建它的渠道/适配器/上游模型，不回退其他渠道。
+	if platformVoice != nil {
+		cand, cerr := SelectCandidateForVoice(head.Model, platformVoice)
+		if cerr != nil {
+			gateway.FailDef(c, errs.Internal)
+			return
+		}
+		if cand == nil {
+			gateway.FailDef(c, errs.VoiceUnavailable)
+			return
+		}
+		candidates = []Candidate{*cand}
+		if audioIn != nil {
+			audioIn.fields["voice"] = platformVoice.UpstreamVoiceID
+			wireBody = audioIn.jsonBody()
 		}
 	}
 

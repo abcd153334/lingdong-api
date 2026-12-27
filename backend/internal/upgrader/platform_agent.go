@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -312,6 +313,8 @@ func (a *agentPlatform) Prepare(ctx context.Context, job *model.ReleaseUpdateJob
 	if err := assertTag(job.TargetTag); err != nil {
 		return Stage{}, err
 	}
+	// 兜底清理非 current/previous/active-staged 的旧镜像/容器/旧更新文件，避免丢弃暂存后残留。
+	a.CleanupStale(ctx)
 	if err := checkDisk(a.dockerRoot(ctx), minFreeGBAgent); err != nil {
 		return Stage{}, err
 	}
@@ -370,7 +373,25 @@ func (a *agentPlatform) prepareArchive(ctx context.Context, job *model.ReleaseUp
 	if err := a.p.run(ctx, root, "bash", filepath.Join(stagedDeploy, "scripts", "preflight.sh")); err != nil {
 		return failStage(releaseupdate.CodePreflightFailed, "环境体检未通过，未做任何切换", err)
 	}
-	if err := a.p.run(ctx, root, "bash", filepath.Join(stagedDeploy, "scripts", "tag-release.sh"), tag, "--pull", "--stage"); err != nil {
+	reportProgress(ctx, releaseupdate.ProgArchiveDone, releaseupdate.StepFetchArchive, "发布包校验通过，准备镜像")
+	// 预拉镜像只用于展示真实字节进度；任何失败都回退原脚本路径（脚本自己拉取/构建），不阻断更新。
+	if images, lerr := a.listImages(ctx, stagedDeploy, tag); lerr != nil {
+		logger.L().Warn("读取镜像清单失败，回退脚本准备路径", zap.Error(lerr))
+		reportProgress(ctx, releaseupdate.ProgPullStart, releaseupdate.StepBuildLocal,
+			"准备镜像中（脚本拉取或本地构建，无字节进度）")
+	} else {
+		reportProgress(ctx, releaseupdate.ProgPullStart, releaseupdate.StepPullImages, "检查本地镜像")
+		if perr := a.prepullImages(ctx, images); perr != nil {
+			logger.L().Warn("预拉镜像失败，回退脚本准备路径", zap.Error(perr))
+			reportProgress(ctx, releaseupdate.ProgPullStart, releaseupdate.StepBuildLocal,
+				"准备镜像中（脚本拉取或本地构建，无字节进度）")
+		}
+	}
+	tagArgs := []string{tag, "--pull", "--stage"}
+	if commit := strings.TrimSpace(job.TargetCommit); commit != "" {
+		tagArgs = append(tagArgs, "--commit", commit)
+	}
+	if err := a.p.run(ctx, root, "bash", append([]string{filepath.Join(stagedDeploy, "scripts", "tag-release.sh")}, tagArgs...)...); err != nil {
 		code := releaseupdate.CodeBuildFailed
 		msg := "更新包准备失败（拉取与本地构建都失败），未做任何切换"
 		if errors.Is(err, context.DeadlineExceeded) {
@@ -717,75 +738,224 @@ func (a *agentPlatform) SelfUpgrade(ctx context.Context, st Stage) error {
 	return nil
 }
 
-// PruneImages 回收旧镜像，只保留"还可能被用到"的几个。
-//
-// 为什么必须做：每版镜像 1–2GB，而磁盘阈值是 12GB（checks.go:19）。不回收的话
-// 十几次更新后必然撞上 `disk_low` —— 而那时连回滚都可能因为磁盘满而失败。
-// 旧 shell 实现有 prune_images，重写时漏了（审计发现的 B7）。
-//
-// 保留集合（缺一个都会出事）：
-//   - 当前版本：正在跑，删了 `docker tag` 都来不及；
-//   - .release 的 previous：下一次回滚的唯一目标；
-//   - staged_image：已下载、等用户点"重启并安装"，删了要重下几十分钟；
-//   - 最近 2 个 tag：给人手工排查/回退的余量。
-//
-// 只在**更新成功之后**调用：失败/回滚路径正需要旧镜像。
+// appImageRepos 返回本项目应用镜像仓库集合（backend + 辅助服务）。
+// 仓库名与 init-env.sh / compose 同一来源（.env），缺失时用脚本默认值。
+func (a *agentPlatform) appImageRepos(rel releaseInfo) []string {
+	set := make(map[string]bool)
+	if rel.Image != "" {
+		set[repoOf(rel.Image)] = true
+	}
+	envKV, _ := readKV(filepath.Join(a.p.DeployDir, ".env"))
+	for _, item := range []struct{ key, def string }{
+		{"LD_RUNNER_IMAGE", "lingdong-plugin-runner"},
+		{"LD_CANVAS_WORKER_IMAGE", "lingdong-canvas-worker"},
+	} {
+		v := strings.TrimSpace(envKV[item.key])
+		if v == "" {
+			v = item.def
+		}
+		set[repoOf(v)] = true
+	}
+	out := make([]string, 0, len(set))
+	for repo := range set {
+		if repo != "" {
+			out = append(out, repo)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// composeProject 取当前部署的 compose project 名（从运行中的 backend 容器标签读取，兜底 lingdong-api）。
+func (a *agentPlatform) composeProject(ctx context.Context) string {
+	out, err := a.p.output(ctx, "", "docker", "ps", "-q", "--filter", "label=com.docker.compose.service=backend")
+	if err == nil {
+		for _, cid := range strings.Fields(out) {
+			proj, ierr := a.p.output(ctx, "", "docker", "inspect", "-f",
+				`{{index .Config.Labels "com.docker.compose.project"}}`, cid)
+			if ierr == nil && strings.TrimSpace(proj) != "" {
+				return strings.TrimSpace(proj)
+			}
+		}
+	}
+	return "lingdong-api"
+}
+
+// cleanupOldContainers 清理本项目内已退出/创建失败/死掉的应用容器。
+// 只删除镜像仓库属于应用镜像的容器，绝不触碰 postgres/redis 等数据容器。
+func (a *agentPlatform) cleanupOldContainers(ctx context.Context, project string, appRepos []string) {
+	if project == "" {
+		return
+	}
+	repoSet := make(map[string]bool, len(appRepos))
+	for _, r := range appRepos {
+		repoSet[r] = true
+	}
+	out, err := a.p.output(ctx, "", "docker", "ps", "-aq",
+		"--filter", "label=com.docker.compose.project="+project)
+	if err != nil || out == "" {
+		return
+	}
+	for _, cid := range strings.Fields(out) {
+		status, serr := a.p.output(ctx, "", "docker", "inspect", "-f", "{{.State.Status}}", cid)
+		if serr != nil || strings.TrimSpace(status) == "running" {
+			continue
+		}
+		image, ierr := a.p.output(ctx, "", "docker", "inspect", "-f", "{{.Config.Image}}", cid)
+		if ierr != nil || !repoSet[repoOf(strings.TrimSpace(image))] {
+			continue
+		}
+		if err := a.p.run(ctx, "", "docker", "rm", "-f", cid); err != nil {
+			logger.L().Warn("清理旧应用容器失败（不影响本次更新）", zap.String("cid", cid), zap.Error(err))
+		}
+	}
+}
+
+// cleanupImageRepos 只保留 current/previous/active-staged 对应 tag，清理其余旧 tag。
+func (a *agentPlatform) cleanupImageRepos(ctx context.Context, rel releaseInfo, stagedTag string) {
+	keepTags := map[string]bool{rel.Version: true, rel.Previous: true}
+	if stagedTag != "" {
+		keepTags[stagedTag] = true
+	}
+	keepIDs := make(map[string]bool)
+	for _, tag := range []string{rel.Version, rel.Previous, stagedTag} {
+		if tag == "" {
+			continue
+		}
+		if id := a.imageID(ctx, repoOf(rel.Image)+":"+tag); id != "" {
+			keepIDs[id] = true
+		}
+	}
+	if stagedTag != "" {
+		if _, img, err := a.stagedImage(); err == nil && img != "" {
+			if id := a.imageID(ctx, img); id != "" {
+				keepIDs[id] = true
+			}
+		}
+	}
+	for _, repo := range a.appImageRepos(rel) {
+		out, err := a.p.output(ctx, "", "docker", "images", repo, "--format", "{{.Tag}}")
+		if err != nil || out == "" {
+			continue
+		}
+		for _, tag := range strings.Fields(out) {
+			if tag == "<none>" || keepTags[tag] {
+				continue
+			}
+			if tag == "latest" {
+				// 只有指向保留镜像 ID 的 latest 才有意义；旧 latest 一并移除避免误导。
+				if id := a.imageID(ctx, repo+":latest"); id != "" && keepIDs[id] {
+					continue
+				}
+			}
+			if err := a.p.run(ctx, "", "docker", "rmi", repo+":"+tag); err != nil {
+				logger.L().Warn("回收旧镜像失败（不影响本次更新）", zap.String("repo", repo), zap.String("tag", tag), zap.Error(err))
+			}
+		}
+	}
+}
+
+// cleanupFiles 清理 .update 旧源码/备份与 .release.rollback-* 现场。
+// keepStaged=true 时保留 .release.staged 对应版本的 .update 目录（供后续 apply）。
+func (a *agentPlatform) cleanupFiles(keepStaged bool) {
+	updateDir := filepath.Join(a.p.DeployDir, ".update")
+	keepDir := ""
+	if keepStaged {
+		if kv, err := readKV(filepath.Join(a.p.DeployDir, ".release.staged")); err == nil {
+			keepDir = strings.TrimSpace(kv["version"])
+		}
+	}
+	if entries, err := os.ReadDir(updateDir); err == nil {
+		for _, e := range entries {
+			name := e.Name()
+			if keepDir != "" && name == keepDir {
+				continue
+			}
+			// 兜底清理（keepStaged）保留失败/回滚现场备份，避免删除人工恢复所需文件；
+			// 成功清理（keepStaged=false）才连同 backup-* 一并清掉。
+			if keepStaged && strings.HasPrefix(name, "backup-") {
+				continue
+			}
+			if err := os.RemoveAll(filepath.Join(updateDir, name)); err != nil {
+				logger.L().Warn("清理 .update 旧目录失败", zap.String("name", name), zap.Error(err))
+			}
+		}
+	}
+	if !keepStaged {
+		if entries, err := os.ReadDir(a.p.DeployDir); err == nil {
+			for _, e := range entries {
+				if strings.HasPrefix(e.Name(), ".release.rollback-") {
+					_ = os.Remove(filepath.Join(a.p.DeployDir, e.Name()))
+				}
+			}
+		}
+	}
+}
+
+// PruneImages 成功更新后的资源清理：旧容器、旧镜像 tag、悬空镜像、构建缓存与磁盘旧产物。
+// 只在更新成功落终态后调用；失败/回滚路径保留旧镜像与现场。
 func (a *agentPlatform) PruneImages(ctx context.Context) {
 	if a.p.DryRun {
-		logger.L().Info("DRY-RUN 将回收旧镜像")
+		logger.L().Info("DRY-RUN 将回收旧镜像/容器/旧更新文件")
 		return
 	}
 	rel, err := a.releaseInfo()
 	if err != nil || rel.Image == "" {
 		return
 	}
-	repo := repoOf(rel.Image)
-	// 暂存镜像的 tag 也要保留（它可能不是当前版本）。
+	// 成功时 .release.staged 已删除；若仍存在则保留其暂存 tag。
 	stagedTag := ""
-	if _, img, e := a.stagedImage(); e == nil && img != "" && repoOf(img) == repo {
+	if _, img, e := a.stagedImage(); e == nil && img != "" && repoOf(img) == repoOf(rel.Image) {
 		if i := strings.LastIndex(img, ":"); i > 0 {
 			stagedTag = img[i+1:]
 		}
 	}
-	keep := map[string]bool{rel.Version: true, rel.Previous: true, "latest": true}
-	if stagedTag != "" {
-		keep[stagedTag] = true
-	}
-	a.pruneImageRepo(ctx, repo, keep)
-	// 辅助服务镜像（plugin-runner / canvas-worker）与 backend 同 tag 发布、同属
-	// 更新产物，同样会每版累积；只回收 backend 会让它们把磁盘撑到阈值以下。
-	// 仓库名从 .env 读取（与 init-env.sh / compose 同一来源），缺失时跳过。
-	envKV, _ := readKV(filepath.Join(a.p.DeployDir, ".env"))
-	for _, key := range []string{"LD_RUNNER_IMAGE", "LD_CANVAS_WORKER_IMAGE"} {
-		auxRepo := repoOf(strings.TrimSpace(envKV[key]))
-		if auxRepo == "" || auxRepo == repo {
-			continue
+	repos := a.appImageRepos(rel)
+	project := a.composeProject(ctx)
+	a.cleanupOldContainers(ctx, project, repos)
+	a.cleanupImageRepos(ctx, rel, stagedTag)
+	if os.Getenv("LD_PRUNE_DANGLING") != "0" {
+		if err := a.p.run(ctx, "", "docker", "image", "prune", "-f", "--filter", "dangling=true"); err != nil {
+			logger.L().Warn("清理悬空镜像失败（不影响本次更新）", zap.Error(err))
 		}
-		a.pruneImageRepo(ctx, auxRepo, keep)
 	}
+	if hours := builderPruneHours(); hours > 0 {
+		if err := a.p.run(ctx, "", "docker", "builder", "prune", "-f", "--filter", "until="+strconv.Itoa(hours)+"h"); err != nil {
+			logger.L().Warn("清理构建缓存失败（不影响本次更新）", zap.Error(err))
+		}
+	}
+	a.cleanupFiles(false)
 }
 
-// pruneImageRepo 回收单个镜像仓库的旧 tag（保留集合与最近两版余量）。
-func (a *agentPlatform) pruneImageRepo(ctx context.Context, repo string, keep map[string]bool) {
-	out, err := a.p.output(ctx, "", "docker", "images", repo, "--format", "{{.Tag}}")
-	if err != nil || out == "" {
+// CleanupStale 兜底清理：启动/每次 Prepare 前清理非 current/previous/active-staged 的旧资源与旧文件。
+func (a *agentPlatform) CleanupStale(ctx context.Context) {
+	if a.p.DryRun {
 		return
 	}
-	// docker images 默认按创建时间倒序：前两个非保留项就是"最近两版"，留着。
-	spare := 2
-	for _, tag := range strings.Fields(out) {
-		if tag == "<none>" || keep[tag] {
-			continue
-		}
-		if spare > 0 {
-			spare--
-			continue
-		}
-		if err := a.p.run(ctx, "", "docker", "rmi", repo+":"+tag); err != nil {
-			// 删不掉不是失败：镜像可能正被一个已停止的容器引用。
-			logger.L().Warn("回收旧镜像失败（不影响本次更新）", zap.String("repo", repo), zap.String("tag", tag), zap.Error(err))
-		}
+	rel, err := a.releaseInfo()
+	if err != nil || rel.Image == "" {
+		return
 	}
+	stagedTag := ""
+	if kv, e := readKV(filepath.Join(a.p.DeployDir, ".release.staged")); e == nil {
+		stagedTag = strings.TrimSpace(kv["version"])
+	}
+	repos := a.appImageRepos(rel)
+	a.cleanupOldContainers(ctx, a.composeProject(ctx), repos)
+	a.cleanupImageRepos(ctx, rel, stagedTag)
+	a.cleanupFiles(true)
+}
+
+func builderPruneHours() int {
+	raw := strings.TrimSpace(os.Getenv("LD_BUILDER_PRUNE_HOURS"))
+	if raw == "" {
+		return 168
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 0 {
+		return 168
+	}
+	return n
 }
 
 // ---- 小工具 ----

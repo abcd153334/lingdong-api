@@ -60,6 +60,25 @@ describe("CapabilityDialog · 打开加载态", () => {
     expect(screen.queryByText("无法读取该模型的能力配置。")).toBeNull();
   });
 
+  it("存量规则 kind 为空时按建议 kind 正常加载语音面板", async () => {
+    mocks.getCapability.mockResolvedValue({
+      ...capability("qwen-audio-3.1-tts-flash"),
+      configured: true,
+      version: 4,
+      rules: { kind: "", tts: { voices: [], formats: [{ value: "mp3" }] } },
+      suggestions: { kind: "tts", tts: { voices: [], formats: [{ value: "mp3" }] } },
+    });
+    mocks.getFields.mockResolvedValue({ reasoningPresets: [] });
+
+    render(<CapabilityDialog open model={model("qwen-audio-3.1-tts-flash", "Qwen Audio TTS")} onClose={() => {}} />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(screen.queryByText("该模型的模态不支持能力配置。")).toBeNull();
+    expect(screen.getByText("朗读能力")).toBeInTheDocument();
+  });
+
   it("切换模型时先回到加载态，不保留上一条表单", async () => {
     mocks.getCapability.mockResolvedValueOnce(capability("m1"));
     mocks.getFields.mockResolvedValue({ reasoningPresets: [] });

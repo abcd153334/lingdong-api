@@ -143,4 +143,6 @@ EXPOSE 8080
 HEALTHCHECK --interval=10s --timeout=6s --retries=6 --start-period=60s \
   CMD wget -qO- 'http://127.0.0.1:8080/api/health?deep=1' >/dev/null 2>&1 || exit 1
 
+LABEL com.lingdong.project="lingdong-api" com.lingdong.service="backend"
+
 ENTRYPOINT ["/app/server"]

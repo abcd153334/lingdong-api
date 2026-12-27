@@ -933,7 +933,7 @@ export function ModelDialog({
                   />
                 </Field>
               </div>
-            ) : form.modality === "audio" ? (
+            ) : form.modality === "audio" || form.modality === "asr" ? (
               <>
                 <div className="grid-2">
                   <Field

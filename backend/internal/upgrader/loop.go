@@ -99,6 +99,9 @@ func (r *Runner) Run(ctx context.Context) error {
 	}
 	r.setLock(lock)
 	defer r.releaseLock()
+	if sc, ok := r.plat.(staleCleaner); ok {
+		sc.CleanupStale(ctx)
+	}
 
 	// 会话级锁可能被中间层断连静默释放，而主循环在构建/切换期间是阻塞的 ——
 	// 必须由独立 goroutine 周期校验；丢失且抢不回来就取消整个 runner，
@@ -542,8 +545,21 @@ func (r *Runner) prepareStage(ctx context.Context, job *model.ReleaseUpdateJob) 
 		return st, true
 	}
 
-	r.advance(ctx, job, releaseupdate.StatusFetching, "fetch", releaseupdate.ProgFetch, "准备更新包")
-	st, err := r.plat.Prepare(ctx, job)
+	r.advance(ctx, job, releaseupdate.StatusFetching, releaseupdate.StepFetchArchive,
+		releaseupdate.ProgFetch, "准备更新包")
+	// 进度回调只更新内存最新事件，由独立 goroutine 每秒最多写一次 DB；不阻塞下载/拉取。
+	pw := newProgressWriter(func(wctx context.Context, ev progressEvent) {
+		err := r.svc.Advance(wctx, job.ID, releaseupdate.StatusFetching, ev.step, ev.raw, ev.message)
+		if errors.Is(err, releaseupdate.ErrFenced) {
+			logger.L().Error("进度写入被拒绝：任务已被判死，本机仍在执行",
+				zap.Uint64("id", job.ID), zap.String("step", ev.step))
+			return
+		}
+		logProgressWriteError(err)
+	})
+	pctx := withProgressReporter(ctx, pw.Report)
+	st, err := r.plat.Prepare(pctx, job)
+	pw.Stop()
 	if err != nil {
 		r.finishFailed(ctx, job, codeOf(err, releaseupdate.CodeBuildFailed), err.Error(), err)
 		return Stage{}, false

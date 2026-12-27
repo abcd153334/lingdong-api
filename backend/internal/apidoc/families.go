@@ -42,6 +42,7 @@ const (
 
 	FamilyMusicSuno = "music-suno"
 
+	FamilyAudioQwen     = "audio-qwen"
 	FamilyAudioIndexTTS = "audio-indextts"
 	FamilyAudioWhisper  = "audio-whisper"
 )
@@ -144,19 +145,23 @@ var familyDocList = []FamilyDoc{
 
 	// ── 音频 ──
 	{
-		// key 是历史稳定标识（audio-indextts）：该族从未上架，但节点 key/URL 一旦发布
-		// 不宜再改；页面内容是统一 TTS 接口，不绑定具体厂商。
-		Key: FamilyAudioIndexTTS, Section: "audio", Title: "语音合成", Sort: 10,
-		Summary: "文本转语音：支持原生音色与参考音频克隆，JSON 与 multipart 均可。",
-		Match:   []string{"indextts"},
+		// 阿里千问语音族：必须声明在通用 tts/asr 族之前，否则 qwen-audio-*-tts/asr 模型
+		// 会先命中通用族的子串匹配（FamilyDocOfModelID 按本列表顺序匹配）。
+		Key: FamilyAudioQwen, Section: "audio", Title: "阿里千问", Sort: 5,
+		Summary: "阿里千问语音：文字转语音、语音转文字、音色设计与复刻，一套接口全搞定。",
+		Match:   []string{"qwen-audio"},
 	},
 	{
-		// 这一族当前没有在售模型（库里的 whisper-1 未启用），但两个端点
-		// `/v1/audio/transcriptions`、`/v1/audio/translations` 是真实路由、
-		// 真实契约（OpenAI 官方协议）。不建族就是「路由存在、文档查不到」。
-		Key: FamilyAudioWhisper, Section: "audio", Title: "语音识别", Sort: 20,
-		Summary: "OpenAI 语音识别协议：转写与翻译，multipart 上传音频。",
-		Match:   []string{"whisper", "transcribe"},
+		// key 是历史稳定标识（audio-indextts）：该族从未上架，但节点 key/URL 一旦发布
+		// 不宜再改；页面内容收敛为通用 TTS 协议，不绑定具体厂商。
+		Key: FamilyAudioIndexTTS, Section: "audio", Title: "通用语音合成", Sort: 10,
+		Summary: "通用文字转语音接口：系统音色与参考音频克隆，适用于未单独分组的语音模型。",
+		Match:   []string{"tts"},
+	},
+	{
+		Key: FamilyAudioWhisper, Section: "audio", Title: "通用语音识别", Sort: 20,
+		Summary: "通用语音识别接口：录音转写与翻译，multipart 上传音频。",
+		Match:   []string{"whisper", "transcribe", "asr"},
 	},
 }
 

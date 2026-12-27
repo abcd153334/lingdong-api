@@ -27,6 +27,17 @@ const (
 	CodeUpstreamResultUnknown      = "result_unknown"
 	CodeUpstreamBodyError          = "bad_gateway_response"
 	CodeEmptyResponse              = "empty_response"
+	// ── 语音音色域（/v1/audio/voices* 与 TTS 自定义音色）──
+	CodeVoiceNotFound              = "voice_not_found"
+	CodeVoiceNotReady              = "voice_not_ready"
+	CodeVoiceModelMismatch         = "voice_model_mismatch"
+	CodeVoiceUnavailable           = "voice_unavailable"
+	CodeVoiceOperationUnsupported  = "voice_operation_unsupported"
+	CodeVoiceLimitExceeded         = "voice_limit_exceeded"
+	CodeVoiceCreateFailed          = "voice_create_failed"
+	CodeAudioFormatUnsupported     = "audio_format_unsupported"
+	CodeResponseFormatUnsupported  = "response_format_unsupported"
+	CodeAudioTooLarge              = "audio_too_large"
 	// CodeMultipartRequired 表示该端点只接受 multipart/form-data 表单。
 	//
 	// 必须与 CodeInvalidParam 分开：接入方按 OpenAI SDK 的习惯把图片编辑/语音
@@ -935,10 +946,26 @@ var (
 	AssistantMemoryTooLarge        = Def{CodeAssistantMemoryTooLarge, 413, "记忆内容超过上限（20000 字符）"}
 	// 用户 AI 配置域：上游模型服务失败。
 	UserAIProviderError = Def{CodeUserAIProviderError, 502, "模型服务暂时无法处理，请稍后重试"}
+	// 语音音色域。
+	VoiceNotFound             = Def{CodeVoiceNotFound, 404, "语音音色不存在或无权访问"}
+	VoiceNotReady             = Def{CodeVoiceNotReady, 409, "语音音色尚未就绪或已失效"}
+	VoiceModelMismatch        = Def{CodeVoiceModelMismatch, 400, "语音音色与请求模型不匹配"}
+	VoiceUnavailable          = Def{CodeVoiceUnavailable, 503, "语音音色暂不可用，请稍后重试"}
+	VoiceOperationUnsupported = Def{CodeVoiceOperationUnsupported, 400, "该模型不支持此音色操作"}
+	VoiceLimitExceeded        = Def{CodeVoiceLimitExceeded, 400, "语音音色数量已达上限"}
+	VoiceCreateFailed         = Def{CodeVoiceCreateFailed, 502, "语音音色创建失败，请稍后重试"}
+	AudioFormatUnsupported    = Def{CodeAudioFormatUnsupported, 400, "音频格式不被该模型支持"}
+	ResponseFormatUnsupported = Def{CodeResponseFormatUnsupported, 400, "响应格式不被该模型支持"}
+	AudioTooLarge             = Def{CodeAudioTooLarge, 413, "音频超过大小或时长上限"}
 )
 
 var registry = map[string]Def{
 	InvalidParam.Code: InvalidParam, MultipartRequired.Code: MultipartRequired,
+	VoiceNotFound.Code: VoiceNotFound, VoiceNotReady.Code: VoiceNotReady,
+	VoiceModelMismatch.Code: VoiceModelMismatch, VoiceUnavailable.Code: VoiceUnavailable,
+	VoiceOperationUnsupported.Code: VoiceOperationUnsupported, VoiceLimitExceeded.Code: VoiceLimitExceeded,
+	VoiceCreateFailed.Code: VoiceCreateFailed, AudioFormatUnsupported.Code: AudioFormatUnsupported,
+	ResponseFormatUnsupported.Code: ResponseFormatUnsupported, AudioTooLarge.Code: AudioTooLarge,
 	Unauthorized.Code: Unauthorized, Forbidden.Code: Forbidden,
 	CSRFRejected.Code:            CSRFRejected,
 	SessionRequired.Code:         SessionRequired,

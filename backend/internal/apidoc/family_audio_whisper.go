@@ -1,20 +1,20 @@
 package apidoc
 
-// 语音识别族（OpenAI 语音协议：转写 / 翻译）的接口文档。
+// 通用语音识别族（OpenAI 语音协议：转写 / 翻译）的接口文档。
 //
 // 依据：OpenAI 官方 audio API（`/v1/audio/transcriptions`、`/v1/audio/translations`）。
 // 两个端点都是 multipart，字段集几乎相同，差别只有 `language`：翻译端点固定译成英文，
 // 因此不接受 `language`（官方明确把它列为 transcribe 专有）。
 //
-// 这一族当前没有在售模型，但两个路由真实存在、真实可用（配好渠道即可），
-// 所以文档必须存在 —— 「路由存在、文档查不到」对读者是一条死路。
+// 本页只写 OpenAI 通用字段；语种提示 / 热词 / 方言保留 / 说话人分离等扩展字段
+// 按模型族各自声明（见「阿里千问」等分组）。
 
 var docsAudioWhisper = []FamilyEndpoint{
 	{
 		Doc: DocumentKey{Kind: KindAudioTranscriptions},
 		Spec: EndpointDoc{
 			Name:    "语音转写",
-			Summary: "上传录音返回识别文字（multipart 表单）。",
+			Summary: "上传录音，拿回识别文字（multipart 表单）。",
 			Fields: []Field{
 				formParam(plat("model", TypeString, ReqRequired, "—", "识别模型。").withMembers()),
 				formParam(std("file", TypeFile, ReqRequired, "—", "录音文件。")).
@@ -25,10 +25,8 @@ var docsAudioWhisper = []FamilyEndpoint{
 				formParam(std("prompt", TypeString, ReqOptional, "—", "提示词：先给专有名词、术语表或上下文，能提高识别准确率。")),
 				formParam(std("response_format", TypeString, ReqOptional, "json", "结果格式。")).
 					withEnum("json", "text", "srt", "vtt", "verbose_json").
-					withNote("srt / vtt 直接出字幕；verbose_json 带分句与时间戳；text 只返回纯文本。"),
-				formParam(std("temperature", TypeNumber, ReqOptional, "0", "采样温度，0 ~ 1。")).
-					withLim("min", 0, "0 ~ 1"),
-				formParam(std("timestamp_granularities[]", TypeArray, ReqOptional, "segment", "时间戳粒度：word / segment。")).
+					withNote("具体支持范围以模型能力为准；srt / vtt 需要模型返回分句时间戳。"),
+				formParam(plat("timestamp_granularities", TypeArray, ReqOptional, "segment", "时间戳粒度：word / segment。")).
 					withEnum("word", "segment").
 					withNote("只在 response_format=verbose_json 时生效。"),
 			},
@@ -46,6 +44,11 @@ var docsAudioWhisper = []FamilyEndpoint{
 				Notes: []string{
 					"response_format=text / srt / vtt 时响应体**不是 JSON**，直接是文本或字幕文件。",
 				},
+			},
+			Example: Obj{
+				{K: "model", V: "whisper-1"},
+				{K: "language", V: "zh"},
+				{K: "response_format", V: "json"},
 			},
 			MaxBody: "25MB",
 			RunMode: RunJSON,
@@ -83,18 +86,21 @@ var docsAudioWhisper = []FamilyEndpoint{
 				formParam(plat("model", TypeString, ReqRequired, "—", "模型。").withMembers()),
 				formParam(std("file", TypeFile, ReqRequired, "—", "录音文件。")).
 					withNote("mp3 / mp4 / mpeg / mpga / m4a / wav / webm；≤ 25MB。"),
-				formParam(std("prompt", TypeString, ReqOptional, "—", "提示词，同语音转文字。")),
-				formParam(std("response_format", TypeString, ReqOptional, "json", "结果格式，同语音转文字。")).
+				formParam(std("prompt", TypeString, ReqOptional, "—", "提示词，同语音转写。")),
+				formParam(std("response_format", TypeString, ReqOptional, "json", "结果格式，同语音转写。")).
 					withEnum("json", "text", "srt", "vtt", "verbose_json"),
-				formParam(std("temperature", TypeNumber, ReqOptional, "0", "采样温度，0 ~ 1。")).
-					withLim("min", 0, "0 ~ 1"),
 			},
 			Returns: []Field{
 				ret("text", TypeString, "英文译文。"),
 			},
+			Example: Obj{
+				{K: "model", V: "whisper-1"},
+				{K: "response_format", V: "json"},
+			},
 			MaxBody: "25MB",
 			Notes: []string{
 				"官方把这个端点定义为「任意语言 → 英文」，所以没有 language 参数：传了不会生效。",
+				"仅声明支持翻译能力的模型可用。",
 			},
 			RunMode: RunJSON,
 		},

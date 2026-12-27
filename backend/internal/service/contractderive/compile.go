@@ -8,6 +8,7 @@ import (
 	"lingdong-api/internal/modelcap"
 	"lingdong-api/internal/modelcontract"
 	"lingdong-api/internal/modelfield"
+	"lingdong-api/internal/relay"
 	"lingdong-api/internal/service/contract"
 )
 
@@ -25,6 +26,7 @@ func Compile(m model.Model, rules modelcap.Rules, extraRaw []byte, facts []Bindi
 	template, _ := modelfield.Template(string(capability))
 	issues := validateRules(capability, rules)
 	issues = append(issues, validateReasoningBudget(rules, m)...)
+	issues = append(issues, validateVoiceAdapter(capability, rules, facts)...)
 
 	features := rulesFeatures(capability, rules)
 	operations := rulesOperations(capability, rules)
@@ -48,6 +50,29 @@ func Compile(m model.Model, rules modelcap.Rules, extraRaw []byte, facts []Bindi
 		Operations:   operations,
 		Limits:       limits,
 	}, issues
+}
+
+// validateVoiceAdapter 校验音色能力与绑定适配器的匹配：
+// 已启用音色设计/复刻且存在启用绑定时，至少一条绑定的适配器须实现 VoiceAdapter。
+// facts 为空（尚未绑定渠道）时不拦截，允许先配置能力再绑定。
+func validateVoiceAdapter(capability modelcontract.ModelCapability, rules modelcap.Rules, facts []BindingFacts) []contract.Issue {
+	if capability != modelcontract.ModelCapabilityTTS || rules.TTS == nil || len(facts) == 0 {
+		return nil
+	}
+	needVoice := (rules.TTS.VoiceDesign != nil && rules.TTS.VoiceDesign.Enabled) ||
+		(rules.TTS.VoiceClone != nil && rules.TTS.VoiceClone.Enabled)
+	if !needVoice {
+		return nil
+	}
+	for _, fact := range facts {
+		if _, ok := relay.GetVoiceAdapter(fact.AdapterID); ok {
+			return nil
+		}
+	}
+	return []contract.Issue{{
+		Path: "rules.tts.voiceDesign", Code: "voice_adapter_missing",
+		Message: "已启用音色设计/复刻，但当前启用绑定的适配器不支持音色资源接口",
+	}}
 }
 
 /* ------------------------------------------------------------------ *
@@ -146,6 +171,19 @@ func rulesOperations(capability modelcontract.ModelCapability, rules modelcap.Ru
 		shapes = []modelcontract.ShapeID{modelcontract.VideoSubmit}
 	case modelcontract.ModelCapabilityTTS:
 		shapes = []modelcontract.ShapeID{modelcontract.AudioSpeech}
+		if rules.TTS != nil {
+			if rules.TTS.VoiceDesign != nil && rules.TTS.VoiceDesign.Enabled {
+				shapes = append(shapes, modelcontract.AudioVoiceDesign)
+			}
+			if rules.TTS.VoiceClone != nil && rules.TTS.VoiceClone.Enabled {
+				shapes = append(shapes, modelcontract.AudioVoiceClone)
+			}
+		}
+	case modelcontract.ModelCapabilityASR:
+		shapes = []modelcontract.ShapeID{modelcontract.AudioTranscriptions}
+		if rules.ASR != nil && rules.ASR.Translate {
+			shapes = append(shapes, modelcontract.AudioTranslations)
+		}
 	case modelcontract.ModelCapabilityMusic:
 		// nil = 旧规则：历史上 music.generate 恒在，按可作曲解释。
 		if rules.Music == nil || musicGenerateEnabled(rules.Music) {
@@ -251,14 +289,119 @@ func contractCapabilities(capability modelcontract.ModelCapability, rules modelc
 	case modelcontract.ModelCapabilityTTS:
 		if rules.TTS != nil {
 			tts := &modelcontract.TTS{
-				Voices:       optionsOf(rules.TTS.Voices),
+				Voices:       voiceOptionsOf(rules.TTS.Voices),
 				Formats:      optionsOf(rules.TTS.Formats),
+				SampleRates:  optionsOf(rules.TTS.SampleRates),
 				EmotionModes: optionsOf(rules.TTS.EmotionModes),
+				Languages:    optionsOf(rules.TTS.Languages),
 			}
 			if rules.TTS.SpeedRange != nil {
-				tts.SpeedRange = &modelcontract.SpeedRange{Min: rules.TTS.SpeedRange.Min, Max: rules.TTS.SpeedRange.Max}
+				tts.SpeedRange = &modelcontract.PitchRange{Min: rules.TTS.SpeedRange.Min, Max: rules.TTS.SpeedRange.Max}
+			}
+			if rules.TTS.PitchRange != nil {
+				tts.PitchRange = &modelcontract.PitchRange{Min: rules.TTS.PitchRange.Min, Max: rules.TTS.PitchRange.Max}
+			}
+			if rules.TTS.VolumeRange != nil {
+				tts.VolumeRange = &modelcontract.PitchRange{Min: rules.TTS.VolumeRange.Min, Max: rules.TTS.VolumeRange.Max}
+			}
+			if rules.TTS.Instruction {
+				tts.Instruction = boolPtr(true)
+			}
+			if rules.TTS.InstructionMaxChars > 0 {
+				v := int64(rules.TTS.InstructionMaxChars)
+				tts.InstructionMaxChars = &v
+			}
+			if rules.TTS.Ssml {
+				tts.Ssml = boolPtr(true)
+			}
+			if d := rules.TTS.VoiceDesign; d != nil && d.Enabled {
+				vd := &modelcontract.VoiceDesign{
+					Enabled:        true,
+					Languages:      optionsOf(d.Languages),
+					PreviewFormats: optionsOf(d.PreviewFormats),
+					SampleRates:    optionsOf(d.SampleRates),
+				}
+				if d.MaxPromptChars > 0 {
+					v := int64(d.MaxPromptChars)
+					vd.MaxPromptChars = &v
+				}
+				if d.MinPreviewChars > 0 {
+					v := int64(d.MinPreviewChars)
+					vd.MinPreviewChars = &v
+				}
+				if d.MaxPreviewChars > 0 {
+					v := int64(d.MaxPreviewChars)
+					vd.MaxPreviewChars = &v
+				}
+				tts.VoiceDesign = vd
+			}
+			if c := rules.TTS.VoiceClone; c != nil && c.Enabled {
+				vc := &modelcontract.VoiceClone{
+					Enabled:      true,
+					AudioFormats: optionsOf(c.AudioFormats),
+					Languages:    optionsOf(c.Languages),
+				}
+				if c.MinAudioSeconds > 0 {
+					v := c.MinAudioSeconds
+					vc.MinAudioSeconds = &v
+				}
+				if c.MaxAudioSeconds > 0 {
+					v := c.MaxAudioSeconds
+					vc.MaxAudioSeconds = &v
+				}
+				if c.MaxAudioBytes > 0 {
+					v := c.MaxAudioBytes
+					vc.MaxAudioBytes = &v
+				}
+				if c.EnablePreprocess {
+					vc.EnablePreprocess = boolPtr(true)
+				}
+				if c.EnableVolumeNormalization {
+					vc.EnableVolumeNormalization = boolPtr(true)
+				}
+				if c.Update {
+					vc.Update = boolPtr(true)
+				}
+				tts.VoiceClone = vc
 			}
 			caps.TTS = tts
+		}
+	case modelcontract.ModelCapabilityASR:
+		if rules.ASR != nil {
+			asr := &modelcontract.ASR{
+				Languages:              optionsOf(rules.ASR.Languages),
+				Formats:                optionsOf(rules.ASR.Formats),
+				ResponseFormats:        optionsOf(rules.ASR.ResponseFormats),
+				TimestampGranularities: optionsOf(rules.ASR.TimestampGranularities),
+			}
+			if rules.ASR.MaxAudioSeconds > 0 {
+				v := rules.ASR.MaxAudioSeconds
+				asr.MaxAudioSeconds = &v
+			}
+			if rules.ASR.MaxFileBytes > 0 {
+				v := rules.ASR.MaxFileBytes
+				asr.MaxFileBytes = &v
+			}
+			if rules.ASR.SpeakerDiarization {
+				asr.SpeakerDiarization = boolPtr(true)
+			}
+			if rules.ASR.Vocabulary {
+				asr.Vocabulary = boolPtr(true)
+			}
+			if rules.ASR.KeepDialect {
+				asr.KeepDialect = boolPtr(true)
+			}
+			if rules.ASR.Translate {
+				asr.Translate = boolPtr(true)
+			}
+			if rules.ASR.MaxLanguageHints > 0 {
+				v := int64(rules.ASR.MaxLanguageHints)
+				asr.MaxLanguageHints = &v
+			}
+			if rules.ASR.AudioURL {
+				asr.AudioURL = boolPtr(true)
+			}
+			caps.ASR = asr
 		}
 	case modelcontract.ModelCapabilityMusic:
 		if rules.Music != nil {
@@ -273,13 +416,78 @@ func contractCapabilities(capability modelcontract.ModelCapability, rules modelc
 	return caps
 }
 
-func optionsOf(options []modelcap.Option) []modelcontract.AspectElement {
-	out := make([]modelcontract.AspectElement, 0, len(options))
+// voiceOptionsOf 投影 TTS 音色（过滤停用项）；契约不输出 enabled，停用项直接不下发。
+func voiceOptionsOf(options []modelcap.VoiceOption) []modelcontract.VoiceElement {
+	out := make([]modelcontract.VoiceElement, 0, len(options))
 	for _, option := range options {
 		if !option.On() || option.Value == "" {
 			continue
 		}
-		item := modelcontract.AspectElement{Value: option.Value}
+		item := modelcontract.VoiceElement{Value: option.Value}
+		if option.Label != "" {
+			label := option.Label
+			item.Label = &label
+		}
+		if option.Description != "" {
+			description := option.Description
+			item.Description = &description
+		}
+		if option.Gender != "" {
+			gender := modelcontract.Gender(option.Gender)
+			item.Gender = &gender
+		}
+		if option.Age > 0 {
+			age := int64(option.Age)
+			item.Age = &age
+		}
+		if len(option.Traits) > 0 {
+			item.Traits = append([]string(nil), option.Traits...)
+		}
+		if len(option.Scenes) > 0 {
+			item.Scenes = append([]string(nil), option.Scenes...)
+		}
+		if len(option.Languages) > 0 {
+			item.Languages = optionsOf(option.Languages)
+		}
+		if option.Source != "" {
+			source := modelcontract.Source(option.Source)
+			item.Source = &source
+		}
+		if option.Category != "" {
+			category := option.Category
+			item.Category = &category
+		}
+		if option.Features != nil {
+			item.Features = &modelcontract.Features{
+				Ssml:        boolPtr(option.Features.Ssml),
+				Instruction: boolPtr(option.Features.Instruction),
+				Timestamp:   boolPtr(option.Features.Timestamp),
+			}
+		}
+		if len(option.Previews) > 0 {
+			previews := make([]modelcontract.Preview, 0, len(option.Previews))
+			for _, preview := range option.Previews {
+				entry := modelcontract.Preview{URL: preview.URL}
+				if preview.Label != "" {
+					label := preview.Label
+					entry.Label = &label
+				}
+				previews = append(previews, entry)
+			}
+			item.Previews = previews
+		}
+		out = append(out, item)
+	}
+	return out
+}
+
+func optionsOf(options []modelcap.Option) []modelcontract.FormatElement {
+	out := make([]modelcontract.FormatElement, 0, len(options))
+	for _, option := range options {
+		if !option.On() || option.Value == "" {
+			continue
+		}
+		item := modelcontract.FormatElement{Value: option.Value}
 		if option.Label != "" {
 			label := option.Label
 			item.Label = &label
@@ -290,14 +498,14 @@ func optionsOf(options []modelcap.Option) []modelcontract.AspectElement {
 }
 
 // lowerOptionsOf 输出小写归一后的选项（分辨率档位统一写法，避免 480P/480p 混用）。
-func lowerOptionsOf(options []modelcap.Option) []modelcontract.AspectElement {
-	out := make([]modelcontract.AspectElement, 0, len(options))
+func lowerOptionsOf(options []modelcap.Option) []modelcontract.FormatElement {
+	out := make([]modelcontract.FormatElement, 0, len(options))
 	for _, option := range options {
 		if !option.On() || option.Value == "" {
 			continue
 		}
 		value := strings.ToLower(strings.TrimSpace(option.Value))
-		item := modelcontract.AspectElement{Value: value}
+		item := modelcontract.FormatElement{Value: value}
 		if option.Label != "" {
 			label := option.Label
 			item.Label = &label

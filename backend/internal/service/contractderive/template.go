@@ -77,6 +77,13 @@ func paramOf(tp modelfield.TemplateParam) (modelcontract.ParamElement, bool) {
 		help := tp.Help
 		param.Help = &help
 	}
+	if len(tp.AppliesTo) > 0 {
+		applies := make([]modelcontract.ShapeID, 0, len(tp.AppliesTo))
+		for _, shape := range tp.AppliesTo {
+			applies = append(applies, modelcontract.ShapeID(shape))
+		}
+		param.AppliesTo = applies
+	}
 	return param, true
 }
 

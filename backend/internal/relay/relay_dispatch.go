@@ -440,8 +440,39 @@ func dispatch(c *gin.Context, kind endpointKind, sess *billing.Session, candidat
 				gateway.FailDef(c, errs.UpstreamBodyError)
 				return
 			}
-			// 多模态上游一提交就可能计费：连接中断时不换渠道，避免重复生成/重复上游成本。
+			// 多模态上游一提交就可能计费：不换渠道；但只有「结果未知」才按提交歧义处理。
+			// 上游明确拒绝（4xx / 带响应体的 5xx）或拨号失败属于明确失败，必须按非 2xx 的
+			// 同一口径映射，不能把参数错误误报成 submit_ambiguous 502（用户会以为要查任务）。
 			if !failoverAllowed(kind) {
+				if !IsAmbiguousSubmit(err) {
+					st := StatusOf(err)
+					oc := outcomeUpstream
+					if st > 0 {
+						oc = classify(st, nil, false)
+					} else {
+						oc = classify(0, err, false)
+					}
+					recordAttempt(cand, ref, oc, st)
+					status := st
+					if status == 0 {
+						status = http.StatusServiceUnavailable
+					}
+					msg := callerTextUnavailable
+					if st > 0 {
+						msg = friendlyUpstreamStatusMessage(st)
+					}
+					cm.setErr(err.Error(), msg, cand.Channel, ref.Key)
+					releaseSession(c, sess, status, cand, "", start, cm.errMsg, cm)
+					if st == http.StatusTooManyRequests {
+						gateway.FailDef(c, errs.RateLimited)
+						return
+					}
+					if st > 0 && failUpstreamCaller(c, st) {
+						return
+					}
+					gateway.FailDef(c, errs.ServiceUnavailable)
+					return
+				}
 				cm.setErr(err.Error(), callerTextResultUnknown, cand.Channel, ref.Key)
 				cm.anomaly = appendFlag(cm.anomaly, model.AnomalySubmitAmbiguous)
 				r.Release()

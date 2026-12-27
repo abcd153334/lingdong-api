@@ -2,10 +2,12 @@ package controller
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"reflect"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
@@ -17,6 +19,7 @@ import (
 	"lingdong-api/internal/pkg/netguard"
 	"lingdong-api/internal/pkg/response"
 	"lingdong-api/internal/pkg/siteurl"
+	"lingdong-api/internal/service/configsync"
 	"lingdong-api/internal/service/contract"
 	"lingdong-api/internal/service/grouptier"
 	"lingdong-api/internal/service/notify"
@@ -170,7 +173,29 @@ func AdminStorageTest(c *gin.Context) {
 		// 而那个后端其实一直工作正常。
 		ch = storage.ActiveChannel(backend)
 	} else {
-		ch = body.Channels[backend]
+		// 草稿来自管理台表单，敏感字段是 ****** 占位符：必须用数据库当前明文还原，
+		// 否则会把占位符当密钥去签名，表现为刷新页面后测试必失败。
+		draftRaw, merr := json.Marshal(struct {
+			Active   string                            `json:"active"`
+			Channels map[string]map[string]interface{} `json:"channels"`
+		}{Active: body.Active, Channels: body.Channels})
+		if merr != nil {
+			response.FailDefMsg(c, errs.InvalidParam, "云存储草稿格式不合法")
+			return
+		}
+		restored, rerr := systemconfig.RestoreDraftFromDB(c.Request.Context(), db.DB, "storage", draftRaw)
+		if rerr != nil {
+			response.FailDefMsg(c, errs.InvalidParam, rerr.Error())
+			return
+		}
+		var restoredCfg struct {
+			Channels map[string]map[string]interface{} `json:"channels"`
+		}
+		if err := json.Unmarshal(restored, &restoredCfg); err != nil {
+			response.FailDefMsg(c, errs.InvalidParam, "云存储草稿格式不合法")
+			return
+		}
+		ch = restoredCfg.Channels[backend]
 	}
 
 	name, err := storage.ProbeChannel(c.Request.Context(), backend, ch)
@@ -207,13 +232,17 @@ func AdminNotifyTest(c *gin.Context) {
 		return
 	}
 	target := strings.TrimSpace(body.Target)
+	// 通知测试必须对应当前已保存配置：先强制从 DB 重载，避免多副本同步延迟导致误判。
+	testCtx, cancel := context.WithTimeout(c.Request.Context(), 20*time.Second)
+	defer cancel()
+	_ = configsync.ReloadNow(testCtx)
 	switch body.Channel {
 	case "email":
 		if !strings.Contains(target, "@") {
 			response.FailDef(c, errs.InvalidParam.WithMessage("测试邮箱格式不正确"))
 			return
 		}
-		if err := notify.SendTestEmail(c.Request.Context(), target); err != nil {
+		if err := notify.SendTestEmail(testCtx, target); err != nil {
 			configFail(c, err)
 			return
 		}
@@ -222,7 +251,7 @@ func AdminNotifyTest(c *gin.Context) {
 			response.FailDef(c, errs.InvalidParam.WithMessage("测试手机号不能为空"))
 			return
 		}
-		if err := notify.SendTestSMS(c.Request.Context(), target); err != nil {
+		if err := notify.SendTestSMS(testCtx, target); err != nil {
 			configFail(c, err)
 			return
 		}

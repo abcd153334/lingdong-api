@@ -465,10 +465,13 @@ func userChatSend(c *gin.Context) {
 	flusher, _ := c.Writer.(http.Flusher)
 	writeEvent := func(event string, data any) {
 		raw, _ := json.Marshal(data)
+		rc := http.NewResponseController(c.Writer)
+		_ = rc.SetWriteDeadline(time.Now().Add(15 * time.Second))
 		_, _ = fmt.Fprintf(c.Writer, "event: %s\ndata: %s\n\n", event, raw)
 		if flusher != nil {
 			flusher.Flush()
 		}
+		_ = rc.SetWriteDeadline(time.Time{})
 	}
 
 	var stream *chatStream

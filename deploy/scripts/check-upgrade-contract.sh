@@ -90,7 +90,7 @@ fi
 # 8) 升级必须覆盖全部应用服务（backend + plugin-runner + canvas-worker-*），
 #    只起 backend 会让新增能力在升级后静默缺席。
 if grep -q 'app_services' deploy/scripts/upgrade.sh deploy/scripts/lib/compose.sh \
-   && grep -q 'up -d --no-deps \$APP_SERVICES' deploy/scripts/upgrade.sh; then
+   && grep -Eq 'up -d --no-deps .*\$APP_SERVICES' deploy/scripts/upgrade.sh; then
   ok "upgrade --app-only 启动全部应用服务（app_services）"
 else
   ng "upgrade --app-only 仍只启动 backend：新服务不会随升级拉起"

@@ -1,6 +1,7 @@
 package relay
 
 import (
+	"bytes"
 	"encoding/binary"
 )
 
@@ -53,6 +54,9 @@ func AudioDurationSecsSized(head []byte, total int64) int64 {
 		return d
 	}
 	if d := mp3Duration(head, total); d > 0 {
+		return d
+	}
+	if d := oggOpusDuration(head); d > 0 {
 		return d
 	}
 	return 0
@@ -136,14 +140,22 @@ func flacDuration(b []byte) int64 {
 // mp3Bitrates 是 MPEG1 Layer3 的比特率表（kbps，索引 = 头里的 4 bit）。
 var mp3Bitrates = [...]int{0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0}
 
+// mp3BitratesV2 是 MPEG2 / MPEG2.5 Layer3 的比特率表。
+var mp3BitratesV2 = [...]int{0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0}
+
 // mp3SampleRates 是 MPEG1 的采样率表。
 var mp3SampleRates = [...]int{44100, 48000, 32000, 0}
+
+// mp3SampleRatesV2 / mp3SampleRatesV25 是 MPEG2 / MPEG2.5 的采样率表。
+var mp3SampleRatesV2 = [...]int{22050, 24000, 16000, 0}
+var mp3SampleRatesV25 = [...]int{11025, 12000, 8000, 0}
 
 // mp3Duration 按首帧比特率估算时长（CBR/ABR）。
 //
 // 跳过 ID3v2 头再找同步字：音频前面普遍带一段标签，直接扫会读到标签里的假同步字。
 // total 用产物总字节数而不是头部长度：VBR 会低估（仍优于按 0 计），
 // 但拿头部 4KB 去算会把整段音频算成零点几秒 —— 那是把"不确定"变成"确定错"。
+// 支持 MPEG1 / MPEG2 / MPEG2.5 的 Layer3（千问 TTS 输出常见 MPEG2 24kHz）。
 func mp3Duration(b []byte, total int64) int64 {
 	off := 0
 	if len(b) > 10 && string(b[0:3]) == "ID3" {
@@ -156,22 +168,59 @@ func mp3Duration(b []byte, total int64) int64 {
 	if b[off] != 0xFF || b[off+1]&0xE0 != 0xE0 {
 		return 0
 	}
-	version := (b[off+1] >> 3) & 0x03 // 3 = MPEG1
-	layer := (b[off+1] >> 1) & 0x03   // 1 = Layer3
-	if version != 3 || layer != 1 {
+	version := (b[off+1] >> 3) & 0x03 // 3=MPEG1, 2=MPEG2, 0=MPEG2.5
+	layer := (b[off+1] >> 1) & 0x03   // 1=Layer3
+	if layer != 1 {
 		return 0
 	}
 	bitrateIdx := (b[off+2] >> 4) & 0x0F
 	rateIdx := (b[off+2] >> 2) & 0x03
-	if mp3Bitrates[bitrateIdx] == 0 || mp3SampleRates[rateIdx] == 0 {
+	var bitrateKbps, sampleRate int
+	switch version {
+	case 3:
+		bitrateKbps, sampleRate = mp3Bitrates[bitrateIdx], mp3SampleRates[rateIdx]
+	case 2:
+		bitrateKbps, sampleRate = mp3BitratesV2[bitrateIdx], mp3SampleRatesV2[rateIdx]
+	case 0:
+		bitrateKbps, sampleRate = mp3BitratesV2[bitrateIdx], mp3SampleRatesV25[rateIdx]
+	default:
 		return 0
 	}
-	bitrate := mp3Bitrates[bitrateIdx] * 1000
+	if bitrateKbps == 0 || sampleRate == 0 {
+		return 0
+	}
 	bytes := total - int64(off)
 	if bytes <= 0 {
 		return 0
 	}
-	return roundSecs(float64(bytes*8) / float64(bitrate))
+	return roundSecs(float64(bytes*8) / float64(bitrateKbps*1000))
+}
+
+// oggOpusDuration 从 Ogg Opus 最后一页的 granule position 取时长（Opus 固定 48kHz 时钟）。
+//
+// 需要完整文件（最后一页在尾部）；只拿到头部片段时返回 0，由调用方决定是否整段读取。
+func oggOpusDuration(b []byte) int64 {
+	if len(b) < 28 || string(b[0:4]) != "OggS" {
+		return 0
+	}
+	// 文件头校验：OpusHead 出现在第一页 payload 中。
+	headLen := len(b)
+	if headLen > 512 {
+		headLen = 512
+	}
+	if !bytes.Contains(b[:headLen], []byte("OpusHead")) {
+		return 0
+	}
+	idx := bytes.LastIndex(b, []byte("OggS"))
+	if idx < 0 || idx+14 > len(b) {
+		return 0
+	}
+	granule := int64(b[idx+6]) | int64(b[idx+7])<<8 | int64(b[idx+8])<<16 | int64(b[idx+9])<<24 |
+		int64(b[idx+10])<<32 | int64(b[idx+11])<<40 | int64(b[idx+12])<<48 | int64(b[idx+13])<<56
+	if granule <= 0 {
+		return 0
+	}
+	return roundSecs(float64(granule) / 48000.0)
 }
 
 // roundSecs 四舍五入到整秒并至少 1 秒。

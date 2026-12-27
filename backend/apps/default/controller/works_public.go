@@ -21,6 +21,7 @@ import (
 	"lingdong-api/internal/pkg/logger"
 	"lingdong-api/internal/pkg/response"
 	"lingdong-api/internal/pkg/siteurl"
+	"lingdong-api/internal/pkg/storageerr"
 	"lingdong-api/internal/service/storage"
 )
 
@@ -108,15 +109,14 @@ func servePublicWorkAsset(c *gin.Context, policyKey, kind string) {
 //
 // cacheControl 由调用方给定：公开面允许 CDN 缓存，管理端预览（含未过审内容）
 // 必须是 private，不能进任何共享缓存。
+//
+// 响应头必须在对象读取成功后再写：旧实现在读对象前就设置了 ETag/Cache-Control，
+// 对象缺失时的 503 会连同 `public, max-age=3600` 一起落盘缓存。
 func serveWorkAssetFile(c *gin.Context, asset *model.WorkAsset, cacheControl string) {
 	ref := storage.Ref{Backend: asset.StorageBackend, Bucket: asset.StorageBucket, Key: asset.StorageKey}
 	etag := `"` + asset.SHA256 + `"`
-	c.Header("ETag", etag)
-	c.Header("Cache-Control", cacheControl)
-	// 所有分支都要声明可区间读：缺它时播放器会把资源当成不可 seek，
-	// 表现为「能播但拖不动」或直接放弃加载（mp4 的 moov 在尾部时更明显）。
-	c.Header("Accept-Ranges", "bytes")
 	if httpx.ETagMatch(c.GetHeader("If-None-Match"), etag) {
+		setWorkAssetCacheHeaders(c, etag, cacheControl)
 		c.Status(http.StatusNotModified)
 		c.Writer.WriteHeaderNow()
 		return
@@ -126,10 +126,25 @@ func serveWorkAssetFile(c *gin.Context, asset *model.WorkAsset, cacheControl str
 		contentType = "application/octet-stream"
 	}
 
+	if c.Request.Method == http.MethodHead {
+		// HEAD 也必须验证对象真实存在：只回 200 会让监控/CDN 认为资产可用，GET 却 404/503。
+		if _, err := storage.HeadRef(c.Request.Context(), ref); err != nil {
+			failWorkAsset(c, ref, err)
+			return
+		}
+		setWorkAssetCacheHeaders(c, etag, cacheControl)
+		c.Header("Content-Type", contentType)
+		c.Header("Content-Length", strconv.FormatInt(asset.SizeBytes, 10))
+		c.Status(http.StatusOK)
+		return
+	}
+
 	start, length, partial := parseRange(c.GetHeader("Range"), asset.SizeBytes)
 	if partial {
-		if rc, err := storage.OpenRangeRef(c.Request.Context(), ref, start, length); err == nil {
+		rc, err := storage.OpenRangeRef(c.Request.Context(), ref, start, length)
+		if err == nil {
 			defer rc.Close()
+			setWorkAssetCacheHeaders(c, etag, cacheControl)
 			c.Header("Content-Type", contentType)
 			c.Header("Content-Length", strconv.FormatInt(length, 10))
 			c.Header("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, start+length-1, asset.SizeBytes))
@@ -137,24 +152,55 @@ func serveWorkAssetFile(c *gin.Context, asset *model.WorkAsset, cacheControl str
 			copyAsset(c, rc)
 			return
 		}
+		// 只有「后端不支持区间」才退回整文件；对象缺失/鉴权/网络失败必须如实返回，
+		// 否则会额外发起一次全量读取并把 404 伪装成 503。
+		if !errors.Is(err, storage.ErrRangeUnsupported) {
+			failWorkAsset(c, ref, err)
+			return
+		}
 	}
 
-	if c.Request.Method == http.MethodHead {
-		c.Header("Content-Type", contentType)
-		c.Header("Content-Length", strconv.FormatInt(asset.SizeBytes, 10))
-		c.Status(http.StatusOK)
-		return
-	}
 	rc, size, err := storage.OpenRef(c.Request.Context(), ref)
 	if err != nil {
-		response.FailDef(c, errs.StorageUnavailable)
+		failWorkAsset(c, ref, err)
 		return
 	}
 	defer rc.Close()
+	if size <= 0 {
+		size = asset.SizeBytes
+	}
+	setWorkAssetCacheHeaders(c, etag, cacheControl)
 	c.Header("Content-Type", contentType)
 	c.Header("Content-Length", strconv.FormatInt(size, 10))
 	c.Status(http.StatusOK)
 	copyAsset(c, rc)
+}
+
+// setWorkAssetCacheHeaders 只在确认对象可读（或 304 命中）后调用。
+func setWorkAssetCacheHeaders(c *gin.Context, etag, cacheControl string) {
+	c.Header("ETag", etag)
+	c.Header("Cache-Control", cacheControl)
+	// 所有成功分支都要声明可区间读：缺它时播放器会把资源当成不可 seek。
+	c.Header("Accept-Ranges", "bytes")
+}
+
+// failWorkAsset 记录真实原因并把存储错误映射为准确状态码，错误响应禁止缓存。
+func failWorkAsset(c *gin.Context, ref storage.Ref, err error) {
+	log := logger.WithRequestID(c.GetString("request_id"))
+	if errors.Is(err, storage.ErrObjectNotFound) {
+		log.Warn("作品资产对象不存在",
+			zap.String("backend", ref.Backend), zap.String("bucket", ref.Bucket), zap.String("key", ref.Key))
+	} else {
+		log.Error("作品资产读取失败",
+			zap.String("backend", ref.Backend), zap.String("bucket", ref.Bucket),
+			zap.String("key", ref.Key), zap.Error(err))
+	}
+	def, ok := storageerr.Def(err)
+	if !ok {
+		def = errs.Internal
+	}
+	c.Header("Cache-Control", "no-store")
+	response.FailDef(c, def)
 }
 
 // copyAsset 把对象字节流写给客户端。
@@ -185,12 +231,20 @@ func WorksDownload(c *gin.Context) {
 	}
 	ref := storage.Ref{Backend: asset.StorageBackend, Bucket: asset.StorageBucket, Key: asset.StorageKey}
 	etag := `"` + asset.SHA256 + `"`
-	c.Header("Content-Type", "application/zip")
-	c.Header("Content-Disposition", attachmentDisposition(work.Title, work.ID+".zip"))
-	c.Header("Cache-Control", "no-store")
-	c.Header("Accept-Ranges", "bytes")
-	c.Header("ETag", etag)
+	disposition := attachmentDisposition(work.Title, work.ID+".zip")
+	setDownloadHeaders := func() {
+		c.Header("Content-Type", "application/zip")
+		c.Header("Content-Disposition", disposition)
+		c.Header("Cache-Control", "no-store")
+		c.Header("Accept-Ranges", "bytes")
+		c.Header("ETag", etag)
+	}
 	if c.Request.Method == http.MethodHead {
+		if _, err := storage.HeadRef(c.Request.Context(), ref); err != nil {
+			failWorkAsset(c, ref, err)
+			return
+		}
+		setDownloadHeaders()
 		c.Header("Content-Length", strconv.FormatInt(asset.SizeBytes, 10))
 		c.Status(http.StatusOK)
 		return
@@ -206,34 +260,37 @@ func WorksDownload(c *gin.Context) {
 		start, length, ok := parseRange(rangeHeader, asset.SizeBytes)
 		if !ok {
 			c.Header("Content-Range", fmt.Sprintf("bytes */%d", asset.SizeBytes))
+			c.Header("Cache-Control", "no-store")
 			c.Status(http.StatusRequestedRangeNotSatisfiable)
 			return
 		}
 		rc, err := storage.OpenRangeRef(c.Request.Context(), ref, start, length)
 		if err == nil {
 			defer rc.Close()
+			setDownloadHeaders()
 			c.Header("Content-Length", strconv.FormatInt(length, 10))
 			c.Header("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, start+length-1, asset.SizeBytes))
 			c.Status(http.StatusPartialContent)
 			_, _ = copyAsset(c, rc)
 			return
 		}
-		// 后端不支持 Range（或范围读取失败）：回落完整 200
+		// 只有后端不支持 Range 才回落完整 200；对象缺失等错误如实映射。
 		if !errors.Is(err, storage.ErrRangeUnsupported) {
-			response.FailDef(c, errs.StorageUnavailable)
+			failWorkAsset(c, ref, err)
 			return
 		}
 	}
 
 	rc, size, err := storage.OpenRef(c.Request.Context(), ref)
 	if err != nil {
-		response.FailDef(c, errs.StorageUnavailable)
+		failWorkAsset(c, ref, err)
 		return
 	}
 	defer rc.Close()
 	if size <= 0 {
 		size = asset.SizeBytes
 	}
+	setDownloadHeaders()
 	c.Header("Content-Length", strconv.FormatInt(asset.SizeBytes, 10))
 	c.Status(http.StatusOK)
 	written, copyErr := copyAsset(c, rc)

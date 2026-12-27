@@ -12,19 +12,36 @@ import (
 	"strings"
 	"time"
 
+	"go.uber.org/zap"
+
 	"lingdong-api/internal/pkg/errs"
+	"lingdong-api/internal/pkg/logger"
 )
+
+// sendTimeout 是单次 SMTP 发送的总预算（建连 + 握手 + 认证 + DATA）。
+const sendTimeout = 20 * time.Second
 
 // sendMail 通过 SMTP 发送一封纯文本邮件；encryption ∈ ssl / starttls / none。
 func sendMail(ctx context.Context, e EmailSettings, to, subject, body string) error {
+	if _, ok := ctx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, sendTimeout)
+		defer cancel()
+	}
 	addr := net.JoinHostPort(e.SMTPHost, strconv.Itoa(e.SMTPPort))
 	client, err := dialSMTP(ctx, addr, e)
 	if err != nil {
 		return fmt.Errorf("%w: %v", errs.NotifySendFailed, err)
 	}
 	defer client.Close()
+	// ctx 取消时主动关闭连接，避免阻塞在无 context 的 net/smtp 读写上。
+	stop := context.AfterFunc(ctx, func() { _ = client.Close() })
+	defer stop()
 
 	if e.Username != "" {
+		if e.Encryption == "" || e.Encryption == "none" {
+			return fmt.Errorf("%w: 未加密连接（encryption=%s）不能发送 SMTP 认证密码，请改用 ssl 或 starttls", errs.NotifySendFailed, e.Encryption)
+		}
 		if err := client.Auth(smtp.PlainAuth("", e.Username, e.Password, e.SMTPHost)); err != nil {
 			return fmt.Errorf("%w: 认证失败: %v", errs.NotifySendFailed, err)
 		}
@@ -45,27 +62,51 @@ func sendMail(ctx context.Context, e EmailSettings, to, subject, body string) er
 	if err := w.Close(); err != nil {
 		return fmt.Errorf("%w: %v", errs.NotifySendFailed, err)
 	}
-	return client.Quit()
+	// DATA 已被服务器接受即发送成功；QUIT 失败只记日志，不误报失败导致重复发送。
+	if err := client.Quit(); err != nil {
+		logger.L().Warn("SMTP QUIT 失败（邮件已被接受）", zap.Error(err))
+	}
+	return nil
 }
 
 // dialSMTP 按加密方式建立连接（ssl = 隐式 TLS，starttls = 明文后升级，none = 明文）。
 func dialSMTP(ctx context.Context, addr string, e EmailSettings) (*smtp.Client, error) {
+	deadline := time.Now().Add(sendTimeout)
+	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
+		deadline = d
+	}
 	if e.Encryption == "ssl" {
-		conn, err := (&tls.Dialer{Config: &tls.Config{ServerName: e.SMTPHost}}).DialContext(ctx, "tcp", addr)
+		dialer := &tls.Dialer{
+			NetDialer: &net.Dialer{Timeout: 10 * time.Second},
+			Config:    &tls.Config{ServerName: e.SMTPHost},
+		}
+		conn, err := dialer.DialContext(ctx, "tcp", addr)
 		if err != nil {
 			return nil, err
 		}
-		return smtp.NewClient(conn, e.SMTPHost)
+		_ = conn.SetDeadline(deadline)
+		client, err := smtp.NewClient(conn, e.SMTPHost)
+		if err != nil {
+			_ = conn.Close()
+			return nil, err
+		}
+		return client, nil
 	}
 	conn, err := (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, "tcp", addr)
 	if err != nil {
 		return nil, err
 	}
+	_ = conn.SetDeadline(deadline)
 	client, err := smtp.NewClient(conn, e.SMTPHost)
 	if err != nil {
+		_ = conn.Close()
 		return nil, err
 	}
 	if e.Encryption == "starttls" {
+		if ok, _ := client.Extension("STARTTLS"); !ok {
+			client.Close()
+			return nil, fmt.Errorf("SMTP 服务器不支持 STARTTLS")
+		}
 		if err := client.StartTLS(&tls.Config{ServerName: e.SMTPHost}); err != nil {
 			client.Close()
 			return nil, err

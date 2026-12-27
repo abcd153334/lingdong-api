@@ -127,6 +127,7 @@ export const MODALITY_LABELS: Record<Modality, string> = {
   image: "图像",
   video: "视频",
   audio: "音频",
+  asr: "语音识别",
   music: "音乐",
   embedding: "向量",
   rerank: "重排",

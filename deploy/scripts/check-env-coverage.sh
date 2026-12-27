@@ -43,6 +43,8 @@ REDIS_PASSWORD           编排层 Redis 口令（compose 用，Go 读同名变�
 LD_BACKEND_ADDR          父进程注入的实际监听地址（执行器等健康检查用，不是部署配置）
 LD_BACKEND_PID           父进程注入的后端进程号（执行器据此停旧进程，不是部署配置）
 LD_BUILD_VERSION         进程启动时由 main.go 注入的构建号（执行器上报用，不是部署配置）
+DOCKER_CONFIG            Docker 标准客户端配置目录（执行器读取 registry 凭据，不是本系统部署配置）
+LD_DOCKER_SOCKET         仅测试：覆盖 Docker socket 路径（非部署配置）
 LD_TOOLS                 本地工具链目录（scripts/dev.ps1 定义，执行器继承同一个值）
 LD_UPDATER               仅本地开发：auto（默认，后端自动拉起执行器）/ external（由外部进程管）
 APK_MIRROR              compose 构建参数（Go 不读）

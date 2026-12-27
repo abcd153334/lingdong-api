@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"sort"
@@ -22,12 +23,30 @@ import (
 	"lingdong-api/internal/pkg/errs"
 )
 
-var notifyHTTP = &http.Client{Timeout: 10 * time.Second}
+var notifyHTTP = &http.Client{
+	Timeout: 10 * time.Second,
+	Transport: &http.Transport{
+		Proxy:                 http.ProxyFromEnvironment,
+		DialContext:           (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+		TLSHandshakeTimeout:   5 * time.Second,
+		ResponseHeaderTimeout: 8 * time.Second,
+		IdleConnTimeout:       60 * time.Second,
+		MaxIdleConns:          32,
+		MaxIdleConnsPerHost:   8,
+	},
+}
 
 // sendSMS 按当前启用渠道发送验证码短信，并计入每日限额。
 func sendSMS(ctx context.Context, phone, code string) error {
 	s := SMS()
-	if !SMSReady() {
+	if !smsReady(s) {
+		return errs.NotifyChannelDisabled
+	}
+	return sendSMSWithSettings(ctx, s, phone, code)
+}
+
+func sendSMSWithSettings(ctx context.Context, s SMSSettings, phone, code string) error {
+	if !smsReady(s) {
 		return errs.NotifyChannelDisabled
 	}
 	if err := consumeDailyLimit(ctx, s.DailyLimit); err != nil {

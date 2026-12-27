@@ -124,6 +124,34 @@ func TestAudioDurationMP3NeedsTotal(t *testing.T) {
 	}
 }
 
+// TestAudioDurationMP3MPEG2 锁死千问 TTS 常见的 MPEG2 Layer3（24kHz）时长识别。
+func TestAudioDurationMP3MPEG2(t *testing.T) {
+	// 0xFF 0xF3：MPEG2 Layer3；0x84：64kbps（V2 表索引 8）、24kHz（索引 1）。
+	head := make([]byte, 4096)
+	copy(head, []byte{0xFF, 0xF3, 0x84, 0x00})
+	// 64kbps = 8000 B/s；16000 字节 = 2 秒。
+	if got := AudioDurationSecsSized(head, 16000); got != 2 {
+		t.Fatalf("MPEG2 Layer3 应算出 2 秒，实际 %d", got)
+	}
+}
+
+// TestAudioDurationOggOpus 锁死 Ogg Opus 尾部 granule 时长识别。
+func TestAudioDurationOggOpus(t *testing.T) {
+	buf := make([]byte, 64)
+	copy(buf[0:], "OggS")
+	copy(buf[20:], "OpusHead")
+	copy(buf[32:], "OggS")
+	// granule 位于页头偏移 +6，Opus 固定 48kHz：96000 = 2 秒。
+	binary.LittleEndian.PutUint64(buf[38:46], 96000)
+	if got := AudioDurationSecs(buf); got != 2 {
+		t.Fatalf("Ogg Opus 应算出 2 秒，实际 %d", got)
+	}
+	// 只有头部片段（没有尾页）时应返回 0，由调用方决定是否整段读取。
+	if got := AudioDurationSecs(buf[:32]); got != 0 {
+		t.Fatalf("缺尾页时应返回 0，实际 %d", got)
+	}
+}
+
 // TestAudioDurationSizedClampsTotal 锁死「total 小于已读头长度」的自愈。
 //
 // 调用方把 total 传小（例如只算了剩余部分）时，绝不能算出负的 data 长度。

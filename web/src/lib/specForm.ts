@@ -268,7 +268,7 @@ export function buildSpecPrices(spec: SpecForm, modality: Modality): Parsed<Spec
   // 音频按秒：kind=per_second。单价必填，最低消费可选（上游"¥0.001/秒，最低 ¥0.01"）。
   // 按次的模型遇到长短文本混用时无法定价（5 秒广告语与 10 分钟有声书同价），
   // 所以音频必须有按秒这一档。
-  if (modality === "audio") {
+  if (modality === "audio" || modality === "asr") {
     const perSecond = parseMoneyFields([
       { key: "per_second_price", label: "每秒单价", raw: spec.per_second_price },
       { key: "min_price", label: "最低消费", raw: spec.min_price },

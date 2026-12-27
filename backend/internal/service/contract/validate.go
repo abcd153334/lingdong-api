@@ -23,6 +23,8 @@ func ModeAllowed(capability modelcontract.ShapeCapability, mode modelcontract.Mo
 		return mode == modelcontract.SubmitPoll
 	case modelcontract.ShapeCapabilityTTS:
 		return mode == modelcontract.Sync
+	case modelcontract.ShapeCapabilityASR:
+		return mode == modelcontract.Sync
 	case modelcontract.ShapeCapabilityMusic:
 		return mode == modelcontract.SubmitPoll
 	case modelcontract.ShapeCapabilityFile:

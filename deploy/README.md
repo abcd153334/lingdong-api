@@ -283,6 +283,8 @@ curl -sS http://127.0.0.1:8088/api/health?deep=1
 ```
 
 健康检查里 `db` 和 `redis` 都是 `ok` 才算成功。
+容器 healthcheck 用浅探 `/api/health` 作 liveness，`?deep=1` 留给监控/发布检查（避免依赖抖动触发 unhealthy/重启循环）。
+上传/大体积路由可用 `LD_HTTP_UPLOAD_READ_TIMEOUT`（秒，默认 600）放宽读超时；后端连接池默认 100，内置 PostgreSQL 已显式 `max_connections=200`，外部库请保证上限大于 `LD_DB_MAX_OPEN`。
 
 ### 6.5 常见错误
 
@@ -459,3 +461,12 @@ sudo bash deploy/ld.sh updater
 ```
 
 之后就可以在管理台一键更新。
+
+---
+
+## 附录 C：在线更新进度、资源清理与 `ld.sh up` 版本来源
+
+- 管理台在线更新会显示真实进度：源码包下载字节、各镜像拉取字节；若回退到本地构建（无法获取字节总数），显示“进行中/本地构建中”而非固定百分比。
+- 成功更新后只保留当前版本、上一版回滚镜像与仍在暂存的镜像；旧应用容器、旧镜像 tag、悬空镜像、7 天前构建缓存、`.update` 旧目录/备份与 `.release.rollback-*` 会清理。失败/回滚现场保留。可用 `LD_PRUNE_DANGLING=0` 关闭悬空镜像清理、`LD_BUILDER_PRUNE_HOURS` 调整构建缓存保留小时数（默认 168）。
+- 版本解析统一优先级：显式 `TAG` > 根 `VERSION` > `deploy/.release` > git exact tag。在线更新后旧 git checkout 不会再让 `bash deploy/ld.sh up` 拉取/启动旧版本；若源码与目标版本不一致且本地无镜像，请先 `git fetch --tags --force && git checkout <TAG>` 或执行 `bash deploy/ld.sh up --pull`。
+- 发布包流程下 `.release.commit` 由执行器传入目标提交；`upgrade.sh` 的源码对齐检查与 `ld.sh` 使用同一口径。

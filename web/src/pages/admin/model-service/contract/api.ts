@@ -68,6 +68,7 @@ export interface ReasoningPreset {
 
 export interface ModelFieldsResponse {
   version: number
+  languages?: Array<{ value: string; label: string }>
   capabilities?: {
     groups: Array<{ id: string; label: string; icon?: string; order: number }>
     modalities: Record<string, string[]>

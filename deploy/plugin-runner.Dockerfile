@@ -31,4 +31,6 @@ EXPOSE 8090
 HEALTHCHECK --interval=15s --timeout=3s --retries=3 --start-period=5s \
   CMD node -e "fetch('http://127.0.0.1:8090/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"
 
+LABEL com.lingdong.project="lingdong-api" com.lingdong.service="plugin-runner"
+
 ENTRYPOINT ["node", "/app/service.mjs"]

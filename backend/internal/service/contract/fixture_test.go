@@ -58,6 +58,8 @@ func modalityOfContract(capability modelcontract.ModelCapability) string {
 		return "video"
 	case modelcontract.ModelCapabilityTTS:
 		return "audio"
+	case modelcontract.ModelCapabilityASR:
+		return "asr"
 	case modelcontract.ModelCapabilityMusic:
 		return "music"
 	default:

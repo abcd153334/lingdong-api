@@ -98,7 +98,7 @@ func projectBilling(m model.Model) modelcontract.Billing {
 		mode = model.BillingModeTokens
 	}
 	modality := strings.ToLower(strings.TrimSpace(m.Modality))
-	if modality == "tts" {
+	if modality == "tts" || modality == "asr" {
 		modality = "audio"
 	}
 	switch mode {

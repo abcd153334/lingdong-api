@@ -38,6 +38,14 @@ const (
 	StageVerify  = "verify"
 )
 
+// prepare 段子步骤（写入 release_update_jobs.step；不新增列/状态）。
+// build_local 无法给出可靠字节进度，前端应显示“进行中/本地构建中”而非假百分比。
+const (
+	StepFetchArchive = "fetch_archive"
+	StepPullImages   = "pull_images"
+	StepBuildLocal   = "build_local"
+)
+
 // 不能更新的原因。与历史字段 `update.blocked_reason` 的取值逐字一致（旧前端还在读）。
 const (
 	ReasonNone          = ""
@@ -205,7 +213,7 @@ func activeView(job *model.ReleaseUpdateJob, latestTag string) View {
 		}
 	}
 	stage, pct := ProgressOf(job)
-	indet := StageIndeterminate(stage)
+	indet := StageIndeterminate(stage) || (stage == StagePrepare && job.Step == StepBuildLocal)
 	switch job.Status {
 	case StatusQueued:
 		// 排队中的 apply 不属于"准备"：镜像早就下好了，它在等执行器领取去重启。

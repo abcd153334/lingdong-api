@@ -204,6 +204,10 @@ var modalityRules = []Modality{
 		// 当成平台限制，直接判 L3。
 		SpecCarriable: true,
 		Desc:          "语音合成与识别；按次或按秒计价（按秒需要真实时长来源）"},
+	{ID: "asr", Label: "语音识别", BillingModes: []string{model.BillingModeCall, model.BillingModeSpec},
+		SpecKind:      billing.SpecKindPerSecond,
+		SpecCarriable: true,
+		Desc:          "语音识别与翻译；按次或按秒计价（按秒需要真实时长来源）"},
 }
 
 // billingModeLabels 是计费方式的展示文案。

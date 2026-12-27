@@ -85,7 +85,7 @@ func ModalityKinds(modality string) []string {
 		// （已停用的 chirp-v4 之类）能通过保存期的自洽检查 —— 把它们从集合里
 		// 删掉，运营只要动一下标题就会撞"价目与端点不符"，模型直接不可编辑。
 		return []string{SpecKindPerClip, SpecKindPerTask}
-	case "audio":
+	case "audio", "asr":
 		return []string{SpecKindPerSecond, SpecKindPerTask}
 	}
 	return nil

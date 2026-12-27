@@ -52,6 +52,8 @@ func displayModality(m string) string {
 		return "视频"
 	case "audio":
 		return "音频"
+	case "asr":
+		return "语音识别"
 	case "music":
 		return "音乐"
 	case "embedding":
@@ -381,6 +383,9 @@ func specUsageOf(kind endpointKind, h relayHead, size billing.ImageSize, maxN in
 		// 这里用上传文件字节数折一个**偏大**的秒数：多冻的钱结算时原路退回，
 		// 少冻的钱收不回来。取不到文件（非 multipart 形态）时留 0，
 		// 由结算期的配置上限兜底。
+		if h.AudioSeconds > 0 {
+			return billing.Usage{AudioDurationSecs: h.AudioSeconds}
+		}
 		if h.FileBytes <= 0 {
 			return billing.Usage{}
 		}

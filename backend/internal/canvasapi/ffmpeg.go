@@ -116,6 +116,48 @@ func ffmpegExecute(c *gin.Context) {
 	KickCanvasTasks(context.Background())
 }
 
+// ffmpegStatusView 是 ffmpeg 只读状态投影（与任务内核 TaskView 同词表，不返回完整 Params/WorkerID/FenceToken）。
+type ffmpegStatusView struct {
+	RequestID       string          `json:"requestId"`
+	Status          string          `json:"status"`
+	Progress        *int            `json:"progress,omitempty"`
+	ErrorCode       string          `json:"errorCode,omitempty"`
+	ErrorMessage    string          `json:"errorMessage,omitempty"`
+	ResultArtifacts json.RawMessage `json:"resultArtifacts,omitempty"`
+}
+
+// ffmpegStatus GET /projects/:pid/ffmpeg/:requestId
+//
+// 只读：WS 未订阅/断线时客户端据此补偿 run/prepare 终态，不承载进度真相。
+func ffmpegStatus(c *gin.Context) {
+	acc, ok := projectAccess(c, c.Param("pid"), acl.CapRead)
+	if !ok {
+		return
+	}
+	p := acc.Project
+	requestID := strings.TrimSpace(c.Param("requestId"))
+	if requestID == "" {
+		response.FailDef(c, errs.InvalidParam)
+		return
+	}
+	view, err := taskService().FindByRunID(c.Request.Context(), p.ID, model.CanvasTaskKindFFmpeg, requestID)
+	if err != nil {
+		failErr(c, err)
+		return
+	}
+	out := ffmpegStatusView{
+		RequestID:    requestID,
+		Status:       view.Status,
+		Progress:     view.Progress,
+		ErrorCode:    view.ErrorCode,
+		ErrorMessage: view.ErrorMessage,
+	}
+	if len(view.ResultArtifacts) > 0 {
+		out.ResultArtifacts = view.ResultArtifacts
+	}
+	response.OK(c, out)
+}
+
 // ffmpegCancel POST /projects/:pid/ffmpeg/:requestId/cancel
 //
 // 两件事：投一条 `stop` 消息（执行节点轮询后杀进程），并把作业标成取消。

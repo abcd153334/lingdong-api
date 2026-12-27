@@ -21,17 +21,47 @@ func rulesParams(capability modelcontract.ModelCapability, rules modelcap.Rules,
 	params := baseParams(template)
 	switch capability {
 	case modelcontract.ModelCapabilityImage:
-		return imageParams(params, rules)
+		params = imageParams(params, rules)
 	case modelcontract.ModelCapabilityVideo:
-		return videoParams(params, rules)
+		params = videoParams(params, rules)
 	case modelcontract.ModelCapabilityLlm:
-		return llmParams(params, rules, m)
+		params = llmParams(params, rules, m)
 	case modelcontract.ModelCapabilityTTS:
-		return ttsParams(params, rules)
+		params = ttsParams(params, rules)
+	case modelcontract.ModelCapabilityASR:
+		params = asrParams(params, rules)
 	case modelcontract.ModelCapabilityMusic:
-		return musicParams(params, rules)
+		params = musicParams(params, rules)
 	}
-	return params
+	return filterParamsByOperations(params, rulesOperations(capability, rules))
+}
+
+// filterParamsByOperations 把参数声明的 appliesTo 收敛到模型实际声明的操作：
+// 未声明的操作被剔除；若参数只属于未声明的操作则整体移除。
+func filterParamsByOperations(params []modelcontract.ParamElement, ops []modelcontract.OperationElement) []modelcontract.ParamElement {
+	allowed := make(map[modelcontract.ShapeID]bool, len(ops))
+	for _, op := range ops {
+		allowed[op.Shape] = true
+	}
+	out := make([]modelcontract.ParamElement, 0, len(params))
+	for _, param := range params {
+		if len(param.AppliesTo) == 0 {
+			out = append(out, param)
+			continue
+		}
+		kept := make([]modelcontract.ShapeID, 0, len(param.AppliesTo))
+		for _, shape := range param.AppliesTo {
+			if allowed[shape] {
+				kept = append(kept, shape)
+			}
+		}
+		if len(kept) == 0 {
+			continue
+		}
+		param.AppliesTo = kept
+		out = append(out, param)
+	}
+	return out
 }
 
 func imageParams(params []modelcontract.ParamElement, rules modelcap.Rules) []modelcontract.ParamElement {
@@ -199,8 +229,38 @@ func ttsParams(params []modelcontract.ParamElement, rules modelcap.Rules) []mode
 	if rules.TTS == nil {
 		return params
 	}
-	params = setOptions(params, "voice", optionElements(rules.TTS.Voices))
-	params = setOptions(params, "format", optionElements(rules.TTS.Formats))
+	design := rules.TTS.VoiceDesign
+	clone := rules.TTS.VoiceClone
+	hasVoiceOps := (design != nil && design.Enabled) || (clone != nil && clone.Enabled)
+
+	voices := voiceOptionElements(rules.TTS.Voices)
+	if len(voices) == 0 && hasVoiceOps {
+		// 仅自定义音色的模型仍需保留 voice 参数（下游可传平台音色 ID）。
+	} else {
+		params = setOptions(params, "voice", voices)
+	}
+
+	formatOptions := optionElements(rules.TTS.Formats)
+	if design != nil && design.Enabled {
+		formatOptions = mergeOptionElements(formatOptions, optionElements(design.PreviewFormats))
+	}
+	params = setOptions(params, "format", formatOptions)
+
+	sampleRates := rules.TTS.SampleRates
+	if design != nil && design.Enabled {
+		sampleRates = mergeOptions(sampleRates, design.SampleRates)
+	}
+	params = setOptionList(params, "sample_rate", optionElements(sampleRates))
+
+	languages := rules.TTS.Languages
+	if design != nil && design.Enabled {
+		languages = mergeOptions(languages, design.Languages)
+	}
+	if clone != nil && clone.Enabled {
+		languages = mergeOptions(languages, clone.Languages)
+	}
+	params = setOptionList(params, "language", optionElements(languages))
+
 	if modes := optionElements(rules.TTS.EmotionModes); len(modes) > 0 {
 		if findParam(params, "emotion") < 0 {
 			order := float64(50)
@@ -217,7 +277,73 @@ func ttsParams(params []modelcontract.ParamElement, rules modelcap.Rules) []mode
 	} else {
 		params = dropParams(params, "speed")
 	}
+	if rules.TTS.PitchRange != nil {
+		params = setRange(params, "pitch", rules.TTS.PitchRange.Min, rules.TTS.PitchRange.Max)
+	} else {
+		params = dropParams(params, "pitch")
+	}
+	if rules.TTS.VolumeRange != nil {
+		params = setRange(params, "volume", rules.TTS.VolumeRange.Min, rules.TTS.VolumeRange.Max)
+	} else {
+		params = dropParams(params, "volume")
+	}
+	params = dropParamsUnless(params, "instruction", rules.TTS.Instruction)
+	if rules.TTS.Instruction && rules.TTS.InstructionMaxChars > 0 {
+		if idx := findParam(params, "instruction"); idx >= 0 {
+			v := int64(rules.TTS.InstructionMaxChars)
+			params[idx].MaxLength = &v
+		}
+	}
+	params = dropParamsUnless(params, "ssml", rules.TTS.Ssml)
 	return params
+}
+
+func asrParams(params []modelcontract.ParamElement, rules modelcap.Rules) []modelcontract.ParamElement {
+	if rules.ASR == nil {
+		return params
+	}
+	params = setOptionList(params, "response_format", optionElements(rules.ASR.ResponseFormats))
+	params = setOptionList(params, "language", optionElements(rules.ASR.Languages))
+	params = setOptionList(params, "language_hints", optionElements(rules.ASR.Languages))
+	if idx := findParam(params, "language_hints"); idx >= 0 && rules.ASR.MaxLanguageHints > 0 {
+		v := int64(rules.ASR.MaxLanguageHints)
+		params[idx].MaxItems = &v
+	}
+	params = setOptionList(params, "timestamp_granularities", optionElements(rules.ASR.TimestampGranularities))
+	params = dropParamsUnless(params, "audio", rules.ASR.AudioURL)
+	params = dropParamsUnless(params, "hotwords", rules.ASR.Vocabulary)
+	params = dropParamsUnless(params, "vocabulary_id", rules.ASR.Vocabulary)
+	params = dropParamsUnless(params, "keep_dialect", rules.ASR.KeepDialect)
+	params = dropParamsUnless(params, "speaker_diarization", rules.ASR.SpeakerDiarization)
+	return params
+}
+
+// mergeOptions 合并选项并按 value 去重（保持先出现的顺序）。
+func mergeOptions(base, extra []modelcap.Option) []modelcap.Option {
+	out := make([]modelcap.Option, 0, len(base)+len(extra))
+	seen := make(map[string]bool, len(base)+len(extra))
+	for _, option := range append(append([]modelcap.Option{}, base...), extra...) {
+		if !option.On() || option.Value == "" || seen[option.Value] {
+			continue
+		}
+		seen[option.Value] = true
+		out = append(out, option)
+	}
+	return out
+}
+
+func mergeOptionElements(base, extra []modelcontract.OptionElement) []modelcontract.OptionElement {
+	out := make([]modelcontract.OptionElement, 0, len(base)+len(extra))
+	seen := make(map[string]bool, len(base)+len(extra))
+	for _, option := range append(append([]modelcontract.OptionElement{}, base...), extra...) {
+		key := fmt.Sprintf("%v", optionValue(option.Value))
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, option)
+	}
+	return out
 }
 
 func musicParams(params []modelcontract.ParamElement, rules modelcap.Rules) []modelcontract.ParamElement {
@@ -371,8 +497,48 @@ func validateRules(capability modelcontract.ModelCapability, rules modelcap.Rule
 			add("rules.music.generate", "required", "音乐模型至少支持作曲或写词之一")
 		}
 	case modelcontract.ModelCapabilityTTS:
-		if rules.TTS != nil && rules.TTS.SpeedRange != nil && rules.TTS.SpeedRange.Min >= rules.TTS.SpeedRange.Max {
-			add("rules.tts.speedRange", "invalid", "语速下限必须小于上限")
+		if rules.TTS != nil {
+			ranges := []struct {
+				path string
+				rng  *modelcap.SpeedRange
+			}{
+				{"rules.tts.speedRange", rules.TTS.SpeedRange},
+				{"rules.tts.pitchRange", rules.TTS.PitchRange},
+				{"rules.tts.volumeRange", rules.TTS.VolumeRange},
+			}
+			for _, item := range ranges {
+				if item.rng != nil && item.rng.Min >= item.rng.Max {
+					add(item.path, "invalid", "区间下限必须小于上限")
+				}
+			}
+			if d := rules.TTS.VoiceDesign; d != nil && d.Enabled {
+				if d.MaxPromptChars <= 0 {
+					add("rules.tts.voiceDesign.maxPromptChars", "required", "音色设计必须声明提示词长度上限")
+				}
+				if d.MinPreviewChars > d.MaxPreviewChars {
+					add("rules.tts.voiceDesign.minPreviewChars", "invalid", "试听文本下限不能大于上限")
+				}
+			}
+			if c := rules.TTS.VoiceClone; c != nil && c.Enabled && c.MinAudioSeconds > c.MaxAudioSeconds {
+				add("rules.tts.voiceClone.minAudioSeconds", "invalid", "参考音频时长下限不能大于上限")
+			}
+			for _, problem := range modelcap.ValidateVoiceOptions(rules.TTS.Voices) {
+				add("rules.tts.voices", "invalid", problem)
+			}
+		}
+	case modelcontract.ModelCapabilityASR:
+		if rules.ASR == nil {
+			add("rules.asr", "required", "语音识别模型必须配置能力规则")
+			return issues
+		}
+		formats := modelcap.Values(rules.ASR.ResponseFormats)
+		if len(formats) == 0 {
+			add("rules.asr.responseFormats", "required", "至少声明一种响应格式")
+		} else if !contains(formats, "json") {
+			add("rules.asr.responseFormats", "required", "响应格式必须包含 json")
+		}
+		if rules.ASR.MaxAudioSeconds < 0 {
+			add("rules.asr.maxAudioSeconds", "invalid", "最大音频时长不能为负数")
 		}
 	}
 	return issues
@@ -425,6 +591,19 @@ func setOptions(params []modelcontract.ParamElement, key string, options []model
 	return params
 }
 
+// setOptionList 只设置选项，不改默认值；选项为空时移除该参数。
+func setOptionList(params []modelcontract.ParamElement, key string, options []modelcontract.OptionElement) []modelcontract.ParamElement {
+	idx := findParam(params, key)
+	if idx < 0 {
+		return params
+	}
+	if len(options) == 0 {
+		return dropParams(params, key)
+	}
+	params[idx].Options = options
+	return params
+}
+
 func setDefault(params []modelcontract.ParamElement, key string, value any) []modelcontract.ParamElement {
 	idx := findParam(params, key)
 	if idx >= 0 {
@@ -447,6 +626,24 @@ func intOptions(values []int64) []modelcontract.OptionElement {
 	for _, value := range values {
 		v := float64(value)
 		out = append(out, modelcontract.OptionElement{Value: &modelcontract.Value{Double: &v}})
+	}
+	return out
+}
+
+// voiceOptionElements 把 TTS 音色投影成 voice 参数的最小选项镜像（只带 value/label，元数据只在 capabilities 下发）。
+func voiceOptionElements(options []modelcap.VoiceOption) []modelcontract.OptionElement {
+	out := make([]modelcontract.OptionElement, 0, len(options))
+	for _, option := range options {
+		if !option.On() || option.Value == "" {
+			continue
+		}
+		v := option.Value
+		item := modelcontract.OptionElement{Value: &modelcontract.Value{String: &v}}
+		if option.Label != "" {
+			label := option.Label
+			item.Label = &label
+		}
+		out = append(out, item)
 	}
 	return out
 }
@@ -607,6 +804,9 @@ func specParams(capability modelcontract.ModelCapability, facts []BindingFacts, 
 					f = modelcontract.AudioURL
 				}
 				param.Format = &f
+			}
+			if capability == modelcontract.ModelCapabilityTTS {
+				param.AppliesTo = []modelcontract.ShapeID{modelcontract.AudioSpeech}
 			}
 			if len(field.Enum) > 0 {
 				param.Options = contractStringOptions(field.Enum)

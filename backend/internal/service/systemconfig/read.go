@@ -1,10 +1,18 @@
 package systemconfig
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
+
+	"gorm.io/gorm"
+
 	"lingdong-api/internal/conf"
+	"lingdong-api/internal/model"
 	"lingdong-api/internal/pkg/affcfg"
 	"lingdong-api/internal/pkg/groupcfg"
 	"lingdong-api/internal/pkg/uploadcfg"
+	"lingdong-api/internal/service/storage"
 )
 
 // Read 返回全量配置（含敏感字段脱敏）。数字以 json.Number 保留字面量精度的原始形态。
@@ -44,7 +52,36 @@ func Read() map[string]any {
 			out[k] = affcfg.SanitizeMap(m)
 			continue
 		}
-		out[k] = maskSensitive(v)
+		out[k] = storage.MaskValue(v)
 	}
 	return out
+}
+
+// CurrentPlainFromDB 从数据库读取单个配置键并解封为明文。
+// 管理台“先测后存”草稿还原必须用数据库当前值，不能用可能过期/被污染的内存镜像。
+func CurrentPlainFromDB(ctx context.Context, gdb *gorm.DB, key string) (json.RawMessage, error) {
+	if gdb == nil {
+		return nil, errors.New("数据库未初始化")
+	}
+	var row model.SystemConfig
+	if err := gdb.WithContext(ctx).Where("key = ?", key).First(&row).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	plain, _, err := storage.UnsealSecrets(key, json.RawMessage(row.Value))
+	if err != nil {
+		return nil, err
+	}
+	return plain, nil
+}
+
+// RestoreDraftFromDB 用数据库当前明文还原草稿中的脱敏占位符（不落库）。
+func RestoreDraftFromDB(ctx context.Context, gdb *gorm.DB, key string, draft json.RawMessage) (json.RawMessage, error) {
+	current, err := CurrentPlainFromDB(ctx, gdb, key)
+	if err != nil {
+		return nil, err
+	}
+	return storage.RestoreDraft(key, draft, current)
 }

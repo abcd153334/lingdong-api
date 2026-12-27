@@ -204,6 +204,8 @@ func TestAutoDLModeRejects(t *testing.T) {
 		{"拼错类型", `{"prompt":"p","seconds":5,"resolution":"480p","input_reference":[{"type":"firstframe","image_url":"https://cdn/f.png"}]}`, "不支持的素材类型"},
 		{"重复首帧", `{"prompt":"p","seconds":5,"resolution":"480p","input_reference":[{"type":"first_frame","image_url":"https://cdn/f1.png"},{"type":"first_frame","image_url":"https://cdn/f2.png"},{"type":"last_frame","image_url":"https://cdn/l.png"}]}`, "首帧只能有 1 个"},
 		{"内联素材", `{"prompt":"p","seconds":5,"resolution":"480p","input_reference":[{"type":"image","image_url":"data:image/png;base64,AAAA"}]}`, "/v1/files"},
+		{"提示词引用音频但未提供音频", `{"prompt":"<Audio 1> speaks","seconds":5,"resolution":"480p"}`, "未提供参考音频"},
+		{"提示词音频编号超出音频数", `{"prompt":"<Audio 2> speaks","seconds":5,"resolution":"480p","input_reference":[{"type":"image","image_url":"https://cdn/1.png"},{"type":"audio","audio_url":"https://cdn/a.mp3"}]}`, "仅提供 1 个参考音频"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -543,6 +545,31 @@ func TestAutoDLValidateOptions(t *testing.T) {
 				t.Fatalf("Scope 应为「渠道适配器配置错误」，实际 %q", cfgErr.Scope)
 			}
 		})
+	}
+}
+
+func TestAutoDLReferenceAliasesAndConfigGuard(t *testing.T) {
+	// reference_audio / reference_image 别名与 video_ref.go 同口径，可通过并落到 ref_audio_*。
+	srv, rec, _ := newAutoDLServer(t, replyOK)
+	body := `{"prompt":"<Audio 1> speaks","seconds":5,"resolution":"480p","input_reference":[{"type":"reference_image","image_url":"https://cdn/1.png"},{"type":"reference_audio","audio_url":"https://cdn/a.mp3"}]}`
+	if _, err := submitAutoDL(t, srv.URL, body); err != nil {
+		t.Fatalf("别名素材应通过：%v", err)
+	}
+	if rec.body["ref_audio_0"] != "https://cdn/a.mp3" {
+		t.Fatalf("ref_audio_0 不对：%v", rec.body)
+	}
+	// multimodal 配成已知非音频工作流 → 保存期 ConfigError，且 PreflightModel 给出原因。
+	bad := []byte(`{"workflows":{"multimodal":"minimax_h3_lightx2v_v5_15s","image":"i1","text":"t1","first_last":"f1"}}`)
+	err := (AutoDL{}).ValidateAdapterOptions(bad)
+	var cfgErr *relay.ConfigError
+	if !errors.As(err, &cfgErr) || !strings.Contains(err.Error(), "不支持音频输入") {
+		t.Fatalf("应返回 ConfigError：%v", err)
+	}
+	if p := (AutoDL{}).PreflightModel("minimax-h3", bad); p.OK || p.Reason == "" {
+		t.Fatalf("PreflightModel 应提示配置问题：%+v", p)
+	}
+	if p := (AutoDL{}).PreflightModel("minimax-h3", nil); !p.OK {
+		t.Fatalf("默认配置预检应通过：%+v", p)
 	}
 }
 

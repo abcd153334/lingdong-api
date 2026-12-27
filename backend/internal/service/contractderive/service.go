@@ -3,6 +3,8 @@ package contractderive
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"reflect"
 	"strings"
 	"time"
 
@@ -66,9 +68,16 @@ func SaveConfig(db *gorm.DB, modelID string, rulesRaw, extraRaw []byte, userID u
 			return nil, err
 		}
 	}
+	rules = NormalizeRuleKind(m, rules)
+	rules = NormalizeLanguageLabels(rules)
 	if rules.Image != nil {
 		if err := modelcap.ValidateImageMaskField(rules.Image.MaskField); err != nil {
 			return nil, err
+		}
+	}
+	if rules.TTS != nil {
+		if problems := modelcap.ValidateVoiceOptions(rules.TTS.Voices); len(problems) > 0 {
+			return nil, fmt.Errorf("音色规则非法：%s", strings.Join(problems, "；"))
 		}
 	}
 	storedRules, err := json.Marshal(rules)
@@ -173,6 +182,120 @@ func Rebuild(db *gorm.DB, modelID string, userID uint64) (*model.ModelContract, 
 		return nil, nil, err
 	}
 	return row, nil, nil
+}
+
+// ReconcileRuleKinds 回填存量能力规则中缺失或错误的 kind，使其与 models.modality 一致。
+//
+// 幂等：仅当 kind 与规范值不一致时更新并重编译契约；不修改其他规则字段，
+// 也不改变 updated_by（管理台保存过的配置仍归运营所有）。
+func ReconcileRuleKinds(db *gorm.DB) error {
+	if db == nil {
+		return nil
+	}
+	var models []model.Model
+	if err := db.Select("id, modality").Order("id ASC").Find(&models).Error; err != nil {
+		return err
+	}
+	for _, m := range models {
+		capability, ok := contract.CapabilityOf(m.Modality)
+		if !ok {
+			continue
+		}
+		var row model.ModelCapabilityConfig
+		err := db.First(&row, "model_id = ?", m.ID).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			continue
+		}
+		if err != nil {
+			logger.L().Warn("能力规则 kind 回填：读取配置失败",
+				zap.String("model", m.ID), zap.Error(err))
+			continue
+		}
+		var rules modelcap.Rules
+		if len(row.Rules) > 0 {
+			if err := json.Unmarshal(row.Rules, &rules); err != nil {
+				logger.L().Warn("能力规则 kind 回填：解析规则失败",
+					zap.String("model", m.ID), zap.Error(err))
+				continue
+			}
+		}
+		expected := string(capability)
+		if rules.Kind == expected {
+			continue
+		}
+		rules.Kind = expected
+		raw, err := json.Marshal(rules)
+		if err != nil {
+			logger.L().Warn("能力规则 kind 回填：序列化规则失败",
+				zap.String("model", m.ID), zap.Error(err))
+			continue
+		}
+		if err := db.Model(&model.ModelCapabilityConfig{}).
+			Where("model_id = ?", m.ID).
+			UpdateColumns(map[string]any{
+				"rules":   raw,
+				"version": gorm.Expr("model_capabilities.version + 1"),
+			}).Error; err != nil {
+			logger.L().Warn("能力规则 kind 回填：保存规则失败",
+				zap.String("model", m.ID), zap.Error(err))
+			continue
+		}
+		if _, _, rerr := Rebuild(db, m.ID, 0); rerr != nil {
+			logger.L().Warn("能力规则 kind 回填：重编译契约失败",
+				zap.String("model", m.ID), zap.Error(rerr))
+		}
+	}
+	return nil
+}
+
+// ReconcileLanguageLabels 回填存量能力规则中缺失/不规范的语种中文标签。
+//
+// 幂等：仅当规则发生变化时更新 rules、递增 version 并重编译契约；
+// 保留 updated_by 与 updated_at，不改变语种代码集合。
+func ReconcileLanguageLabels(db *gorm.DB) error {
+	if db == nil {
+		return nil
+	}
+	var rows []model.ModelCapabilityConfig
+	if err := db.Find(&rows).Error; err != nil {
+		return err
+	}
+	for _, row := range rows {
+		if len(row.Rules) == 0 {
+			continue
+		}
+		var rules modelcap.Rules
+		if err := json.Unmarshal(row.Rules, &rules); err != nil {
+			logger.L().Warn("能力规则语种标签回填：解析规则失败",
+				zap.String("model", row.ModelID), zap.Error(err))
+			continue
+		}
+		normalized := NormalizeLanguageLabels(rules)
+		if reflect.DeepEqual(rules, normalized) {
+			continue
+		}
+		raw, err := json.Marshal(normalized)
+		if err != nil {
+			logger.L().Warn("能力规则语种标签回填：序列化规则失败",
+				zap.String("model", row.ModelID), zap.Error(err))
+			continue
+		}
+		if err := db.Model(&model.ModelCapabilityConfig{}).
+			Where("model_id = ?", row.ModelID).
+			UpdateColumns(map[string]any{
+				"rules":   raw,
+				"version": gorm.Expr("model_capabilities.version + 1"),
+			}).Error; err != nil {
+			logger.L().Warn("能力规则语种标签回填：保存规则失败",
+				zap.String("model", row.ModelID), zap.Error(err))
+			continue
+		}
+		if _, _, rerr := Rebuild(db, row.ModelID, 0); rerr != nil {
+			logger.L().Warn("能力规则语种标签回填：重编译契约失败",
+				zap.String("model", row.ModelID), zap.Error(rerr))
+		}
+	}
+	return nil
 }
 
 // BackfillMissing 为所有缺少契约行的模型补编译一次契约。

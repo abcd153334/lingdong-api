@@ -44,8 +44,8 @@ func AdminGetModelCapabilities(c *gin.Context) {
 		response.FailDef(c, errs.Internal)
 		return
 	}
-	suggestions := contractderive.SuggestRules(m, facts)
-	effective := rules
+	suggestions := contractderive.NormalizeLanguageLabels(contractderive.NormalizeRuleKind(m, contractderive.SuggestRules(m, facts)))
+	effective := contractderive.NormalizeLanguageLabels(contractderive.NormalizeRuleKind(m, rules))
 	configured := version > 0
 	if !configured {
 		effective = suggestions

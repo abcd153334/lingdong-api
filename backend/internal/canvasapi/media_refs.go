@@ -44,6 +44,12 @@ func validateCanvasRefs(element *modelcontract.ModelElement, in canvasMediaInput
 		if err := validateCanvasVideoMode(element, in, draft); err != nil {
 			return err
 		}
+		if len(in.Audios) > 0 && !hasContractParam(element, "reference_audios") {
+			return fmt.Errorf("当前模型契约未声明参考音频字段，无法提交参考音频")
+		}
+		if len(in.Videos) > 0 && !hasContractParam(element, "reference_videos") {
+			return fmt.Errorf("当前模型契约未声明参考视频字段，无法提交参考视频")
+		}
 	case "audio":
 		if in.ReferenceAudio != nil && !hasContractParam(element, "reference_audio") {
 			return fmt.Errorf("当前模型不支持参考音频，请移除后重试")
@@ -113,6 +119,9 @@ func validateCanvasVideoMode(element *modelcontract.ModelElement, in canvasMedia
 	case "image_to_video":
 		if len(draft.RawRefs) != 1 {
 			return fmt.Errorf("图生视频需要且只能提交一张参考图")
+		}
+		if len(in.Videos) > 0 || len(in.Audios) > 0 {
+			return fmt.Errorf("图生视频模式只能提交一张参考图，附带音频或视频请改用多参考")
 		}
 		return checkCount("参考图", len(draft.RawRefs), refImageMax(caps))
 	case "multi_ref", "library_multi_ref":

@@ -23,6 +23,7 @@ import (
 
 	"lingdong-api/internal/apidoc"
 	"lingdong-api/internal/model"
+	"lingdong-api/internal/modelcap"
 	"lingdong-api/internal/modelcontract"
 )
 
@@ -164,6 +165,9 @@ type presetCapability struct {
 	DurationGroups []presetDurationGroup `json:"duration_groups,omitempty"`
 	// ReferencePolicy 是参考素材依赖/互斥约束（首尾帧互斥、音频需配图等）。
 	ReferencePolicy *presetReferencePolicy `json:"reference_policy,omitempty"`
+	// TTS / ASR 是音频模型的完整能力规则覆盖（音频能力字段较多，直接给规则结构）。
+	TTS *modelcap.TtsRules `json:"tts,omitempty"`
+	ASR *modelcap.AsrRules `json:"asr,omitempty"`
 }
 
 type presetRefExclusion struct {

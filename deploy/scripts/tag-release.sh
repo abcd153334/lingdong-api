@@ -28,6 +28,8 @@ TAG_ARG=""
 PULL=0
 RECORD_ONLY=0
 STAGE=0
+PRINT_IMAGES=0
+COMMIT_ARG=""
 while [ $# -gt 0 ]; do
   case "$1" in
     # --pull：优先用发布镜像（几十秒），拉不到再本地构建（3–8 分钟）。
@@ -43,6 +45,10 @@ while [ $# -gt 0 ]; do
     # 提前写它会让回滚点、data_epoch 比较、界面版本全部提前跳到新版本 —— 那正是
     # 旧 agent 需要"备份 .release 再还原"的原因。两段式把这件事从根上去掉。
     --stage) STAGE=1; shift ;;
+    # --print-images：只读输出本次需要准备的服务/镜像清单（供执行器预拉并展示真实进度）。
+    --print-images) PRINT_IMAGES=1; shift ;;
+    # --commit：发布包流程没有 .git，由执行器传入目标提交（避免 .release.commit 丢失）。
+    --commit) COMMIT_ARG="${2-}"; shift 2 ;;
     -*) die "未知参数：$1" ;;
     *)
       [ -z "$TAG_ARG" ] || die "只能给一个 TAG（多余参数：$1）"
@@ -68,6 +74,17 @@ require_docker
 require_cmd awk
 
 IMG="$(app_image "$TAG_ARG")"
+runner_repo="$(read_env LD_RUNNER_IMAGE '')"
+[ -n "$runner_repo" ] || runner_repo="lingdong-plugin-runner"
+worker_repo="$(read_env LD_CANVAS_WORKER_IMAGE '')"
+[ -n "$worker_repo" ] || worker_repo="lingdong-canvas-worker"
+if [ "$PRINT_IMAGES" = "1" ]; then
+  # 镜像清单单一来源：执行器预拉时只认这里的输出，不复制仓库推导规则。
+  printf 'backend|%s\n' "$IMG"
+  printf 'plugin-runner|%s:%s\n' "$runner_repo" "$TAG_ARG"
+  printf 'canvas-worker-agent|%s:%s\n' "$worker_repo" "$TAG_ARG"
+  exit 0
+fi
 pulled=0
 if [ "$RECORD_ONLY" = "1" ]; then
   # 只记账：镜像必须已经在（否则记下的 image_id 是空，回退点也就没了）
@@ -110,10 +127,6 @@ ensure_service_image() {
   fi
   docker image inspect "$img" >/dev/null 2>&1 || die "构建后找不到镜像 $img（服务 $svc）"
 }
-runner_repo="$(read_env LD_RUNNER_IMAGE '')"
-[ -n "$runner_repo" ] || runner_repo="lingdong-plugin-runner"
-worker_repo="$(read_env LD_CANVAS_WORKER_IMAGE '')"
-[ -n "$worker_repo" ] || worker_repo="lingdong-canvas-worker"
 ensure_service_image plugin-runner "$runner_repo:$TAG_ARG"
 ensure_service_image canvas-worker-agent "$worker_repo:$TAG_ARG"
 
@@ -172,7 +185,11 @@ fi
 
 # 构建对应的提交：回答"这一版到底是哪份代码"。镜像 ID 只说"同一个镜像"，不说"哪个提交"。
 # 没有 .git（离线包解压的目录）时留空，不阻断发布。
-commit="$(git -C "$ROOT_DIR" rev-parse HEAD 2>/dev/null || true)"
+if [ -n "$COMMIT_ARG" ]; then
+  commit="$COMMIT_ARG"
+else
+  commit="$(git -C "$ROOT_DIR" rev-parse HEAD 2>/dev/null || true)"
+fi
 
 if [ "$STAGE" = "1" ]; then
   # 暂存：只写 .release.staged。.release 与 .release.history 一动不动 ——

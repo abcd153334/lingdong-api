@@ -88,6 +88,7 @@ export interface BillingVideo {
 }
 
 export interface Capabilities {
+    asr?: ASR;
     /**
      * 仅图片有意义：是否允许同一 shape 用 async:true 转任务。
      */
@@ -103,10 +104,32 @@ export interface Capabilities {
     video?:           CapabilitiesVideo;
 }
 
+export interface ASR {
+    audioUrl?:               boolean;
+    formats?:                FormatElement[];
+    keepDialect?:            boolean;
+    languages?:              FormatElement[];
+    maxAudioSeconds?:        number;
+    maxFileBytes?:           number;
+    maxLanguageHints?:       number;
+    responseFormats:         FormatElement[];
+    speakerDiarization?:     boolean;
+    timestampGranularities?: FormatElement[];
+    translate?:              boolean;
+    vocabulary?:             boolean;
+}
+
+export interface FormatElement {
+    deprecated?: boolean;
+    enabled?:    boolean;
+    label?:      string;
+    value:       string;
+}
+
 export type Feature = "t2i" | "i2i" | "image_stream" | "image_layer" | "image_group" | "image_web_search" | "image_native" | "t2v" | "i2v" | "first_last" | "ref_audio" | "ref_video" | "video_audio" | "video_native" | "music" | "lyrics";
 
 export interface CapabilitiesImage {
-    aspects:     AspectElement[];
+    aspects:     FormatElement[];
     counts:      number[];
     edit:        boolean;
     editRegion?: boolean;
@@ -115,15 +138,8 @@ export interface CapabilitiesImage {
      */
     maskField:  string;
     pixels:     { [key: string]: { [key: string]: string } };
-    qualities?: AspectElement[];
-    tiers:      AspectElement[];
-}
-
-export interface AspectElement {
-    deprecated?: boolean;
-    enabled?:    boolean;
-    label?:      string;
-    value:       string;
+    qualities?: FormatElement[];
+    tiers:      FormatElement[];
 }
 
 export interface CapabilitiesLlm {
@@ -167,24 +183,85 @@ export interface ReferenceImages {
 }
 
 export interface TTS {
-    emotionModes?: AspectElement[];
-    formats:       AspectElement[];
-    speedRange?:   SpeedRange;
-    voices:        AspectElement[];
+    emotionModes?:        FormatElement[];
+    formats:              FormatElement[];
+    instruction?:         boolean;
+    instructionMaxChars?: number;
+    languages?:           FormatElement[];
+    pitchRange?:          PitchRange;
+    sampleRates?:         FormatElement[];
+    speedRange?:          PitchRange;
+    ssml?:                boolean;
+    voiceClone?:          VoiceClone;
+    voiceDesign?:         VoiceDesign;
+    voices:               VoiceElement[];
+    volumeRange?:         PitchRange;
 }
 
-export interface SpeedRange {
+export interface PitchRange {
     max: number;
     min: number;
 }
 
+export interface VoiceClone {
+    audioFormats?:              FormatElement[];
+    enabled:                    boolean;
+    enablePreprocess?:          boolean;
+    enableVolumeNormalization?: boolean;
+    languages?:                 FormatElement[];
+    maxAudioBytes?:             number;
+    maxAudioSeconds?:           number;
+    minAudioSeconds?:           number;
+    update?:                    boolean;
+}
+
+export interface VoiceDesign {
+    enabled:          boolean;
+    languages?:       FormatElement[];
+    maxPreviewChars?: number;
+    maxPromptChars?:  number;
+    minPreviewChars?: number;
+    previewFormats?:  FormatElement[];
+    sampleRates?:     FormatElement[];
+}
+
+export interface VoiceElement {
+    age?:         number;
+    category?:    string;
+    description?: string;
+    features?:    Features;
+    gender?:      Gender;
+    label?:       string;
+    languages?:   FormatElement[];
+    previews?:    Preview[];
+    scenes?:      string[];
+    source?:      Source;
+    traits?:      string[];
+    value:        string;
+}
+
+export interface Features {
+    instruction?: boolean;
+    ssml?:        boolean;
+    timestamp?:   boolean;
+}
+
+export type Gender = "female" | "male" | "child" | "unknown";
+
+export interface Preview {
+    label?: string;
+    url:    string;
+}
+
+export type Source = "system" | "base";
+
 export interface CapabilitiesVideo {
-    aspects:          AspectElement[];
+    aspects:          FormatElement[];
     audio:            boolean;
     durationGroups:   DurationGroupElement[];
     firstLastFrame?:  boolean;
     referencePolicy?: ReferencePolicy;
-    resolutions:      AspectElement[];
+    resolutions:      FormatElement[];
 }
 
 export interface DurationGroupElement {
@@ -213,7 +290,7 @@ export interface ReferencePolicyReferenceAudios {
     requiresImages?: boolean;
 }
 
-export type ModelCapability = "llm" | "image" | "video" | "tts" | "music";
+export type ModelCapability = "llm" | "image" | "video" | "tts" | "asr" | "music";
 
 export interface Display {
     description?:  string;
@@ -245,7 +322,7 @@ export interface OperationElement {
     task?: TaskClass | null;
 }
 
-export type ShapeID = "chat.completions" | "image.generate" | "image.edit" | "image.variation" | "video.submit" | "audio.speech" | "music.generate" | "lyrics.generate" | "files.upload";
+export type ShapeID = "chat.completions" | "image.generate" | "image.edit" | "image.variation" | "video.submit" | "audio.speech" | "audio.transcriptions" | "audio.translations" | "audio.voice.design" | "audio.voice.clone" | "music.generate" | "lyrics.generate" | "files.upload";
 
 export interface TaskClass {
     artifacts: boolean;
@@ -350,7 +427,7 @@ export interface ShapeElement {
     transport:  Transport;
 }
 
-export type ShapeCapability = "llm" | "image" | "video" | "tts" | "music" | "file";
+export type ShapeCapability = "llm" | "image" | "video" | "tts" | "asr" | "music" | "file";
 
 export type Method = "GET" | "POST";
 

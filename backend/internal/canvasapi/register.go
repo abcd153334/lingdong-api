@@ -107,6 +107,7 @@ func Register(g *gin.RouterGroup) {
 	g.POST("/projects/:pid/chat", chat)
 	g.POST("/projects/:pid/chat/:requestId/cancel", cancelChat)
 	g.POST("/projects/:pid/ffmpeg/execute", ffmpegExecute)
+	g.GET("/projects/:pid/ffmpeg/:requestId", ffmpegStatus)
 	g.POST("/projects/:pid/ffmpeg/:requestId/cancel", ffmpegCancel)
 
 	// ---- 本地模型作业（服务端执行节点执行；桌面仍走本机）----

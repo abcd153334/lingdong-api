@@ -5,6 +5,20 @@ export interface CapOption {
   enabled?: boolean
 }
 
+/** TTS 音色选项（与后端 modelcap.VoiceOption 一致）：value 之外为展示与检索元数据。 */
+export interface VoiceOption extends CapOption {
+  description?: string
+  gender?: 'female' | 'male' | 'child' | 'unknown'
+  age?: number
+  traits?: string[]
+  scenes?: string[]
+  languages?: CapOption[]
+  source?: 'system' | 'base'
+  category?: string
+  features?: { ssml?: boolean; instruction?: boolean; timestamp?: boolean }
+  previews?: Array<{ label?: string; url: string }>
+}
+
 export interface RefImages {
   max: number
   min?: number
@@ -95,11 +109,62 @@ export interface LlmRules {
   reasoning?: ReasoningRules
 }
 
+export interface NumberRange {
+  min: number
+  max: number
+}
+
+export interface VoiceDesignRules {
+  enabled: boolean
+  maxPromptChars?: number
+  minPreviewChars?: number
+  maxPreviewChars?: number
+  languages?: CapOption[]
+  previewFormats?: CapOption[]
+  sampleRates?: CapOption[]
+}
+
+export interface VoiceCloneRules {
+  enabled: boolean
+  minAudioSeconds?: number
+  maxAudioSeconds?: number
+  maxAudioBytes?: number
+  audioFormats?: CapOption[]
+  languages?: CapOption[]
+  enablePreprocess?: boolean
+  enableVolumeNormalization?: boolean
+  update?: boolean
+}
+
 export interface TtsRules {
-  voices: CapOption[]
+  voices: VoiceOption[]
   formats: CapOption[]
-  speedRange?: { min: number; max: number }
+  sampleRates?: CapOption[]
+  speedRange?: NumberRange
+  pitchRange?: NumberRange
+  volumeRange?: NumberRange
   emotionModes?: CapOption[]
+  instruction?: boolean
+  instructionMaxChars?: number
+  languages?: CapOption[]
+  ssml?: boolean
+  voiceDesign?: VoiceDesignRules
+  voiceClone?: VoiceCloneRules
+}
+
+export interface AsrRules {
+  languages?: CapOption[]
+  formats?: CapOption[]
+  maxAudioSeconds?: number
+  maxFileBytes?: number
+  responseFormats: CapOption[]
+  timestampGranularities?: CapOption[]
+  speakerDiarization?: boolean
+  vocabulary?: boolean
+  keepDialect?: boolean
+  translate?: boolean
+  maxLanguageHints?: number
+  audioUrl?: boolean
 }
 
 export interface MusicRules {
@@ -112,7 +177,7 @@ export interface MusicRules {
 }
 
 export interface CapabilityRules {
-  kind: 'llm' | 'image' | 'video' | 'tts' | 'music' | string
+  kind: 'llm' | 'image' | 'video' | 'tts' | 'asr' | 'music' | string
   mode?: string
   referenceImages?: RefImages
   referenceAudios?: RefCount
@@ -121,6 +186,7 @@ export interface CapabilityRules {
   video?: VideoRules
   llm?: LlmRules
   tts?: TtsRules
+  asr?: AsrRules
   music?: MusicRules
 }
 

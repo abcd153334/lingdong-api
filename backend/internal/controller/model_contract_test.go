@@ -85,7 +85,7 @@ func TestModelContractsETagAnd304(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &envelope); err != nil {
 		t.Fatalf("decode envelope: %v", err)
 	}
-	if envelope.SchemaVersion != modelcontract.ModelContract1 || len(envelope.Shapes) != 8 || len(envelope.Models) != 1 {
+	if envelope.SchemaVersion != modelcontract.ModelContract1 || len(envelope.Shapes) != 12 || len(envelope.Models) != 1 {
 		t.Fatalf("envelope 形状错误: %+v", envelope)
 	}
 

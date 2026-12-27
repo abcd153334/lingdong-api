@@ -82,6 +82,18 @@ const (
 	KindAudioMusic          Kind = "audio/music"
 	KindAudioLyrics         Kind = "audio/lyrics"
 
+	// ── 音色资源（/v1/audio/voices*，API KEY 面）──
+	//
+	// 这些端点由 controller 直接处理（不进 relay 模型转发），EndpointKey 留空，
+	// 因此不进 models.endpoints 与渠道能力校验，仅用于文档与错误码投影。
+	KindAudioVoiceDesign  Kind = "audio/voices/design"
+	KindAudioVoiceClone   Kind = "audio/voices/clone"
+	KindAudioVoiceList    Kind = "audio/voices/list"
+	KindAudioVoiceGet     Kind = "audio/voices/get"
+	KindAudioVoiceUpdate  Kind = "audio/voices/update"
+	KindAudioVoiceDelete  Kind = "audio/voices/delete"
+	KindAudioVoicePreview Kind = "audio/voices/preview"
+
 	// ── SUNO 兼容面（new-api 的 `/suno/*` 形状，顶层路径、无 /v1 前缀）──
 	//
 	// 三个 Kind 都是**协议变体**：EndpointKey 留空，能力仍是
@@ -402,6 +414,34 @@ var endpointTable = []endpointEntry{
 		Path: "/v1/audio/translations", Method: "POST", EndpointKey: "audio/translations",
 		Multipart: true, Modality: "audio", Phase: PhaseSync, Group: "audio",
 		Desc: "语音翻译成英文文字",
+	}},
+	{KindAudioVoiceDesign, Transport{
+		Path: "/v1/audio/voices/design", Method: "POST",
+		Modality: "audio", Phase: PhaseSync, Group: "audio",
+	}},
+	{KindAudioVoiceClone, Transport{
+		Path: "/v1/audio/voices/clone", Method: "POST",
+		Modality: "audio", Phase: PhaseSync, Group: "audio",
+	}},
+	{KindAudioVoiceList, Transport{
+		Path: "/v1/audio/voices", Method: "GET",
+		Modality: "audio", Phase: PhaseSync, Group: "audio",
+	}},
+	{KindAudioVoiceGet, Transport{
+		Path: "/v1/audio/voices/{id}", Method: "GET",
+		Modality: "audio", Phase: PhaseSync, Group: "audio",
+	}},
+	{KindAudioVoiceUpdate, Transport{
+		Path: "/v1/audio/voices/{id}", Method: "PATCH",
+		Modality: "audio", Phase: PhaseSync, Group: "audio",
+	}},
+	{KindAudioVoiceDelete, Transport{
+		Path: "/v1/audio/voices/{id}", Method: "DELETE",
+		Modality: "audio", Phase: PhaseSync, Group: "audio",
+	}},
+	{KindAudioVoicePreview, Transport{
+		Path: "/v1/audio/voices/{id}/preview", Method: "GET", Binary: true,
+		Modality: "audio", Phase: PhaseSync, Group: "audio",
 	}},
 
 	// ── 音乐 ──
@@ -877,8 +917,24 @@ var modalityDefaults = map[string][]string{
 	"moderation": {"moderations"},
 	"image":      {"images/generations", "images/edits"},
 	"audio":      {"audio/speech", "audio/transcriptions"},
+	"asr":        {"audio/transcriptions"},
 	"video":      {"video/generations"},
 	"music":      {"audio/music/generations"},
+}
+
+// EndpointAllowsModelModality 判断端点是否允许某模型模态调用（细分映射的唯一真相）。
+//
+// 默认由 Transport.Modality 表达；音频端点按能力细分：
+//   - audio/speech 由 audio（TTS）承接；
+//   - audio/transcriptions / audio/translations 由 asr 承接，同时保留 audio 存量模型兼容。
+func EndpointAllowsModelModality(key, modelModality string) bool {
+	switch NormalizeEndpointKey(key) {
+	case "audio/transcriptions", "audio/translations":
+		return modelModality == "audio" || modelModality == "asr"
+	case "audio/speech":
+		return modelModality == "audio" || modelModality == "tts"
+	}
+	return false
 }
 
 // DefaultEndpoints 返回某模态的默认端点写法（用于 `models.endpoints` 为空时派生）。
@@ -920,7 +976,8 @@ var recommendedEndpoints = map[string][]string{
 	"moderation": {"moderations"},
 	"image":      {"images/generations"},
 	"video":      {"video/generations"},
-	"audio":      {"audio/speech", "audio/transcriptions"},
+	"audio":      {"audio/speech"},
+	"asr":        {"audio/transcriptions"},
 	"music":      {"audio/music/generations"},
 }
 

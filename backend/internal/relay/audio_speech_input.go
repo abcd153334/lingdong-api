@@ -244,10 +244,11 @@ func parseAudioSpeechMultipart(body []byte, contentType, modelID string) (*audio
 	return in, nil
 }
 
-// normalizeAudioMultipartText 把文本字段归一：speed 转数字，其余去首尾空白。
+// normalizeAudioMultipartText 把文本字段归一：数值字段转数字，其余去首尾空白。
 func normalizeAudioMultipartText(name, raw string) any {
 	v := strings.TrimSpace(raw)
-	if name == "speed" {
+	switch name {
+	case "speed", "pitch", "volume", "sample_rate":
 		if f, err := strconv.ParseFloat(v, 64); err == nil {
 			return f
 		}

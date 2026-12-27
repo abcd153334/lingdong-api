@@ -307,7 +307,7 @@ func TestValidateReasoningBudget(t *testing.T) {
 
 func TestCompileTtsRules(t *testing.T) {
 	rules := modelcap.Rules{Kind: "tts", TTS: &modelcap.TtsRules{
-		Voices:     []modelcap.Option{{Value: "alloy"}, {Value: "nova"}},
+		Voices:     []modelcap.VoiceOption{{Value: "alloy"}, {Value: "nova"}},
 		Formats:    []modelcap.Option{{Value: "mp3"}, {Value: "opus"}},
 		SpeedRange: &modelcap.SpeedRange{Min: 0.5, Max: 2},
 	}}

@@ -116,3 +116,22 @@ func TestNormalizeCNPhone(t *testing.T) {
 		t.Fatalf("已带前缀应保持: %s", got)
 	}
 }
+
+// TestReadyRejectsMaskedOrMissingCredentials 占位符/缺失凭据不得判定为就绪。
+func TestReadyRejectsMaskedOrMissingCredentials(t *testing.T) {
+	snapshotSystem(t)
+	conf.System().Reload(map[string]json.RawMessage{
+		"email": json.RawMessage(`{"enabled":true,"smtp_host":"smtp.x.cn","smtp_port":465,"encryption":"ssl","username":"u","password":"******","from_addr":"a@b.cn","templates":{"task_done":{"subject":"a","body":"b"},"low_balance":{"subject":"a","body":"b"},"price_change":{"subject":"a","body":"b"},"reset_password":{"subject":"a","body":"b"}}}`),
+		"sms":   json.RawMessage(`{"enabled":true,"active":"aliyun","channels":{"aliyun":{"access_key_id":"id","access_key_secret":"******","sign_name":"S","template_code":"T"}}}`),
+	})
+	if EmailReady() {
+		t.Fatal("密码为占位符时邮件不应就绪")
+	}
+	if SMSReady() {
+		t.Fatal("短信密钥为占位符时不应就绪")
+	}
+	conf.System().Set("email", json.RawMessage(`{"enabled":true,"smtp_host":"smtp.x.cn","smtp_port":465,"encryption":"ssl","username":"u","password":"real","from_addr":"a@b.cn","templates":{"task_done":{"subject":"a","body":"b"},"low_balance":{"subject":"a","body":"b"},"price_change":{"subject":"a","body":"b"},"reset_password":{"subject":"a","body":"b"}}}`))
+	if !EmailReady() {
+		t.Fatal("凭据齐备时邮件应就绪")
+	}
+}

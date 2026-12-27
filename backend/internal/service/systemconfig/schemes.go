@@ -149,6 +149,19 @@ type SmsScheme struct {
 	Fields [][4]string `json:"fields"`
 }
 
+// SmsChannelFieldKeys 返回某短信渠道的字段键列表（发送侧就绪判定共用同一份清单）。
+func SmsChannelFieldKeys(id string) []string {
+	fields, ok := smsSchemes[id]
+	if !ok {
+		return nil
+	}
+	out := make([]string, 0, len(fields))
+	for _, f := range fields {
+		out = append(out, f[0])
+	}
+	return out
+}
+
 // SmsSchemes 返回短信渠道 schema（唯一真相源 = smsSchemes）。
 //
 // 与 StorageSchemes 同理：前端不维护第二份短信字段列表，只信后端下发。

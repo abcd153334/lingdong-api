@@ -2,6 +2,7 @@ package canvasapi
 
 import (
 	"context"
+	"errors"
 	"io"
 	"mime"
 	"net/http"
@@ -19,6 +20,7 @@ import (
 	"lingdong-api/internal/pkg/httpx"
 	"lingdong-api/internal/pkg/response"
 	"lingdong-api/internal/pkg/safecontent"
+	"lingdong-api/internal/service/storage"
 	"lingdong-api/internal/service/storageusage"
 )
 
@@ -166,18 +168,33 @@ func getProjectBlobByPath(c *gin.Context) {
 	item := items[0]
 	// ETag = 内容摘要 + 路径版本：内容不可变（可按 sha 命中缓存），同路径覆盖后版本递增立即失效。
 	etag := `"` + item.BlobID + `:` + strconv.FormatInt(item.Version, 10) + `"`
-	c.Header("X-Content-Type-Options", "nosniff")
-	c.Header("Accept-Ranges", "bytes")
-	c.Header("ETag", etag)
-	c.Header("Cache-Control", "private, max-age=0, must-revalidate")
-
-	ctx := c.Request.Context()
-	start, length, ranged := parseRange(c.GetHeader("Range"))
-	// 越界 Range 必须在写入内容头之前判定：FailDef 无法覆盖已设置的 Content-Type，
-	// 否则 416 的 JSON 错误信封会被标成原媒体的 MIME，且夹带原文件的 Content-Disposition。
-	if ranged && item.Size > 0 && start >= item.Size && c.Request.Method != http.MethodHead {
-		c.Header("Content-Range", "bytes */"+strconv.FormatInt(item.Size, 10))
-		response.FailDef(c, errs.RangeNotSatisfiable)
+	setContentHeaders := func(safeType string, inline bool) {
+		c.Header("X-Content-Type-Options", "nosniff")
+		c.Header("Accept-Ranges", "bytes")
+		c.Header("ETag", etag)
+		c.Header("Cache-Control", "private, max-age=0, must-revalidate")
+		c.Header("Content-Type", safeType)
+		if c.Query("download") == "1" {
+			name := path.Base(rel)
+			if name == "" || name == "." || name == "/" {
+				name = "download"
+			}
+			if cd := mime.FormatMediaType("attachment", map[string]string{"filename": name}); cd != "" {
+				c.Header("Content-Disposition", cd)
+			} else {
+				c.Header("Content-Disposition", "attachment")
+			}
+		} else if inline {
+			c.Header("Content-Disposition", "inline")
+		} else {
+			c.Header("Content-Disposition", "attachment")
+		}
+	}
+	if match := c.GetHeader("If-None-Match"); httpx.ETagMatch(match, etag) {
+		c.Header("X-Content-Type-Options", "nosniff")
+		c.Header("ETag", etag)
+		c.Header("Cache-Control", "private, max-age=0, must-revalidate")
+		c.Status(http.StatusNotModified)
 		return
 	}
 
@@ -186,29 +203,19 @@ func getProjectBlobByPath(c *gin.Context) {
 		contentType = "application/octet-stream"
 	}
 	safeType, inline := safecontent.ContentType(contentType)
-	c.Header("Content-Type", safeType)
-	if c.Query("download") == "1" {
-		name := path.Base(rel)
-		if name == "" || name == "." || name == "/" {
-			name = "download"
-		}
-		if cd := mime.FormatMediaType("attachment", map[string]string{"filename": name}); cd != "" {
-			c.Header("Content-Disposition", cd)
-		} else {
-			c.Header("Content-Disposition", "attachment")
-		}
-	} else if inline {
-		c.Header("Content-Disposition", "inline")
-	} else {
-		c.Header("Content-Disposition", "attachment")
-	}
-	if match := c.GetHeader("If-None-Match"); httpx.ETagMatch(match, etag) {
-		c.Status(http.StatusNotModified)
+	ctx := c.Request.Context()
+	start, length, ranged := parseRange(c.GetHeader("Range"))
+	// 越界 Range 必须在写入内容头之前判定：FailDef 无法覆盖已设置的 Content-Type。
+	if ranged && item.Size > 0 && start >= item.Size && c.Request.Method != http.MethodHead {
+		c.Header("Cache-Control", "no-store")
+		c.Header("Content-Range", "bytes */"+strconv.FormatInt(item.Size, 10))
+		response.FailDef(c, errs.RangeNotSatisfiable)
 		return
 	}
 
 	// 空文件：路径索引存在但没有 blob（存储层不接受 0 字节对象），直接回 0 字节。
 	if item.BlobID == "" {
+		setContentHeaders(safeType, inline)
 		c.Header("Content-Length", "0")
 		c.Status(http.StatusOK)
 		return
@@ -221,6 +228,7 @@ func getProjectBlobByPath(c *gin.Context) {
 			if length <= 0 || start+length > item.Size {
 				length = item.Size - start
 			}
+			setContentHeaders(safeType, inline)
 			c.Header("Content-Range", contentRange(start, length, item.Size))
 			c.Header("Content-Length", strconv.FormatInt(length, 10))
 			c.Status(http.StatusPartialContent)
@@ -230,7 +238,12 @@ func getProjectBlobByPath(c *gin.Context) {
 			_, _ = io.Copy(c.Writer, rc)
 			return
 		}
-		// 存储后端不支持区间时退回整文件（浏览器仍可播放，仅拖动退化为全量下载）。
+		// 只有「后端不支持区间」才退回整文件；对象缺失/鉴权/网络失败必须如实映射，
+		// 否则会把 404/503 吞掉并在后续读取里重复请求存储。
+		if !errors.Is(rangeErr, storage.ErrRangeUnsupported) {
+			failErr(c, rangeErr)
+			return
+		}
 	}
 	_, rc, _, openErr := blobService().Open(ctx, item.BlobID)
 	if openErr != nil {
@@ -238,6 +251,7 @@ func getProjectBlobByPath(c *gin.Context) {
 		return
 	}
 	defer rc.Close()
+	setContentHeaders(safeType, inline)
 	if item.Size > 0 {
 		c.Header("Content-Length", strconv.FormatInt(item.Size, 10))
 	}

@@ -54,4 +54,6 @@ USER worker
 HEALTHCHECK --interval=15s --timeout=5s --retries=3 --start-period=20s \
   CMD node -e "const fs=require('fs');const s=fs.statSync('/tmp/canvas-worker.heartbeat');process.exit(Date.now()-s.mtimeMs<60000?0:1)"
 
+LABEL com.lingdong.project="lingdong-api" com.lingdong.service="canvas-worker"
+
 ENTRYPOINT ["node", "/app/service.mjs"]

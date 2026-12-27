@@ -39,6 +39,18 @@ func mountGateway(r *gin.Engine) {
 	v1.POST("/audio/speech", relay.AudioSpeech)
 	v1.POST("/audio/transcriptions", relay.AudioTranscriptions)
 	v1.POST("/audio/translations", relay.AudioTranslations)
+	// 音色资源（API KEY 面）：设计 / 复刻 / 列表 / 查询 / 更新 / 删除 / 预览。
+	// 静态路径（/design、/clone）必须早于 /:id 注册；写操作单独限流桶。
+	voiceWrite := middleware.RateLimitN(10, "audio_voice_write")
+	voiceRead := middleware.RateLimitN(60, "audio_voice_read")
+	v1.POST("/audio/voices/design", voiceWrite, controller.AudioVoiceDesign)
+	v1.POST("/audio/voices/clone", voiceWrite, controller.AudioVoiceClone)
+	v1.GET("/audio/voices", voiceRead, controller.AudioVoiceList)
+	v1.GET("/audio/voices/:id", voiceRead, controller.AudioVoiceGet)
+	v1.GET("/audio/voices/:id/preview", voiceRead, controller.AudioVoicePreview)
+	v1.HEAD("/audio/voices/:id/preview", voiceRead, controller.AudioVoicePreview)
+	v1.PATCH("/audio/voices/:id", voiceWrite, controller.AudioVoiceUpdate)
+	v1.DELETE("/audio/voices/:id", voiceWrite, controller.AudioVoiceDelete)
 	v1.POST("/moderations", relay.Moderations)
 	v1.POST("/rerank", relay.Rerank)
 	v1.GET("/account", relay.Account)

@@ -88,6 +88,20 @@ func endpointErrors(k Kind) []ErrorCode {
 		}
 	default:
 		// 走模型的端点（lang / vec / image / video / audio / music / safe）。
+		if tr.Group == "audio" {
+			base = append(base,
+				ErrorCode{400, "audio_format_unsupported", "音频格式不被该模型支持。"},
+				ErrorCode{400, "response_format_unsupported", "响应格式不被该模型支持。"},
+				ErrorCode{400, "voice_limit_exceeded", "语音音色数量已达上限。"},
+				ErrorCode{400, "voice_model_mismatch", "语音音色与请求模型不匹配。"},
+				ErrorCode{400, "voice_operation_unsupported", "该模型不支持此音色操作。"},
+				ErrorCode{404, "voice_not_found", "语音音色不存在或无权访问。"},
+				ErrorCode{409, "voice_not_ready", "语音音色尚未就绪或已失效。"},
+				ErrorCode{413, "audio_too_large", "音频超过大小或时长上限。"},
+				ErrorCode{502, "voice_create_failed", "语音音色创建失败，请稍后重试。"},
+				ErrorCode{503, "voice_unavailable", "语音音色暂不可用，请稍后重试。"},
+			)
+		}
 		base = append(base,
 			ErrorCode{400, errs.CodeInvalidParam, "参数不合法（字段缺失、取值越界、素材地址不可访问）。"},
 			// 协议面按兼容要求是 403 `insufficient_user_quota`（见 gateway.WireOf）；

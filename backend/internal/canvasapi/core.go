@@ -38,6 +38,7 @@ import (
 	"lingdong-api/internal/pkg/errs"
 	"lingdong-api/internal/pkg/logger"
 	"lingdong-api/internal/pkg/response"
+	"lingdong-api/internal/pkg/storageerr"
 	"lingdong-api/internal/service/storageusage"
 )
 
@@ -206,6 +207,21 @@ func fail(c *gin.Context, err error) {
 		return
 	}
 	if def, ok := errs.AsDef(err); ok {
+		response.FailDef(c, def)
+		return
+	}
+	// 存储错误必须按 storageerr 的唯一映射返回：对象不存在是 404，后端缺失是 503
+	// storage_backend_missing，临时不可用才是 503 storage_unavailable；不能一律落到 500。
+	if def, ok := storageerr.Def(err); ok {
+		log := logger.L().With(
+			zap.String("request_id", gateway.RequestIDOf(c)),
+			zap.String("path", c.Request.URL.Path),
+			zap.Error(err))
+		if def.HTTP >= 500 {
+			log.Error("画布资源存储访问失败")
+		} else {
+			log.Warn("画布资源不可用")
+		}
 		response.FailDef(c, def)
 		return
 	}

@@ -17,7 +17,7 @@ func presetGroups() []presetGroup {
 	// 把现网数据放前面，是为了让"当前配置"成为唯一价目真相，而不是被代码里的
 	// 占位价覆盖。
 	groups := builtinPresetGroups()
-	return append(groups, arkPreset())
+	return append(groups, arkPreset(), qwenAudioPreset())
 }
 
 // Seed 写入内置厂商预设。

@@ -12,6 +12,12 @@ func applyPresetCapability(rules *modelcap.Rules, cap *presetCapability) {
 	if rules == nil || cap == nil {
 		return
 	}
+	if cap.TTS != nil {
+		rules.TTS = cap.TTS
+	}
+	if cap.ASR != nil {
+		rules.ASR = cap.ASR
+	}
 	// 参考素材上限对图片/视频通用。
 	if cap.RefImagesMax > 0 {
 		rules.ReferenceImages = &modelcap.RefImages{Max: cap.RefImagesMax}
@@ -101,6 +107,12 @@ func applyPresetCapability(rules *modelcap.Rules, cap *presetCapability) {
 func mergePresetCapability(rules *modelcap.Rules, cap *presetCapability) {
 	if rules == nil || cap == nil {
 		return
+	}
+	if cap.TTS != nil && rules.TTS == nil {
+		rules.TTS = cap.TTS
+	}
+	if cap.ASR != nil && rules.ASR == nil {
+		rules.ASR = cap.ASR
 	}
 	if cap.RefImagesMax > 0 && (rules.ReferenceImages == nil || rules.ReferenceImages.Max == 0) {
 		rules.ReferenceImages = &modelcap.RefImages{Max: cap.RefImagesMax}

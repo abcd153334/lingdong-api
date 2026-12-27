@@ -299,8 +299,23 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 		projectSubs: make(map[string]int),
 	}
 	h.register(client)
-	go client.writePump()
-	client.readPump()
+	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				logger.L().Error("实时写协程 panic", zap.Any("error", r))
+				client.close()
+			}
+		}()
+		client.writePump()
+	}()
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				logger.L().Error("实时读协程 panic", zap.Any("error", r))
+			}
+		}()
+		client.readPump()
+	}()
 }
 
 // hasSubprotocol 判断 Sec-WebSocket-Protocol 头里是否包含指定子协议。

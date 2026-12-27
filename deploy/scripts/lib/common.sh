@@ -91,6 +91,61 @@ resolve_compose_file
 
 env_has() { sed '1s/^\xEF\xBB\xBF//' "$ENV_FILE" 2>/dev/null | grep -qE "^[[:space:]]*$1="; }
 
+# current_checkout_version：当前源码/发布包 checkout 的版本身份（VERSION 优先，其次 git tag）。
+# 在线更新会更新根 VERSION 但不改 git checkout，因此不能反过来让旧 git tag 覆盖 VERSION。
+current_checkout_version() {
+  local v=""
+  if [ -f "$ROOT_DIR/VERSION" ]; then
+    v="$(tr -d '[:space:]' < "$ROOT_DIR/VERSION" 2>/dev/null || true)"
+  fi
+  if [ -n "$v" ]; then
+    printf '%s' "$v"
+    return 0
+  fi
+  if [ -d "$ROOT_DIR/.git" ]; then
+    git -C "$ROOT_DIR" describe --tags --exact-match 2>/dev/null || true
+  fi
+}
+
+# resolve_deployed_version：统一版本解析（ld.sh/upgrade.sh 共用，避免多处判断漂移）。
+# 优先级：显式 TAG > 根 VERSION > deploy/.release > git exact tag > 空。
+# 结果写入 DEPLOYED_TAG / DEPLOYED_TAG_SOURCE。
+resolve_deployed_version() {
+  DEPLOYED_TAG=""
+  DEPLOYED_TAG_SOURCE=""
+  if [ -n "${TAG:-}" ]; then
+    DEPLOYED_TAG="$TAG"; DEPLOYED_TAG_SOURCE="env"; return 0
+  fi
+  local v=""
+  if [ -f "$ROOT_DIR/VERSION" ]; then
+    v="$(tr -d '[:space:]' < "$ROOT_DIR/VERSION" 2>/dev/null || true)"
+  fi
+  if [ -n "$v" ]; then
+    DEPLOYED_TAG="$v"; DEPLOYED_TAG_SOURCE="VERSION"
+    if [ -d "$ROOT_DIR/.git" ]; then
+      local gt
+      gt="$(git -C "$ROOT_DIR" describe --tags --exact-match 2>/dev/null || true)"
+      if [ -n "$gt" ] && [ "$gt" != "$v" ]; then
+        warn "git checkout tag=$gt 与 VERSION=$v 不一致（在线更新后旧 checkout 属预期）；以 VERSION 为准"
+      fi
+    fi
+    return 0
+  fi
+  if [ -f "$DEPLOY_DIR/.release" ]; then
+    v="$(grep -E '^version=' "$DEPLOY_DIR/.release" 2>/dev/null | cut -d= -f2- || true)"
+    if [ -n "$v" ]; then
+      DEPLOYED_TAG="$v"; DEPLOYED_TAG_SOURCE="release"; return 0
+    fi
+  fi
+  if [ -d "$ROOT_DIR/.git" ]; then
+    v="$(git -C "$ROOT_DIR" describe --tags --exact-match 2>/dev/null || true)"
+    if [ -n "$v" ]; then
+      DEPLOYED_TAG="$v"; DEPLOYED_TAG_SOURCE="git"; return 0
+    fi
+  fi
+  return 1
+}
+
 require_cmd() { command -v "$1" >/dev/null 2>&1 || die "缺少命令：$1（未安装或不在 PATH）"; }
 
 require_docker() {

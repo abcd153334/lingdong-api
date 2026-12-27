@@ -174,7 +174,7 @@ func (s *ossStore) Put(ctx context.Context, key string, r io.Reader, size int64,
 
 func (s *ossStore) Open(ctx context.Context, key string) (io.ReadCloser, int64, error) {
 	ctx, cancel := dataContext(ctx)
-	res, err := s.bucket.DoGetObject(&oss.GetObjectRequest{ObjectKey: key}, nil)
+	res, err := s.bucket.DoGetObject(&oss.GetObjectRequest{ObjectKey: key}, []oss.Option{oss.WithContext(ctx)})
 	if err != nil {
 		cancel()
 		return nil, 0, s.mapErr(err)
@@ -193,7 +193,7 @@ func (s *ossStore) Open(ctx context.Context, key string) (io.ReadCloser, int64, 
 func (s *ossStore) OpenRange(ctx context.Context, key string, offset, length int64) (io.ReadCloser, error) {
 	ctx, cancel := dataContext(ctx)
 	res, err := s.bucket.DoGetObject(&oss.GetObjectRequest{ObjectKey: key},
-		[]oss.Option{oss.NormalizedRange(rangeSpec(offset, length))})
+		[]oss.Option{oss.NormalizedRange(rangeSpec(offset, length)), oss.WithContext(ctx)})
 	if err != nil {
 		cancel()
 		return nil, s.mapErr(err)
@@ -206,7 +206,7 @@ func (s *ossStore) Delete(ctx context.Context, key string) error {
 	defer cancel()
 	// 契约：对象不存在视为成功。OSS 对不存在的 key 通常回 204，
 	// 但桶开版本控制或被策略拦截时会回 404，统一按成功处理。
-	if err := s.mapErr(s.bucket.DeleteObject(key)); err != nil && !errors.Is(err, ErrObjectNotFound) {
+	if err := s.mapErr(s.bucket.DeleteObject(key, oss.WithContext(ctx))); err != nil && !errors.Is(err, ErrObjectNotFound) {
 		return err
 	}
 	return nil

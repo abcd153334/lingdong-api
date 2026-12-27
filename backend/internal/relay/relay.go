@@ -187,12 +187,15 @@ type relayHead struct {
 	// 只服务于音频按秒计费的冻结估算：ASR 的时长在冻结期根本不存在，
 	// 拿不到正数冻结额就只能冻结 0，而冻结 0 会在结算时被「零冻结上限」截顶，
 	// 系统性少收（长音频尤其明显）。
-	FileBytes int64           `json:"-"`
-	Quality   flexString      `json:"quality"`
-	N         flexInt         `json:"n"`
-	Seconds   flexString      `json:"seconds"`   // 视频秒数（S7）
-	Query     json.RawMessage `json:"query"`     // rerank 查询
-	Documents json.RawMessage `json:"documents"` // rerank 文档集
+	FileBytes int64 `json:"-"`
+	// AudioSeconds 是 ASR 上传文件按音频头探测出的真实时长（秒，0=探测不出）。
+	// 冻结期优先用它而不是按字节数折算上限，避免高码率短音频被误判超 max_seconds。
+	AudioSeconds int64           `json:"-"`
+	Quality      flexString      `json:"quality"`
+	N            flexInt         `json:"n"`
+	Seconds      flexString      `json:"seconds"`   // 视频秒数（S7）
+	Query        json.RawMessage `json:"query"`     // rerank 查询
+	Documents    json.RawMessage `json:"documents"` // rerank 文档集
 	// Image 是参考图原文（单个字符串或字符串数组），只用于数参考图张数。
 	//
 	// 用 RawMessage 而不是 []string：上游允许 "url" 与 ["url1","url2"] 两种形态，

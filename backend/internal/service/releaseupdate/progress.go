@@ -21,8 +21,11 @@ const (
 	// 中间不回调进度。曾经定义过 Checkout/Preflight/StageStart 三个更细的点，
 	// 但没有任何代码写它们 —— 死常量比"进度不够细"更糟：读代码的人会以为
 	// 这些里程碑真的会发生。
-	ProgFetch     int16 = 15 // 已开始准备（拉 tag 列表）
-	ProgStageDone int16 = 60 // 产物就绪（本地为 exe，生产为本地镜像）
+	ProgFetch       int16 = 15 // 已开始准备（开始下载发布包）
+	ProgArchiveDone int16 = 25 // 源码包下载/解压校验完成
+	ProgPullStart   int16 = 25 // 开始拉取镜像（与下载完成衔接）
+	ProgPullDone    int16 = 55 // 镜像拉取完成（本地已有镜像直接到 55）
+	ProgStageDone   int16 = 60 // 产物就绪（本地为 exe，生产为本地镜像）
 
 	// 备份段（backing_up）。
 	ProgBackupStart int16 = 65

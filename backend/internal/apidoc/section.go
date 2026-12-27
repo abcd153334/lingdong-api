@@ -104,7 +104,7 @@ var docOnlySections = map[string]Section{
 	SectionGeneral: {ID: SectionGeneral, En: "", Name: "通用接口", Short: "通用", Color: "#6366f1",
 		Desc: "模型清单、文件、任务与账户", Container: ContainerGeneral},
 	"audio": {ID: "audio", En: "Audio", Name: "音频", Short: "语音", Color: "#f59e0b",
-		Desc: "语音合成 / 语音识别 / 翻译", Container: ContainerAI},
+		Desc: "语音合成 / 语音识别 / 音色设计 / 音色复刻", Container: ContainerAI},
 	"images": {ID: "images", En: "Images", Name: "图片", Short: "图片", Color: "#8b5cf6",
 		Desc: "文生图 / 图生图 / 异步出图", Container: ContainerAI},
 	"music": {ID: "music", En: "Music", Name: "音乐", Short: "音乐", Color: "#14b8a6",
@@ -213,7 +213,7 @@ func SectionOfModel(f ModelFacts) string {
 		return "images"
 	case "video":
 		return "videos"
-	case "audio":
+	case "audio", "asr":
 		return "audio"
 	case "music":
 		return "music"

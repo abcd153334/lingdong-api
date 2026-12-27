@@ -152,6 +152,11 @@ type imagePruner interface {
 	PruneImages(ctx context.Context)
 }
 
+// staleCleaner 是 Platform 的**可选**能力：启动时兜底清理非当前/非回滚/非暂存的旧资源。
+type staleCleaner interface {
+	CleanupStale(ctx context.Context)
+}
+
 // Params 是执行器运行所需的全部环境事实，由 Main 从配置与平台推导后注入。
 type Params struct {
 	// Kind 是 releaseupdate.ExecutorDev / ExecutorAgent。

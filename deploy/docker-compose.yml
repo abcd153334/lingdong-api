@@ -20,6 +20,8 @@ name: lingdong-api
 services:
   postgres:
     image: postgres:16
+    # 后端连接池默认 100，需给 PG 预留超级用户/运维连接余量（默认 100 会贴边打满）。
+    command: ["postgres", "-c", "max_connections=200"]
     container_name: lingdong-postgres
     restart: unless-stopped
     # 停止预算：给 checkpointer 落完盘的时间。默认 10s 后被 SIGKILL，
@@ -174,8 +176,8 @@ services:
       - storagedata:/app/data
       - models:/models
     healthcheck:
-      # deep=1 会真的探 DB 与 Redis：进程活着但依赖全挂时，容器不该继续报 healthy
-      test: ["CMD-SHELL", "wget -qO- 'http://127.0.0.1:8080/api/health?deep=1' >/dev/null 2>&1 || exit 1"]
+      # 浅探作为 liveness：依赖抖动不触发容器 unhealthy/重启循环；DB/Redis 就绪用 ?deep=1 由监控/发布脚本检查。
+      test: ["CMD-SHELL", "wget -qO- 'http://127.0.0.1:8080/api/health' >/dev/null 2>&1 || exit 1"]
       interval: 10s
       timeout: 6s
       retries: 6

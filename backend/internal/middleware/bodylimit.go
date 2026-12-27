@@ -2,7 +2,10 @@ package middleware
 
 import (
 	"net/http"
+	"os"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -190,7 +193,35 @@ func BodyLimit() gin.HandlerFunc {
 			c.Next()
 			return
 		}
-		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, bodyLimitFor(c.Request.URL.Path))
+		limit := bodyLimitFor(c.Request.URL.Path)
+		// 大体积/上传路由放宽读 deadline（默认 120s 会掐断慢链路大文件上传）。
+		if limit > portalBodyLimit {
+			if rc := http.NewResponseController(c.Writer); rc != nil {
+				d := uploadReadTimeout()
+				if d > 0 {
+					_ = rc.SetReadDeadline(time.Now().Add(d))
+				} else {
+					_ = rc.SetReadDeadline(time.Time{})
+				}
+			}
+		}
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, limit)
 		c.Next()
 	}
+}
+
+// uploadReadTimeout 解析上传/大请求读超时（秒），默认 600s。
+func uploadReadTimeout() time.Duration {
+	raw := strings.TrimSpace(os.Getenv("LD_HTTP_UPLOAD_READ_TIMEOUT"))
+	if raw == "" {
+		return 600 * time.Second
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 0 {
+		return 600 * time.Second
+	}
+	if n == 0 {
+		return 0
+	}
+	return time.Duration(n) * time.Second
 }

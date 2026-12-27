@@ -85,6 +85,14 @@ var metas = map[string]Meta{
 		// 与 metaso 同理：图库里没有 grsai 的图标，显式留空比假 key 好（假 key 会是必然 404 的地址）。
 		Icon: "",
 	},
+	"qwen-audio": {
+		Label:          "阿里千问（语音）",
+		Vendor:         "alibaba",
+		Desc:           "阿里千问音频能力：语音合成、语音识别、音色设计与音色复刻",
+		DefaultBaseURL: qwenAudioDefaultBase,
+		Website:        "https://platform.qianwenai.com",
+		Icon:           "",
+	},
 	"volcengine-ark": {
 		Label: "火山方舟",
 		// Vendor 与 models.vendor 用同一套写法：方舟是豆包系列模型的接入入口，

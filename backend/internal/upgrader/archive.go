@@ -13,7 +13,27 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"lingdong-api/internal/service/releaseupdate"
 )
+
+// countingReader 在读取过程中回报累计字节数（用于下载进度）。
+type countingReader struct {
+	r      io.Reader
+	n      int64
+	onRead func(n int64)
+}
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	if n > 0 {
+		c.n += int64(n)
+		if c.onRead != nil {
+			c.onRead(c.n)
+		}
+	}
+	return n, err
+}
 
 // 发布包更新不依赖 git：每个 tag 都有 GitHub source archive，
 // 包内 VERSION 是发布身份，部署目录只取其中的 deploy/ 运行时文件。
@@ -58,7 +78,33 @@ func downloadArchive(ctx context.Context, src, dest, tag string) (string, error)
 		return "", fmt.Errorf("下载发布包失败：HTTP %d (%s)", resp.StatusCode, src)
 	}
 
-	gz, err := gzip.NewReader(io.LimitReader(resp.Body, maxArchiveBytes))
+	reportProgress(ctx, releaseupdate.ProgFetch, releaseupdate.StepFetchArchive, "开始下载发布包")
+	total := resp.ContentLength
+	if total > maxArchiveBytes {
+		total = maxArchiveBytes
+	}
+	var lastReported int64
+	lastAt := time.Time{}
+	onRead := func(downloaded int64) {
+		// 本地再节流一次，避免每个 Read 都构造消息；DB 写入由 progressWriter 节流。
+		if downloaded-lastReported < 256<<10 && time.Since(lastAt) < time.Second {
+			return
+		}
+		lastReported = downloaded
+		lastAt = time.Now()
+		raw := releaseupdate.ProgFetch
+		msg := "下载发布包 " + formatBytes(downloaded)
+		if total > 0 {
+			raw = releaseupdate.ProgFetch +
+				int16(downloaded*(int64(releaseupdate.ProgArchiveDone-releaseupdate.ProgFetch))/total)
+			if raw > releaseupdate.ProgArchiveDone {
+				raw = releaseupdate.ProgArchiveDone
+			}
+			msg += " / " + formatBytes(total)
+		}
+		reportProgress(ctx, raw, releaseupdate.StepFetchArchive, msg)
+	}
+	gz, err := gzip.NewReader(io.LimitReader(&countingReader{r: resp.Body, onRead: onRead}, maxArchiveBytes))
 	if err != nil {
 		return "", fmt.Errorf("发布包不是 gzip: %w", err)
 	}
@@ -67,6 +113,7 @@ func downloadArchive(ctx context.Context, src, dest, tag string) (string, error)
 	if err := extractTarGz(gz, dest); err != nil {
 		return "", err
 	}
+	reportProgress(ctx, releaseupdate.ProgArchiveDone, releaseupdate.StepFetchArchive, "发布包下载完成，校验更新包")
 	root, err := archiveRoot(dest)
 	if err != nil {
 		return "", err

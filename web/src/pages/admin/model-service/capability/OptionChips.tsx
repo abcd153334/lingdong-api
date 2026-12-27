@@ -2,7 +2,7 @@ import { useState } from 'react'
 
 import { Input } from '@/components/common/Input'
 
-/** 可增删的字符串胶囊（档位/画幅/分辨率/音色等）。 */
+/** 可增删的字符串胶囊（档位/画幅/格式/语种等；音色走 VoiceListPanel）。 */
 export function OptionChips({
   values,
   onChange,

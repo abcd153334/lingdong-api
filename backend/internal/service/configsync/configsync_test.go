@@ -119,6 +119,15 @@ func TestSystemConfigBroadcastReloadsMirror(t *testing.T) {
 	time.Sleep(300 * time.Millisecond)
 
 	conf.System().Reload(map[string]json.RawMessage{}) // 先清空，确认确实被重载回来
+	// 模拟另一实例保存：DB 版本（max updated_at）必须先前进，再广播变更；
+	// 重载只接受不早于当前版本的快照，同版本广播会被忽略。
+	if err := gdb.Model(&model.SystemConfig{}).Where("key = ?", "site").
+		Updates(map[string]any{
+			"value":      model.MustJSON(map[string]any{"site_name": "远端实例改的名字"}),
+			"updated_at": gorm.Expr("clock_timestamp()"),
+		}).Error; err != nil {
+		t.Fatalf("更新配置失败: %v", err)
+	}
 	NotifySystem([]string{"site"})
 
 	deadline := time.Now().Add(3 * time.Second)

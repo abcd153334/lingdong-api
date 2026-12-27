@@ -9,6 +9,8 @@ import (
 
 	"lingdong-api/internal/conf"
 	"lingdong-api/internal/pkg/errs"
+	"lingdong-api/internal/service/storage"
+	"lingdong-api/internal/service/systemconfig"
 )
 
 // 验证码场景（与 service/auth 的 scene 常量一致；此处为字符串常量，避免反向依赖）。
@@ -61,14 +63,35 @@ func SMS() SMSSettings {
 }
 
 // EmailReady 判断邮件通道是否可用于发送（总闸 + SMTP 关键参数齐备）。
-func EmailReady() bool {
-	e := Email()
-	return e.Enabled && e.SMTPHost != "" && e.FromAddr != ""
+func EmailReady() bool { return emailReady(Email()) }
+
+func emailReady(e EmailSettings) bool {
+	if !e.Enabled || strings.TrimSpace(e.SMTPHost) == "" || e.SMTPPort < 1 || e.SMTPPort > 65535 ||
+		strings.TrimSpace(e.FromAddr) == "" {
+		return false
+	}
+	// 与 systemconfig.validateEmail 的必填口径一致：启用时认证用户名/密码必须有效，
+	// 且不能是脱敏占位符（历史损坏值绝不能当密钥发出去）。
+	if strings.TrimSpace(e.Username) == "" || strings.TrimSpace(e.Password) == "" ||
+		strings.Contains(e.Password, storage.Mask) {
+		return false
+	}
+	// PlainAuth 只能走加密连接：未加密配置直接判未就绪，避免发送时才报错。
+	if e.Encryption != "ssl" && e.Encryption != "starttls" {
+		return false
+	}
+	switch e.Encryption {
+	case "", "ssl", "starttls", "none":
+		return true
+	default:
+		return false
+	}
 }
 
 // SMSReady 判断短信通道是否可用于发送（总闸 + 选中渠道参数齐备）。
-func SMSReady() bool {
-	s := SMS()
+func SMSReady() bool { return smsReady(SMS()) }
+
+func smsReady(s SMSSettings) bool {
 	if !s.Enabled || s.Channels == nil {
 		return false
 	}
@@ -76,8 +99,13 @@ func SMSReady() bool {
 	if ch == nil {
 		return false
 	}
-	for _, f := range smsSchemes[s.Active] {
-		if v, ok := ch[f.Key].(string); !ok || v == "" {
+	keys := systemconfig.SmsChannelFieldKeys(s.Active)
+	if len(keys) == 0 {
+		return false
+	}
+	for _, key := range keys {
+		v, ok := ch[key].(string)
+		if !ok || strings.TrimSpace(v) == "" || strings.Contains(v, storage.Mask) {
 			return false
 		}
 	}
@@ -112,7 +140,7 @@ func SendCode(ctx context.Context, scene, target, code string) error {
 // SendTestEmail 发送一封测试邮件（管理端「测试发送」；不走 scenes 总闸）。
 func SendTestEmail(ctx context.Context, to string) error {
 	e := Email()
-	if !EmailReady() {
+	if !emailReady(e) {
 		return errs.NotifyChannelDisabled
 	}
 	subject := "【" + SiteName() + "】邮件通道测试"
@@ -122,16 +150,17 @@ func SendTestEmail(ctx context.Context, to string) error {
 
 // SendTestSMS 发送一条测试短信（管理端「测试发送」）。
 func SendTestSMS(ctx context.Context, phone string) error {
-	if !SMSReady() {
+	s := SMS()
+	if !smsReady(s) {
 		return errs.NotifyChannelDisabled
 	}
-	return sendSMS(ctx, phone, "123456")
+	return sendSMSWithSettings(ctx, s, phone, "123456")
 }
 
 // sendTemplateMail 渲染指定场景模板并发送；模板缺失或通道未就绪时返回 NotifyChannelDisabled。
 func sendTemplateMail(ctx context.Context, scene, to string, vars map[string]string) error {
 	e := Email()
-	if !EmailReady() {
+	if !emailReady(e) {
 		return errs.NotifyChannelDisabled
 	}
 	tpl, ok := e.Templates[scene]
@@ -149,26 +178,6 @@ func render(tpl string, vars map[string]string) string {
 		out = strings.ReplaceAll(out, "{{"+k+"}}", v)
 	}
 	return out
-}
-
-// smsChannelField 是渠道专属参数 schema 的展示项（校验/就绪判定共用）。
-//
-// 注意：这里与 systemconfig.smsSchemes 是**职责不同**的两份清单，不是第三真相源：
-//   - systemconfig.smsSchemes 驱动管理台表单渲染（含必填/敏感位），由 SmsSchemes() 下发；
-//   - 本清单仅服务发送侧的就绪校验/缺参提示（无需必填/敏感位）。
-//
-// 两者字段名必须同步，但用途与结构不同，刻意不复用同一个 map。
-type smsChannelField struct{ Key, Label string }
-
-var smsSchemes = map[string][]smsChannelField{
-	"aliyun": {
-		{"access_key_id", "AccessKey ID"}, {"access_key_secret", "AccessKey Secret"},
-		{"sign_name", "短信签名"}, {"template_code", "模板 CODE"},
-	},
-	"tencent": {
-		{"secret_id", "SecretId"}, {"secret_key", "SecretKey"},
-		{"sdk_app_id", "SDK App ID"}, {"sign_name", "短信签名"}, {"template_id", "模板 ID"},
-	},
 }
 
 // jsonString 读取渠道参数中的字符串项。

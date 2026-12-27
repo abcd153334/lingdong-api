@@ -82,7 +82,11 @@ func modalityAllows(item *pricing.ModelItem, kind endpointKind) bool {
 	if m == "" {
 		m = "chat"
 	}
-	return m == want
+	if m == want {
+		return true
+	}
+	// 端点模态与模型模态的细分映射统一由 apidoc 维护（音频端点 TTS/ASR 分离）。
+	return apidoc.EndpointAllowsModelModality(endpointPathOf(kind), m)
 }
 
 // endpointDeclared 判断模型契约是否声明了给定端点。
@@ -274,6 +278,7 @@ var modalityCaps = map[string][]string{
 	"chat":      {"text"},
 	"image":     {"image", "edit_image"},
 	"audio":     {"tts", "asr"},
+	"asr":       {"asr"},
 	"video":     {"video"},
 	"music":     {"music"},
 	"embedding": {"embedding"},

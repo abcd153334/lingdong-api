@@ -57,6 +57,7 @@ func Open(dsn string) (*gorm.DB, error) {
 	sqlDB.SetMaxOpenConns(envInt("LD_DB_MAX_OPEN", 100))
 	sqlDB.SetMaxIdleConns(envInt("LD_DB_MAX_IDLE", 20))
 	sqlDB.SetConnMaxLifetime(time.Hour)
+	sqlDB.SetConnMaxIdleTime(15 * time.Minute)
 	return gdb, nil
 }
 
@@ -73,9 +74,16 @@ func Init(dsn string) (*gorm.DB, error) {
 // InitRedis 初始化 Redis；连不上时打 warning 并降级（不阻断启动，限流与 leader 锁跳过）。
 func InitRedis(addr, password string, dbIndex int) *redis.Client {
 	client := redis.NewClient(&redis.Options{
-		Addr:     addr,
-		Password: password,
-		DB:       dbIndex,
+		Addr:         addr,
+		Password:     password,
+		DB:           dbIndex,
+		DialTimeout:  5 * time.Second,
+		ReadTimeout:  3 * time.Second,
+		WriteTimeout: 3 * time.Second,
+		PoolTimeout:  4 * time.Second,
+		PoolSize:     32,
+		MinIdleConns: 4,
+		MaxRetries:   2,
 	})
 	RDB = client
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -130,7 +138,7 @@ const redisFailLimit = 3
 // 语义：成功一次立即恢复（恢复要快）；连续失败 redisFailLimit 次才置为不可用（避免抖动）。
 func StartRedisHealthProbe(ctx context.Context, interval time.Duration) {
 	if interval <= 0 {
-		interval = 30 * time.Second
+		interval = 15 * time.Second
 	}
 	go func() {
 		ticker := time.NewTicker(interval)
@@ -150,7 +158,7 @@ func StartRedisHealthProbe(ctx context.Context, interval time.Duration) {
 			if rdb == nil {
 				continue
 			}
-			pingCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+			pingCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 			err := rdb.Ping(pingCtx).Err()
 			cancel()
 			if err == nil {
@@ -177,14 +185,27 @@ func StartRedisHealthProbe(ctx context.Context, interval time.Duration) {
 // （configsync）都走它。任何一处漏解封的表现都是「配置页显示正常、几十秒后
 // 所有云端写入开始 401」—— 因为内存镜像里躺的是密文，被当成 AK 发去了上游。
 func LoadSystemConfig(gdb *gorm.DB) (map[string]json.RawMessage, error) {
+	cfg, _, _, err := LoadSystemConfigVersioned(context.Background(), gdb)
+	return cfg, err
+}
+
+// LoadSystemConfigVersioned 读取全表并返回解封后的明文、DB 版本（max updated_at）
+// 与解封失败的字段路径。版本来自同一次查询的行数据，避免“读版本”与“读内容”
+// 两次查询之间发生更新导致版本/内容错配。
+func LoadSystemConfigVersioned(ctx context.Context, gdb *gorm.DB) (map[string]json.RawMessage, time.Time, map[string][]string, error) {
 	var rows []model.SystemConfig
-	if err := gdb.Find(&rows).Error; err != nil {
-		return nil, fmt.Errorf("db: 读取 system_config 失败: %w", err)
+	if err := gdb.WithContext(ctx).Find(&rows).Error; err != nil {
+		return nil, time.Time{}, nil, fmt.Errorf("db: 读取 system_config 失败: %w", err)
 	}
 	out := make(map[string]json.RawMessage, len(rows))
+	var version time.Time
 	for _, r := range rows {
 		out[r.Key] = json.RawMessage(r.Value)
+		if r.UpdatedAt.After(version) {
+			version = r.UpdatedAt
+		}
 	}
+	failedByKey := make(map[string][]string)
 	// 逐键解封（键集来自 storage.SecretConfigKeys，不在这里写死）。
 	//
 	// 支付渠道同样要解封：回调验签与下单签名直接读这些字段，拿到密文的表现是
@@ -209,11 +230,12 @@ func LoadSystemConfig(gdb *gorm.DB) (map[string]json.RawMessage, error) {
 			storage.MarkCredentialFailures(failed)
 		}
 		if len(failed) > 0 {
+			failedByKey[key] = failed
 			logger.L().Error("凭据无法解密，相关配置按未配置处理（请重新填写凭据或检查 APP_ENCRYPTION_KEY）",
 				zap.String("config_key", key), zap.Strings("fields", failed))
 		}
 	}
-	return out, nil
+	return out, version, failedByKey, nil
 }
 
 // envInt 读一个正整数环境变量；非法值/空值回落默认。

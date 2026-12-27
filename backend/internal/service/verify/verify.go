@@ -189,16 +189,27 @@ func Issue(ctx context.Context, in IssueInput) (int, error) {
 		logger.L().Warn("清空验证码尝试计数失败", zap.Error(err))
 	}
 
-	if err := notify.SendCode(ctx, sendScene(in.Channel), target, code); err != nil {
+	// 发送与请求生命周期解耦：用户刷新/切换页面导致请求取消时，不能中断已开始的发送；
+	// 失败回滚也必须用独立后台 ctx，否则 Del 失败会留下冷却键，用户 60s 内重试被限流。
+	sendCtx, cancelSend := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancelSend()
+	if err := notify.SendCode(sendCtx, sendScene(in.Channel), target, code); err != nil {
 		// 发送失败必须**回滚冷却键并删除码**：否则用户什么都没收到却要等 60 秒，
 		// 而库里躺着一个他永远不知道的码。
-		_ = db.RDB.Del(ctx, keyOf("cool", in.Scene, target)).Err()
-		_ = db.RDB.Del(ctx, codeKey).Err()
+		rollbackCode(in.Scene, target, codeKey)
 		logger.L().Warn("验证码下发失败",
 			zap.String("scene", in.Scene), zap.String("channel", in.Channel), zap.Error(err))
 		return 0, errs.VerifyUnavailable
 	}
 	return int(codeTTL.Seconds()), nil
+}
+
+// rollbackCode 用独立后台 ctx 清理冷却键与验证码，不受请求取消/发送超时影响。
+func rollbackCode(scene, target, codeKey string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_ = db.RDB.Del(ctx, keyOf("cool", scene, target)).Err()
+	_ = db.RDB.Del(ctx, codeKey).Err()
 }
 
 // IssueReset 是找回密码专用的异步发码：占用配额、写入验证码后立即返回，
@@ -234,11 +245,16 @@ func IssueReset(ctx context.Context, in IssueInput) (int, error) {
 	}
 	scene, channel := in.Scene, in.Channel
 	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				logger.L().Error("找回密码验证码后台发送 goroutine panic",
+					zap.String("scene", scene), zap.Any("error", r))
+			}
+		}()
 		sendCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		if err := notify.SendCode(sendCtx, sendScene(channel), target, code); err != nil {
-			_ = db.RDB.Del(sendCtx, keyOf("cool", scene, target)).Err()
-			_ = db.RDB.Del(sendCtx, codeKey).Err()
+			rollbackCode(scene, target, codeKey)
 			logger.L().Warn("找回密码验证码后台下发失败",
 				zap.String("scene", scene), zap.String("channel", channel), zap.Error(err))
 		}

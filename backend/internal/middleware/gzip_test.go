@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 )
@@ -221,5 +222,31 @@ func TestGzipSmartMinBytesEnv(t *testing.T) {
 	w := doGzipReq(t, r, http.MethodGet, "/small", "gzip")
 	if w.Header().Get("Content-Encoding") != "gzip" {
 		t.Fatal("阈值为 0 时小响应也应压缩")
+	}
+}
+
+// TestGzipSmartUnwrapForResponseController 守住中间件包装后 ResponseController 仍能设置 deadline。
+func TestGzipSmartUnwrapForResponseController(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.Use(GzipSmart())
+	r.GET("/deadline", func(c *gin.Context) {
+		if err := http.NewResponseController(c.Writer).SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+			t.Errorf("ResponseController.SetReadDeadline 失败: %v", err)
+		}
+		c.Header("Content-Type", "text/plain")
+		_, _ = c.Writer.Write([]byte("ok"))
+	})
+	srv := httptest.NewServer(r)
+	defer srv.Close()
+	req, _ := http.NewRequest(http.MethodGet, srv.URL+"/deadline", nil)
+	req.Header.Set("Accept-Encoding", "gzip")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("请求失败: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("状态码 %d", resp.StatusCode)
 	}
 }

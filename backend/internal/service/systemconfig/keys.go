@@ -4,10 +4,11 @@ package systemconfig
 
 import (
 	"lingdong-api/internal/service/audit"
+	"lingdong-api/internal/service/storage"
 )
 
-// Mask 是敏感字段的回显占位符；提交时字段值等于该串表示「保持原值不变」。
-const Mask = "******"
+// Mask 是敏感字段的回显占位符；唯一常量定义在 storage，这里只做别名。
+const Mask = storage.Mask
 
 // Keys 是冻结的键集（34 个）。
 //

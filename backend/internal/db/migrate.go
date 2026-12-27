@@ -29,6 +29,9 @@ func MarkDocsReplaysApplied(gdb *gorm.DB) error {
 		migrationDocsImagesReplay2,
 		migrationDocsVideosReplay,
 		migrationDocsSeedream55,
+		migrationDocsAudioReplay,
+		migrationDocsAudioQwenReplay,
+		migrationDocsAudioQwenReplayV2,
 	}
 	now := time.Now()
 	rows := make([]model.DataMigration, 0, len(names))
@@ -185,6 +188,12 @@ func RunMigrations(gdb *gorm.DB) error {
 		return err
 	}
 	LogStorageMigration(srep)
+	// 清理历史被误写入库的脱敏占位符（******）；必须早于 LoadSystemConfig。
+	if mrep, merr := MigrateMaskedSecrets(gdb); merr != nil {
+		return fmt.Errorf("清理历史脱敏占位符失败: %w", merr)
+	} else {
+		LogMaskedSecretMigration(mrep)
+	}
 	// M38：uploads 从「全局 max_size_mb」迁到「按类型上限 + 后缀表 + 压缩」。
 	// 失败不阻断启动：Current() 对旧形状是宽松解析（缺字段补出厂值），
 	// 上传仍可用，只是"配的类型上限"要等运营在配置页保存一次才完全生效。
@@ -379,6 +388,30 @@ func RunMigrations(gdb *gorm.DB) error {
 	}
 	LogDocsSeedream55(sdApplied)
 
+	// M73：通用语音两族重播（音色资源页迁至 audio-qwen，通用族收敛回通用协议字段并同步标题）。
+	// 位置约束同 M65：必须在 SeedDocs 之前，否则「已存在就跳过」让旧页永远留在通用族下。
+	audioApplied, audioErr := MigrateDocsAudioReplay(gdb)
+	if audioErr != nil {
+		return fmt.Errorf("M73 重播通用语音文档: %w", audioErr)
+	}
+	LogDocsAudioReplay(audioApplied)
+
+	// M74：阿里千问语音族按真机校验后的契约重播（示例音色、默认值、枚举与返回格式）。
+	// 位置约束同 M73：必须在 SeedDocs 之前，否则「已存在就跳过」让旧页永远停留在旧文案。
+	audioQwenApplied, audioQwenErr := MigrateDocsAudioQwenReplay(gdb)
+	if audioQwenErr != nil {
+		return fmt.Errorf("M74 重播阿里千问语音文档: %w", audioQwenErr)
+	}
+	LogDocsAudioQwenReplay(audioQwenApplied)
+
+	// M77：阿里千问语音族按内置音色目录规范化重播（语音合成音色说明与示例）。
+	// 位置约束同 M74：必须在 SeedDocs 之前。
+	audioQwenV2Applied, audioQwenV2Err := MigrateDocsAudioQwenReplayV2(gdb)
+	if audioQwenV2Err != nil {
+		return fmt.Errorf("M77 重播阿里千问语音文档（音色目录）: %w", audioQwenV2Err)
+	}
+	LogDocsAudioQwenReplayV2(audioQwenV2Applied)
+
 	// M61：usages.upstream_spec 从 varchar(16) 加宽到 32（与 billing 常量一致）。
 	// 顺序无关但必须在修复上游档位原文落库之前完成 —— 否则结算会因列宽报错回滚。
 	usApplied, userr := MigrateUsagesUpstreamSpec(gdb)
@@ -518,6 +551,7 @@ func models() []any {
 		&model.File{},
 		&model.AdminAudit{},
 		&model.Upload{},
+		&model.AudioVoice{},
 		// 云端画布项目元数据（唯一写入点）。
 		&model.CanvasProject{},
 		// 作品导入映射：用户级幂等与项目级联清理（删除项目后允许重新拉取）。

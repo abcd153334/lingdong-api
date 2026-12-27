@@ -1,11 +1,11 @@
 # 音频生成的画布映射
 
-音频生成节点同时承担**语音合成（tts）**与**音乐生成（music）**。本文件只说明操作流程与参数语义；模型有哪些音色、格式、语速范围、情绪/音乐开关与 `other` 字段，一律以 `node:getConfig` 返回的 `selectedModel`、`models` 和 `canvasModels` 为准，函数参数以 `getNodeTools` 为准，不凭经验猜模型字段。
+音频生成节点同时承担**语音合成（tts）**与**音乐生成（music）**。本文件只说明操作流程与参数语义；模型有哪些音色、格式、语速范围、情绪/音乐开关与 `other` 字段，一律以 `node:getConfig` 返回的 `selectedModel` 与 `models` 为准，函数参数以 `getNodeTools` 为准，不凭经验猜模型字段。
 
 ## 0. 先读现状
 
 1. 用 `getCanvas` 找到音频生成节点，或从 `availableNodeTypes` 确认可用的音频生成节点类型。
-2. 用 `getNodeTools` 确认该节点实际提供的函数（常见为 `getConfig` / `setConfig` / `setPrompt` / `generateAudio` / `getGenerationStatus` / `cancelGeneration`）；没有的函数不要假设存在。
+2. 用 `getNodeTools` 确认该节点实际提供的函数（常见为 `getConfig` / `searchVoices` / `setConfig` / `setPrompt` / `generateAudio` / `getGenerationStatus` / `cancelGeneration`）；没有的函数不要假设存在。
 3. 调用 `getConfig` 读取 `kind`、`selectedModel`、`models`、`inputLimits` 与当前 `other`。节点只有两种能力：
    - `kind: "tts"`：语音合成，输出朗读音频；
    - `kind: "music"`：音乐生成，输出歌曲或纯音乐。
@@ -16,7 +16,7 @@
 ### 1.1 选模型与基础参数
 
 - 用 `setConfig` 指定 `kind: "tts"` 与 `providerId` + `modelId`（必须同时提供），或只给 `kind` 让节点按默认模型重选；`kind` 与模型能力不一致会被拒绝。
-- 先看 `getConfig` 的 `selectedModel` 与 `models`；`models` 中按 `providerId` / `modelId` 找到当前模型的完整条目，以下能力以该条目为准：
+- 先看 `getConfig` 的 `selectedModel` 与 `models`；`models` 中按 `providerId` / `modelId` 找到当前模型的完整条目（大音色列表同样按 `voiceCount`/`voiceGroups` 摘要，完整音色用 `searchVoices` 查询），以下能力以该条目为准：
   - `formats`：可用的输出格式，`setConfig.format` 只能从中选；
   - `speedRange`：语速范围，`setConfig.speed` 不能越界；
   - `rules`：情绪/扩展参数，写入 `setConfig.other`，只传模型规则中存在的字段。
@@ -26,7 +26,11 @@
 
 语音合成必须确定“用什么声音”，按以下顺序判断，**只使用一种来源，不要同时设置冲突来源**：
 
-1. **模型自带音色（契约音色）**：`selectedModel.voices` 非空时，用 `setConfig.voice` 选择 `voices` 里的一个值。此时不需要参考音频，也不要再给节点连接参考音频或设置 `voiceLibraryId`。
+1. **模型自带音色（契约音色）**：以 `selectedModel.voiceCount > 0` 判断模型有契约音色（不要用 `voices` 是否存在判断：音色超过 24 个时 `getConfig` 只给 `voiceCount` 与 `voiceGroups`，不内联完整 `voices`）。
+   - 当前音色详情在 `selectedModel.voice`（含 `voice` 值、中文名 `title`、性别/年龄/特质/场景/语种等元数据）；实际传给请求的是 `config.voice` 或 `setConfig.voice` 的音色值。
+   - 选择音色：`voiceCount ≤ 24` 且 `selectedModel.voices` 已内联时，直接按元数据挑选；音色更多时先调用 `searchVoices` 检索（`query` 匹配名称/描述/特质/场景/语种/分组，或用 `category`/`gender`/`language`/`scene`/`source`/`voice` 精确过滤，`limit` 默认 10、最大 30），再把返回项的 `voice` 传给 `setConfig.voice`。
+   - 按用户需求选音色：结合名称、描述、`traits`（声线特质）、`scenes`（适用场景）、`languages`（语种/方言）、`gender`/`age` 与 `features`（SSML/指令控制/时间戳）判断；**不得编造音色值**，只能使用 `getConfig` 或 `searchVoices` 返回的 `voice`。
+   - 模型有契约音色时不需要参考音频，也不要再给节点连接参考音频或设置 `voiceLibraryId`。
 2. **本机音色库（仅桌面端）**：模型没有契约音色、且当前是桌面端时，可用 `setConfig.voiceLibraryId` 指定本机音色库条目。ID 必须来自用户提供或节点已有配置，不得编造；Web 端不支持本机音色库，传 `voiceLibraryId` 会被拒绝。
 3. **参考音频（上传或连线）**：模型没有契约音色，且属于以下任一情况时必须提供参考音频：
    - 桌面端本地音色克隆模型（例如 IndexTTS 这类非云端 TTS）；

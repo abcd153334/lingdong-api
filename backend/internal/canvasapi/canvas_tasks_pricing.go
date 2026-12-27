@@ -83,7 +83,7 @@ func (canvasTaskPricingResolver) Resolve(ctx context.Context, in tasks.PriceRequ
 		if jobType == "music" {
 			return quoteCanvasMusic(ctx, *element, modelID, draft)
 		}
-		return quoteCanvasTTS(modelID, *element, mi, draft)
+		return quoteCanvasTTS(modelID, *element, mi, draft, uid)
 	default:
 		return tasks.PricedItem{}, errs.CanvasTaskInvalid.WithMessage(fmt.Sprintf("不支持的媒体类型：%s", mi.MediaType))
 	}
@@ -217,7 +217,7 @@ func quoteCanvasMusic(ctx context.Context, element modelcontract.ModelElement, m
 	return tasks.PricedItem{AmountMicro: q.AmountMicro, Snapshot: q.Snapshot, Modality: q.Modality}, nil
 }
 
-func quoteCanvasTTS(modelID string, element modelcontract.ModelElement, mi canvasMediaInput, draft canvasmedia.Draft) (tasks.PricedItem, error) {
+func quoteCanvasTTS(modelID string, element modelcontract.ModelElement, mi canvasMediaInput, draft canvasmedia.Draft, userID uint64) (tasks.PricedItem, error) {
 	values := canvasmedia.TTSValues(element, canvasmedia.TTSRequest{
 		Input:          mi.Prompt,
 		Voice:          mi.Voice,
@@ -237,7 +237,7 @@ func quoteCanvasTTS(modelID string, element modelcontract.ModelElement, mi canva
 	if err != nil {
 		return tasks.PricedItem{}, errs.CanvasTaskInvalid.WithMessage("请求体序列化失败")
 	}
-	q, err := relay.QuoteSpeech(modelID, raw, "default")
+	q, err := relay.QuoteSpeechForUser(modelID, raw, "default", userID)
 	if err != nil {
 		return tasks.PricedItem{}, wrapCanvasPricingErr(err)
 	}

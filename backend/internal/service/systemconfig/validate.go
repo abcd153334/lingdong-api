@@ -4,17 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"strings"
 
-	"go.uber.org/zap"
 	"gorm.io/gorm"
 
-	"lingdong-api/internal/conf"
 	"lingdong-api/internal/pkg/affcfg"
 	"lingdong-api/internal/pkg/errs"
 	"lingdong-api/internal/pkg/groupcfg"
-	"lingdong-api/internal/pkg/logger"
 	"lingdong-api/internal/pkg/sitecfg"
 	"lingdong-api/internal/pkg/ssrf"
 	"lingdong-api/internal/pkg/tiercfg"
@@ -38,136 +34,6 @@ func decode(raw json.RawMessage) (any, error) {
 		return nil, err
 	}
 	return v, nil
-}
-
-// maskSensitive 把敏感叶子替换成占位符（空值不脱敏：管理员据此判断字段是否已配置）。
-func maskSensitive(v any) any {
-	switch t := v.(type) {
-	case map[string]any:
-		out := make(map[string]any, len(t))
-		for k, val := range t {
-			if storage.IsCredentialField(k) {
-				if s, ok := val.(string); ok && s != "" {
-					out[k] = Mask
-					continue
-				}
-			}
-			out[k] = maskSensitive(val)
-		}
-		return out
-	case []any:
-		out := make([]any, len(t))
-		for i, val := range t {
-			out[i] = maskSensitive(val)
-		}
-		return out
-	default:
-		return v
-	}
-}
-
-// restoreSensitive 把提交上来的占位符还原成库里的原值。
-//
-// 数组按**稳定 id**对齐而不是下标：前端支持卡片 ↑↓ 调序，按下标还原会让
-// 「虎皮椒微信」拿到「虎皮椒支付宝」的密钥 —— 表现是支付验签随机失败，
-// 而两边配置看起来都正常。
-//
-// 敏感字段值**包含** Mask 但**非精确相等**（如 `******sk-xxx`）是前端拼接残留：
-// 一旦落库，下次读取又会被整串打成 Mask，界面看似「已设置」实则密钥已损坏，
-// 且极难排查。这里直接拒绝保存（400），而不是猜意图截断 —— 精确等于 Mask 仍走
-// 还原，空串仍表示清空，两条正常路径不受影响。
-func restoreSensitive(next, prev any, path string) (any, error) {
-	switch t := next.(type) {
-	case map[string]any:
-		pm, _ := prev.(map[string]any)
-		for k, val := range t {
-			if s, ok := val.(string); ok && s == Mask {
-				if pm != nil {
-					if pv, ok := pm[k]; ok {
-						t[k] = pv
-						continue
-					}
-				}
-				// 唯一能发现「库里的原值丢了 / 前端把占位符用在了新元素上」的信号。
-				if storage.IsCredentialField(k) {
-					logger.L().Warn("敏感字段占位未匹配到原值，已置空", zap.String("path", path+"."+k))
-				}
-				t[k] = ""
-				continue
-			}
-			// 拼接残留兜底：敏感字段值含 Mask 但非精确相等 → 拒绝保存。
-			if s, ok := val.(string); ok && s != "" && storage.IsCredentialField(k) && strings.Contains(s, Mask) {
-				return nil, bad(fmt.Sprintf("敏感字段「%s.%s」含占位符 %s，疑似前端拼接，请重新填写", path, k, Mask))
-			}
-			var pv any
-			if pm != nil {
-				pv = pm[k]
-			}
-			v2, err := restoreSensitive(val, pv, path+"."+k)
-			if err != nil {
-				return nil, err
-			}
-			t[k] = v2
-		}
-		return t, nil
-	case []any:
-		pl, _ := prev.([]any)
-		byID := alignByID(pl)
-		for i, val := range t {
-			var pv any
-			if byID != nil {
-				// id 对不上（新增元素）时 pv 为 nil：占位符会被置空，绝不借用同下标的旧值。
-				if id, ok := elemID(val); ok {
-					pv = byID[id]
-				}
-			} else if pl != nil && i < len(pl) {
-				pv = pl[i]
-			}
-			v2, err := restoreSensitive(val, pv, fmt.Sprintf("%s[%d]", path, i))
-			if err != nil {
-				return nil, err
-			}
-			t[i] = v2
-		}
-		return t, nil
-	default:
-		return next, nil
-	}
-}
-
-// alignByID 为「全部元素都有唯一非空字符串 id」的数组建立 id→元素索引。
-//
-// 任一条件不满足就返回 nil，调用方退回下标语义（数字 id 的公告列表、
-// 脏数据里重复 id 的渠道列表都属于这种）。
-func alignByID(items []any) map[string]any {
-	if len(items) == 0 {
-		return nil
-	}
-	out := make(map[string]any, len(items))
-	for _, it := range items {
-		id, ok := elemID(it)
-		if !ok {
-			return nil
-		}
-		if _, dup := out[id]; dup {
-			return nil
-		}
-		out[id] = it
-	}
-	return out
-}
-
-// elemID 取元素的字符串 id（数字 id 或缺失都返回 false）。
-func elemID(v any) (string, bool) {
-	m, ok := v.(map[string]any)
-	if !ok {
-		return "", false
-	}
-	s, ok := m["id"].(string)
-	if !ok || strings.TrimSpace(s) == "" {
-		return "", false
-	}
-	return s, true
 }
 
 // ---------- 各配置键的结构 ----------
@@ -194,6 +60,7 @@ type emailCfg struct {
 	Enabled    bool                `json:"enabled"`
 	SMTPHost   string              `json:"smtp_host"`
 	SMTPPort   int                 `json:"smtp_port"`
+	Encryption string              `json:"encryption"`
 	Username   string              `json:"username"`
 	Password   string              `json:"password"`
 	FromAddr   string              `json:"from_addr"`
@@ -264,7 +131,7 @@ func validate(ctx context.Context, gdb *gorm.DB, adminID uint64, next, prev map[
 		// 跨键：微信直连要求回调为 https，而回调的前缀就是**第一条**地址。
 		// 放在保存期拦，比让它变成"渠道显示已启用、回调永远收不到"便宜得多。
 		if len(out.APIBaseURLs) > 0 && !strings.HasPrefix(out.APIBaseURLs[0], "https://") {
-			for _, p := range enabledProtocols(next) {
+			for _, p := range enabledProtocols(next, prev) {
 				if p == string(payment.ProtocolWxpay) {
 					return bad("第一条 API 调用地址必须是 https：已启用的微信支付渠道要求回调地址为 https")
 				}
@@ -540,7 +407,7 @@ func validate(ctx context.Context, gdb *gorm.DB, adminID uint64, next, prev map[
 	if err := validateCurrencySwitch(ctx, gdb, next, prev); err != nil {
 		return err
 	}
-	return validateAuth(ctx, gdb, adminID, next)
+	return validateAuth(ctx, gdb, adminID, next, prev)
 }
 
 // retentionLabel 是保留天数类键的中文名（错误文案用）。
@@ -559,6 +426,11 @@ func validateEmail(raw json.RawMessage) error {
 		return bad("邮件配置格式不合法")
 	}
 	if e.Enabled {
+		switch e.Encryption {
+		case "", "ssl", "starttls", "none":
+		default:
+			return bad("邮件加密方式不支持（仅支持 ssl / starttls / none）")
+		}
 		switch {
 		case strings.TrimSpace(e.SMTPHost) == "":
 			return bad("SMTP 服务器未填写")
@@ -678,7 +550,7 @@ func validateCurrencySwitch(ctx context.Context, gdb *gorm.DB, next, prev map[st
 	if n > 0 {
 		return bad("已有" + table + "记录，结算币种不可再修改")
 	}
-	if anyEnabled, payable := payableChannelState(next, siteCurrencyOf(next)); anyEnabled && !payable {
+	if anyEnabled, payable := payableChannelState(next, prev, siteCurrencyOf(next)); anyEnabled && !payable {
 		return bad("切换到该币种后没有任何可用的支付渠道，收银台将没有支付方式")
 	}
 	return nil
@@ -718,10 +590,10 @@ func patchSite(next map[string]json.RawMessage, s sitecfg.Site) error {
 //
 // 取本次提交的 pay_channels；没提交就取当前生效配置——保存是按页签分片的，
 // 在「通用」页签改站点地址时 next 里根本没有 pay_channels。
-func enabledProtocols(next map[string]json.RawMessage) []string {
+func enabledProtocols(next, prev map[string]json.RawMessage) []string {
 	raw, ok := next["pay_channels"]
 	if !ok {
-		v, has := conf.System().Get("pay_channels")
+		v, has := prev["pay_channels"]
 		if !has {
 			return nil
 		}
@@ -749,10 +621,10 @@ func enabledProtocols(next map[string]json.RawMessage) []string {
 //     收银台会一条支付方式都不显示，而页面上没有任何报错，运营要等用户投诉才发现。
 //
 // 取本次提交的 pay_channels；没提交就取当前生效配置 —— 与 reconcile 的口径一致。
-func payableChannelState(next map[string]json.RawMessage, currency string) (anyEnabled, payable bool) {
+func payableChannelState(next, prev map[string]json.RawMessage, currency string) (anyEnabled, payable bool) {
 	raw, ok := next["pay_channels"]
 	if !ok {
-		v, has := conf.System().Get("pay_channels")
+		v, has := prev["pay_channels"]
 		if !has {
 			return false, false
 		}

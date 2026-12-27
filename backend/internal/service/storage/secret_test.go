@@ -343,3 +343,81 @@ func TestSecretConfigKeysAreDistinct(t *testing.T) {
 		}
 	}
 }
+
+func TestMaskRestoreDraftAndRejectMask(t *testing.T) {
+	withEncryptionKey(t)
+	plain := json.RawMessage(`{"active":"oss","channels":{"oss":{"endpoint":"e","bucket":"b","access_key_id":"AK","access_key_secret":"SK"}}}`)
+	var v any
+	dec := json.NewDecoder(strings.NewReader(string(plain)))
+	dec.UseNumber()
+	if err := dec.Decode(&v); err != nil {
+		t.Fatal(err)
+	}
+	masked := MaskValue(v)
+	m := masked.(map[string]any)["channels"].(map[string]any)["oss"].(map[string]any)
+	if m["access_key_id"] != Mask || m["access_key_secret"] != Mask {
+		t.Fatalf("凭据应被打码: %v", m)
+	}
+	if m["endpoint"] != "e" || m["bucket"] != "b" {
+		t.Fatalf("非凭据不应被打码: %v", m)
+	}
+	// 精确 Mask 还原为原值。
+	restored, err := RestoreSensitive(masked, v, "storage")
+	if err != nil {
+		t.Fatalf("还原失败: %v", err)
+	}
+	rm := restored.(map[string]any)["channels"].(map[string]any)["oss"].(map[string]any)
+	if rm["access_key_id"] != "AK" || rm["access_key_secret"] != "SK" {
+		t.Fatalf("还原后应得原值: %v", rm)
+	}
+	// prev 本身是 Mask（历史损坏）必须拒绝，不能把占位符落库。
+	_, err = RestoreSensitive(map[string]any{"password": Mask}, map[string]any{"password": Mask}, "email")
+	if err == nil {
+		t.Fatal("原值已损坏为 Mask 时应拒绝")
+	}
+	// 部分拼接拒绝。
+	_, err = RestoreSensitive(map[string]any{"password": "abc" + Mask}, map[string]any{"password": "old"}, "email")
+	if err == nil {
+		t.Fatal("含占位符的拼接值应拒绝")
+	}
+	// RestoreDraft 与保存同口径。
+	draft := json.RawMessage(`{"active":"oss","channels":{"oss":{"endpoint":"e2","bucket":"b2","access_key_id":"` + Mask + `","access_key_secret":"` + Mask + `"}}}`)
+	out, err := RestoreDraft("storage", draft, plain)
+	if err != nil {
+		t.Fatalf("草稿还原失败: %v", err)
+	}
+	if !strings.Contains(string(out), `"access_key_id":"AK"`) || !strings.Contains(string(out), `"endpoint":"e2"`) {
+		t.Fatalf("草稿还原结果不符: %s", out)
+	}
+}
+
+func TestSealRejectsMaskAndUnsealClearsMask(t *testing.T) {
+	withEncryptionKey(t)
+	if _, failed, err := SealSecrets("email", json.RawMessage(`{"password":"`+Mask+`"}`)); err == nil && len(failed) == 0 {
+		t.Fatal("SealSecrets 不得封印脱敏占位符")
+	}
+	back, failed, err := UnsealSecrets("email", json.RawMessage(`{"password":"`+Mask+`"}`))
+	if err != nil {
+		t.Fatalf("解封不应整体报错: %v", err)
+	}
+	if len(failed) == 0 {
+		t.Fatal("历史 Mask 应被标记为损坏字段")
+	}
+	if !strings.Contains(string(back), `"password":""`) {
+		t.Fatalf("历史 Mask 应被置空: %s", back)
+	}
+}
+
+func TestClearMaskLiterals(t *testing.T) {
+	in := json.RawMessage(`{"channels":{"oss":{"endpoint":"e","access_key_id":"` + Mask + `","access_key_secret":"SK"}}}`)
+	out, paths, err := ClearMaskLiterals("storage", in)
+	if err != nil {
+		t.Fatalf("清理失败: %v", err)
+	}
+	if len(paths) != 1 || !strings.HasSuffix(paths[0], ".access_key_id") {
+		t.Fatalf("清理路径不符: %v", paths)
+	}
+	if !strings.Contains(string(out), `"access_key_id":""`) || !strings.Contains(string(out), `"access_key_secret":"SK"`) {
+		t.Fatalf("清理结果不符: %s", out)
+	}
+}

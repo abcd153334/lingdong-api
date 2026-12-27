@@ -60,6 +60,17 @@ func OpenRangeRef(ctx context.Context, ref Ref, offset, length int64) (io.ReadCl
 	return ro.OpenRange(ctx, ref.Key, offset, length)
 }
 
+// HeadRef 按记录路由读取对象元信息（HEAD 语义），不存在时返回 ErrObjectNotFound。
+//
+// 与 OpenRef 共用同一套归属路由；只取元信息，不拉取对象内容。
+func HeadRef(ctx context.Context, ref Ref) (ObjectInfo, error) {
+	st, err := ForRef(ref)
+	if err != nil {
+		return ObjectInfo{}, err
+	}
+	return st.Head(ctx, ref.Key)
+}
+
 // URLOr 返回对象的对外地址：云后端用该渠道的公开地址，本地/后端不可用时用 fallback。
 //
 // 这是**所有**对外地址出口调用的唯一函数（上传件、任务产物、参考图）。

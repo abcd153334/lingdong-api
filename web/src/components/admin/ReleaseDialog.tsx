@@ -484,8 +484,12 @@ export function ReleaseDialog({ open, onClose }: { open: boolean; onClose: () =>
           </div>
         ) : null}
 
-        {phase === "preparing" && progress ? <ReleaseProgress progress={progress} /> : null}
-        {phase === "applying" && progress ? <ReleaseProgress progress={progress} /> : null}
+        {phase === "preparing" && progress ? (
+          <ReleaseProgress progress={progress} detail={activeJob?.message} />
+        ) : null}
+        {phase === "applying" && progress ? (
+          <ReleaseProgress progress={progress} detail={activeJob?.message} />
+        ) : null}
         {/* ready 不画进度条：重启还没开始，一个 100% 的条会被读成"马上就完成"，
             而实际上它可能在等几小时。已就绪这件事由下面的文案表达。 */}
 

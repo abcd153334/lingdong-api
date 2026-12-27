@@ -179,6 +179,9 @@ func ActiveChannel(backend string) map[string]interface{} {
 // 所以这里必须保证「写完一定删掉」；Delete 失败也算探针失败，因为
 // 「能写不能删」会让清理任务永远删不干净，是一种真实的密钥策略错误。
 func ProbeChannel(ctx context.Context, backend string, ch map[string]interface{}) (string, error) {
+	// 探针必须有独立上限：管理台请求/匿名读回都不能无限挂住连接与 goroutine。
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
 	name := strings.TrimSpace(backend)
 	if name == "" {
 		name = "none"
@@ -215,7 +218,9 @@ func ProbeChannel(ctx context.Context, backend string, ch map[string]interface{}
 //
 // 这是「桶公开读」这一前提的唯一验证点：地址能拼出来不代表能匿名读。
 func probeAnonymousGet(ctx context.Context, url, want string) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	rctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(rctx, http.MethodGet, url, nil)
 	if err != nil {
 		return fmt.Errorf("%w: 探针地址非法: %v", ErrUnavailable, err)
 	}

@@ -16,7 +16,7 @@ import "strings"
 // 分界线见 apidoc.SectionOfModel —— 那里按同一份集合判板块归属。
 var All = []string{
 	"chat", "embedding", "rerank", "moderation",
-	"image", "video", "music", "audio",
+	"image", "video", "music", "audio", "asr",
 }
 
 // Default 是空值/未知值的回落（兼容协议里不写 modality 的一律按对话处理）。

@@ -23,6 +23,9 @@ type progressBand struct {
 
 var progressBands = []progressBand{
 	{"ProgFetch", ProgFetch, StatusFetching, 0, 60, StagePrepare},
+	{"ProgArchiveDone", ProgArchiveDone, StatusFetching, 0, 60, StagePrepare},
+	{"ProgPullStart", ProgPullStart, StatusFetching, 0, 60, StagePrepare},
+	{"ProgPullDone", ProgPullDone, StatusFetching, 0, 60, StagePrepare},
 	{"ProgStageDone", ProgStageDone, StatusBuilding, 0, 60, StagePrepare},
 
 	{"ProgBackupStart", ProgBackupStart, StatusBackingUp, 65, 75, StageBackup},
@@ -140,7 +143,7 @@ func TestProgressOfStageHandoff(t *testing.T) {
 // 与校验（通过/未通过是二元事件）都没有中间值，只能是"不确定"。
 func TestStageIndeterminate(t *testing.T) {
 	cases := map[string]bool{
-		StagePrepare: false, // 有 fetch(15) / build-done(60) 两个真实端点
+		StagePrepare: false, // 有 fetch/archive/pull/stage-done 真实端点（build_local 单独判定为不确定）
 		StageBackup:  false, // 有开始(65) / 完成(75)
 		StageRestart: true,  // 无中间回传点
 		StageVerify:  true,  // 只有通过/未通过

@@ -52,7 +52,8 @@ services:
       - storagedata:/app/data
       - models:/models
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- 'http://127.0.0.1:8080/api/health?deep=1' >/dev/null 2>&1 || exit 1"]
+      # 浅探作为 liveness；DB/Redis 就绪用 ?deep=1 由监控/发布脚本检查。
+      test: ["CMD-SHELL", "wget -qO- 'http://127.0.0.1:8080/api/health' >/dev/null 2>&1 || exit 1"]
       interval: 10s
       timeout: 6s
       retries: 6

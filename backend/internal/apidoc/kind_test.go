@@ -41,7 +41,7 @@ func TestEndpointTableIntegrity(t *testing.T) {
 			t.Fatalf("%s 缺 Method", e.kind)
 		}
 		switch e.t.Method {
-		case "GET", "POST", "DELETE":
+		case "GET", "POST", "PATCH", "DELETE":
 		default:
 			t.Fatalf("%s 的 Method %q 不在允许集合内", e.kind, e.t.Method)
 		}

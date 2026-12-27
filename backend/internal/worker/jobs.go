@@ -57,5 +57,7 @@ func Jobs() []Job {
 		NewWorkUploadSessionGCJob(),
 		// 智能体会话内部运行态：清理超期 .agent/sessions/**，避免长期占满内部上限。
 		NewAgentSessionCleanupJob(),
+		// 语音音色状态同步：刷新处理中音色状态并重试 deleting 音色的上游删除。
+		NewAudioVoiceSyncJob(),
 	}
 }

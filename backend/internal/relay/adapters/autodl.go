@@ -86,6 +86,17 @@ var autodlDefaultResolution = map[string]string{
 // autodlWorkflowPattern 限定 workflow_id 的字符集：既挡住拼错的配置，也让 URL 拼接无需转义。
 var autodlWorkflowPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
+// autodlAudioTagPattern 匹配提示词中的 H3 音频引用标记（窄规则：只校验 <Audio N> 数量）。
+var autodlAudioTagPattern = regexp.MustCompile(`(?i)<Audio\s+(\d+)\s*>`)
+
+// autodlKnownNonAudioWorkflowIDs 是已知不支持音频输入的内置工作流：
+// 把 multimodal（图+音）模式配成这些 ID 必然触发上游「不支持输入音频」，保存期直接拦截。
+var autodlKnownNonAudioWorkflowIDs = map[string]bool{
+	"minimax_h3_lightx2v_v5_15s": true,
+	"minimax_h3_lightx2v_no_pic": true,
+	"minimax_h3_lightx2v":        true,
+}
+
 var errAutoDLNoEndpoint = errors.New("适配器 autodl：不支持该端点（仅提供异步视频任务）")
 
 func init() {
@@ -208,6 +219,10 @@ func parseAutoDLOptions(raw []byte) (*autodlOptions, error) {
 		}
 		opts.resolution[k] = v
 	}
+	if wf := opts.workflows[modeMultimodal]; autodlKnownNonAudioWorkflowIDs[wf] {
+		return nil, autodlCfgErr("workflows.multimodal", fmt.Sprintf(
+			"多模态（图+音）模式配置的是不支持音频输入的工作流「%s」；请改配音频工作流（如 minimax_h3_image_audio_to_video_v2_15s）", wf))
+	}
 	return opts, nil
 }
 
@@ -215,6 +230,14 @@ func parseAutoDLOptions(raw []byte) (*autodlOptions, error) {
 func (AutoDL) ValidateAdapterOptions(raw []byte) error {
 	_, err := parseAutoDLOptions(raw)
 	return err
+}
+
+// PreflightModel 对 AutoDL 渠道做无副作用预检：配置本身非法时给出可读原因（不阻断存量绑定）。
+func (AutoDL) PreflightModel(modelID string, rawOptions []byte) relay.ModelPreflight {
+	if _, err := parseAutoDLOptions(rawOptions); err != nil {
+		return relay.ModelPreflight{OK: false, Reason: err.Error()}
+	}
+	return relay.ModelPreflight{OK: true, Family: "autodl-video"}
 }
 
 // ---------------------------------------------------------------- 请求解析与组装
@@ -255,13 +278,17 @@ type autodlPlan struct {
 // refTypeAlias 只接受两种书写风格，不做模糊匹配：
 // 拼错一个字母就应当报错，而不是被当成普通参考图收钱后跑错模式。
 var refTypeAlias = map[string]string{
-	"image":       "image",
-	"audio":       "audio",
-	"video":       "video",
-	"first_frame": "first_frame",
-	"last_frame":  "last_frame",
-	"first-frame": "first_frame",
-	"last-frame":  "last_frame",
+	"image":           "image",
+	"reference_image": "image",
+	"audio":           "audio",
+	"reference_audio": "audio",
+	"video":           "video",
+	"reference_video": "video",
+	"base_video":      "video",
+	"first_frame":     "first_frame",
+	"last_frame":      "last_frame",
+	"first-frame":     "first_frame",
+	"last-frame":      "last_frame",
 }
 
 // classifyRefs 把 input_reference 归类；任何不认识/不合法的形态都直接报参数错。
@@ -337,6 +364,18 @@ func classifyRefs(body *autodlBody) (*autodlRefs, error) {
 	return out, nil
 }
 
+// autodlPromptMaxAudioTag 返回提示词中 <Audio N> 的最大编号（无引用返回 0）。
+func autodlPromptMaxAudioTag(prompt string) int {
+	maxTag := 0
+	for _, match := range autodlAudioTagPattern.FindAllStringSubmatch(prompt, -1) {
+		n, err := strconv.Atoi(match[1])
+		if err == nil && n > maxTag {
+			maxTag = n
+		}
+	}
+	return maxTag
+}
+
 // firstInlineRef 返回第一个内联素材的位置描述（空 = 没有内联素材）。
 func firstInlineRef(body *autodlBody) string {
 	for i, r := range body.InputRef {
@@ -399,6 +438,19 @@ func planAutoDLRequest(opts *autodlOptions, body *autodlBody) (*autodlPlan, erro
 		mode = modeMultimodal
 	case len(refs.images) > 0:
 		mode = modeImage
+	}
+
+	// 窄预检：提示词引用了 <Audio N> 但请求未带音频 / 音频数量不足，直接按调用方参数错拦截，
+	// 不再把不一致请求送到上游（上游会以「工作流不支持输入音频」拒绝，且无法区分原因）。
+	if maxAudioTag := autodlPromptMaxAudioTag(prompt); maxAudioTag > 0 {
+		if mode != modeMultimodal {
+			return nil, &relay.CallerParamError{Msg: fmt.Sprintf(
+				"参数 prompt 中引用了 <Audio %d>，但本次未提供参考音频；请补充参考音频或删除该引用", maxAudioTag)}
+		}
+		if maxAudioTag > len(refs.audios) {
+			return nil, &relay.CallerParamError{Msg: fmt.Sprintf(
+				"参数 prompt 中引用了 <Audio %d>，但本次仅提供 %d 个参考音频；请补充参考音频或删除超出部分的引用", maxAudioTag, len(refs.audios))}
+		}
 	}
 
 	switch mode {

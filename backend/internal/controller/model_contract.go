@@ -111,16 +111,25 @@ func ModelContractStream(c *gin.Context) {
 
 	ticker := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()
+	rc := http.NewResponseController(c.Writer)
 	for {
 		select {
 		case <-c.Request.Context().Done():
 			return
 		case <-ch:
+			_ = rc.SetWriteDeadline(time.Now().Add(15 * time.Second))
 			c.SSEvent("changed", gin.H{})
-			c.Writer.Flush()
+			if err := rc.Flush(); err != nil {
+				return
+			}
+			_ = rc.SetWriteDeadline(time.Time{})
 		case <-ticker.C:
+			_ = rc.SetWriteDeadline(time.Now().Add(15 * time.Second))
 			c.SSEvent("ping", gin.H{})
-			c.Writer.Flush()
+			if err := rc.Flush(); err != nil {
+				return
+			}
+			_ = rc.SetWriteDeadline(time.Time{})
 		}
 	}
 }

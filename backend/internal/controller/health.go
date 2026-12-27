@@ -15,6 +15,7 @@ import (
 	"lingdong-api/internal/middleware"
 	"lingdong-api/internal/pkg/errs"
 	"lingdong-api/internal/pkg/response"
+	"lingdong-api/internal/service/configsync"
 	"lingdong-api/internal/worker"
 )
 
@@ -145,6 +146,7 @@ func AdminHealth(c *gin.Context) {
 		"dirty":           id.Dirty,
 		"identity_source": id.Source,
 		"uptime":          int64(time.Since(startTime).Seconds()),
+		"config_sync":     configsync.StatusSnapshot(),
 		"worker": gin.H{
 			"leader":         w.Leader,
 			"redis_ready":    w.RedisReady,

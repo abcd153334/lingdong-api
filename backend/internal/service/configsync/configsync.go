@@ -48,7 +48,7 @@ const (
 )
 
 // pollInterval 是轮询兜底周期（变量以便用例注入更短的周期）。
-var pollInterval = 30 * time.Second
+var pollInterval = 5 * time.Second
 
 var (
 	hookMu          sync.RWMutex
@@ -56,8 +56,12 @@ var (
 	specHook        func(slug string)
 	manifestHook    func()
 	appHook         func()
-	lastSeen        time.Time
+	reloadMu        sync.Mutex // 串行化整表重载，防止旧快照后完成覆盖新快照
+	lastSeen        time.Time  // 已应用的 DB 版本（max updated_at，来自 DB 时钟）
 	lastSeenMu      sync.Mutex
+	lastReloadErr   string
+	lastReloadAt    time.Time
+	degradedReason  string
 	started         bool
 	startedMu       sync.Mutex
 	publishTimeout  = time.Second
@@ -75,8 +79,6 @@ func SetPricingInvalidator(fn func()) {
 // NotifySystem 广播一次 system_config 变更（保存方调用）。
 func NotifySystem(changed []string) {
 	publish(systemChannel, map[string]any{"keys": changed, "ts": time.Now().UnixMilli()})
-	// 发布方已经把新值写进本机镜像，同步 lastSeen 避免 30s 轮询再整表重载一次。
-	rememberNow()
 }
 
 // NotifyPricing 广播一次定价缓存失效（模型/供应商/分组/汇率变更后调用）。
@@ -150,7 +152,7 @@ func Start(ctx context.Context) {
 
 	// 初始基线：记录当前 max(updated_at)，避免启动后第一次轮询就把整表重载一遍
 	//（main 在 Start 之前已经 LoadSystemConfig + Reload 过了）。
-	if t, err := maxUpdated(); err == nil {
+	if t, err := maxUpdated(ctx); err == nil {
 		setLastSeen(t)
 	}
 	go subscribe(ctx)
@@ -159,6 +161,11 @@ func Start(ctx context.Context) {
 
 // subscribe 订阅两个频道并处理消息；断线后自动重连（Redis 客户端负责重连，这里只保证循环不退出）。
 func subscribe(ctx context.Context) {
+	defer func() {
+		if r := recover(); r != nil {
+			logger.L().Error("配置订阅 goroutine panic", zap.Any("error", r))
+		}
+	}()
 	for {
 		if ctx.Err() != nil {
 			return
@@ -238,6 +245,11 @@ func handleMessage(ctx context.Context, msg *redis.Message) {
 
 // poll 每 pollInterval 检查一次 max(updated_at)；发现变化（或有记录但未见过）就重载。
 func poll(ctx context.Context) {
+	defer func() {
+		if r := recover(); r != nil {
+			logger.L().Error("配置轮询 goroutine panic", zap.Any("error", r))
+		}
+	}()
 	ticker := time.NewTicker(pollInterval)
 	defer ticker.Stop()
 	for {
@@ -246,7 +258,7 @@ func poll(ctx context.Context) {
 			return
 		case <-ticker.C:
 		}
-		t, err := maxUpdated()
+		t, err := maxUpdated(ctx)
 		if err != nil {
 			logger.L().Warn("配置轮询失败", zap.Error(err))
 			continue
@@ -257,31 +269,94 @@ func poll(ctx context.Context) {
 		if !t.After(getLastSeen()) {
 			continue
 		}
-		reloadSystemConfig(ctx, "poll", nil)
+		if err := reloadSystemConfig(ctx, "poll", nil); err != nil {
+			logger.L().Warn("配置重载失败", zap.String("reason", "poll"), zap.Error(err))
+		}
 	}
 }
 
-// reloadSystemConfig 整表重载内存镜像并刷新定价缓存（幂等）。
-func reloadSystemConfig(ctx context.Context, reason string, changed []string) {
-	cfg, err := db.LoadSystemConfig(db.DB)
+// ReloadNow 强制从数据库重载一次配置（管理台“先测后存”/测试端点使用）。
+// 只接受不早于当前版本的快照，避免旧副本/旧查询覆盖新配置。
+func ReloadNow(ctx context.Context) error {
+	return reloadSystemConfig(ctx, "manual", nil)
+}
+
+// StatusSnapshot 返回配置同步可观测状态（不含配置值）。
+func StatusSnapshot() map[string]any {
+	lastSeenMu.Lock()
+	ver := lastSeen
+	errStr := lastReloadErr
+	at := lastReloadAt
+	degraded := degradedReason
+	lastSeenMu.Unlock()
+	reloadTotalLock.Lock()
+	n := reloadTotal
+	reloadTotalLock.Unlock()
+	return map[string]any{
+		"version":         ver,
+		"last_reload_at":  at,
+		"last_error":      errStr,
+		"degraded_reason": degraded,
+		"reload_total":    n,
+	}
+}
+
+// reloadSystemConfig 整表重载内存镜像并刷新定价缓存（幂等、串行、只前进版本）。
+func reloadSystemConfig(ctx context.Context, reason string, changed []string) error {
+	reloadMu.Lock()
+	defer reloadMu.Unlock()
+
+	rctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if db.DB == nil {
+		return nil
+	}
+	cfg, version, failedByKey, err := db.LoadSystemConfigVersioned(rctx, db.DB)
 	if err != nil {
-		logger.L().Warn("配置重载失败", zap.String("reason", reason), zap.Error(err))
-		return
+		lastSeenMu.Lock()
+		lastReloadErr = err.Error()
+		lastSeenMu.Unlock()
+		return err
 	}
 	if len(cfg) == 0 {
 		// 空结果只可能是「读错库/表还没初始化」。这时两件事都不能做：
 		//   - 不能 Reload：会把正在用的镜像抹成空，写路径立刻全部 503；
-		//   - 不能推进 lastSeen：推进了 30s 轮询就再也不会重试，永久停在空状态。
+		//   - 不能推进版本：推进了轮询就再也不会重试，永久停在空状态。
+		lastSeenMu.Lock()
+		lastReloadErr = "empty system_config snapshot"
+		lastSeenMu.Unlock()
 		logger.L().Warn("配置重载得到空结果，保留现有镜像并等待下一轮",
 			zap.String("reason", reason))
-		return
+		return nil
+	}
+	cur := getLastSeen()
+	if !cur.IsZero() && !version.After(cur) {
+		// 同版本或旧版本都跳过：内容未变，且避免旧快照覆盖刚保存的内存。
+		if version.Before(cur) {
+			logger.L().Warn("忽略旧版本配置快照", zap.String("reason", reason),
+				zap.Time("snapshot", version), zap.Time("current", cur))
+		}
+		return nil
+	}
+	// 解密失败时保留旧明文，避免把仍可用的镜像清空；只重载其他键。
+	if len(failedByKey) > 0 {
+		for key := range failedByKey {
+			if old, ok := conf.System().Get(key); ok && len(old) > 0 {
+				cfg[key] = old
+			}
+		}
 	}
 	conf.System().Reload(cfg)
-	if t, err := maxUpdated(); err == nil {
-		setLastSeen(t)
+	setLastSeen(version)
+	lastSeenMu.Lock()
+	lastReloadAt = time.Now().UTC()
+	lastReloadErr = ""
+	if len(failedByKey) > 0 {
+		degradedReason = "credential_unreadable"
 	} else {
-		rememberNow()
+		degradedReason = ""
 	}
+	lastSeenMu.Unlock()
 	// 配置变了，定价派生结果（分组倍率/汇率/默认模型）必然可能变化：清本机缓存即可，
 	// **不要再广播**（否则两个实例会互相触发无限循环）。
 	callPricingHook()
@@ -292,6 +367,7 @@ func reloadSystemConfig(ctx context.Context, reason string, changed []string) {
 	reloadTotalLock.Unlock()
 	logger.L().Info("配置已同步", zap.String("reason", reason), zap.Int("keys", len(cfg)),
 		zap.Strings("changed", changed), zap.Int64("reload_total", n))
+	return nil
 }
 
 func callPricingHook() {
@@ -313,9 +389,11 @@ func callSpecHook(slug string) {
 }
 
 // maxUpdated 返回 system_config 最近一次更新时间（空表返回零值）。
-func maxUpdated() (time.Time, error) {
+func maxUpdated(ctx context.Context) (time.Time, error) {
+	rctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
 	var row struct{ T *time.Time }
-	if err := db.DB.Raw("SELECT max(updated_at) AS t FROM system_config").Scan(&row).Error; err != nil {
+	if err := db.DB.WithContext(rctx).Raw("SELECT max(updated_at) AS t FROM system_config").Scan(&row).Error; err != nil {
 		return time.Time{}, err
 	}
 	if row.T == nil {
@@ -335,8 +413,6 @@ func setLastSeen(t time.Time) {
 	lastSeen = t
 	lastSeenMu.Unlock()
 }
-
-func rememberNow() { setLastSeen(time.Now().UTC()) }
 
 // sleep 等待 d 或 ctx 结束；ctx 结束返回 false。
 func sleep(ctx context.Context, d time.Duration) bool {

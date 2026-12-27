@@ -1,12 +1,14 @@
 package relay
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 
 	"lingdong-api/internal/model"
+	"lingdong-api/internal/pkg/errs"
 	"lingdong-api/internal/service/billing"
 	"lingdong-api/internal/service/pricing"
 )
@@ -24,6 +26,11 @@ type SpeechQuote struct {
 // estimateTokens / specUsageOf / billing.Estimate / SelectCandidates，
 // 避免画布统一任务侧另写一份计费公式。
 func QuoteSpeech(modelID string, body []byte, group string) (*SpeechQuote, error) {
+	return QuoteSpeechForUser(modelID, body, group, 0)
+}
+
+// QuoteSpeechForUser 在 QuoteSpeech 基础上校验平台自定义音色归属与路由可用性。
+func QuoteSpeechForUser(modelID string, body []byte, group string, userID uint64) (*SpeechQuote, error) {
 	modelID = strings.TrimSpace(modelID)
 	if modelID == "" {
 		return nil, errors.New("缺少模型标识")
@@ -56,6 +63,21 @@ func QuoteSpeech(modelID string, body []byte, group string) (*SpeechQuote, error
 	if err := json.Unmarshal(wireBody, &head); err != nil {
 		return nil, errors.New("语音请求体不是合法 JSON 对象")
 	}
+	// 画布在报价阶段就校验平台音色：避免任务已建/已冻结后才在派发期失败。
+	var platformVoice *VoiceRef
+	if voiceName, ok := audioIn.fields["voice"].(string); ok && strings.TrimSpace(voiceName) != "" {
+		ref, verr := ResolvePlatformVoice(context.Background(), userID, modelID, voiceName)
+		if verr != nil {
+			return nil, verr
+		}
+		platformVoice = ref
+		// 非平台音色按模型规则校验系统音色归属，与同步网关共用同一套判断。
+		if platformVoice == nil {
+			if def, bad := validateTTSVoice(loadAudioRules(modelID), voiceName); bad {
+				return nil, def
+			}
+		}
+	}
 	group = strings.TrimSpace(group)
 	if group == "" {
 		group = "default"
@@ -67,12 +89,22 @@ func QuoteSpeech(modelID string, body []byte, group string) (*SpeechQuote, error
 	if perr != nil {
 		return nil, fmt.Errorf("语音计费估算失败：%w", perr)
 	}
-	candidates, err := SelectCandidates(modelID, group)
-	if err != nil {
-		return nil, err
-	}
-	if len(candidates) == 0 {
-		return nil, fmt.Errorf("模型 %s 当前没有可用渠道", modelID)
+	if platformVoice != nil {
+		cand, cerr := SelectCandidateForVoice(modelID, platformVoice)
+		if cerr != nil {
+			return nil, cerr
+		}
+		if cand == nil {
+			return nil, errs.VoiceUnavailable
+		}
+	} else {
+		candidates, err := SelectCandidates(modelID, group)
+		if err != nil {
+			return nil, err
+		}
+		if len(candidates) == 0 {
+			return nil, fmt.Errorf("模型 %s 当前没有可用渠道", modelID)
+		}
 	}
 	modality := item.Modality
 	if modality == "" {

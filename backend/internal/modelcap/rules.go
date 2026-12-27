@@ -6,8 +6,10 @@ package modelcap
 
 import (
 	"fmt"
+	"net/url"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 )
 
 // DefaultImageMaskField 是图片蒙版请求字段的统一默认值。
@@ -33,6 +35,102 @@ type Option struct {
 }
 
 func (o Option) On() bool { return o.Enabled == nil || *o.Enabled }
+
+// VoiceOption 是 TTS 音色选项：Value 为上游 voice 字段取值，其余字段为展示与检索元数据。
+// 元数据全部可选，旧规则里只有 value 的音色仍然合法。
+type VoiceOption struct {
+	Value       string         `json:"value"`
+	Label       string         `json:"label,omitempty"`
+	Enabled     *bool          `json:"enabled,omitempty"`
+	Description string         `json:"description,omitempty"`
+	Gender      string         `json:"gender,omitempty"`
+	Age         int            `json:"age,omitempty"`
+	Traits      []string       `json:"traits,omitempty"`
+	Scenes      []string       `json:"scenes,omitempty"`
+	Languages   []Option       `json:"languages,omitempty"`
+	Source      string         `json:"source,omitempty"`
+	Category    string         `json:"category,omitempty"`
+	Features    *VoiceFeatures `json:"features,omitempty"`
+	Previews    []VoicePreview `json:"previews,omitempty"`
+}
+
+func (v VoiceOption) On() bool { return v.Enabled == nil || *v.Enabled }
+
+// VoiceFeatures 是音色对 SSML / 风格指令 / 时间戳的能力声明（官网明确声明才填）。
+type VoiceFeatures struct {
+	Ssml        bool `json:"ssml"`
+	Instruction bool `json:"instruction"`
+	Timestamp   bool `json:"timestamp"`
+}
+
+// VoicePreview 是音色试听片段；URL 只放官方公开地址，不落存储。
+type VoicePreview struct {
+	Label string `json:"label,omitempty"`
+	URL   string `json:"url"`
+}
+
+var voiceGenderValues = map[string]bool{
+	"female": true, "male": true, "child": true, "unknown": true,
+}
+
+var voiceSourceValues = map[string]bool{"system": true, "base": true}
+
+// ValidateVoiceOptions 校验 TTS 音色规则；返回人类可读的问题列表（空 = 合法）。
+func ValidateVoiceOptions(options []VoiceOption) []string {
+	var problems []string
+	seen := make(map[string]bool, len(options))
+	for i, option := range options {
+		prefix := fmt.Sprintf("第 %d 个音色", i+1)
+		value := strings.TrimSpace(option.Value)
+		if value == "" {
+			problems = append(problems, prefix+"缺少 value")
+			continue
+		}
+		if value != option.Value {
+			problems = append(problems, fmt.Sprintf("%s（%q）value 不能包含首尾空白", prefix, option.Value))
+		}
+		if seen[option.Value] {
+			problems = append(problems, fmt.Sprintf("音色 value 重复：%q", option.Value))
+		}
+		seen[option.Value] = true
+		if option.Label != "" {
+			if strings.TrimSpace(option.Label) == "" {
+				problems = append(problems, fmt.Sprintf("音色 %q 的 label 不能为空白", option.Value))
+			} else if utf8.RuneCountInString(option.Label) > 64 {
+				problems = append(problems, fmt.Sprintf("音色 %q 的 label 超过 64 字", option.Value))
+			}
+		}
+		if option.Gender != "" && !voiceGenderValues[option.Gender] {
+			problems = append(problems, fmt.Sprintf("音色 %q 的 gender 非法：%q", option.Value, option.Gender))
+		}
+		if option.Age < 0 {
+			problems = append(problems, fmt.Sprintf("音色 %q 的 age 不能为负数", option.Value))
+		}
+		if option.Source != "" && !voiceSourceValues[option.Source] {
+			problems = append(problems, fmt.Sprintf("音色 %q 的 source 非法：%q", option.Value, option.Source))
+		}
+		if utf8.RuneCountInString(option.Category) > 32 {
+			problems = append(problems, fmt.Sprintf("音色 %q 的 category 超过 32 字", option.Value))
+		}
+		for j, lang := range option.Languages {
+			if strings.TrimSpace(lang.Value) == "" {
+				problems = append(problems, fmt.Sprintf("音色 %q 的第 %d 个语种缺少 value", option.Value, j+1))
+			}
+		}
+		for j, preview := range option.Previews {
+			raw := strings.TrimSpace(preview.URL)
+			if raw == "" {
+				problems = append(problems, fmt.Sprintf("音色 %q 的第 %d 条试听缺少 url", option.Value, j+1))
+				continue
+			}
+			parsed, err := url.Parse(raw)
+			if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+				problems = append(problems, fmt.Sprintf("音色 %q 的第 %d 条试听地址非法：%q", option.Value, j+1, preview.URL))
+			}
+		}
+	}
+	return problems
+}
 
 type RefImages struct {
 	Max      int64  `json:"max"`
@@ -149,11 +247,60 @@ type SpeedRange struct {
 	Max float64 `json:"max"`
 }
 
+// VoiceDesignRules 是音色设计能力（TTS 模型规则的一部分）。
+type VoiceDesignRules struct {
+	Enabled         bool     `json:"enabled"`
+	MaxPromptChars  int      `json:"maxPromptChars,omitempty"`
+	MinPreviewChars int      `json:"minPreviewChars,omitempty"`
+	MaxPreviewChars int      `json:"maxPreviewChars,omitempty"`
+	Languages       []Option `json:"languages,omitempty"`
+	PreviewFormats  []Option `json:"previewFormats,omitempty"`
+	SampleRates     []Option `json:"sampleRates,omitempty"`
+}
+
+// VoiceCloneRules 是音色复刻能力（TTS 模型规则的一部分）。
+type VoiceCloneRules struct {
+	Enabled                   bool     `json:"enabled"`
+	MinAudioSeconds           float64  `json:"minAudioSeconds,omitempty"`
+	MaxAudioSeconds           float64  `json:"maxAudioSeconds,omitempty"`
+	MaxAudioBytes             int64    `json:"maxAudioBytes,omitempty"`
+	AudioFormats              []Option `json:"audioFormats,omitempty"`
+	Languages                 []Option `json:"languages,omitempty"`
+	EnablePreprocess          bool     `json:"enablePreprocess,omitempty"`
+	EnableVolumeNormalization bool     `json:"enableVolumeNormalization,omitempty"`
+	Update                    bool     `json:"update,omitempty"`
+}
+
 type TtsRules struct {
-	Voices       []Option    `json:"voices"`
-	Formats      []Option    `json:"formats"`
-	SpeedRange   *SpeedRange `json:"speedRange,omitempty"`
-	EmotionModes []Option    `json:"emotionModes,omitempty"`
+	Voices              []VoiceOption     `json:"voices"`
+	Formats             []Option          `json:"formats"`
+	SampleRates         []Option          `json:"sampleRates,omitempty"`
+	SpeedRange          *SpeedRange       `json:"speedRange,omitempty"`
+	PitchRange          *SpeedRange       `json:"pitchRange,omitempty"`
+	VolumeRange         *SpeedRange       `json:"volumeRange,omitempty"`
+	EmotionModes        []Option          `json:"emotionModes,omitempty"`
+	Instruction         bool              `json:"instruction,omitempty"`
+	InstructionMaxChars int               `json:"instructionMaxChars,omitempty"`
+	Languages           []Option          `json:"languages,omitempty"`
+	Ssml                bool              `json:"ssml,omitempty"`
+	VoiceDesign         *VoiceDesignRules `json:"voiceDesign,omitempty"`
+	VoiceClone          *VoiceCloneRules  `json:"voiceClone,omitempty"`
+}
+
+// AsrRules 是语音识别模型能力规则。
+type AsrRules struct {
+	Languages              []Option `json:"languages,omitempty"`
+	Formats                []Option `json:"formats,omitempty"`
+	MaxAudioSeconds        int64    `json:"maxAudioSeconds,omitempty"`
+	MaxFileBytes           int64    `json:"maxFileBytes,omitempty"`
+	ResponseFormats        []Option `json:"responseFormats"`
+	TimestampGranularities []Option `json:"timestampGranularities,omitempty"`
+	SpeakerDiarization     bool     `json:"speakerDiarization,omitempty"`
+	Vocabulary             bool     `json:"vocabulary,omitempty"`
+	KeepDialect            bool     `json:"keepDialect,omitempty"`
+	Translate              bool     `json:"translate,omitempty"`
+	MaxLanguageHints       int      `json:"maxLanguageHints,omitempty"`
+	AudioURL               bool     `json:"audioUrl,omitempty"`
 }
 
 type MusicRules struct {
@@ -202,6 +349,7 @@ type Rules struct {
 	Video           *VideoRules `json:"video,omitempty"`
 	LLM             *LlmRules   `json:"llm,omitempty"`
 	TTS             *TtsRules   `json:"tts,omitempty"`
+	ASR             *AsrRules   `json:"asr,omitempty"`
 	Music           *MusicRules `json:"music,omitempty"`
 }
 
