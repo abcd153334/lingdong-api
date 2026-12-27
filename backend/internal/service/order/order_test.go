@@ -62,6 +62,13 @@ func withTestDB(t *testing.T) *gorm.DB {
 		&model.AffiliateReward{}); err != nil {
 		t.Fatalf("迁移测试表失败: %v", err)
 	}
+	// 测试 schema 只跑 AutoMigrate，不跑 db.EnsureIndexes；订单幂等号的生产级唯一索引
+	// 必须与 db/indexes.go 同定义建出来，否则并发同号用例会在无索引环境里偶发建出多单。
+	if err := gdb.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS uq_orders_client_no_v2
+		ON orders (user_id, app_id, client_order_no)
+		WHERE client_order_no <> '' AND deleted_at IS NULL`).Error; err != nil {
+		t.Fatalf("创建订单幂等唯一索引失败: %v", err)
+	}
 	prev := db.DB
 	db.DB = gdb
 	t.Cleanup(func() {
