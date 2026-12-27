@@ -85,8 +85,8 @@ func PortalOrderViews(vs []View) []PortalOrderView {
 // 与原 CreateResult 的差别只有「删掉渠道三件套、把协议换成行为标志」：
 //   - AutoRedirect 取代前端对 pay_protocol == "stripe" 的判断 ——
 //     「哪种协议要自动跳转」属于后端知识，前端不该维护这张映射表；
-//   - PayError 删掉：网关原始报错可能带渠道名与商户号，
-//     用户端统一显示「支付方式暂不可用，请重试」。
+//   - PayError 删掉：网关原始报错可能带渠道名与商户号；
+//     用户端只拿脱敏布尔 PayFailed / PayRetryable 判断失败与是否可同号重试。
 type PortalCreateResult struct {
 	ID         uint64 `json:"id"`
 	OutTradeNo string `json:"out_trade_no"`

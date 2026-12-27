@@ -177,10 +177,13 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*CreateResult, er
 // `RetryPay`、`resultOf`、支付信息列语义 —— 全在 service 内部。放到 controller
 // 就等于在 handler 里重新推导一遍"什么算可付"，两处判据必然漂移。
 //
-// 语义保证：只要 (user_id, client_order_no) 命中一行，本函数**一定**返回 200
+// 语义保证：只要 (user_id, app_id, client_order_no) 命中一行，本函数**一定**返回 200
 // 与那一行的真实状态，不返回冲突错误。理由很实际 —— 调用方之所以重放，
 // 是因为它没收到上一次的响应；此时再给它一个 409，它既不知道钱有没有出去，
 // 也不知道该查哪一单。
+//
+// 入口先查同号订单再进入 Create：重放不能先经过额度/用户锁校验（原 pending 单
+// 已计入在途额度，会被先拦成 BalanceLimitExceeded/TopupInProgress 而到不了唯一索引）。
 func (s *Service) CreateForClient(ctx context.Context, in CreateInput) (*CreateResult, error) {
 	// 入口先查同号订单：重放不能先走 Create 的额度/用户锁校验 ——
 	// 原 pending 单已计入在途额度，重试同号会在到达唯一索引前先被

@@ -302,7 +302,7 @@ func (s *Service) RetryPay(ctx context.Context, userID, orderID uint64) (*Create
 	return resultOf(&o), nil
 }
 
-// QRCodeFor 返回订单二维码的展示数据（图片已由后端代理成 data URL）。
+// QRCodeFor 返回订单二维码的展示数据（内容型或后端代理的 data URL；解析结果缓存在 orders.qr_payload）。
 //
 // 属主校验同上；同时返回剩余有效期，前端据此切换「二维码已过期」的文案。
 // appID 非 0 时额外限定订单归属的应用（托管密钥的隔离维度）。
