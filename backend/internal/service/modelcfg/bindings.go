@@ -430,10 +430,15 @@ func ApplyBindingsTx(tx *gorm.DB, m *model.Model, expectVersion int, items []Bin
 	if m == nil {
 		return nil, nil, fe("bindings", "模型不存在")
 	}
-	// ① CAS 即版本推进。
+	// ① CAS 即版本推进；提交空集合且模型在售时同一事务自动停用（避免"启用 + 零可用"）。
+	autoDisable := len(items) == 0 && m.Enabled
+	updates := map[string]any{"version": gorm.Expr("version + 1"), "updated_at": time.Now()}
+	if autoDisable {
+		updates["enabled"] = false
+	}
 	res := tx.Model(&model.Model{}).
 		Where("id = ? AND version = ?", m.ID, expectVersion).
-		Updates(map[string]any{"version": gorm.Expr("version + 1"), "updated_at": time.Now()})
+		Updates(updates)
 	if res.Error != nil {
 		return nil, nil, res.Error
 	}
@@ -442,7 +447,15 @@ func ApplyBindingsTx(tx *gorm.DB, m *model.Model, expectVersion int, items []Bin
 	}
 
 	// ② 读当前集合 + 归一校验（判据只在 NormalizeReplace 一份）。
-	out, notes, err := NormalizeReplace(tx, m, items)
+	// 清空全部绑定的自动停用已由上面的 CAS 落库，这里用 Enabled=false 的副本
+	// 让 NormalizeReplace 按"非在售模型"口径放行；其余场景仍走严格校验。
+	validatorModel := m
+	if autoDisable {
+		copyM := *m
+		copyM.Enabled = false
+		validatorModel = &copyM
+	}
+	out, notes, err := NormalizeReplace(tx, validatorModel, items)
 	if err != nil {
 		return nil, nil, err
 	}

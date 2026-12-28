@@ -608,32 +608,6 @@ func TestDuomiPollTargetRoutesNewProtocols(t *testing.T) {
 	}
 }
 
-func TestDuomiNewModelGate(t *testing.T) {
-	t.Setenv("LD_DUOMI_NEW_MODELS", "0")
-	srv, rec := startDuomi(t, func(w http.ResponseWriter, _ *http.Request) {
-		t.Error("开关关闭时不应出网")
-	})
-	cfg := duomiCfg(srv.URL, nil)
-
-	err := mustDuomiErr(t, cfg, "gpt-image-2", `{"model":"gpt-image-2","prompt":"a"}`)
-	var ce *relay.ConfigError
-	if !asConfigError(err, &ce) {
-		t.Fatalf("开关关闭应报 ConfigError（运营开关，不是调用方参数错），实际 %v", err)
-	}
-	if rec.hits.Load() != 0 {
-		t.Fatalf("开关关闭时不得出网，实际 %d 次", rec.hits.Load())
-	}
-	// 视频模型不受该开关影响。
-	if err := duomiCheckNewModelGate(duomiProtoSeedance); err != nil {
-		t.Fatalf("视频协议不应被新模型开关拦截：%v", err)
-	}
-	// muse 同样是视频协议：它出厂停用，止血走「停用模型/绑定」（即时生效、无需重启），
-	// 不挂这个粗粒度总闸 —— 否则老实例上遗留的 LD_DUOMI_NEW_MODELS=0 会让它静默不可用。
-	if err := duomiCheckNewModelGate(duomiProtoMuse); err != nil {
-		t.Fatalf("muse 不应被新模型开关拦截：%v", err)
-	}
-}
-
 func TestDuomiImageSizeTierNotBilled(t *testing.T) {
 	// 图像按张计费，档位不影响价格 → 不需要像视频那样校验档位一致性；
 	// 但档位仍必须下发（这里翻成 nano 系的 image_size），上游据此决定出图分辨率。

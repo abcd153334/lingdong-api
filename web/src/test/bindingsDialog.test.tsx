@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { BindingsDialog } from "@/pages/admin/model-service/BindingsDialog";
+import { ConfirmDialogHost } from "@/components/common/ConfirmDialog";
 import type { ChannelItem, ModelBindingRow } from "@/types";
 
 /**
@@ -108,6 +109,7 @@ function renderDialog(client: QueryClient, onRender?: () => void) {
       <Profiler id="bind-dialog" onRender={onRender ?? (() => {})}>
         <BindingsDialog open modelId="gpt-x" channels={ALL} onClose={() => {}} />
       </Profiler>
+      <ConfirmDialogHost />
     </QueryClientProvider>,
   );
 }
@@ -296,6 +298,42 @@ describe("BindingsDialog · 覆盖层数据链路", () => {
       }),
     );
     expect(checkbox(9).checked).toBe(true);
+  });
+
+  /** A7：在售模型清空全部绑定需确认；确认后提交空集合，缓存同步停用。 */
+  it("清空全部绑定：确认后提交空集合并同步停用模型；取消则不发 PUT", async () => {
+    const fetchMock = stubFetch(
+      [{ version: 1, bindings: [row(7)] }],
+      () => envelope({ version: 2, bindings: [], notes: [], auto_disabled: true }),
+    );
+    const client = newClient();
+    renderDialog(client);
+    await waitFor(() => expect(checkbox(7).checked).toBe(true));
+
+    fireEvent.click(checkbox(7));
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+
+    const confirm = await screen.findByRole("dialog", { name: "清空全部绑定" });
+    expect(confirm.textContent).toContain("自动停用模型");
+    // 取消：不提交，改动保留
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "清空全部绑定" })).toBeNull(),
+    );
+    expect(putBodies(fetchMock).length).toBe(0);
+    expect(checkbox(7).checked).toBe(false);
+
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await screen.findByRole("dialog", { name: "清空全部绑定" });
+    fireEvent.click(screen.getByRole("button", { name: "清空并停用" }));
+
+    await waitFor(() => expect(putBodies(fetchMock).length).toBe(1));
+    expect(putBodies(fetchMock)[0].bindings).toEqual([]);
+    await waitFor(() =>
+      expect(client.getQueryData(["admin", "model-bindings", "gpt-x"])).toMatchObject({
+        model: { version: 2, enabled: false },
+      }),
+    );
   });
 
   /** A6（死循环回归哨兵）：静置期渲染次数有界 —— 上一轮死循环的机器化防线。 */

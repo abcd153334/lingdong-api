@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"os"
 	"regexp"
 	"strings"
 
@@ -583,11 +582,6 @@ func duomiResolveProfile(opts *duomiOptions, modelID, bodyModel string) (duomiPr
 		return duomiProfile{}, id, duomiCfgErr("model_overrides",
 			fmt.Sprintf("模型 %s 的协议 %q 不支持", id, p.Protocol))
 	}
-	// 新模型总开关放在这里（唯一解析入口）：同步图像桥与异步提交都会经过它，
-	// 否则「置 0 止血」只对异步生效，/v1/images/generations 照样出网扣费。
-	if err := duomiCheckNewModelGate(p.Protocol); err != nil {
-		return duomiProfile{}, id, err
-	}
 	return p, id, nil
 }
 
@@ -675,39 +669,6 @@ func (DuoMi) SubmitTask(ctx context.Context, cfg *relay.ChannelConfig, req *rela
 	}
 	req.SubKind = subKind
 	return taskID, nil
-}
-
-// duomiNewModelProtocols 是需要受 LD_DUOMI_NEW_MODELS 开关约束的协议（B6-1 新增）。
-var duomiNewModelProtocols = map[string]bool{
-	duomiProtoNano:       true,
-	duomiProtoGPTImage:   true,
-	duomiProtoSunoMusic:  true,
-	duomiProtoSunoLyrics: true,
-}
-
-// duomiNewModelsEnabled 读取新模型总开关（默认开；显式置 0/false/off 才关）。
-//
-// 为什么需要这个开关：图像/音乐是新增计费面（per_image / per_task），
-// 上线后若发现某个上游的产物或计费口径不对，需要能在**不发版**的情况下立刻止血。
-func duomiNewModelsEnabled() bool {
-	raw := strings.ToLower(strings.TrimSpace(os.Getenv("LD_DUOMI_NEW_MODELS")))
-	switch raw {
-	case "", "1", "true", "on", "yes":
-		return true
-	}
-	return false
-}
-
-// duomiCheckNewModelGate 拒绝已关闭的新模型。
-//
-// 用 ConfigError 而不是 CallerParamError：这是平台侧的运营开关，
-// 报成「参数错」会让接入方以为自己传错了模型名，白白排查一轮。
-func duomiCheckNewModelGate(protocol string) error {
-	if !duomiNewModelProtocols[protocol] || duomiNewModelsEnabled() {
-		return nil
-	}
-	return duomiCfgErr("model_overrides", fmt.Sprintf(
-		"协议 %s 已被 LD_DUOMI_NEW_MODELS 关闭，暂不可用", protocol))
 }
 
 // ---------------------------------------------------------------- 轮询

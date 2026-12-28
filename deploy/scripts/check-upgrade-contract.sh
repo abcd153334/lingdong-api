@@ -5,7 +5,7 @@
 # --expect-version、把 Running 检查并进某个分支 —— 都能让一键更新静默失效，
 # 而且要等到下一次真实发版才暴露。
 #
-# 这里只做静态断言（grep + 行号顺序），不执行脚本，所以可以在任何环境跑。
+# 第 1–10 项为静态断言；第 11 项用 mktemp 临时副本实测 init-env 密钥补全与幂等（绝不触碰真实 .env）。
 set -uo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/../.." || exit 2
@@ -109,6 +109,56 @@ if grep -q 'ensure_service_image' deploy/scripts/tag-release.sh; then
   ok "tag-release 准备辅助服务镜像（runner / canvas-worker）"
 else
   ng "tag-release 缺少辅助服务镜像准备：--pull 升级后新服务无镜像"
+fi
+
+# 11) 入库 deploy/.env 模板不得内置固定密钥（公开仓库会导致新装实例共用公开加密/签名密钥）；
+#     空密钥必须能被 init-env.sh 首次自动生成且幂等（二次运行与管理员自定义非空值均不被覆盖）。
+if [ -f deploy/.env ]; then
+  leak=0
+  for sk in APP_ENCRYPTION_KEY POSTGRES_PASSWORD REDIS_PASSWORD PLUGIN_RUNNER_TOKEN LD_CANVAS_WORKER_SECRET; do
+    if grep -qE "^${sk}=.+" deploy/.env; then leak=1; fi
+  done
+  if [ "$leak" -eq 0 ]; then
+    ok "入库 deploy/.env 未内置固定密钥值"
+  else
+    ng "入库 deploy/.env 含非空密钥值：公开固定密钥会被所有新装实例共用"
+  fi
+fi
+
+INIT_TMP="$(mktemp -d 2>/dev/null || true)"
+if [ -n "$INIT_TMP" ]; then
+  cp deploy/.env "$INIT_TMP/.env"
+  if ENV_FILE="$INIT_TMP/.env" bash deploy/scripts/init-env.sh >/dev/null 2>&1; then
+    s1="$(grep -E '^APP_ENCRYPTION_KEY=' "$INIT_TMP/.env" | tail -n 1 | cut -d= -f2)"
+    dup=0
+    for sk in APP_ENCRYPTION_KEY POSTGRES_PASSWORD REDIS_PASSWORD PLUGIN_RUNNER_TOKEN LD_CANVAS_WORKER_SECRET; do
+      cnt="$(grep -cE "^${sk}=" "$INIT_TMP/.env" || true)"
+      val="$(grep -E "^${sk}=" "$INIT_TMP/.env" | tail -n 1 | cut -d= -f2)"
+      if [ "$cnt" -ne 1 ] || [ -z "$val" ]; then dup=1; fi
+    done
+    if [ "$dup" -eq 0 ] && [ "${#s1}" -eq 64 ]; then
+      ok "init-env 从空值模板首次生成全部 5 个独立密钥且无重复键"
+    else
+      ng "init-env 未正确填充空值密钥或产生重复键"
+    fi
+    sed -i 's/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=custom-pw-123/' "$INIT_TMP/.env"
+    if ENV_FILE="$INIT_TMP/.env" bash deploy/scripts/init-env.sh >/dev/null 2>&1; then
+      s2="$(grep -E '^APP_ENCRYPTION_KEY=' "$INIT_TMP/.env" | tail -n 1 | cut -d= -f2)"
+      pw2="$(grep -E '^POSTGRES_PASSWORD=' "$INIT_TMP/.env" | tail -n 1 | cut -d= -f2)"
+      if [ "$s1" = "$s2" ] && [ "$pw2" = "custom-pw-123" ]; then
+        ok "init-env 二次运行不覆盖已生成密钥与管理员自定义值"
+      else
+        ng "init-env 二次运行改写了已有非空密钥（会导致库内密文/口令失效）"
+      fi
+    else
+      ng "init-env 二次运行失败"
+    fi
+  else
+    ng "init-env 在入库 .env 模板副本上执行失败"
+  fi
+  rm -rf "$INIT_TMP"
+else
+  ng "无法创建临时目录测试 init-env"
 fi
 
 exit "$fail"

@@ -320,9 +320,6 @@ func withTestDB(t *testing.T) *gorm.DB {
 	// 上一个用例把空目录缓存下来 → 本用例造的模型查不到 → Retry 报「模型已不存在」，
 	// 而错误信息完全指不到缓存上，只会在 CI 里表现为"换个顺序就过"。
 	pricing.InvalidateLocalCache()
-	// 目录默认要求「存在启用绑定」，这些用例只关心计费/重试逻辑、不关心目录口径，
-	// 关掉它避免每个用例都要多造一条绑定（多造的绑定还会污染路由候选）。
-	t.Setenv("LD_CATALOG_REQUIRE_BINDING", "0")
 	t.Cleanup(func() {
 		if sqlDB, err := gdb.DB(); err == nil {
 			_ = sqlDB.Close()

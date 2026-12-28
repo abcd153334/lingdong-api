@@ -2,13 +2,13 @@
 # 生成/补全 deploy/.env —— 让「一条命令部署」成立的那一步（v2.2.0）。
 #
 # 两种形态：
-#   builtin （默认）：本机 PostgreSQL + Redis，自动生成 3 个随机密钥。
+#   builtin （默认）：本机 PostgreSQL + Redis，自动生成 5 个随机密钥。
 #   external        ：外部 PostgreSQL + Redis，只要求填写 3 个地址；用 --external 生成。
 #
 # 设计只有两条，都是踩过的：
-#   1. **幂等，且绝不覆盖已有值**。覆盖 APP_ENCRYPTION_KEY 等于让库里的
+#   1. **幂等，且绝不覆盖非空已有值**。覆盖 APP_ENCRYPTION_KEY 等于让库里的
 #      渠道密钥、托管密钥、/v1/media 直链签名永久解不开 —— 数据还在，但都用不了。
-#      所以这里只做「缺哪个补哪个」，已存在的键一个字节都不动。
+#      所以这里只做「缺哪个补哪个、哪个为空补哪个」；非空值一个字节都不动。
 #   2. **不打印任何密钥**。终端可能被录屏/贴进聊天，密钥只落 0600 的文件。
 #
 # 生成的口令只用 [0-9a-f]：POSTGRES_PASSWORD / REDIS_PASSWORD 会参与拼 DSN
@@ -43,11 +43,33 @@ rand_hex() {
 has_key() { sed '1s/^\xEF\xBB\xBF//' "$ENV_FILE" 2>/dev/null | grep -qE "^[[:space:]]*$1="; }
 value_of() { read_env "$1" ''; }
 
+# fill_empty_key 原地替换空的 KEY= 行，不追加重复键、不改变文件权限。
+fill_empty_key() {
+  local key="$1" value="$2" tmp="${ENV_FILE}.tmp.$$" line val
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in
+      "${key}="*)
+        val="${line#*=}"
+        if [ -z "${val%$'\r'}" ]; then
+          printf '%s=%s\n' "$key" "$value"
+        else
+          printf '%s\n' "$line"
+        fi
+        ;;
+      *) printf '%s\n' "$line" ;;
+    esac
+  done < "$ENV_FILE" > "$tmp"
+  cat "$tmp" > "$ENV_FILE"
+  rm -f "$tmp"
+}
+
 ensure_key() {
   local key="$1" value="$2"
   if has_key "$key"; then
-    if [ -z "$(value_of "$key")" ]; then
-      warn "$key 存在但为空 —— 保留原样（后端会明确拒绝启动并说明原因）"
+    # 空值视为未配置（如入库模板留空的密钥）：补写默认生成值；非空值一律不动。
+    if [ -n "$value" ] && [ -z "$(value_of "$key")" ]; then
+      fill_empty_key "$key" "$value"
+      created="${created}${key} "
     fi
     return 0
   fi
@@ -58,13 +80,13 @@ ensure_key() {
 # ---------- 1. 决定形态 ----------
 mode="$(value_of DEPENDENCY_MODE)"
 builtin_evidence=0
-if [ -n "$(value_of POSTGRES_PASSWORD)" ] || [ -n "$(value_of POSTGRES_USER)" ] || [ -n "$(value_of POSTGRES_DB)" ]; then
+if [ -n "$(value_of POSTGRES_PASSWORD)" ]; then
   builtin_evidence=1
 fi
 
 if [ "$EXTERNAL" = "1" ]; then
   if [ "$mode" = "builtin" ] || { [ -z "$mode" ] && [ "$builtin_evidence" = "1" ]; }; then
-    die "当前 deploy/.env 已按内置数据库配置（存在 POSTGRES_*）；如需切换请先手工确认并修改 DEPENDENCY_MODE，不要直接覆盖"
+    die "当前 deploy/.env 已按内置数据库配置（存在 POSTGRES_PASSWORD）；如需切换请先手工确认并修改 DEPENDENCY_MODE，不要直接覆盖"
   fi
   mode="external"
 else
@@ -73,7 +95,7 @@ else
     "")
       if [ -n "$(value_of DATABASE_URL)" ] && [ "$builtin_evidence" = "0" ]; then
         mode="external"
-        warn "未配置 DEPENDENCY_MODE，但检测到 DATABASE_URL 且没有 POSTGRES_*：按 external 处理（将补写 DEPENDENCY_MODE=external）"
+        warn "未配置 DEPENDENCY_MODE，但检测到 DATABASE_URL 且没有 POSTGRES_PASSWORD：按 external 处理（将补写 DEPENDENCY_MODE=external）"
       else
         mode="builtin"
       fi
@@ -98,33 +120,27 @@ DEPENDENCY_MODE=external
 DATABASE_URL=postgres://USER:PASSWORD@DB_HOST:5432/lingdong?sslmode=disable
 REDIS_ADDR=REDIS_HOST:6379
 REDIS_PASSWORD=
-LD_DB_MAX_OPEN=30
-LD_DB_MAX_IDLE=10
 EOF
   else
     cat > "$ENV_FILE" <<'EOF'
-# 由 `bash deploy/ld.sh init` 生成（v2.2.0）。
-# 最小键集：前四个值缺一不可，且不要手改；改了口令要重建库，改了加密密钥解不开库内密文。
-# 更多可选项（时区、跨域、指标、留痕）见 deploy/.env.example，按需追加即可。
+# 由 `bash deploy/ld.sh init` 生成。
+# 核心键缺一不可，且不要手改；改了口令要重建库，改了加密密钥解不开库内密文。
+# 特殊部署的可选覆盖项见 deploy/.env.example，按需追加即可。
 APP_ENV=prod
 EOF
   fi
 fi
 
-# ---------- 3. 两种形态都需要的键 ----------
+# ---------- 3. 两种形态都需要的键（核心 10 键）----------
 ensure_key APP_ENV            "prod"
 ensure_key APP_ENCRYPTION_KEY "$(rand_hex 32)"
-# 镜像仓库名（不含 tag）：compose 与 upgrade/tag-release 共用，版本由 TAG 决定。
+# 镜像仓库名（不含 tag）：compose 与 upgrade/tag-release 共用，版本由 TAG 决定；
+# plugin-runner / canvas-worker 镜像由它派生。
 ensure_key LD_IMAGE           "ghcr.io/abcd153334/lingdong-api"
-# 辅助服务镜像仓库名（不含 tag）：从 LD_IMAGE 派生，发布流水线按同名后缀推送。
-# 只在缺失时补齐，已有自定义仓库不覆盖。
-ld_image_value="$(value_of LD_IMAGE)"
-ensure_key LD_RUNNER_IMAGE       "${ld_image_value}-plugin-runner"
-ensure_key LD_CANVAS_WORKER_IMAGE "${ld_image_value}-canvas-worker"
-# auto：按请求实际协议决定 Cookie 的 Secure（https 才加）。
-ensure_key LD_COOKIE_SECURE   "auto"
 # 唯一公网入口端口。改这里即可，脚本与文档都读同一个键。
 ensure_key APP_PORT           "8088"
+# 跨域 Web 来源（留空 = 只允许同源）。
+ensure_key LD_ALLOWED_ORIGINS ""
 # 工具 runner 的内部鉴权 token（backend → plugin-runner，仅内网）。
 # 缺了 runner 容器会拒绝启动（那会变成一个无鉴权的代码执行端口）。
 ensure_key PLUGIN_RUNNER_TOKEN "$(rand_hex 32)"
@@ -142,10 +158,8 @@ if [ "$mode" = "external" ]; then
     printf 'REDIS_PASSWORD=\n' >> "$ENV_FILE"
     created="${created}REDIS_PASSWORD "
   fi
-  # 很多外部/托管库 max_connections 只有 100；默认 100 会直接占满。
-  ensure_key LD_DB_MAX_OPEN  "30"
-  ensure_key LD_DB_MAX_IDLE  "10"
 else
+  ensure_key DEPENDENCY_MODE   "builtin"
   ensure_key POSTGRES_PASSWORD "$(rand_hex 16)"
   ensure_key REDIS_PASSWORD    "$(rand_hex 16)"
 fi
@@ -186,7 +200,7 @@ if [ "$fresh" = "1" ]; then
   if [ "$mode" = "external" ]; then
     ok "已生成 $ENV_FILE（外部库模式；请填写 DATABASE_URL / REDIS_ADDR / REDIS_PASSWORD）"
   else
-    ok "已生成 $ENV_FILE（权限 600，含 3 个随机密钥；管理员初始口令统一 admin123）"
+    ok "已生成 $ENV_FILE（权限 600，含 5 个随机密钥；管理员初始口令统一 admin123）"
   fi
 elif [ -n "$created" ]; then
   ok "已补全 $ENV_FILE 的缺失键：$created（已有值未改动）"

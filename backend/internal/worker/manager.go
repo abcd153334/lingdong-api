@@ -5,10 +5,8 @@ import (
 	"context"
 	"fmt"
 	"math/rand"
-	"os"
 	"runtime/debug"
 	"sort"
-	"strings"
 	"sync"
 	"time"
 
@@ -25,7 +23,7 @@ const (
 	lockKey       = "worker:leader"
 	lockTTL       = 60 * time.Second
 	renewInterval = 30 * time.Second
-	// drainDefault 是优雅退出时等待在途 Job 的上限（LD_TASK_DRAIN 可覆盖）。
+	// drainDefault 是优雅退出时等待在途 Job 的上限（固定 30s）。
 	//
 	// 为什么需要一个上限：Job 里可能有正在跑的结算/退款（外部 HTTP + 事务），
 	// 无限等待会让编排层的 SIGKILL 提前到来，反而在事务中途断电；
@@ -199,7 +197,7 @@ func StatusSnapshot() Status {
 	statusMu.RLock()
 	s := lastStatus
 	statusMu.RUnlock()
-	s.StrictLeader = leaderStrict()
+	s.StrictLeader = true
 	s.JobsDetail = jobsDetail()
 	if s.Jobs == 0 {
 		// standby 实例从不 publish，Jobs 会是 0 —— 读起来像「没有任务」。
@@ -269,7 +267,7 @@ func NewManager(jobs []Job) *Manager {
 
 // Start 启动 Worker：取 Redis leader 锁（SETNX EX 60 / 30s 续期）并在当选期间调度 Job。
 //
-// Redis 不可用时是否降级由 LD_LEADER_LOCK_STRICT 决定（默认严格：不自认 leader）。
+// Redis 不可用时固定严格模式：不自认 leader。
 func (m *Manager) Start(ctx context.Context) {
 	ctx, cancel := context.WithCancel(ctx)
 	m.mu.Lock()
@@ -292,7 +290,7 @@ func (m *Manager) Stop() {
 	}
 	m.mu.Unlock()
 
-	timeout := drainTimeout()
+	timeout := drainDefault
 	deadline := time.Now().Add(timeout)
 
 	// 第一步：等调度协程退出（它退出前一定已经 stopJobs）。
@@ -410,28 +408,18 @@ func (m *Manager) stopJobs() {
 
 func (m *Manager) acquire(ctx context.Context) bool {
 	if !db.RedisReady() {
-		if leaderStrict() {
-			// 严格模式（默认）：**不自认 leader**。
-			//
-			// 为什么默认严格：自认 leader 在多副本部署下等于「每个副本都跑一遍结算/退款」，
-			// 而资金类 Job 不是幂等就能兜住的（同一笔退款可以被两个进程同时发起）。
-			// 宁可暂停任务（Redis 恢复后 30s 内自动恢复），也不能双跑。
-			logger.L().Error("Redis 不可用，Worker 定时任务已暂停（严格模式，恢复后自动继续）",
-				zap.String("instance_id", m.instanceID),
-				zap.String("fallback", "无 Redis 的单副本部署可设 LD_LEADER_LOCK_STRICT=0 恢复降级模式"))
-			publishStatus(Status{
-				InstanceID: m.instanceID, Leader: false, RedisReady: false,
-				PollingPaused: true, Reason: "redis_unavailable", Jobs: len(m.jobs),
-			})
-			return false
-		}
-		logger.L().Warn("Redis 不可用，Worker 降级为单实例模式（跳过分发锁）",
+		// 严格模式：**不自认 leader**。
+		//
+		// 自认 leader 在多副本部署下等于「每个副本都跑一遍结算/退款」，
+		// 而资金类 Job 不是幂等就能兜住的（同一笔退款可以被两个进程同时发起）。
+		// 宁可暂停任务（Redis 恢复后 30s 内自动恢复），也不能双跑。
+		logger.L().Error("Redis 不可用，Worker 定时任务已暂停（严格模式，恢复后自动继续）",
 			zap.String("instance_id", m.instanceID))
 		publishStatus(Status{
-			InstanceID: m.instanceID, Leader: true, RedisReady: false,
-			PollingPaused: false, Reason: "redis_unavailable_fallback", Jobs: len(m.jobs),
+			InstanceID: m.instanceID, Leader: false, RedisReady: false,
+			PollingPaused: true, Reason: "redis_unavailable", Jobs: len(m.jobs),
 		})
-		return true
+		return false
 	}
 	ok, err := db.RDB.SetNX(ctx, lockKey, m.instanceID, lockTTL).Result()
 	if err != nil {
@@ -458,12 +446,12 @@ func (m *Manager) acquire(ctx context.Context) bool {
 
 // renew 续期并返回是否仍持有 leader。
 //
-// fail-closed：Redis 不可用时按 LD_LEADER_LOCK_STRICT 决定（默认不自认 leader）；
+// fail-closed：Redis 不可用时不自认 leader；
 // **Redis 可用却操作失败**时一律按「已失去 leader」处理并暂停任务，
 // 宁可少跑一轮定时任务，也不能两个实例同时跑结算/回收类任务。
 func (m *Manager) renew(ctx context.Context) bool {
 	if !db.RedisReady() {
-		return !leaderStrict()
+		return false
 	}
 	n, err := renewScript.Run(ctx, db.RDB, []string{lockKey}, m.instanceID,
 		int64(lockTTL/time.Millisecond)).Int()
@@ -482,37 +470,6 @@ func (m *Manager) release(ctx context.Context) {
 	if _, err := releaseScript.Run(ctx, db.RDB, []string{lockKey}, m.instanceID).Result(); err != nil {
 		logger.L().Warn("Worker 释放 leader 锁失败", zap.String("instance_id", m.instanceID), zap.Error(err))
 	}
-}
-
-// leaderStrict 读取「Redis 不可用时是否禁止自认 leader」（LD_LEADER_LOCK_STRICT，默认 1）。
-//
-// 每次调用都读 env（不在构造时缓存）：灰度时改环境变量重启即可，不需要改代码路径；
-// 且零值 Manager（单测里直接字面量构造）也会拿到与线上一致的默认语义。
-func leaderStrict() bool {
-	switch strings.ToLower(strings.TrimSpace(os.Getenv("LD_LEADER_LOCK_STRICT"))) {
-	case "0", "false", "off", "no":
-		return false
-	default:
-		return true
-	}
-}
-
-// drainTimeout 读取优雅退出的等待上限（LD_TASK_DRAIN，默认 30s）。
-func drainTimeout() time.Duration {
-	raw := strings.TrimSpace(os.Getenv("LD_TASK_DRAIN"))
-	if raw == "" {
-		return drainDefault
-	}
-	d, err := time.ParseDuration(raw)
-	if err != nil || d < 0 {
-		logger.L().Warn("LD_TASK_DRAIN 非法，使用默认值", zap.String("value", raw), zap.Duration("default", drainDefault))
-		return drainDefault
-	}
-	if d > 5*time.Minute {
-		// 超过 5 分钟已经没有意义：编排层通常先 SIGTERM、15~30s 后 SIGKILL。
-		return 5 * time.Minute
-	}
-	return d
 }
 
 // sleepJitter 在 1–3s 之间随机等待（竞选抖动）；ctx 取消时返回 false。

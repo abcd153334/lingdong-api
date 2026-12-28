@@ -4,6 +4,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
@@ -49,6 +50,7 @@ func withCfgDB(t *testing.T) *gorm.DB {
 	}
 	if err := gdb.AutoMigrate(
 		&model.Vendor{}, &model.Channel{}, &model.Model{}, &model.ModelBinding{},
+		&model.ModelContract{}, &model.ModelCapabilityConfig{},
 	); err != nil {
 		t.Fatalf("建表失败: %v", err)
 	}
@@ -122,6 +124,59 @@ func TestCreateTxRequiresBillingMode(t *testing.T) {
 	_, err := CreateTx(gdb, Input{ID: "m2", Vendor: "v1", Modality: "audio", Prices: model.Prices{}}, nil)
 	if err == nil {
 		t.Fatal("未提交计费方式应被拒绝（音频按量 = 永久 0 元）")
+	}
+}
+
+// TestDeleteTxCascadesSubordinates 守模型删除级联：软删模型，硬删绑定/契约/能力配置，且允许同名重建。
+func TestDeleteTxCascadesSubordinates(t *testing.T) {
+	gdb := withCfgDB(t)
+	ch := seedVendorChannel(t, gdb)
+	in := Input{ID: "m-del", DisplayName: sp("M"), Vendor: "v1", Modality: "chat",
+		BillingMode: model.BillingModeTokens, BillingModeSet: true, Prices: model.Prices{Input: i64p(1)}}
+	if _, err := CreateTx(gdb, in, nil); err != nil {
+		t.Fatalf("建模型失败: %v", err)
+	}
+	if err := InsertBindingsTx(gdb, "m-del", []Binding{{ChannelID: ch.ID, UpstreamModel: "up", Weight: 1, Priority: 1, Enabled: true}}); err != nil {
+		t.Fatalf("写绑定失败: %v", err)
+	}
+	if err := gdb.Table("model_contracts").Create(map[string]any{
+		"model_id": "m-del", "version": 1, "contract_hash": "sha256:test",
+		"payload": model.MustJSON(map[string]any{}), "updated_at": time.Now(),
+	}).Error; err != nil {
+		t.Fatalf("写契约失败: %v", err)
+	}
+	if err := gdb.Table("model_capabilities").Create(map[string]any{
+		"model_id": "m-del", "version": 1, "rules": model.MustJSON(map[string]any{}), "updated_at": time.Now(),
+	}).Error; err != nil {
+		t.Fatalf("写能力配置失败: %v", err)
+	}
+
+	if err := DeleteTx(gdb, "m-del"); err != nil {
+		t.Fatalf("删除失败: %v", err)
+	}
+	var deleted model.Model
+	if err := gdb.Unscoped().Where("id = ?", "m-del").Take(&deleted).Error; err != nil {
+		t.Fatalf("读取软删模型失败: %v", err)
+	}
+	if !deleted.DeletedAt.Valid {
+		t.Fatal("模型应为软删（保留历史引用）")
+	}
+	for _, table := range []string{"model_bindings", "model_contracts", "model_capabilities"} {
+		var n int64
+		if err := gdb.Unscoped().Table(table).Where("model_id = ?", "m-del").Count(&n).Error; err != nil {
+			t.Fatalf("统计 %s 失败: %v", table, err)
+		}
+		if n != 0 {
+			t.Fatalf("%s 应被硬删，实际残留 %d 行", table, n)
+		}
+	}
+	// 同名重建不应撞绑定唯一索引或主键。
+	if _, err := CreateTx(gdb, in, nil); err != nil {
+		t.Fatalf("删除后同名重建应成功，实际 %v", err)
+	}
+	// 删除不存在的模型返回 ErrNotFound。
+	if err := DeleteTx(gdb, "m-missing"); !strings.Contains(err.Error(), ErrNotFound.Error()) {
+		t.Fatalf("删除不存在模型应返回 ErrNotFound，实际 %v", err)
 	}
 }
 

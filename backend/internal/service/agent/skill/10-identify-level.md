@@ -46,6 +46,11 @@ TTS 的参考音频用 `request_fields.reference_audio` 声明；平台调用方
 写 `adapter_spec`（entity）→ 渠道用 `spec:<slug>`。规格是**可校验**的，优先选它。
 DSL 的字段与上限从 `schema_get(section="spec_dsl")` 取（见 30-spec-dsl）。
 
+全类型快速选型：
+- L1：OpenAI 兼容 chat（内置 openai + `adapter_config`）。
+- L2：chat passthrough；图片同步 / 图片 bridge / 图片 `mode=task` 双面；TTS `audio/speech` bridge；视频 `video/generations` 与音乐 `audio/music/generations` 用 `mode=task`；embeddings / moderations / rerank 同步 JSON。
+- L3 或规格不支持：multipart（ASR / 翻译 / 改图 / 变体）、自研签名、多步换令牌、WebSocket、回调、上传后引用；`audio/lyrics`、`video/regenerations` 规格不支持。以 `schema_get(endpoints)` 的 `spec_supported` 为准，不凭模态猜。
+
 ## L3：必须写内置适配器（代码）
 
 出现任一特征就不要硬凑：

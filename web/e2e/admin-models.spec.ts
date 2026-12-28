@@ -63,6 +63,7 @@ const GPT4O = {
   is_default: true,
   endpoints: null,
   bindings: 2,
+  bindings_total: 2,
   version: 1,
   input_price: 3,
   output_price: 15,
@@ -306,6 +307,13 @@ async function stub(page: Page, captures: { url: string; body: unknown }[] = [])
         captures.push({ url: u.pathname, body: req.postDataJSON() });
         return route.fulfill({ json: envelope({ item: GPT4O }) });
       }
+      if (/^\/api\/admin\/models\/[^/]+$/.test(u.pathname) && req.method() === "DELETE") {
+        captures.push({ url: u.pathname, body: null });
+        const id = decodeURIComponent(u.pathname.split("/").pop() ?? "");
+        return route.fulfill({
+          json: envelope({ deleted: id, unbound: 1, cleared_defaults: [] }),
+        });
+      }
       // 绑定是**整组**写入口：PUT /models/:id/bindings（带 version CAS）；GET 供面板读。
       if (u.pathname === "/api/admin/models/gpt-4o/bindings" && req.method() === "PUT") {
         captures.push({ url: u.pathname, body: req.postDataJSON() });
@@ -448,7 +456,7 @@ test.describe("S20 模型管理 · 管理台（契约级）", () => {
     await openModels(page);
 
     const row = page.locator(".tbl tbody tr", { hasText: "gpt-4o" });
-    // 行内操作收敛为「渠道」一个入口（旧「绑定到本渠道 / 绑定设置 / 解除绑定」已合并）。
+    // 绑定入口收敛为行内「渠道」一个入口（旧「绑定到本渠道 / 绑定设置 / 解除绑定」已合并）。
     // exact 必需：可路由/本渠道列的按钮可访问名也含「渠道」二字。
     await row.getByRole("button", { name: "渠道", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "渠道绑定 · gpt-4o" });
@@ -520,6 +528,31 @@ test.describe("S20 模型管理 · 管理台（契约级）", () => {
 
     await expect(page.getByText("模型 ID 必填")).toBeVisible();
     expect(calls.some((c) => c.startsWith("POST /api/admin/models"))).toBe(false);
+  });
+
+  test("删除模型：行内图标直接确认并级联删除", async ({ page }) => {
+    await seedAuth(page, { role: 0 });
+    const captures: { url: string; body: unknown }[] = [];
+    await stub(page, captures);
+    await openModels(page);
+
+    const row = page.locator(".tbl tbody tr", { hasText: "gpt-4o" });
+    await row.getByRole("button", { name: "删除模型" }).click();
+    const dialog = page.getByRole("dialog", { name: "删除模型" });
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toContainText("GPT-4o");
+    await expect(dialog).toContainText("2 条渠道绑定");
+    await dialog.getByRole("button", { name: "取消" }).click();
+    await expect(dialog).toHaveCount(0);
+    expect(captures.some((c) => c.url === "/api/admin/models/gpt-4o")).toBe(false);
+
+    await row.getByRole("button", { name: "删除模型" }).click();
+    await page
+      .getByRole("dialog", { name: "删除模型" })
+      .getByRole("button", { name: "删除", exact: true })
+      .click();
+    await expect(page.getByText("模型 gpt-4o 已删除")).toBeVisible();
+    expect(captures.some((c) => c.url === "/api/admin/models/gpt-4o")).toBe(true);
   });
 
   test("上游参考价：打开即按当前模型的上游名查询，只读不写库", async ({ page }) => {

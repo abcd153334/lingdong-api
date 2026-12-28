@@ -97,9 +97,3 @@ nginx -t                                           # 配置语法
 curl -sSI http://<域名> | head -1                  # 301 → https
 curl -sS  https://<域名>/api/health                # 200，version 正确
 ```
-
-需要验证长请求不被掐断时（先配置 `LD_DIAG_HOLD_TOKEN`）：
-
-```bash
-curl -sS -H "X-Diag-Token: <token>" "https://<域名>/api/diag/hold?seconds=120"
-```

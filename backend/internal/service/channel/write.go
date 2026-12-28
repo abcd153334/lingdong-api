@@ -1,10 +1,13 @@
 package channel
 
 import (
+	"errors"
 	"fmt"
+	"sort"
 	"strings"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"lingdong-api/internal/db"
 	"lingdong-api/internal/model"
@@ -311,19 +314,63 @@ func recalcBindingAdaptersTx(tx *gorm.DB, channelID uint64, oldAdapter, newAdapt
 	return nil
 }
 
-// Delete 删除渠道；仍被模型绑定时拒绝（对齐原型「有绑定模型拒绝删除」）。
-func Delete(id uint64) error {
-	if _, err := get(id); err != nil {
-		return err
+// Delete 删除渠道：单事务级联解除绑定，并自动停用失去最后可用绑定的已启用模型。
+func Delete(id uint64) (*DeleteResult, error) {
+	var result DeleteResult
+	err := db.DB.Transaction(func(tx *gorm.DB) error {
+		var c model.Channel
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", id).First(&c).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrNotFound
+			}
+			return err
+		}
+		var modelIDs []string
+		if err := tx.Model(&model.ModelBinding{}).Where("channel_id = ?", id).
+			Distinct("model_id").Pluck("model_id", &modelIDs).Error; err != nil {
+			return err
+		}
+		var unbound int64
+		if err := tx.Model(&model.ModelBinding{}).Where("channel_id = ?", id).
+			Count(&unbound).Error; err != nil {
+			return err
+		}
+		result.UnboundModels = int(unbound)
+		if err := tx.Unscoped().Where("channel_id = ?", id).Delete(&model.ModelBinding{}).Error; err != nil {
+			return err
+		}
+		sort.Strings(modelIDs)
+		disabled := make([]string, 0, len(modelIDs))
+		for _, modelID := range modelIDs {
+			var m model.Model
+			if err := tx.Select("id", "enabled").Where("id = ?", modelID).Limit(1).Find(&m).Error; err != nil {
+				return err
+			}
+			if m.ID == "" || !m.Enabled {
+				continue
+			}
+			usable, err := modelcfg.CountUsableBindings(tx, modelID)
+			if err != nil {
+				return err
+			}
+			if usable > 0 {
+				continue
+			}
+			if err := modelcfg.SetEnabledTx(tx, modelID, false); err != nil {
+				if errors.Is(err, modelcfg.ErrNotFound) {
+					continue
+				}
+				return err
+			}
+			disabled = append(disabled, modelID)
+		}
+		result.DisabledModels = disabled
+		return tx.Where("id = ?", id).Delete(&model.Channel{}).Error
+	})
+	if err != nil {
+		return nil, err
 	}
-	var n int64
-	if err := db.DB.Model(&model.ModelBinding{}).Where("channel_id = ?", id).Count(&n).Error; err != nil {
-		return err
-	}
-	if n > 0 {
-		return ErrBound
-	}
-	return db.DB.Delete(&model.Channel{}, id).Error
+	return &result, nil
 }
 
 // SetStatus 手动启停（仅允许 1 启用 / 2 手动禁用；自动禁用由 S11 熔断写 3）。

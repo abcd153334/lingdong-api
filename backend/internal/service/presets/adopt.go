@@ -8,7 +8,6 @@ import (
 	"go.uber.org/zap"
 	"gorm.io/gorm"
 
-	"lingdong-api/internal/conf"
 	"lingdong-api/internal/model"
 	"lingdong-api/internal/pkg/logger"
 	channelsvc "lingdong-api/internal/service/channel"
@@ -26,9 +25,6 @@ const adoptMarker = "m66_preset_adopt"
 // 匹配规则与 resolveGroupChannel 对齐：adapter + 归一化 base + 名称全等，且只认
 // preset_group 为空的行；模型必须**确实绑在这条渠道上**才认领（避免把同名无关模型标成内置）。
 func Adopt(gdb *gorm.DB) error {
-	if !conf.EnvConfig().BuiltinPresets {
-		return nil
-	}
 	var applied model.DataMigration
 	err := gdb.Where("name = ?", adoptMarker).First(&applied).Error
 	switch {

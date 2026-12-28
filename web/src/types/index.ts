@@ -819,6 +819,22 @@ export interface BindingSaveResult {
   version: number;
   bindings: ModelBindingRow[];
   notes: BindingNote[];
+  /** 清空全部绑定时自动停用了模型 */
+  auto_disabled?: boolean;
+}
+
+/** DELETE /api/admin/models/{id}（单事务级联删除） */
+export interface DeleteModelResult {
+  deleted: string;
+  unbound: number;
+  cleared_defaults: string[];
+}
+
+/** DELETE /api/admin/channels/{id}（单事务级联删除） */
+export interface DeleteChannelResult {
+  deleted: number;
+  unbound_models: number;
+  disabled_models: string[];
 }
 
 /**
@@ -913,8 +929,8 @@ export interface ChannelBoundModel {
   /**
    * 绑定**自己**的启停（与渠道启停是两件事）。
    *
-   * 必须下发：删除渠道的拦截判据是「任意绑定（含停用）」。只给启用绑定时
-   * 前端会算出「0 个模型」直接放行、后端 409 —— 运营看到"空渠道却删不掉"。
+   * 必须下发：删除渠道会级联清理该渠道的全部绑定（含停用），确认弹窗据此展示
+   * 将被解绑的模型数。
    */
   enabled: boolean;
 }

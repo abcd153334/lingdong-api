@@ -129,6 +129,14 @@ func ensurePricedModel(t *testing.T, gdb *gorm.DB, modelID string, price int64) 
 		if err := gdb.Create(row).Error; err != nil {
 			t.Fatalf("造模型失败: %v", err)
 		}
+		// 目录要求「存在启用绑定」：补一条启用渠道 + 绑定，否则模型不会进入定价目录。
+		ch := &model.Channel{Name: "price-" + modelID + "-" + uuid.NewString()[:8], AdapterID: "fake-async", BaseURL: "https://up.invalid", Status: model.ChannelStatusEnabled, Priority: 1, Weight: 1}
+		if err := gdb.Create(ch).Error; err != nil {
+			t.Fatalf("造定价渠道失败: %v", err)
+		}
+		if err := gdb.Create(&model.ModelBinding{ModelID: modelID, ChannelID: ch.ID, Enabled: true, Weight: 1}).Error; err != nil {
+			t.Fatalf("造定价绑定失败: %v", err)
+		}
 	}
 	pricing.InvalidateLocalCache()
 }

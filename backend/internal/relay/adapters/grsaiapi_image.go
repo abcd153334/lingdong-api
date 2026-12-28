@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"os"
-	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -439,28 +437,8 @@ func grsaiWaitImageTask(ctx context.Context, cfg *relay.ChannelConfig, opts *grs
 	return last, nil
 }
 
-// grsaiSyncImageWait 返回同步等待上限（可由环境变量覆盖，便于压测 / 应急）。
-//
-// 只夹**上限**：运维把 86400 写进环境变量时若原样生效，一个请求会占住连接与冻结额度
-// 一整天（而 nginx 早在 960s 就断了），表现得像"额度不释放"的服务端故障。
-func grsaiSyncImageWait() time.Duration {
-	raw := strings.TrimSpace(os.Getenv("LD_GRSAI_SYNC_IMAGE_WAIT_SEC"))
-	if raw == "" {
-		return grsaiSyncImageDefaultWait
-	}
-	n, err := strconv.Atoi(raw)
-	if err != nil || n <= 0 {
-		return grsaiSyncImageDefaultWait
-	}
-	d := time.Duration(n) * time.Second
-	if d < grsaiSyncImageMinWait {
-		return grsaiSyncImageMinWait
-	}
-	if d > grsaiSyncImageMaxWait {
-		return grsaiSyncImageMaxWait
-	}
-	return d
-}
+// grsaiSyncImageWait 返回同步等待上限（固定 780s；单测可临时替换为短时长）。
+var grsaiSyncImageWait = func() time.Duration { return grsaiSyncImageDefaultWait }
 
 // ---------------------------------------------------------------- 任务状态
 

@@ -74,10 +74,8 @@ require_docker
 require_cmd awk
 
 IMG="$(app_image "$TAG_ARG")"
-runner_repo="$(read_env LD_RUNNER_IMAGE '')"
-[ -n "$runner_repo" ] || runner_repo="lingdong-plugin-runner"
-worker_repo="$(read_env LD_CANVAS_WORKER_IMAGE '')"
-[ -n "$worker_repo" ] || worker_repo="lingdong-canvas-worker"
+runner_repo="$(runner_image_repo)"
+worker_repo="$(canvas_worker_image_repo)"
 if [ "$PRINT_IMAGES" = "1" ]; then
   # 镜像清单单一来源：执行器预拉时只认这里的输出，不复制仓库推导规则。
   printf 'backend|%s\n' "$IMG"

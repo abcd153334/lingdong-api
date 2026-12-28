@@ -39,9 +39,8 @@ LD_NODE_MODE=api
 DEPENDENCY_MODE=external
 EOF
 
-# compose 的 service 里有 `env_file: .env`，而 deploy/.env 被 .gitignore 排除（含密钥）。
-# 纯 clone / CI 下它不存在，`config` 会直接报 "env file ... not found"。
-# 这里临时造一份再删，绝不触碰使用者真实的 .env。
+# compose 的 service 里有 `env_file: .env`；仓库已内置统一 deploy/.env。
+# 若使用者删除了 .env，这里临时造一份再删，绝不覆盖已有的真实 .env。
 CREATED_ENV=0
 cleanup() {
   rm -f "$TMP_ENV" "$TMP_ENV.nodsn" "$TMP_ENV.noredis" "$TMP_ENV.nokey" "$TMP_ENV.nokey-ext" \
@@ -81,14 +80,16 @@ else
   fail=1
 fi
 
-echo "== 正向：LD_IMAGE 仓库名 + TAG 拼出精确镜像"
-img_line="$(LD_IMAGE=registry.example.com/you/lingdong-api TAG=v1.2.3 \
+echo "== 正向：LD_IMAGE 仓库名 + TAG 拼出精确镜像（含派生辅助服务）"
+imgs="$(LD_IMAGE=registry.example.com/you/lingdong-api TAG=v1.2.3 \
   docker compose --env-file "$TMP_ENV" -f docker-compose.yml config 2>/dev/null \
-  | sed -n 's/^ *image: *//p' | grep 'registry.example.com/you/lingdong-api' | head -n1 || true)"
-if [ "$img_line" = "registry.example.com/you/lingdong-api:v1.2.3" ]; then
-  echo "PASS LD_IMAGE 与 TAG 拼接一致"
+  | sed -n 's/^ *image: *//p' | sort -u)"
+if printf '%s\n' "$imgs" | grep -qx 'registry.example.com/you/lingdong-api:v1.2.3' \
+   && printf '%s\n' "$imgs" | grep -qx 'registry.example.com/you/lingdong-api-plugin-runner:v1.2.3' \
+   && printf '%s\n' "$imgs" | grep -qx 'registry.example.com/you/lingdong-api-canvas-worker:v1.2.3'; then
+  echo "PASS LD_IMAGE 与 TAG 拼接一致（backend + 派生 runner/worker）"
 else
-  echo "FAIL LD_IMAGE/TAG 拼接异常：${img_line:-<空>}"
+  echo "FAIL LD_IMAGE/TAG 拼接异常：$(printf '%s' "${imgs:-<空>}" | tr '\n' ' ')"
   fail=1
 fi
 
@@ -192,6 +193,10 @@ ea = base.get("environment") or {}
 eb = ext.get("environment") or {}
 if isinstance(ea, dict) and isinstance(eb, dict):
     for k in sorted(set(ea) & set(eb)):
+        # 内置/外部编排的连接池默认值本就不同（100/20 vs 30/10），
+        # 且入库 deploy/.env 会显式写内置默认值，不参与一致性比较。
+        if k in ("LD_DB_MAX_OPEN", "LD_DB_MAX_IDLE"):
+            continue
         if ea[k] != eb[k]:
             diffs.append("environment." + k)
 if diffs:

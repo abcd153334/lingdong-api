@@ -7,8 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"os"
-	"strconv"
 	"strings"
 	"time"
 
@@ -325,29 +323,8 @@ func duomiWaitImageTask(ctx context.Context, cfg *relay.ChannelConfig, opts *duo
 // 但**判定必须走 relay.SyncWaitTimeoutError**：dispatch 用 errors.As 认的是父类型。
 type ErrDuomiSyncTimeout = relay.SyncWaitTimeoutError
 
-// duomiSyncImageWait 返回同步等待上限（可由环境变量覆盖，便于压测/应急）。
-//
-// 只夹**上限**：运维把 86400 写进环境变量时，如果原样生效，一个请求会占住连接与冻结额度
-// 一整天（而 nginx 早在 960s 就断了），表现得像"额度不释放"的服务端故障。
-// 写小则不过问——压测时就是要秒级超时，替运维"纠正"反而让测试跑不起来。
-func duomiSyncImageWait() time.Duration {
-	raw := strings.TrimSpace(os.Getenv("LD_DUOMI_SYNC_IMAGE_WAIT_SEC"))
-	if raw == "" {
-		return duomiSyncImageDefaultWait
-	}
-	n, err := strconv.Atoi(raw)
-	if err != nil || n <= 0 {
-		return duomiSyncImageDefaultWait
-	}
-	d := time.Duration(n) * time.Second
-	if d < duomiSyncImageMinWait {
-		return duomiSyncImageMinWait
-	}
-	if d > duomiSyncImageMaxWait {
-		return duomiSyncImageMaxWait
-	}
-	return d
-}
+// duomiSyncImageWait 返回同步等待上限（固定 780s；单测可临时替换为短时长）。
+var duomiSyncImageWait = func() time.Duration { return duomiSyncImageDefaultWait }
 
 // openAIImageResponseOf 把任务产物折成 OpenAI 标准图像响应（duomi 与 grsai 共用的唯一实现）。
 //

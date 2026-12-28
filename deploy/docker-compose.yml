@@ -28,10 +28,10 @@ services:
     # 表现是"每次重启都要做一次崩溃恢复"（数据不丢，但恢复慢、日志吓人）。
     stop_grace_period: 60s
     environment:
-      POSTGRES_USER: ${POSTGRES_USER:-lingdong}
+      POSTGRES_USER: "lingdong"
       # 无默认值：缺了就拒绝启动，而不是静默使用公开的 lingdong/lingdong
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD 必须显式配置}
-      POSTGRES_DB: ${POSTGRES_DB:-lingdong}
+      POSTGRES_DB: "lingdong"
     # 只发布到**回环**：库对宿主机以外的网络仍然不可达，本机多一个入口。
     #
     # 为什么需要它：一键更新的执行器是**宿主进程**（systemd 拉起的 lingdong-api updater），
@@ -42,7 +42,7 @@ services:
     # 端口默认 55432 而不是 5432：宿主上常见的第二个 PG（或另一个 compose 项目）
     # 往往已经占了 5432，撞端口的表现是 compose 起不来，而这里只需要一个不冲突的口子。
     ports:
-      - "127.0.0.1:${PG_HOST_PORT:-55432}:5432"
+      - "127.0.0.1:55432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -130,40 +130,20 @@ services:
     environment:
       # 环境变量名与 backend/internal/conf 约定一致。
       # 这里只放两类：① 缺了必须让 compose 直接报错的；② 需要按本编排推导默认值的。
-      # 其余一切（模式、时区、代理、指标、留痕口径）都在 .env 里，不再逐项抄一遍。
-      APP_ENV: "${APP_ENV:-prod}"
-      # 派生连接串必须与 postgres 服务用同一组变量：写死 lingdong 时，
-      # 改了 POSTGRES_USER/POSTGRES_DB 的部署会出现"库建对了、后端连错角色"。
-      DATABASE_URL: "${DATABASE_URL:-postgres://${POSTGRES_USER:-lingdong}:${POSTGRES_PASSWORD:?}@postgres:5432/${POSTGRES_DB:-lingdong}?sslmode=disable}"
+      # 其余一切（模式、时区、代理、跨域等）都由 env_file（deploy/.env）注入，不逐项抄一遍。
+      # 派生连接串必须与 postgres 服务固定值一致。
+      DATABASE_URL: "${DATABASE_URL:-postgres://lingdong:${POSTGRES_PASSWORD:?}@postgres:5432/lingdong?sslmode=disable}"
       REDIS_ADDR: "${REDIS_ADDR:-redis:6379}"
       REDIS_PASSWORD: "${REDIS_PASSWORD:?REDIS_PASSWORD 必须显式配置}"
       # APP_ENCRYPTION_KEY 没有默认值，故意用 `:?` 让 compose 直接报错退出：
       # 以前是 `:-0123...` 这种"公开示例值兜底"，忘了配就静默用公开密钥启动 ——
       # 等于任何人读过源码就能解开库内密文（渠道密钥、托管密钥、/v1/media 签名）。
       APP_ENCRYPTION_KEY: "${APP_ENCRYPTION_KEY:?APP_ENCRYPTION_KEY 必须显式配置，ld.sh init 会自动生成}"
-      # 会话 Cookie 的 Secure 属性：auto（默认）按请求实际协议决定 ——
-      # https 走 Secure，明文 http 不加。这样「先在本机 http 验证」与「生产上 TLS」
-      # 用同一份配置，不需要用户改环境变量；生产明文时启动日志会打 WARN。
-      LD_COOKIE_SECURE: "${LD_COOKIE_SECURE:-auto}"
-      # 反代网段。**必须含 127.0.0.1/32**：宝塔/宿主 nginx 把请求转给发布的
+      # 反代网段（L2 可选覆盖）。**必须含 127.0.0.1/32**：宝塔/宿主 nginx 把请求转给发布的
       # 127.0.0.1:8088 时，docker-proxy 让容器看到的是 127.0.0.1，并由它追加进 XFF。
-      # 后端按 Gin 的规则从右往左找第一个"不可信"地址：不信任回环时取到的就是回环，
-      # 于是**每个公网用户都被当成同一个 IP**（限流、验证码升级、IP 白名单、审计全废）。
-      # 信任回环是安全的：能伪造 XFF 的只有宿主机上的本机进程。
       # 入口在另一台机器时，把那台机器的地址也加进 .env 的 LD_TRUSTED_PROXIES。
       LD_TRUSTED_PROXIES: "${LD_TRUSTED_PROXIES:-172.29.0.0/24,127.0.0.1/32}"
-      STORAGE_DIR: "${STORAGE_DIR:-/app/data}"
-      # 工具 runner（独立容器，见下方 plugin-runner）。
-      # 未部署/不可达时 backend 不报错：host-capabilities 回 toolRunner=false，
-      # 工具执行入口保持“需桌面端执行”。
-      PLUGIN_RUNNER_URL: "${PLUGIN_RUNNER_URL:-http://plugin-runner:8090}"
-      PLUGIN_RUNNER_TOKEN: "${PLUGIN_RUNNER_TOKEN:-}"
-      # 画布执行面共享密钥：与 canvas-worker 服务同值；未配置时内部通道 503。
-      LD_CANVAS_WORKER_SECRET: "${LD_CANVAS_WORKER_SECRET:-}"
-      # run token 有效期（覆盖单轮助手最大运行时长）。
-      LD_CANVAS_AGENT_TOKEN_TTL: "${LD_CANVAS_AGENT_TOKEN_TTL:-6h}"
-      # 内置出厂预设（默认写入，全部停用 + 空密钥）。置 0 表示不要任何出厂内容。
-      LD_BUILTIN_PRESETS: "${LD_BUILTIN_PRESETS:-1}"
+      STORAGE_DIR: "/app/data"
       # 本地模型权重卷：管理面安装/上传写这里，执行节点只读挂同一卷（不随镜像分发权重）。
       LD_CANVAS_LOCAL_MODELS_ROOT: "/models"
     # 整套系统**唯一**的宿主端口。
@@ -205,7 +185,7 @@ services:
     build:
       context: ..
       dockerfile: deploy/plugin-runner.Dockerfile
-    image: "${LD_RUNNER_IMAGE:-lingdong-plugin-runner}:${TAG:-latest}"
+    image: "${LD_IMAGE:?LD_IMAGE 必须配置为镜像仓库名（不含 tag）}-plugin-runner:${TAG:-latest}"
     container_name: lingdong-plugin-runner
     restart: unless-stopped
     # runner 不可用时不影响整站；工具执行能力位会退化为 false。
@@ -248,7 +228,7 @@ services:
     build:
       context: ..
       dockerfile: deploy/canvas-worker.Dockerfile
-    image: "${LD_CANVAS_WORKER_IMAGE:-lingdong-canvas-worker}:${TAG:-latest}"
+    image: "${LD_IMAGE:?LD_IMAGE 必须配置为镜像仓库名（不含 tag）}-canvas-worker:${TAG:-latest}"
     container_name: lingdong-canvas-worker-agent
     restart: unless-stopped
     stop_grace_period: 120s
@@ -257,7 +237,7 @@ services:
       LD_CANVAS_API_BASE: "http://backend:8080"
       LD_CANVAS_WORKER_KINDS: "agent_run"
       LD_CANVAS_WORKER_CAPS: "agent"
-      LD_CANVAS_WORKER_SLOTS: "${LD_CANVAS_AGENT_SLOTS:-2}"
+      LD_CANVAS_WORKER_SLOTS: "2"
       LD_CANVAS_WORKER_WORKSPACE: "/work"
       PLUGIN_RUNNER_URL: "http://plugin-runner:8090"
       PLUGIN_RUNNER_TOKEN: "${PLUGIN_RUNNER_TOKEN:?PLUGIN_RUNNER_TOKEN 必须显式配置}"
@@ -288,7 +268,7 @@ services:
     build:
       context: ..
       dockerfile: deploy/canvas-worker.Dockerfile
-    image: "${LD_CANVAS_WORKER_IMAGE:-lingdong-canvas-worker}:${TAG:-latest}"
+    image: "${LD_IMAGE:?LD_IMAGE 必须配置为镜像仓库名（不含 tag）}-canvas-worker:${TAG:-latest}"
     container_name: lingdong-canvas-worker-previz
     restart: unless-stopped
     stop_grace_period: 180s
@@ -297,7 +277,7 @@ services:
       LD_CANVAS_API_BASE: "http://backend:8080"
       LD_CANVAS_WORKER_KINDS: "previz_run"
       LD_CANVAS_WORKER_CAPS: "previz"
-      LD_CANVAS_WORKER_SLOTS: "${LD_CANVAS_PREVIZ_SLOTS:-2}"
+      LD_CANVAS_WORKER_SLOTS: "2"
       LD_CANVAS_WORKER_WORKSPACE: "/work"
     volumes:
       # 技能/插件对象只读挂载（与助手节点一致）；工作区镜像放可写卷。
@@ -325,7 +305,7 @@ services:
     build:
       context: ..
       dockerfile: deploy/canvas-worker.Dockerfile
-    image: "${LD_CANVAS_WORKER_IMAGE:-lingdong-canvas-worker}:${TAG:-latest}"
+    image: "${LD_IMAGE:?LD_IMAGE 必须配置为镜像仓库名（不含 tag）}-canvas-worker:${TAG:-latest}"
     container_name: lingdong-canvas-worker-kiln
     restart: unless-stopped
     stop_grace_period: 120s
@@ -334,8 +314,8 @@ services:
       LD_CANVAS_API_BASE: "http://backend:8080"
       LD_CANVAS_WORKER_KINDS: "kiln"
       LD_CANVAS_WORKER_CAPS: "kiln"
-      LD_CANVAS_WORKER_SLOTS: "${LD_CANVAS_KILN_SLOTS:-1}"
-      LD_CANVAS_WORKER_KILN_SLOTS: "${LD_CANVAS_KILN_COMPILE_SLOTS:-1}"
+      LD_CANVAS_WORKER_SLOTS: "1"
+      LD_CANVAS_WORKER_KILN_SLOTS: "1"
       LD_CANVAS_WORKER_KILN_ROOT: "/app/kiln"
       LD_CANVAS_WORKER_WORKSPACE: "/work"
     volumes:
@@ -362,7 +342,7 @@ services:
     build:
       context: ..
       dockerfile: deploy/canvas-worker.Dockerfile
-    image: "${LD_CANVAS_WORKER_IMAGE:-lingdong-canvas-worker}:${TAG:-latest}"
+    image: "${LD_IMAGE:?LD_IMAGE 必须配置为镜像仓库名（不含 tag）}-canvas-worker:${TAG:-latest}"
     container_name: lingdong-canvas-worker-ffmpeg
     restart: unless-stopped
     stop_grace_period: 180s
@@ -371,7 +351,7 @@ services:
       LD_CANVAS_API_BASE: "http://backend:8080"
       LD_CANVAS_WORKER_KINDS: "ffmpeg"
       LD_CANVAS_WORKER_CAPS: "ffmpeg"
-      LD_CANVAS_WORKER_SLOTS: "${LD_CANVAS_FFMPEG_SLOTS:-2}"
+      LD_CANVAS_WORKER_SLOTS: "2"
       LD_CANVAS_WORKER_WORKSPACE: "/work"
     volumes:
       - canvaswork:/work
@@ -398,7 +378,7 @@ services:
     build:
       context: ..
       dockerfile: deploy/canvas-worker.Dockerfile
-    image: "${LD_CANVAS_WORKER_IMAGE:-lingdong-canvas-worker}:${TAG:-latest}"
+    image: "${LD_IMAGE:?LD_IMAGE 必须配置为镜像仓库名（不含 tag）}-canvas-worker:${TAG:-latest}"
     container_name: lingdong-canvas-worker-models
     restart: unless-stopped
     stop_grace_period: 180s
@@ -407,7 +387,7 @@ services:
       LD_CANVAS_API_BASE: "http://backend:8080"
       LD_CANVAS_WORKER_KINDS: "local_model"
       LD_CANVAS_WORKER_CAPS: "localModels"
-      LD_CANVAS_WORKER_SLOTS: "${LD_CANVAS_MODELS_SLOTS:-1}"
+      LD_CANVAS_WORKER_SLOTS: "1"
       LD_CANVAS_WORKER_WORKSPACE: "/work"
       LD_CANVAS_WORKER_MODELS_ROOT: "/models"
     volumes:
@@ -445,7 +425,7 @@ networks:
     # 换网段时两个值必须一起改（或显式设 LD_TRUSTED_PROXIES），否则客户端 IP 取错。
     ipam:
       config:
-        - subnet: "${LD_SUBNET:-172.29.0.0/24}"
+        - subnet: 172.29.0.0/24
   runner-net:
     driver: bridge
     # internal: 只做 backend ↔ plugin-runner 的内部通道，不接公网出口。

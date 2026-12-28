@@ -6,7 +6,6 @@ import (
 
 	"go.uber.org/zap"
 
-	"lingdong-api/internal/conf"
 	"lingdong-api/internal/pkg/logger"
 	"lingdong-api/internal/service/task"
 )
@@ -22,9 +21,10 @@ const (
 	taskRetentionBatch = 200
 )
 
-// TaskRetentionJob 按 `LD_TASK_RETENTION_DAYS` 清理终态任务与产物。
-//
-// 默认（0）只报告：统计终态任务存量与最老任务年龄，不做任何删除。
+// taskRetentionDays 固定 0：只报告终态任务存量与最老任务年龄，不做任何删除。
+const taskRetentionDays = 0
+
+// TaskRetentionJob 清理终态任务与产物（固定只报告模式）。
 type TaskRetentionJob struct{}
 
 // NewTaskRetentionJob 构造任务保留清理任务。
@@ -38,7 +38,7 @@ func (*TaskRetentionJob) Interval() time.Duration { return taskRetentionInterval
 
 // Run 执行一轮清理（只报告模式下等价于一次体检）。
 func (*TaskRetentionJob) Run(ctx context.Context) error {
-	days := conf.EnvConfig().TaskRetentionDays
+	days := taskRetentionDays
 	rep, err := task.PurgeTerminalTasks(ctx, days, taskRetentionBatch, time.Now())
 	if err != nil {
 		// 不向外抛错：Manager 会把它打成 Error 但不会重试，这里自己 Warn 更有信息量。

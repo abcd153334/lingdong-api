@@ -14,7 +14,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	neturl "net/url"
 	"regexp"
 	"strings"
@@ -23,20 +22,23 @@ import (
 	"go.uber.org/zap"
 	"gorm.io/gorm/clause"
 
-	"lingdong-api/internal/conf"
 	"lingdong-api/internal/db"
 	"lingdong-api/internal/model"
 	"lingdong-api/internal/pkg/logger"
 )
 
-// 上限基准（KB）。resp 取 1/2、error 取 1/16，其余按 LD_CALL_IO_MAX_KB 缩放。
+// 报文留存参数固定（不再支持环境变量覆盖）。
 const (
+	// defaultMaxKB 是单条请求报文上限基准（KB）；resp 取 1/2、error 取 1/16。
 	defaultMaxKB = 256
 	respDivisor  = 2
 	errDivisor   = 16
-	// minLimitBytes 是下限：把开关调到 1KB 会让报文彻底不可读，
-	// 但**不拦**（运维可能就是要极低配额），只保证不会被算成 0 而变成"全截断"。
+	// minLimitBytes 是下限，保证不会被算成 0 而变成"全截断"。
 	minLimitBytes = 1024
+	// sseSaveEnabled 固定关闭：只留拼接后的最终文本 + 帧数。
+	sseSaveEnabled = false
+	// retentionDays 是 call_io 保留天数。
+	retentionDays = 7
 )
 
 // Limits 是一次留存的大小上限（字节）。0 值表示未启用。
@@ -46,16 +48,9 @@ type Limits struct {
 	Error int
 }
 
-// LimitsOf 由环境变量计算上限；未启用时返回零值。
+// LimitsOf 返回报文留存的大小上限（固定值）。
 func LimitsOf() Limits {
-	if !conf.EnvConfig().CallIOEnabled {
-		return Limits{}
-	}
-	kb := conf.EnvConfig().CallIOMaxKB
-	if kb <= 0 {
-		kb = defaultMaxKB
-	}
-	base := kb * 1024
+	base := defaultMaxKB * 1024
 	if base < minLimitBytes {
 		base = minLimitBytes
 	}
@@ -68,20 +63,17 @@ func LimitsOf() Limits {
 
 // Enabled 报告是否开启报文留存。
 //
-// 没有数据库（单测/工具）时返回 false：默认开之后，采集器不能在没有 db.DB 的
+// 没有数据库（单测/工具）时返回 false：采集器不能在没有 db.DB 的
 // 进程里被构造出来，否则第一次 persist 就会 nil panic。
 func Enabled() bool {
-	if db.DB == nil {
-		return false
-	}
-	return conf.EnvConfig().CallIOEnabled
+	return db.DB != nil
 }
 
-// SSESaveEnabled 报告流式是否额外留存完整 SSE 原文（默认关，只留拼接文本 + 帧数）。
-func SSESaveEnabled() bool { return conf.EnvConfig().CallIOSSESave }
+// SSESaveEnabled 报告流式是否额外留存完整 SSE 原文（固定关闭）。
+func SSESaveEnabled() bool { return sseSaveEnabled }
 
-// RetentionDays 返回保留天数（0 = 只报告不删）。
-func RetentionDays() int { return conf.EnvConfig().CallIORetentionDays }
+// RetentionDays 返回保留天数。
+func RetentionDays() int { return retentionDays }
 
 /* ------------------------------ 脱敏 ------------------------------ */
 
@@ -145,137 +137,6 @@ func sanitize(raw []byte, keepMedia bool) []byte {
 	return []byte(s)
 }
 
-// bodyMeta 报告正文留存口径是否为 meta（只留结构摘要）。
-//
-// 默认是 **full**（留存脱敏后的正文）：排障时「看不到用户发了什么」的代价，
-// 比多占几 KB 存储大得多。要合规收紧时显式设 LD_CALL_IO_BODY=meta。
-func bodyMeta() bool { return conf.EnvConfig().CallIOBody == "meta" }
-
-// bodyModeName 是本行两侧正文的口径标记（写进 call_io.body_mode，供前端显示）。
-func bodyModeName() string {
-	if bodyMeta() {
-		return "meta"
-	}
-	return "full"
-}
-
-// metaScalarKeys 是 meta 口径下允许保留取值的标量键。
-//
-// 只放**枚举型**字段（模型名、对象类型、尺寸、质量、是否流式、条数）：
-// 自由文本（prompt / input / instructions / user）一律不进库 —— 那正是用户内容。
-var metaScalarKeys = []string{
-	"model", "object", "status", "size", "quality", "stream", "n",
-	"modalities", "response_format", "encoding_format",
-}
-
-// metaCountKeys 是 meta 口径下只保留**数组长度**的键。
-var metaCountKeys = []string{"messages", "tools", "input", "choices", "data", "content"}
-
-// summarizeBody 把一段正文替换成结构摘要（meta 口径）。
-//
-// 判据用 allowlist 而不是"删掉 content"：黑名单一定会漏（新增的多模态字段、
-// 透传的 metadata、用户自定义参数…），而漏一次就是把用户内容写进留存 7 天的表。
-//
-// 返回的 JSON 里 `_meta` 标记"这不是原文"，避免排障时误以为客户端只发了这些字段。
-func summarizeBody(raw []byte, kind string) []byte {
-	if len(raw) == 0 {
-		return raw
-	}
-	out := map[string]any{"_meta": kind, "bytes": len(raw)}
-
-	var doc map[string]any
-	if err := json.Unmarshal(raw, &doc); err != nil {
-		// 非 JSON（multipart / 表单 / 纯文本）：只留大小，绝不猜内容。
-		out["format"] = "non-json"
-		return mustJSON(out)
-	}
-	// 多数上游把结果包在 data 里（{"data":[{...}]}）：摘要要下钻一层，
-	// 否则响应摘要永远是 `data_count:1`，看不出模型和用量。
-	if d, ok := doc["data"].([]any); ok && len(d) == 1 {
-		if first, ok := d[0].(map[string]any); ok {
-			for k, v := range first {
-				if _, exists := doc[k]; !exists {
-					doc[k] = v
-				}
-			}
-		}
-	}
-	for _, k := range metaScalarKeys {
-		v, ok := doc[k]
-		if !ok {
-			continue
-		}
-		switch val := v.(type) {
-		case bool, float64:
-			out[k] = val
-		case string:
-			// 长字符串不是枚举值，是正文（prompt 也可能被塞进 "model" 之外的未知键）。
-			if len([]rune(val)) <= 64 {
-				out[k] = val
-			}
-		}
-	}
-	for _, k := range metaCountKeys {
-		if arr, ok := doc[k].([]any); ok {
-			out[k+"_count"] = len(arr)
-		}
-	}
-	if u, ok := doc["usage"].(map[string]any); ok {
-		nums := make(map[string]any, len(u))
-		for k, v := range u {
-			switch v.(type) {
-			case float64:
-				if len(nums) < 16 {
-					nums[k] = v
-				}
-			}
-		}
-		if len(nums) > 0 {
-			out["usage"] = nums
-		}
-	}
-	if n := countImageParts(doc); n > 0 {
-		out["image_count"] = n
-	}
-	return mustJSON(out)
-}
-
-// countImageParts 数一遍多模态图片/音频片段（只看形态，不取值）。
-func countImageParts(doc map[string]any) int {
-	n := 0
-	var walk func(v any, depth int)
-	walk = func(v any, depth int) {
-		if depth > 6 {
-			return
-		}
-		switch t := v.(type) {
-		case map[string]any:
-			for k, child := range t {
-				switch k {
-				case "image_url", "image", "input_image", "b64_json", "input_audio", "audio":
-					n++
-				}
-				walk(child, depth+1)
-			}
-		case []any:
-			for _, child := range t {
-				walk(child, depth+1)
-			}
-		}
-	}
-	walk(doc, 0)
-	return n
-}
-
-// mustJSON 序列化摘要；失败时回一个最小占位（绝不回退到原文）。
-func mustJSON(v any) []byte {
-	b, err := json.Marshal(v)
-	if err != nil {
-		return []byte(`{"_meta":"summary_failed"}`)
-	}
-	return b
-}
-
 /* ------------------------------ 写入 ------------------------------ */
 
 // Rec 是一条待落库的报文。
@@ -326,10 +187,9 @@ func Store(ctx context.Context, rec Rec) bool {
 	if limits.Req <= 0 || rec.UsageID == 0 || db.DB == nil {
 		return false
 	}
-	// 只在**首写**时补口径：Patch 是终态补写，如果它也跟着当前配置改，
-	// 运营把 full 切成 meta 之后，历史行（正文是 full 存的）会被标成 meta。
+	// 正文口径固定为 full（脱敏后留存原文）。
 	if rec.BodyMode == "" && !rec.Patch {
-		rec.BodyMode = bodyModeName()
+		rec.BodyMode = "full"
 	}
 	row := model.CallIO{
 		UsageID:    rec.UsageID,
@@ -354,22 +214,15 @@ func Store(ctx context.Context, rec Rec) bool {
 	row.ReqBytes = int64(len(rec.ReqRaw))
 	sum := sha256.Sum256(rec.ReqRaw)
 	row.ReqSHA256 = hex.EncodeToString(sum[:])
-	if bodyMeta() {
-		// meta 口径：正文只留结构摘要（模型/条数/尺寸/是否流式/图片数），不落用户内容。
-		// 不置 ReqTruncated —— 那是"原文被切掉"，这里是"从来就没存"，
-		// 混成一个标记会让排障时误判"再调大 LD_CALL_IO_MAX_KB 就能看到全文"。
-		row.ReqRaw, _ = cutString(summarizeBody(rec.ReqRaw, "request"), limits.Req)
-	} else {
-		raw := rec.ReqRaw
-		preCapped := false
-		if preCap := 2 * limits.Req; len(raw) > preCap {
-			raw = cutBytesAtRune(raw, preCap)
-			preCapped = true
-		}
-		var cutAgain bool
-		row.ReqRaw, cutAgain = cutString(Sanitize(raw), limits.Req)
-		row.ReqTruncated = preCapped || cutAgain
+	raw := rec.ReqRaw
+	preCapped := false
+	if preCap := 2 * limits.Req; len(raw) > preCap {
+		raw = cutBytesAtRune(raw, preCap)
+		preCapped = true
 	}
+	var cutAgain bool
+	row.ReqRaw, cutAgain = cutString(Sanitize(raw), limits.Req)
+	row.ReqTruncated = preCapped || cutAgain
 
 	if len(rec.RespError) > 0 {
 		row.RespError, _ = cutString(Sanitize(rec.RespError), limits.Error)
@@ -397,15 +250,10 @@ func Store(ctx context.Context, rec Rec) bool {
 		row.UpstreamBytes = int64(len(rec.UpstreamRaw))
 		usum := sha256.Sum256(rec.UpstreamRaw)
 		row.UpstreamSHA256 = hex.EncodeToString(usum[:])
-		if bodyMeta() {
-			row.UpstreamRaw, _ = cutString(summarizeBody(rec.UpstreamRaw, "request"), limits.Req)
-			row.UpstreamSource = "tap-meta"
-		} else {
-			var cut bool
-			row.UpstreamRaw, cut = cutString(Sanitize(rec.UpstreamRaw), limits.Req)
-			row.UpstreamTruncated = rec.UpstreamTruncated || cut
-			row.UpstreamSource = "tap"
-		}
+		var cut bool
+		row.UpstreamRaw, cut = cutString(Sanitize(rec.UpstreamRaw), limits.Req)
+		row.UpstreamTruncated = rec.UpstreamTruncated || cut
+		row.UpstreamSource = "tap"
 	} else if rec.UpstreamAttempts > 0 {
 		// 有尝试但没有 body：GetBody 为空（流式上传），不是"没发请求"。
 		row.UpstreamSource = "tap-skipped"
@@ -628,13 +476,7 @@ func cutString(b []byte, limit int) (string, bool) {
 // cutResponseBody 按响应侧口径处理一段正文：预截断 → 脱敏 → 终截断。
 //
 // 抽出来只有一个理由：RespRaw 与 DeliveredRaw 必须走**同一段**代码。
-// 两份正文各写一遍的下场是一份按 meta 口径、另一份按 full 口径，
-// 门户与管理台对同一次调用显示两种颗粒度。
 func cutResponseBody(raw []byte, limit int) string {
-	if bodyMeta() {
-		s, _ := cutString(summarizeBody(raw, "response"), limit)
-		return s
-	}
 	if preCap := 2 * limit; len(raw) > preCap {
 		raw = cutBytesAtRune(raw, preCap)
 	}

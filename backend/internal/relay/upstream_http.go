@@ -3,14 +3,9 @@ package relay
 import (
 	"context"
 	"net/http"
-	"os"
-	"strings"
 	"sync/atomic"
 	"time"
 
-	"go.uber.org/zap"
-
-	"lingdong-api/internal/pkg/logger"
 	"lingdong-api/internal/pkg/netguard"
 )
 
@@ -21,7 +16,7 @@ import (
 // 但 Timeout=0 之后，上游「接上就再也不说话」会让 goroutine 永久挂起，
 // 必须由 IdleGuard 负责打断。去掉一个就是另一类事故，不允许拆开用。
 
-// streamIdleDefault 是流式响应的**空闲**读超时（LD_STREAM_IDLE_TIMEOUT，默认 120s）。
+// streamIdleDefault 是流式响应的**空闲**读超时（固定 120s）。
 const streamIdleDefault = 120 * time.Second
 
 // UpstreamStreamClient 构造流式专用 client：**不设**整体超时，交给 IdleGuard。
@@ -47,22 +42,9 @@ func UpstreamClient(timeout time.Duration) *http.Client {
 	return c
 }
 
-// StreamIdleTimeout 读取流式空闲超时（非法值回落默认；上限 30 分钟）。
+// StreamIdleTimeout 返回流式空闲超时（固定 120s）。
 func StreamIdleTimeout() time.Duration {
-	raw := strings.TrimSpace(os.Getenv("LD_STREAM_IDLE_TIMEOUT"))
-	if raw == "" {
-		return streamIdleDefault
-	}
-	d, err := time.ParseDuration(raw)
-	if err != nil || d <= 0 {
-		logger.L().Warn("LD_STREAM_IDLE_TIMEOUT 非法，使用默认值",
-			zap.String("value", raw), zap.Duration("default", streamIdleDefault))
-		return streamIdleDefault
-	}
-	if d > 30*time.Minute {
-		return 30 * time.Minute
-	}
-	return d
+	return streamIdleDefault
 }
 
 // IdleGuard 是空闲看门狗：每收到一帧 Reset，超过 idle 未 Reset 就 cancel 派生 ctx。

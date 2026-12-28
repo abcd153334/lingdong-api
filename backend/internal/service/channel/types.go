@@ -33,7 +33,6 @@ var adapterIDPattern = regexp.MustCompile(`^(?:[a-z][a-z0-9_-]*|spec:[a-z][a-z0-
 
 var (
 	ErrNotFound  = errors.New("channel: 渠道不存在")
-	ErrBound     = errors.New("channel: 渠道仍绑定模型，禁止删除")
 	ErrNoAdapter = errors.New("channel: 适配器不可用")
 	// ErrNameExists 渠道名重复（数据库层无唯一约束，应用层兜住）。
 	ErrNameExists = errors.New("channel: 渠道名已存在")
@@ -71,6 +70,12 @@ type BoundModel struct {
 	// 运营会看到「0 个模型」却删不掉（后端 409），且左栏的「N 个模型」与右栏
 	// （含停用）对不上。前端按它显示「启用数/总数」。
 	Enabled bool `json:"enabled"`
+}
+
+// DeleteResult 是删除渠道的级联结果（供管理台提示与审计）。
+type DeleteResult struct {
+	UnboundModels  int      `json:"unbound_models"`
+	DisabledModels []string `json:"disabled_models"`
 }
 
 // Item 是渠道对外视图（不含密钥明文）。

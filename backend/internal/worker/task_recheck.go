@@ -29,8 +29,6 @@ package worker
 import (
 	"context"
 	"errors"
-	"os"
-	"strings"
 	"sync"
 	"time"
 
@@ -91,28 +89,7 @@ func (j *TaskRecheckJob) Run(ctx context.Context) error {
 	if ctx.Err() != nil {
 		return nil
 	}
-	if !recheckEnabled() {
-		return nil
-	}
-	return j.recheckPass(ctx, pollEnvInt("LD_TASK_RECHECK_BATCH", taskRecheckBatchDefault, taskRecheckBatchMax))
-}
-
-// recheckEnabled 判断复查是否启用（LD_TASK_RECHECK=0 一键停）。
-//
-// 独立开关而不是靠批次大小=0：事故现场要的是「确定性停掉」，
-// 而不是「配一个看起来像关闭的数值，然后怀疑它到底有没有生效」。
-func recheckEnabled() bool {
-	v := strings.TrimSpace(os.Getenv("LD_TASK_RECHECK"))
-	return !(v == "0" || strings.EqualFold(v, "false") || strings.EqualFold(v, "off"))
-}
-
-// recheckShadow 判断是否处于 shadow 模式（只观测，不补收、不交付）。
-//
-// 用途：新链路第一次上线时先跑一天，看「能捞回多少、命中率多高」，
-// 确认口径无误再打开资金动作。shadow 模式下命中的任务会**关窗**并留日志，
-// 因为它的目的就是「估算这条链路的价值」，不是「留一批待处理任务」。
-func recheckShadow() bool {
-	return strings.EqualFold(strings.TrimSpace(os.Getenv("LD_TASK_RECHECK_MODE")), "shadow")
+	return j.recheckPass(ctx, taskRecheckBatchDefault)
 }
 
 // recheckPass 取一批到期该复查的任务，并发处理。
@@ -125,7 +102,7 @@ func (j *TaskRecheckJob) recheckPass(ctx context.Context, batch int) error {
 		return nil
 	}
 
-	conc := pollEnvInt("LD_TASK_RECHECK_CONCURRENCY", taskRecheckConcDefault, taskRecheckConcMax)
+	conc := taskRecheckConcDefault
 	if conc > len(rows) {
 		conc = len(rows)
 	}
@@ -260,15 +237,6 @@ func (j *TaskRecheckJob) recheckOne(ctx context.Context, t *model.Task) {
 			logger.L().Warn("终态复查：上游报成功但没有产物，按退避重试",
 				zap.Bool("task_recheck_artifacts_lost", true), zap.Uint64("task_id", t.ID))
 			deferRecheck(ctx, t.ID, nextCount)
-			return
-		}
-		if recheckShadow() {
-			outcome = "hit"
-			logger.L().Info("终态复查命中迟到成功（shadow 模式：不补收、不交付）",
-				zap.Bool("task_recheck_shadow_hit", true),
-				zap.Uint64("task_id", t.ID), zap.Int("recheck_count", nextCount),
-				zap.Int("artifacts", artifactCountOf(st)))
-			abandonRecheck(ctx, t.ID, "shadow")
 			return
 		}
 		if e := task.SucceedLate(ctx, t, st); e != nil {

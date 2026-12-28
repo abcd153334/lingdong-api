@@ -168,12 +168,10 @@ func succeedWith(ctx context.Context, t *model.Task, st *relay.TaskStatus, from 
 	usage := usageOf(t)
 	var anomalies []string
 	if st != nil {
-		if mode := taskUsageSettleMode(); mode != "0" {
-			persistUpstreamUsage(ctx, t.ID, st.Usage)
-			var more []string
-			usage, more = mergeUpstreamUsage(usage, st.Usage, p)
-			anomalies = append(anomalies, more...)
-		}
+		persistUpstreamUsage(ctx, t.ID, st.Usage)
+		var more []string
+		usage, more = mergeUpstreamUsage(usage, st.Usage, p)
+		anomalies = append(anomalies, more...)
 	}
 	usage = applyArtifactActuals(usage, okCount, p, snapForPay)
 
@@ -497,7 +495,7 @@ func usageSourceOf(st *relay.TaskStatus) string {
 	}
 	hasUpstream := st.Usage.OutputSeconds > 0 || st.Usage.InputSeconds > 0 ||
 		st.Usage.ImageCount > 0 || st.Usage.AudioSeconds > 0
-	if !hasUpstream || taskUsageSettleMode() != "1" {
+	if !hasUpstream {
 		return estimated
 	}
 	return "upstream"

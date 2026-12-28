@@ -2,30 +2,18 @@ package task
 
 import (
 	"context"
-	"os"
-	"strconv"
 	"strings"
 	"time"
 
-	"go.uber.org/zap"
-
 	"lingdong-api/internal/db"
 	"lingdong-api/internal/model"
-	"lingdong-api/internal/pkg/logger"
 )
 
 // ─── 终态复查窗口（W1） ───────────────────────────────────────────────────
 
 const (
-	// recheckWindowDefault 是复查窗口的默认长度。
-	//
-	// 6 小时不是拍脑袋：视频任务的上游排队高峰经常在 20 分钟以上，
-	// 平台侧 deadline 是 1 小时；超时判失败后上游仍在跑的窗口通常再延 1~2 小时。
-	// 给到 6 小时足以覆盖「最慢的那批」，同时把索引里的行数压在同一量级。
-	recheckWindowDefault = 6 * time.Hour
-	// recheckWindowMax 是硬上限。误配 1000h 会让候选集变成「所有历史失败任务」，
-	// 第一次上线就是一次出站洪峰 —— 截断比报警更安全（截断是可见的，洪峰是不可见的）。
-	recheckWindowMax = 72 * time.Hour
+	// recheckWindowDefault 是复查窗口长度（固定 24 小时，保持当前部署行为）。
+	recheckWindowDefault = 24 * time.Hour
 	// recheckFirstDelay 是进入终态后第一次复查的延迟。
 	//
 	// 不能是 0：上游在「我们判超时」的同一秒内几乎不可能刚好完成，
@@ -54,28 +42,9 @@ func recheckDelay(count int) time.Duration {
 	return time.Hour
 }
 
-// recheckWindow 读 LD_TASK_RECHECK_HOURS（单位小时，可带小数）。
-//
-// 非法值回落到默认值而不是 0：因为 0 表示「窗口为空」＝该功能静默关闭，
-// 一次手滑的配置就会让资金找回能力悄无声息地消失，且没有任何报错。
+// recheckWindow 返回复查窗口（固定 24 小时）。
 func recheckWindow() time.Duration {
-	raw := strings.TrimSpace(os.Getenv("LD_TASK_RECHECK_HOURS"))
-	if raw == "" {
-		return recheckWindowDefault
-	}
-	v, err := strconv.ParseFloat(raw, 64)
-	if err != nil || v <= 0 {
-		logger.L().Warn("LD_TASK_RECHECK_HOURS 非法，按默认值处理",
-			zap.String("value", raw), zap.Duration("fallback", recheckWindowDefault))
-		return recheckWindowDefault
-	}
-	d := time.Duration(v * float64(time.Hour))
-	if d > recheckWindowMax {
-		logger.L().Warn("LD_TASK_RECHECK_HOURS 超过硬上限，已截断",
-			zap.String("value", raw), zap.Duration("cap", recheckWindowMax))
-		return recheckWindowMax
-	}
-	return d
+	return recheckWindowDefault
 }
 
 // recheckFieldsOf 生成「开窗」字段（进入终态时随 CAS 一起写入）。

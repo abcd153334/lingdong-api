@@ -1,6 +1,12 @@
 import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);
 var __defProp = Object.defineProperty;
 var __getOwnPropNames = Object.getOwnPropertyNames;
+var __require = /* @__PURE__ */ ((x) => typeof require !== "undefined" ? require : typeof Proxy !== "undefined" ? new Proxy(x, {
+  get: (a, b) => (typeof require !== "undefined" ? require : a)[b]
+}) : x)(function(x) {
+  if (typeof require !== "undefined") return require.apply(this, arguments);
+  throw Error('Dynamic require of "' + x + '" is not supported');
+});
 var __esm = (fn, res) => function __init() {
   return fn && (res = (0, fn[__getOwnPropNames(fn)[0]])(fn = 0)), res;
 };
@@ -106,12 +112,9 @@ import { mkdir as mkdir12, readdir as readdir7, rm as rm9, stat as stat7, writeF
 import { join as join19 } from "node:path";
 
 // packages/canvas-ffmpeg/dist/index.js
-import { existsSync, realpathSync as realpathSync3, statSync } from "node:fs";
-import { createRequire } from "node:module";
+import { existsSync as existsSync2, realpathSync as realpathSync3, statSync } from "node:fs";
 import { dirname as dirname3, join as join2, relative as relative3, resolve as resolve2, sep as sep3 } from "node:path";
 import ffmpeg from "@renmu/fluent-ffmpeg";
-import ffmpegStatic from "ffmpeg-static";
-import ffprobeStatic from "ffprobe-static";
 
 // packages/shared/dist/canvas/ffmpeg-api.js
 var FFMPEG_SCENE_DETECT_METHOD = "detectScenes";
@@ -181,6 +184,19 @@ function serializeFfmpegError(error62) {
   if (!(error62 instanceof Error))
     return { name: "Error", message: String(error62) };
   const detail = error62;
+  const syscall = typeof detail.syscall === "string" ? detail.syscall : "";
+  const spawnFailure = syscall.startsWith("spawn") || /\bspawn\b[^\n]*\b(ENOENT|EACCES|EPERM)\b/i.test(error62.message);
+  if (spawnFailure) {
+    const missing = detail.code === "ENOENT" || /\bENOENT\b/i.test(error62.message);
+    return {
+      name: error62.name,
+      message: missing ? "FFmpeg \u53EF\u6267\u884C\u6587\u4EF6\u672A\u627E\u5230" : "FFmpeg \u8FDB\u7A0B\u542F\u52A8\u5931\u8D25",
+      code: missing ? "ffmpeg_binary_missing" : "ffmpeg_spawn_failed"
+    };
+  }
+  if (detail.code === "ffmpeg_binary_missing") {
+    return { name: error62.name, message: error62.message, code: "ffmpeg_binary_missing" };
+  }
   return {
     name: error62.name,
     message: error62.message,
@@ -570,11 +586,68 @@ async function executeSceneDetect(workspace, factory, request, emit, signal) {
   }
 }
 
+// packages/canvas-ffmpeg/dist/binaries.js
+import { existsSync } from "node:fs";
+import ffmpegStatic from "ffmpeg-static";
+import ffprobeStatic from "ffprobe-static";
+function isInsideAsarArchive(path) {
+  return path.includes("app.asar") && !path.includes("app.asar.unpacked");
+}
+function toUnpackedAsarPath(path) {
+  return path.replace(/app\.asar(?=[/\\]|$)/, "app.asar.unpacked");
+}
+function resolveExistingPath(path) {
+  if (!path)
+    return null;
+  if (isInsideAsarArchive(path)) {
+    const unpacked = toUnpackedAsarPath(path);
+    return existsSync(unpacked) ? unpacked : null;
+  }
+  return existsSync(path) ? path : null;
+}
+function isBareCommand(value) {
+  return !value.includes("/") && !value.includes("\\") && !/^[A-Za-z]:/.test(value);
+}
+function resolveExplicitBinary(raw2, options) {
+  const value = String(raw2 ?? "").trim();
+  if (!value)
+    return null;
+  if (options.allowCommandName && isBareCommand(value))
+    return value;
+  return resolveExistingPath(value);
+}
+function staticFfmpegPath() {
+  return typeof ffmpegStatic === "string" ? ffmpegStatic : null;
+}
+function staticFfprobePath() {
+  const path = ffprobeStatic?.path;
+  return typeof path === "string" ? path : null;
+}
+function resolveFfmpegBinaryPath(env = process.env, options = {}) {
+  const fromEnv = resolveExplicitBinary(env.FFMPEG_BIN, options) ?? resolveExplicitBinary(env.FFMPEG_PATH, options);
+  if (fromEnv)
+    return fromEnv;
+  return resolveExistingPath(staticFfmpegPath());
+}
+function resolveFfprobeBinaryPath(env = process.env, options = {}) {
+  const fromEnv = resolveExplicitBinary(env.FFPROBE_BIN, options) ?? resolveExplicitBinary(env.FFPROBE_PATH, options);
+  if (fromEnv)
+    return fromEnv;
+  return resolveExistingPath(staticFfprobePath());
+}
+function ffmpegBinaries(env = process.env) {
+  const ffmpeg2 = resolveFfmpegBinaryPath(env, { allowCommandName: true });
+  const ffprobe = resolveFfprobeBinaryPath(env, { allowCommandName: true });
+  if (!ffmpeg2 || !ffprobe) {
+    const error62 = new Error("FFmpeg/FFprobe \u4E8C\u8FDB\u5236\u672A\u627E\u5230");
+    error62.code = "ffmpeg_binary_missing";
+    throw error62;
+  }
+  return { ffmpeg: ffmpeg2, ffprobe };
+}
+
 // packages/canvas-ffmpeg/dist/index.js
-var require2 = createRequire(import.meta.url);
 var native = ffmpeg.prototype;
-var FFMPEG_PATH = typeof ffmpegStatic === "string" ? ffmpegStatic : "";
-var FFPROBE_PATH = typeof ffprobeStatic?.path === "string" ? ffprobeStatic.path : "";
 var chainMethods = /* @__PURE__ */ new Set([
   "input",
   "addInput",
@@ -745,9 +818,9 @@ function createFfmpegFactory(directory) {
       }
       const resolved = resolvePath(input2.source);
       if (input2.source.includes("%")) {
-        if (existsSync(dirname3(resolved)))
+        if (existsSync2(dirname3(resolved)))
           continue;
-      } else if (existsSync(resolved)) {
+      } else if (existsSync2(resolved)) {
         continue;
       }
       const rel = relative3(root, resolved).split(sep3).join("/");
@@ -764,7 +837,7 @@ function createFfmpegFactory(directory) {
     if (typeof script !== "string" || !script.trim())
       throw new Error("FFmpeg filterScript \u5FC5\u987B\u662F\u5DE5\u4F5C\u533A\u6587\u4EF6\u8DEF\u5F84");
     const resolved = resolvePath(script);
-    if (!existsSync(resolved) || !statSync(resolved).isFile()) {
+    if (!existsSync2(resolved) || !statSync(resolved).isFile()) {
       const rel = relative3(root, resolved).split(sep3).join("/");
       throw Object.assign(new Error(`\u8F93\u5165\u6587\u4EF6\u4E0D\u5B58\u5728\uFF1A${rel}`), { code: "ENOENT", path: rel });
     }
@@ -814,7 +887,7 @@ function createFfmpegFactory(directory) {
     if (typeof preset === "string") {
       this.options.presets = resolvePath(this.options.presets ?? this.options.preset ?? root, true);
       const path = resolvePath(join2(this.options.presets, preset));
-      resolvePath(require2.resolve(path));
+      resolvePath(__require.resolve(path));
     }
     return native.preset.call(this, preset);
   };
@@ -963,13 +1036,6 @@ async function executeRemote(factory, request, emit, signal) {
     emit({ event: "error", args: [serializeFfmpegError(error62)] });
   }
 }
-function ffmpegBinaries(env = process.env) {
-  const ffmpeg2 = String(env.FFMPEG_PATH ?? "").trim() || FFMPEG_PATH;
-  const ffprobe = String(env.FFPROBE_PATH ?? "").trim() || FFPROBE_PATH;
-  if (!ffmpeg2 || !ffprobe)
-    throw new Error("FFmpeg/FFprobe \u4E8C\u8FDB\u5236\u7F3A\u5931");
-  return { ffmpeg: ffmpeg2, ffprobe };
-}
 async function executeFfmpegInWorkspace(workspace, request, emit, signal) {
   if (request.operation.method === "prepare") {
     emit({ event: "end", args: [null, null] });
@@ -981,10 +1047,16 @@ async function executeFfmpegInWorkspace(workspace, request, emit, signal) {
     emit({ event: "error", args: [serializeFfmpegError(error62)] });
     return;
   }
-  const factory = createFfmpegFactory(workspace);
-  const bins = ffmpegBinaries();
-  factory.setFfmpegPath(bins.ffmpeg);
-  factory.setFfprobePath(bins.ffprobe);
+  let factory;
+  try {
+    factory = createFfmpegFactory(workspace);
+    const bins = ffmpegBinaries();
+    factory.setFfmpegPath(bins.ffmpeg);
+    factory.setFfprobePath(bins.ffprobe);
+  } catch (error62) {
+    emit({ event: "error", args: [serializeFfmpegError(error62)] });
+    return;
+  }
   if (request.operation.method === FFMPEG_SCENE_DETECT_METHOD) {
     await executeSceneDetect(workspace, factory, request, emit, signal);
     return;
@@ -1028,7 +1100,7 @@ var FfmpegRunner = class {
 // packages/canvas-agent/dist/kiln/runtime-loader.js
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync as existsSync2, readFileSync } from "node:fs";
+import { existsSync as existsSync3, readFileSync } from "node:fs";
 import { readFile as readFile2 } from "node:fs/promises";
 import { join as join3 } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -1224,7 +1296,7 @@ function createKilnRenderer(options) {
 function kilnResourcesReady(root) {
   const manifestPath = join3(root, "node_modules", "@instruktlabs", "kiln", "package.json");
   const bridgePath = join3(root, "evaluatorBridge.mjs");
-  if (!existsSync2(manifestPath) || !existsSync2(bridgePath))
+  if (!existsSync3(manifestPath) || !existsSync3(bridgePath))
     return false;
   try {
     const version3 = JSON.parse(readFileSync(manifestPath, "utf8")).version;
@@ -1241,7 +1313,7 @@ import { hostname } from "node:os";
 import { resolve as resolve3 } from "node:path";
 
 // apps/canvas-worker/src/cache.ts
-import { existsSync as existsSync3 } from "node:fs";
+import { existsSync as existsSync4 } from "node:fs";
 import { link, mkdir as mkdir2, readdir as readdir2, rm as rm2, stat, utimes } from "node:fs/promises";
 import { dirname as dirname4, join as join4 } from "node:path";
 var GIB = 1024 ** 3;
@@ -1258,10 +1330,10 @@ var MediaCache = class {
   }
   /** 把本地临时文件 hardlink 进缓存；成功返回 true。 */
   async adopt(projectId, blobId, source) {
-    if (!this.enabled || !blobId || !existsSync3(source)) return false;
+    if (!this.enabled || !blobId || !existsSync4(source)) return false;
     const dest = this.path(projectId, blobId);
     try {
-      if (existsSync3(dest)) {
+      if (existsSync4(dest)) {
         await this.touch(dest);
         return true;
       }
@@ -1276,7 +1348,7 @@ var MediaCache = class {
   async linkTo(projectId, blobId, target) {
     if (!this.enabled || !blobId) return false;
     const source = this.path(projectId, blobId);
-    if (!existsSync3(source)) return false;
+    if (!existsSync4(source)) return false;
     try {
       await mkdir2(dirname4(target), { recursive: true });
       await link(source, target);
@@ -2281,7 +2353,7 @@ function readStoredAgentId(branch) {
   return void 0;
 }
 function recordAgentSelection(manager, agentId) {
-  const next = { agentId };
+  const next = { agentId: (agentId ?? "").trim() };
   const previous = lastEntry(manager.getBranch(), (item) => item.type === "custom" && matchesCustomType(item.customType, "agent"));
   if (previous?.type === "custom" && JSON.stringify(previous.data) === JSON.stringify(next))
     return;
@@ -9363,10 +9435,22 @@ var model_field_catalog_default = {
         order: 70
       },
       {
+        id: "tts.voice",
+        label: "\u97F3\u8272\u8BBE\u8BA1/\u590D\u523B",
+        icon: "microphone",
+        order: 75
+      },
+      {
         id: "music",
         label: "\u97F3\u4E50\u80FD\u529B",
         icon: "musical-note",
         order: 80
+      },
+      {
+        id: "asr",
+        label: "\u8BED\u97F3\u8BC6\u522B\u80FD\u529B",
+        icon: "microphone",
+        order: 90
       }
     ],
     modalities: {
@@ -9405,8 +9489,45 @@ var model_field_catalog_default = {
       tts: [
         "tts.voices",
         "tts.formats",
+        "tts.sampleRates",
         "tts.speedRange",
-        "tts.emotionModes"
+        "tts.pitchRange",
+        "tts.volumeRange",
+        "tts.emotionModes",
+        "tts.instruction",
+        "tts.instructionMaxChars",
+        "tts.languages",
+        "tts.ssml",
+        "tts.voiceDesign",
+        "tts.voiceDesign.maxPromptChars",
+        "tts.voiceDesign.minPreviewChars",
+        "tts.voiceDesign.maxPreviewChars",
+        "tts.voiceDesign.languages",
+        "tts.voiceDesign.previewFormats",
+        "tts.voiceDesign.sampleRates",
+        "tts.voiceClone",
+        "tts.voiceClone.minAudioSeconds",
+        "tts.voiceClone.maxAudioSeconds",
+        "tts.voiceClone.maxAudioBytes",
+        "tts.voiceClone.audioFormats",
+        "tts.voiceClone.languages",
+        "tts.voiceClone.enablePreprocess",
+        "tts.voiceClone.enableVolumeNormalization",
+        "tts.voiceClone.update"
+      ],
+      asr: [
+        "asr.languages",
+        "asr.formats",
+        "asr.maxAudioSeconds",
+        "asr.maxFileBytes",
+        "asr.responseFormats",
+        "asr.timestampGranularities",
+        "asr.speakerDiarization",
+        "asr.vocabulary",
+        "asr.keepDialect",
+        "asr.translate",
+        "asr.maxLanguageHints",
+        "asr.audioUrl"
       ],
       music: [
         "music.generate",
@@ -9767,6 +9888,384 @@ var model_field_catalog_default = {
         min: 0.1,
         max: 10,
         help: "\u5141\u8BB8\u7684\u500D\u901F\u8303\u56F4\u3002\u4E24\u7AEF\u90FD\u586B\u624D\u751F\u6548\uFF1B\u7559\u7A7A = \u4E0D\u9650\u5236\u3002"
+      },
+      "tts.sampleRates": {
+        label: "\u91C7\u6837\u7387",
+        control: "chips",
+        group: "tts",
+        options: [
+          {
+            value: "8000",
+            label: "8000 Hz"
+          },
+          {
+            value: "12000",
+            label: "12000 Hz"
+          },
+          {
+            value: "16000",
+            label: "16000 Hz"
+          },
+          {
+            value: "22050",
+            label: "22050 Hz"
+          },
+          {
+            value: "24000",
+            label: "24000 Hz"
+          },
+          {
+            value: "44100",
+            label: "44100 Hz"
+          },
+          {
+            value: "48000",
+            label: "48000 Hz"
+          }
+        ],
+        help: "\u4E0D\u52FE = \u4E0D\u58F0\u660E\u91C7\u6837\u7387\u9009\u9879\uFF0C\u7531\u4E0A\u6E38\u9ED8\u8BA4\u51B3\u5B9A\u3002"
+      },
+      "tts.pitchRange": {
+        label: "\u97F3\u9AD8\u533A\u95F4",
+        control: "range",
+        group: "tts",
+        min: 0.1,
+        max: 10,
+        help: "\u5141\u8BB8\u7684\u97F3\u9AD8\u500D\u7387\u8303\u56F4\u3002\u4E24\u7AEF\u90FD\u586B\u624D\u751F\u6548\uFF1B\u7559\u7A7A = \u4E0D\u652F\u6301\u97F3\u9AD8\u8C03\u8282\u3002"
+      },
+      "tts.volumeRange": {
+        label: "\u97F3\u91CF\u533A\u95F4",
+        control: "range",
+        group: "tts",
+        min: 0,
+        max: 100,
+        help: "\u5141\u8BB8\u7684\u97F3\u91CF\u8303\u56F4\uFF08\u5982\u5343\u95EE 0~100\uFF09\u3002\u4E24\u7AEF\u90FD\u586B\u624D\u751F\u6548\uFF1B\u7559\u7A7A = \u4E0D\u652F\u6301\u97F3\u91CF\u8C03\u8282\u3002"
+      },
+      "tts.instruction": {
+        label: "\u98CE\u683C\u6307\u4EE4",
+        control: "switch",
+        group: "tts",
+        help: "\u5F00 = \u652F\u6301\u81EA\u7136\u8BED\u8A00\u98CE\u683C/\u60C5\u611F/\u89D2\u8272\u6307\u4EE4\uFF08instruction\uFF09\u3002"
+      },
+      "tts.instructionMaxChars": {
+        label: "\u6307\u4EE4\u957F\u5EA6\u4E0A\u9650",
+        control: "number",
+        group: "tts",
+        min: 0,
+        max: 4e3,
+        dependsOn: "tts.instruction",
+        help: "\u98CE\u683C\u6307\u4EE4\u7684\u6700\u5927\u5B57\u7B26\u6570\uFF1B0 = \u4E0D\u9650\u5236\u3002"
+      },
+      "tts.languages": {
+        label: "\u652F\u6301\u8BED\u79CD",
+        control: "chips",
+        group: "tts",
+        help: "\u4E0D\u52FE = \u4E0D\u58F0\u660E\u8BED\u79CD\u9009\u9879\u3002"
+      },
+      "tts.ssml": {
+        label: "SSML",
+        control: "switch",
+        group: "tts",
+        help: "\u5F00 = \u652F\u6301\u4EE5 SSML \u6807\u8BB0\u8F93\u5165\u6587\u672C\u3002"
+      },
+      "tts.voiceDesign": {
+        label: "\u97F3\u8272\u8BBE\u8BA1",
+        control: "switch",
+        group: "tts.voice",
+        help: "\u5F00 = \u8BE5\u6A21\u578B\u652F\u6301\u901A\u8FC7\u81EA\u7136\u8BED\u8A00\u63CF\u8FF0\u8BBE\u8BA1\u65B0\u97F3\u8272\u3002"
+      },
+      "tts.voiceDesign.maxPromptChars": {
+        label: "\u63CF\u8FF0\u957F\u5EA6\u4E0A\u9650",
+        control: "number",
+        group: "tts.voice",
+        min: 1,
+        max: 5e3,
+        dependsOn: "tts.voiceDesign",
+        help: "\u97F3\u8272\u63CF\u8FF0 prompt \u7684\u6700\u5927\u5B57\u7B26\u6570\u3002"
+      },
+      "tts.voiceDesign.minPreviewChars": {
+        label: "\u8BD5\u542C\u6587\u672C\u4E0B\u9650",
+        control: "number",
+        group: "tts.voice",
+        min: 0,
+        max: 1e3,
+        dependsOn: "tts.voiceDesign",
+        help: "\u8BD5\u542C\u6587\u672C\u6700\u5C11\u5B57\u7B26\u6570\u3002"
+      },
+      "tts.voiceDesign.maxPreviewChars": {
+        label: "\u8BD5\u542C\u6587\u672C\u4E0A\u9650",
+        control: "number",
+        group: "tts.voice",
+        min: 0,
+        max: 1e3,
+        dependsOn: "tts.voiceDesign",
+        help: "\u8BD5\u542C\u6587\u672C\u6700\u591A\u5B57\u7B26\u6570\u3002"
+      },
+      "tts.voiceDesign.languages": {
+        label: "\u8BBE\u8BA1\u8BED\u79CD",
+        control: "chips",
+        group: "tts.voice",
+        dependsOn: "tts.voiceDesign"
+      },
+      "tts.voiceDesign.previewFormats": {
+        label: "\u9884\u89C8\u683C\u5F0F",
+        control: "chips",
+        group: "tts.voice",
+        dependsOn: "tts.voiceDesign",
+        options: [
+          {
+            value: "mp3",
+            label: "mp3"
+          },
+          {
+            value: "wav",
+            label: "wav"
+          },
+          {
+            value: "pcm",
+            label: "pcm"
+          },
+          {
+            value: "opus",
+            label: "opus"
+          }
+        ]
+      },
+      "tts.voiceDesign.sampleRates": {
+        label: "\u9884\u89C8\u91C7\u6837\u7387",
+        control: "chips",
+        group: "tts.voice",
+        dependsOn: "tts.voiceDesign",
+        options: [
+          {
+            value: "24000",
+            label: "24000 Hz"
+          },
+          {
+            value: "44100",
+            label: "44100 Hz"
+          }
+        ]
+      },
+      "tts.voiceClone": {
+        label: "\u97F3\u8272\u590D\u523B",
+        control: "switch",
+        group: "tts.voice",
+        help: "\u5F00 = \u8BE5\u6A21\u578B\u652F\u6301\u4E0A\u4F20\u53C2\u8003\u97F3\u9891\u590D\u523B\u97F3\u8272\u3002"
+      },
+      "tts.voiceClone.minAudioSeconds": {
+        label: "\u53C2\u8003\u97F3\u9891\u6700\u77ED\u65F6\u957F",
+        control: "number",
+        group: "tts.voice",
+        min: 0,
+        max: 600,
+        dependsOn: "tts.voiceClone",
+        help: "\u5355\u4F4D\u79D2\u3002"
+      },
+      "tts.voiceClone.maxAudioSeconds": {
+        label: "\u53C2\u8003\u97F3\u9891\u6700\u957F\u65F6\u957F",
+        control: "number",
+        group: "tts.voice",
+        min: 0,
+        max: 600,
+        dependsOn: "tts.voiceClone",
+        help: "\u5355\u4F4D\u79D2\u3002"
+      },
+      "tts.voiceClone.maxAudioBytes": {
+        label: "\u53C2\u8003\u97F3\u9891\u5927\u5C0F\u4E0A\u9650",
+        control: "number",
+        group: "tts.voice",
+        min: 0,
+        max: 1073741824,
+        dependsOn: "tts.voiceClone",
+        help: "\u5355\u4F4D\u5B57\u8282\uFF1B0 = \u4E0D\u9650\u5236\u3002"
+      },
+      "tts.voiceClone.audioFormats": {
+        label: "\u53C2\u8003\u97F3\u9891\u683C\u5F0F",
+        control: "chips",
+        group: "tts.voice",
+        dependsOn: "tts.voiceClone",
+        options: [
+          {
+            value: "mp3",
+            label: "mp3"
+          },
+          {
+            value: "wav",
+            label: "wav"
+          },
+          {
+            value: "m4a",
+            label: "m4a"
+          },
+          {
+            value: "ogg",
+            label: "ogg"
+          }
+        ]
+      },
+      "tts.voiceClone.languages": {
+        label: "\u590D\u523B\u8BED\u79CD",
+        control: "chips",
+        group: "tts.voice",
+        dependsOn: "tts.voiceClone"
+      },
+      "tts.voiceClone.enablePreprocess": {
+        label: "\u652F\u6301\u9884\u5904\u7406",
+        control: "switch",
+        group: "tts.voice",
+        dependsOn: "tts.voiceClone",
+        help: "\u5F00 = \u590D\u523B\u65F6\u5141\u8BB8\u5BF9\u53C2\u8003\u97F3\u9891\u505A\u964D\u566A/\u5207\u5206\u7B49\u9884\u5904\u7406\u3002"
+      },
+      "tts.voiceClone.enableVolumeNormalization": {
+        label: "\u652F\u6301\u97F3\u91CF\u5F52\u4E00\u5316",
+        control: "switch",
+        group: "tts.voice",
+        dependsOn: "tts.voiceClone",
+        help: "\u5F00 = \u590D\u523B\u65F6\u5141\u8BB8\u5BF9\u53C2\u8003\u97F3\u9891\u505A\u97F3\u91CF\u5F52\u4E00\u5316\u3002"
+      },
+      "tts.voiceClone.update": {
+        label: "\u652F\u6301\u66F4\u65B0\u53C2\u8003\u97F3\u9891",
+        control: "switch",
+        group: "tts.voice",
+        dependsOn: "tts.voiceClone",
+        help: "\u5F00 = \u5DF2\u590D\u523B\u97F3\u8272\u53EF\u66FF\u6362\u53C2\u8003\u97F3\u9891\u3002"
+      },
+      "asr.languages": {
+        label: "\u652F\u6301\u8BED\u79CD",
+        control: "chips",
+        group: "asr",
+        help: "\u4E0D\u52FE = \u4E0D\u58F0\u660E\u8BED\u79CD\u9009\u9879\u3002"
+      },
+      "asr.formats": {
+        label: "\u97F3\u9891\u683C\u5F0F",
+        control: "chips",
+        group: "asr",
+        options: [
+          {
+            value: "mp3",
+            label: "mp3"
+          },
+          {
+            value: "wav",
+            label: "wav"
+          },
+          {
+            value: "m4a",
+            label: "m4a"
+          },
+          {
+            value: "ogg",
+            label: "ogg"
+          },
+          {
+            value: "webm",
+            label: "webm"
+          },
+          {
+            value: "flac",
+            label: "flac"
+          }
+        ],
+        help: "\u5141\u8BB8\u4E0A\u4F20\u7684\u97F3\u9891\u683C\u5F0F\uFF1B\u4E0D\u52FE = \u4E0D\u58F0\u660E\u3002"
+      },
+      "asr.maxAudioSeconds": {
+        label: "\u6700\u5927\u97F3\u9891\u65F6\u957F",
+        control: "number",
+        group: "asr",
+        min: 0,
+        max: 36e3,
+        help: "\u5355\u4F4D\u79D2\uFF1B0 = \u4E0D\u9650\u5236\u3002"
+      },
+      "asr.maxFileBytes": {
+        label: "\u6700\u5927\u6587\u4EF6\u5927\u5C0F",
+        control: "number",
+        group: "asr",
+        min: 0,
+        max: 2147483648,
+        help: "\u5355\u4F4D\u5B57\u8282\uFF1B0 = \u4E0D\u9650\u5236\u3002"
+      },
+      "asr.responseFormats": {
+        label: "\u54CD\u5E94\u683C\u5F0F",
+        control: "chips",
+        group: "asr",
+        options: [
+          {
+            value: "json",
+            label: "json"
+          },
+          {
+            value: "text",
+            label: "text"
+          },
+          {
+            value: "verbose_json",
+            label: "verbose_json"
+          },
+          {
+            value: "srt",
+            label: "srt"
+          },
+          {
+            value: "vtt",
+            label: "vtt"
+          }
+        ],
+        help: "\u5FC5\u987B\u5305\u542B json\u3002"
+      },
+      "asr.timestampGranularities": {
+        label: "\u65F6\u95F4\u6233\u7C92\u5EA6",
+        control: "chips",
+        group: "asr",
+        options: [
+          {
+            value: "segment",
+            label: "\u5206\u53E5"
+          },
+          {
+            value: "word",
+            label: "\u9010\u8BCD"
+          }
+        ],
+        help: "\u4E0D\u52FE = \u4E0D\u652F\u6301\u65F6\u95F4\u6233\u7C92\u5EA6\u9009\u62E9\u3002"
+      },
+      "asr.speakerDiarization": {
+        label: "\u8BF4\u8BDD\u4EBA\u5206\u79BB",
+        control: "switch",
+        group: "asr",
+        help: "\u5F00 = \u652F\u6301\u533A\u5206\u4E0D\u540C\u8BF4\u8BDD\u4EBA\u3002"
+      },
+      "asr.vocabulary": {
+        label: "\u70ED\u8BCD",
+        control: "switch",
+        group: "asr",
+        help: "\u5F00 = \u652F\u6301\u70ED\u8BCD/\u8BCD\u8868\u63D0\u5347\u4E13\u6709\u540D\u8BCD\u8BC6\u522B\u7387\u3002"
+      },
+      "asr.keepDialect": {
+        label: "\u4FDD\u7559\u65B9\u8A00",
+        control: "switch",
+        group: "asr",
+        help: "\u5F00 = \u652F\u6301\u4FDD\u7559\u65B9\u8A00\u539F\u8BCD\u8F93\u51FA\u3002"
+      },
+      "asr.translate": {
+        label: "\u8BED\u97F3\u7FFB\u8BD1",
+        control: "switch",
+        group: "asr",
+        help: "\u5F00 = \u989D\u5916\u58F0\u660E /v1/audio/translations \u7FFB\u8BD1\u64CD\u4F5C\u3002"
+      },
+      "asr.maxLanguageHints": {
+        label: "\u8BED\u79CD\u63D0\u793A\u4E0A\u9650",
+        control: "number",
+        group: "asr",
+        min: 0,
+        max: 20,
+        help: "\u4E00\u6B21\u8BF7\u6C42\u6700\u591A\u53EF\u5E26\u7684\u8BED\u79CD\u63D0\u793A\u6570\uFF1B0 = \u4E0D\u9650\u5236\u3002"
+      },
+      "asr.audioUrl": {
+        label: "\u652F\u6301\u97F3\u9891 URL",
+        control: "switch",
+        group: "asr",
+        help: "\u5F00 = \u5141\u8BB8\u901A\u8FC7 audio \u5B57\u6BB5\u4F20\u516C\u7F51\u97F3\u9891\u5730\u5740\u3002"
       },
       "music.generate": {
         label: "\u53EF\u4F5C\u66F2",
@@ -11819,7 +12318,10 @@ var model_field_catalog_default = {
           },
           default: "",
           required: true,
-          order: 10
+          order: 10,
+          appliesTo: [
+            "audio.speech"
+          ]
         },
         {
           key: "voice",
@@ -11832,7 +12334,10 @@ var model_field_catalog_default = {
           },
           default: "",
           optionsFrom: "adapter.options.voices",
-          order: 20
+          order: 20,
+          appliesTo: [
+            "audio.speech"
+          ]
         },
         {
           key: "format",
@@ -11845,7 +12350,11 @@ var model_field_catalog_default = {
           },
           default: "mp3",
           optionsFrom: "tts.formats",
-          order: 30
+          order: 30,
+          appliesTo: [
+            "audio.speech",
+            "audio.voice.design"
+          ]
         },
         {
           key: "speed",
@@ -11860,7 +12369,413 @@ var model_field_catalog_default = {
           min: 0.5,
           max: 2,
           step: 0.1,
-          order: 40
+          order: 40,
+          appliesTo: [
+            "audio.speech"
+          ]
+        },
+        {
+          key: "sample_rate",
+          label: "\u91C7\u6837\u7387",
+          control: "select",
+          type: "integer",
+          target: {
+            in: "body",
+            name: "sample_rate"
+          },
+          optionsFrom: "tts.sampleRates",
+          order: 50,
+          appliesTo: [
+            "audio.speech",
+            "audio.voice.design"
+          ]
+        },
+        {
+          key: "pitch",
+          label: "\u97F3\u9AD8",
+          control: "slider",
+          type: "number",
+          target: {
+            in: "body",
+            name: "pitch"
+          },
+          min: 0.5,
+          max: 2,
+          step: 0.1,
+          order: 60,
+          appliesTo: [
+            "audio.speech"
+          ]
+        },
+        {
+          key: "volume",
+          label: "\u97F3\u91CF",
+          control: "slider",
+          type: "number",
+          target: {
+            in: "body",
+            name: "volume"
+          },
+          min: 0,
+          max: 100,
+          step: 1,
+          order: 70,
+          appliesTo: [
+            "audio.speech"
+          ]
+        },
+        {
+          key: "instruction",
+          label: "\u98CE\u683C\u6307\u4EE4",
+          control: "textarea",
+          type: "string",
+          target: {
+            in: "body",
+            name: "instruction"
+          },
+          order: 80,
+          appliesTo: [
+            "audio.speech"
+          ]
+        },
+        {
+          key: "language",
+          label: "\u8BED\u79CD",
+          control: "select",
+          type: "string",
+          target: {
+            in: "body",
+            name: "language"
+          },
+          order: 90,
+          appliesTo: [
+            "audio.speech",
+            "audio.voice.design",
+            "audio.voice.clone"
+          ]
+        },
+        {
+          key: "ssml",
+          label: "SSML",
+          control: "switch",
+          type: "boolean",
+          target: {
+            in: "body",
+            name: "ssml"
+          },
+          order: 100,
+          appliesTo: [
+            "audio.speech"
+          ]
+        },
+        {
+          key: "name",
+          label: "\u97F3\u8272\u540D\u79F0",
+          control: "text",
+          type: "string",
+          target: {
+            in: "body",
+            name: "name"
+          },
+          order: 110,
+          appliesTo: [
+            "audio.voice.design",
+            "audio.voice.clone"
+          ]
+        },
+        {
+          key: "prompt",
+          label: "\u97F3\u8272\u63CF\u8FF0",
+          control: "textarea",
+          type: "string",
+          target: {
+            in: "body",
+            name: "prompt"
+          },
+          required: true,
+          order: 120,
+          appliesTo: [
+            "audio.voice.design"
+          ]
+        },
+        {
+          key: "preview_text",
+          label: "\u8BD5\u542C\u6587\u672C",
+          control: "textarea",
+          type: "string",
+          target: {
+            in: "body",
+            name: "preview_text"
+          },
+          order: 130,
+          appliesTo: [
+            "audio.voice.design"
+          ]
+        },
+        {
+          key: "audio",
+          label: "\u53C2\u8003\u97F3\u9891",
+          control: "text",
+          type: "string",
+          format: "audio_url",
+          target: {
+            in: "body",
+            name: "audio"
+          },
+          required: true,
+          order: 140,
+          appliesTo: [
+            "audio.voice.clone"
+          ]
+        },
+        {
+          key: "max_prompt_audio_length",
+          label: "\u53C2\u8003\u97F3\u9891\u4F7F\u7528\u65F6\u957F",
+          control: "number",
+          type: "number",
+          target: {
+            in: "body",
+            name: "max_prompt_audio_length"
+          },
+          order: 150,
+          appliesTo: [
+            "audio.voice.clone"
+          ]
+        },
+        {
+          key: "enable_preprocess",
+          label: "\u9884\u5904\u7406",
+          control: "switch",
+          type: "boolean",
+          target: {
+            in: "body",
+            name: "enable_preprocess"
+          },
+          order: 160,
+          appliesTo: [
+            "audio.voice.clone"
+          ]
+        },
+        {
+          key: "enable_volume_normalization",
+          label: "\u97F3\u91CF\u5F52\u4E00\u5316",
+          control: "switch",
+          type: "boolean",
+          target: {
+            in: "body",
+            name: "enable_volume_normalization"
+          },
+          order: 170,
+          appliesTo: [
+            "audio.voice.clone"
+          ]
+        }
+      ]
+    },
+    asr: {
+      features: [],
+      operations: [
+        "audio.transcriptions"
+      ],
+      mode: "sync",
+      optionDefaults: {
+        formats: [
+          "mp3",
+          "wav",
+          "m4a",
+          "ogg",
+          "webm",
+          "flac"
+        ],
+        responseFormats: [
+          "json",
+          "text",
+          "verbose_json"
+        ]
+      },
+      params: [
+        {
+          key: "file",
+          label: "\u97F3\u9891\u6587\u4EF6",
+          control: "file",
+          type: "file",
+          format: "audio_url",
+          target: {
+            in: "form",
+            name: "file",
+            encoding: "multipart"
+          },
+          required: true,
+          order: 10,
+          appliesTo: [
+            "audio.transcriptions",
+            "audio.translations"
+          ]
+        },
+        {
+          key: "audio",
+          label: "\u97F3\u9891\u5730\u5740",
+          control: "text",
+          type: "string",
+          format: "audio_url",
+          target: {
+            in: "form",
+            name: "audio"
+          },
+          order: 20,
+          appliesTo: [
+            "audio.transcriptions"
+          ]
+        },
+        {
+          key: "language",
+          label: "\u8BED\u79CD",
+          control: "select",
+          type: "string",
+          target: {
+            in: "form",
+            name: "language"
+          },
+          order: 30,
+          appliesTo: [
+            "audio.transcriptions"
+          ]
+        },
+        {
+          key: "language_hints",
+          label: "\u8BED\u79CD\u63D0\u793A",
+          control: "chips",
+          type: "array",
+          items: {
+            type: "string"
+          },
+          target: {
+            in: "form",
+            name: "language_hints"
+          },
+          order: 40,
+          appliesTo: [
+            "audio.transcriptions"
+          ]
+        },
+        {
+          key: "prompt",
+          label: "\u63D0\u793A\u8BCD",
+          control: "textarea",
+          type: "string",
+          target: {
+            in: "form",
+            name: "prompt"
+          },
+          order: 50,
+          appliesTo: [
+            "audio.transcriptions",
+            "audio.translations"
+          ]
+        },
+        {
+          key: "response_format",
+          label: "\u7ED3\u679C\u683C\u5F0F",
+          control: "select",
+          type: "string",
+          target: {
+            in: "form",
+            name: "response_format"
+          },
+          default: "json",
+          optionsFrom: "asr.responseFormats",
+          order: 60,
+          appliesTo: [
+            "audio.transcriptions",
+            "audio.translations"
+          ]
+        },
+        {
+          key: "timestamp_granularities",
+          label: "\u65F6\u95F4\u6233\u7C92\u5EA6",
+          control: "chips",
+          type: "array",
+          items: {
+            type: "string"
+          },
+          target: {
+            in: "form",
+            name: "timestamp_granularities"
+          },
+          order: 70,
+          appliesTo: [
+            "audio.transcriptions"
+          ]
+        },
+        {
+          key: "sample_rate",
+          label: "\u91C7\u6837\u7387",
+          control: "number",
+          type: "integer",
+          target: {
+            in: "form",
+            name: "sample_rate"
+          },
+          order: 80,
+          appliesTo: [
+            "audio.transcriptions"
+          ]
+        },
+        {
+          key: "hotwords",
+          label: "\u70ED\u8BCD",
+          control: "json",
+          type: "object",
+          target: {
+            in: "form",
+            name: "hotwords"
+          },
+          order: 90,
+          appliesTo: [
+            "audio.transcriptions"
+          ]
+        },
+        {
+          key: "vocabulary_id",
+          label: "\u70ED\u8BCD\u8868 ID",
+          control: "text",
+          type: "string",
+          target: {
+            in: "form",
+            name: "vocabulary_id"
+          },
+          order: 100,
+          appliesTo: [
+            "audio.transcriptions"
+          ]
+        },
+        {
+          key: "keep_dialect",
+          label: "\u4FDD\u7559\u65B9\u8A00",
+          control: "switch",
+          type: "boolean",
+          target: {
+            in: "form",
+            name: "keep_dialect"
+          },
+          order: 110,
+          appliesTo: [
+            "audio.transcriptions"
+          ]
+        },
+        {
+          key: "speaker_diarization",
+          label: "\u8BF4\u8BDD\u4EBA\u5206\u79BB",
+          control: "switch",
+          type: "boolean",
+          target: {
+            in: "form",
+            name: "speaker_diarization"
+          },
+          order: 120,
+          appliesTo: [
+            "audio.transcriptions"
+          ]
         }
       ]
     },
@@ -11948,7 +12863,433 @@ var model_field_catalog_default = {
         }
       ]
     }
-  }
+  },
+  languages: [
+    {
+      value: "zh",
+      label: "\u4E2D\u6587\uFF08\u666E\u901A\u8BDD\uFF09"
+    },
+    {
+      value: "en",
+      label: "\u82F1\u8BED"
+    },
+    {
+      value: "ja",
+      label: "\u65E5\u8BED"
+    },
+    {
+      value: "ko",
+      label: "\u97E9\u8BED"
+    },
+    {
+      value: "fr",
+      label: "\u6CD5\u8BED"
+    },
+    {
+      value: "de",
+      label: "\u5FB7\u8BED"
+    },
+    {
+      value: "es",
+      label: "\u897F\u73ED\u7259\u8BED"
+    },
+    {
+      value: "pt",
+      label: "\u8461\u8404\u7259\u8BED"
+    },
+    {
+      value: "ru",
+      label: "\u4FC4\u8BED"
+    },
+    {
+      value: "it",
+      label: "\u610F\u5927\u5229\u8BED"
+    },
+    {
+      value: "ar",
+      label: "\u963F\u62C9\u4F2F\u8BED"
+    },
+    {
+      value: "hi",
+      label: "\u5370\u5730\u8BED"
+    },
+    {
+      value: "th",
+      label: "\u6CF0\u8BED"
+    },
+    {
+      value: "vi",
+      label: "\u8D8A\u5357\u8BED"
+    },
+    {
+      value: "id",
+      label: "\u5370\u5C3C\u8BED"
+    },
+    {
+      value: "ms",
+      label: "\u9A6C\u6765\u8BED"
+    },
+    {
+      value: "fil",
+      label: "\u83F2\u5F8B\u5BBE\u8BED"
+    },
+    {
+      value: "tl",
+      label: "\u83F2\u5F8B\u5BBE\u8BED\uFF08\u4ED6\u52A0\u7984\u8BED\uFF09"
+    },
+    {
+      value: "nl",
+      label: "\u8377\u5170\u8BED"
+    },
+    {
+      value: "sv",
+      label: "\u745E\u5178\u8BED"
+    },
+    {
+      value: "da",
+      label: "\u4E39\u9EA6\u8BED"
+    },
+    {
+      value: "no",
+      label: "\u632A\u5A01\u8BED"
+    },
+    {
+      value: "nn",
+      label: "\u632A\u5A01\u8BED"
+    },
+    {
+      value: "fi",
+      label: "\u82AC\u5170\u8BED"
+    },
+    {
+      value: "pl",
+      label: "\u6CE2\u5170\u8BED"
+    },
+    {
+      value: "cs",
+      label: "\u6377\u514B\u8BED"
+    },
+    {
+      value: "sk",
+      label: "\u65AF\u6D1B\u4F10\u514B\u8BED"
+    },
+    {
+      value: "hu",
+      label: "\u5308\u7259\u5229\u8BED"
+    },
+    {
+      value: "ro",
+      label: "\u7F57\u9A6C\u5C3C\u4E9A\u8BED"
+    },
+    {
+      value: "bg",
+      label: "\u4FDD\u52A0\u5229\u4E9A\u8BED"
+    },
+    {
+      value: "hr",
+      label: "\u514B\u7F57\u5730\u4E9A\u8BED"
+    },
+    {
+      value: "el",
+      label: "\u5E0C\u814A\u8BED"
+    },
+    {
+      value: "he",
+      label: "\u5E0C\u4F2F\u6765\u8BED"
+    },
+    {
+      value: "tr",
+      label: "\u571F\u8033\u5176\u8BED"
+    },
+    {
+      value: "uk",
+      label: "\u4E4C\u514B\u5170\u8BED"
+    },
+    {
+      value: "ur",
+      label: "\u4E4C\u5C14\u90FD\u8BED"
+    },
+    {
+      value: "fa",
+      label: "\u6CE2\u65AF\u8BED"
+    },
+    {
+      value: "is",
+      label: "\u51B0\u5C9B\u8BED"
+    },
+    {
+      value: "lt",
+      label: "\u7ACB\u9676\u5B9B\u8BED"
+    },
+    {
+      value: "lv",
+      label: "\u62C9\u8131\u7EF4\u4E9A\u8BED"
+    },
+    {
+      value: "et",
+      label: "\u7231\u6C99\u5C3C\u4E9A\u8BED"
+    },
+    {
+      value: "sl",
+      label: "\u65AF\u6D1B\u6587\u5C3C\u4E9A\u8BED"
+    },
+    {
+      value: "sq",
+      label: "\u963F\u5C14\u5DF4\u5C3C\u4E9A\u8BED"
+    },
+    {
+      value: "sr",
+      label: "\u585E\u5C14\u7EF4\u4E9A\u8BED"
+    },
+    {
+      value: "ca",
+      label: "\u52A0\u6CF0\u7F57\u5C3C\u4E9A\u8BED"
+    },
+    {
+      value: "eu",
+      label: "\u5DF4\u65AF\u514B\u8BED"
+    },
+    {
+      value: "gl",
+      label: "\u52A0\u5229\u897F\u4E9A\u8BED"
+    },
+    {
+      value: "az",
+      label: "\u963F\u585E\u62DC\u7586\u8BED"
+    },
+    {
+      value: "ka",
+      label: "\u683C\u9C81\u5409\u4E9A\u8BED"
+    },
+    {
+      value: "hy",
+      label: "\u4E9A\u7F8E\u5C3C\u4E9A\u8BED"
+    },
+    {
+      value: "kk",
+      label: "\u54C8\u8428\u514B\u8BED"
+    },
+    {
+      value: "mn",
+      label: "\u8499\u53E4\u8BED"
+    },
+    {
+      value: "my",
+      label: "\u7F05\u7538\u8BED"
+    },
+    {
+      value: "km",
+      label: "\u9AD8\u68C9\u8BED"
+    },
+    {
+      value: "lo",
+      label: "\u8001\u631D\u8BED"
+    },
+    {
+      value: "ne",
+      label: "\u5C3C\u6CCA\u5C14\u8BED"
+    },
+    {
+      value: "si",
+      label: "\u50E7\u4F3D\u7F57\u8BED"
+    },
+    {
+      value: "ta",
+      label: "\u6CF0\u7C73\u5C14\u8BED"
+    },
+    {
+      value: "te",
+      label: "\u6CF0\u5362\u56FA\u8BED"
+    },
+    {
+      value: "ml",
+      label: "\u9A6C\u62C9\u96C5\u62C9\u59C6\u8BED"
+    },
+    {
+      value: "mr",
+      label: "\u9A6C\u62C9\u5730\u8BED"
+    },
+    {
+      value: "or",
+      label: "\u5965\u91CC\u4E9A\u8BED"
+    },
+    {
+      value: "as",
+      label: "\u963F\u8428\u59C6\u8BED"
+    },
+    {
+      value: "dv",
+      label: "\u8FEA\u7EF4\u5E0C\u8BED"
+    },
+    {
+      value: "ky",
+      label: "\u5409\u5C14\u5409\u65AF\u8BED"
+    },
+    {
+      value: "ba",
+      label: "\u5DF4\u4EC0\u57FA\u5C14\u8BED"
+    },
+    {
+      value: "be",
+      label: "\u767D\u4FC4\u7F57\u65AF\u8BED"
+    },
+    {
+      value: "tt",
+      label: "\u9791\u977C\u8BED"
+    },
+    {
+      value: "ia",
+      label: "\u56FD\u9645\u8BED"
+    },
+    {
+      value: "mhr",
+      label: "\u8349\u539F\u9A6C\u91CC\u8BED"
+    },
+    {
+      value: "tok",
+      label: "\u9053\u672C\u8BED"
+    },
+    {
+      value: "kmr",
+      label: "\u5317\u5E93\u5C14\u5FB7\u8BED"
+    },
+    {
+      value: "tig",
+      label: "\u63D0\u683C\u96F7\u8BED"
+    },
+    {
+      value: "fy",
+      label: "\u897F\u5F17\u91CC\u897F\u4E9A\u8BED"
+    },
+    {
+      value: "sw",
+      label: "\u65AF\u74E6\u5E0C\u91CC\u8BED"
+    },
+    {
+      value: "af",
+      label: "\u5357\u975E\u8377\u5170\u8BED"
+    },
+    {
+      value: "la",
+      label: "\u62C9\u4E01\u8BED"
+    },
+    {
+      value: "mt",
+      label: "\u9A6C\u8033\u4ED6\u8BED"
+    },
+    {
+      value: "ceb",
+      label: "\u5BBF\u52A1\u8BED"
+    },
+    {
+      value: "bs",
+      label: "\u6CE2\u65AF\u5C3C\u4E9A\u8BED"
+    },
+    {
+      value: "lb",
+      label: "\u5362\u68EE\u5821\u8BED"
+    },
+    {
+      value: "crs",
+      label: "\u585E\u820C\u5C14\u514B\u91CC\u5965\u5C14\u8BED"
+    },
+    {
+      value: "zh-yue",
+      label: "\u5E7F\u4E1C\u8BDD"
+    },
+    {
+      value: "zh-ne",
+      label: "\u4E1C\u5317\u8BDD"
+    },
+    {
+      value: "zh-gs",
+      label: "\u7518\u8083\u8BDD"
+    },
+    {
+      value: "zh-gz",
+      label: "\u8D35\u5DDE\u8BDD"
+    },
+    {
+      value: "zh-ha",
+      label: "\u6CB3\u5357\u8BDD"
+    },
+    {
+      value: "zh-he",
+      label: "\u6CB3\u5317\u8BDD"
+    },
+    {
+      value: "zh-hb",
+      label: "\u6E56\u5317\u8BDD"
+    },
+    {
+      value: "zh-hn",
+      label: "\u6E56\u5357\u8BDD"
+    },
+    {
+      value: "zh-nx",
+      label: "\u5B81\u590F\u8BDD"
+    },
+    {
+      value: "zh-sx",
+      label: "\u9655\u897F\u8BDD"
+    },
+    {
+      value: "zh-shan",
+      label: "\u5C71\u897F\u8BDD"
+    },
+    {
+      value: "zh-sd",
+      label: "\u5C71\u4E1C\u8BDD"
+    },
+    {
+      value: "zh-qd",
+      label: "\u9752\u5C9B\u8BDD"
+    },
+    {
+      value: "zh-sc",
+      label: "\u56DB\u5DDD\u8BDD"
+    },
+    {
+      value: "zh-cq",
+      label: "\u91CD\u5E86\u8BDD"
+    },
+    {
+      value: "zh-yn",
+      label: "\u4E91\u5357\u8BDD"
+    },
+    {
+      value: "zh-jx",
+      label: "\u6C5F\u897F\u8BDD"
+    },
+    {
+      value: "zh-zj",
+      label: "\u6D59\u6C5F\u8BDD"
+    },
+    {
+      value: "zh-nb",
+      label: "\u5B81\u6CE2\u8BDD"
+    },
+    {
+      value: "zh-sh",
+      label: "\u4E0A\u6D77\u8BDD"
+    },
+    {
+      value: "yue",
+      label: "\u7CA4\u8BED"
+    },
+    {
+      value: "other",
+      label: "\u5176\u4ED6\u8BED\u79CD"
+    },
+    {
+      value: "es-MX",
+      label: "\u58A8\u897F\u54E5\u897F\u73ED\u7259\u8BED"
+    },
+    {
+      value: "pt-BR",
+      label: "\u5DF4\u897F\u8461\u8404\u7259\u8BED"
+    }
+  ]
 };
 
 // packages/shared/dist/ai/model-field-catalog.js
@@ -11980,6 +13321,20 @@ function validateResolution(s) {
 }
 
 // packages/shared/dist/ai/capability-values.js
+function ttsVoices(caps) {
+  const out = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const option of caps?.tts?.voices ?? []) {
+    if (option.enabled === false)
+      continue;
+    const value = String(option.value);
+    if (!value || seen.has(value))
+      continue;
+    seen.add(value);
+    out.push(option);
+  }
+  return out;
+}
 function musicCustomMode(caps) {
   return caps?.music?.customMode === true;
 }
@@ -33727,6 +35082,7 @@ function toNodeMediaModel(settings, entry, contractModel) {
   const type = entry.capability === "image" ? "image" : entry.capability === "video" ? "video" : "audio";
   const imageRatios = image ? imageAspectValues(entry.capabilities) : void 0;
   const imageSizes = image ? imageTierValues(entry.capabilities) : void 0;
+  const ttsVoiceList = tts ? ttsVoices(entry.capabilities) : [];
   return {
     entryId: entry.id,
     providerId: entry.id.startsWith("cloud:") ? "cloud" : entry.vendorId,
@@ -33766,7 +35122,21 @@ function toNodeMediaModel(settings, entry, contractModel) {
         };
       })
     } : {},
-    ...tts?.voices?.length ? { voices: tts.voices.map((voice) => ({ title: voice.label || voice.value, voice: voice.value })) } : {},
+    ...ttsVoiceList.length ? {
+      voices: ttsVoiceList.map((voice) => ({
+        voice: voice.value,
+        title: voice.label || voice.value,
+        ...voice.description ? { description: voice.description } : {},
+        ...voice.gender ? { gender: voice.gender } : {},
+        ...voice.age ? { age: voice.age } : {},
+        ...voice.traits?.length ? { traits: voice.traits } : {},
+        ...voice.scenes?.length ? { scenes: voice.scenes } : {},
+        ...voice.languages?.length ? { languages: voice.languages } : {},
+        ...voice.source ? { source: voice.source } : {},
+        ...voice.category ? { category: voice.category } : {},
+        ...voice.features ? { features: voice.features } : {}
+      }))
+    } : {},
     ...video ? {
       audio: (() => {
         if (video.audio !== true)
@@ -33896,13 +35266,13 @@ import { readFile as readFile3 } from "node:fs/promises";
 init_host();
 
 // node_modules/.pnpm/fflate@0.8.4/node_modules/fflate/esm/index.mjs
-import { createRequire as createRequire2 } from "module";
-var require3 = createRequire2("/");
+import { createRequire } from "module";
+var require2 = createRequire("/");
 var _a3;
 var Worker;
 var isMarkedAsUntransferable;
 try {
-  _a3 = require3("worker_threads"), Worker = _a3.Worker, isMarkedAsUntransferable = _a3.isMarkedAsUntransferable;
+  _a3 = require2("worker_threads"), Worker = _a3.Worker, isMarkedAsUntransferable = _a3.isMarkedAsUntransferable;
 } catch (e) {
 }
 var u8 = Uint8Array;
@@ -36780,7 +38150,7 @@ function composeSystemPrompt(input2) {
 
 // packages/canvas-agent/dist/runtime/subagent.js
 import { randomUUID as randomUUID5 } from "node:crypto";
-import { existsSync as existsSync4 } from "node:fs";
+import { existsSync as existsSync5 } from "node:fs";
 import { join as join8 } from "node:path";
 import { createAgentSession, DefaultResourceLoader, SettingsManager } from "@earendil-works/pi-coding-agent";
 
@@ -38057,7 +39427,7 @@ function createDelegateTool(options) {
 }
 function ensurePersistedFailure(manager, cwd, file2, task, text2) {
   try {
-    if (existsSync4(sessionPathOf(cwd, file2)))
+    if (existsSync5(sessionPathOf(cwd, file2)))
       return;
     const branch = manager.getBranch();
     const hasUser = branch.some((entry) => entry.type === "message" && entry.message.role === "user");
@@ -39963,6 +41333,22 @@ var CanvasAgentRuntime = class {
   async command(projectRoot, file2, command) {
     const cwd = await this.cwdOf(projectRoot);
     return await withSession(cwd, file2, ({ manager, active }) => {
+      if (command.action === "selectAgent") {
+        if (active) {
+          throw Object.assign(new Error("\u56DE\u590D\u751F\u6210\u4E2D\u4E0D\u80FD\u5207\u6362\u667A\u80FD\u4F53\uFF0C\u8BF7\u7B49\u5F85\u672C\u8F6E\u7ED3\u675F\u6216\u5148\u505C\u6B62"), { status: 409 });
+        }
+        const desired = typeof command.agentId === "string" ? command.agentId.trim() : "";
+        const agents = this.deps.listAgents?.();
+        if (desired && agents && !agents.some((item) => item.id === desired)) {
+          throw Object.assign(new Error(`\u6240\u9009\u667A\u80FD\u4F53\u4E0D\u5B58\u5728\uFF1A${desired}`), { status: 400 });
+        }
+        recordAgentSelection(manager, desired || null);
+        return {
+          plan: { active: readPlanMode(manager) },
+          goal: readAgentGoal({ manager, signal: new AbortController().signal, send: () => {
+          } })
+        };
+      }
       const host = active ?? { manager, signal: new AbortController().signal, send: () => {
       } };
       if (command.action === "plan") {
@@ -40986,7 +42372,7 @@ async function runSessionCall(ctx) {
 }
 
 // apps/canvas-worker/src/jobs/agent.ts
-import { existsSync as existsSync6, readFileSync as readFileSync3 } from "node:fs";
+import { existsSync as existsSync7, readFileSync as readFileSync3 } from "node:fs";
 import { mkdir as mkdir7, rm as rm6, writeFile as writeFile6 } from "node:fs/promises";
 import { join as join14, relative as relative8, sep as sep8 } from "node:path";
 
@@ -41440,7 +42826,7 @@ function createAgentOutbox(options) {
 
 // apps/canvas-worker/src/jobs/agent-session-sync.ts
 import { createHash as createHash4 } from "node:crypto";
-import { existsSync as existsSync5 } from "node:fs";
+import { existsSync as existsSync6 } from "node:fs";
 import { mkdir as mkdir6, readFile as readFile8, readdir as readdir6, stat as stat4, writeFile as writeFile5 } from "node:fs/promises";
 import { dirname as dirname8, join as join13, relative as relative7, sep as sep7 } from "node:path";
 var SESSION_DIR2 = ".agent/sessions";
@@ -41476,7 +42862,7 @@ async function createSessionSync(ctx, cwd) {
     for (const file2 of tree.files) {
       remoteHashes.set(file2.path, file2.hash);
       const target = join13(localRoot, file2.path);
-      if (existsSync5(target)) continue;
+      if (existsSync6(target)) continue;
       const bytes = await ctx.protocol.download(ctx.job.UserID, ctx.job.ProjectID, file2.path, owner);
       await mkdir6(dirname8(target), { recursive: true });
       await writeFile5(target, bytes);
@@ -41547,11 +42933,11 @@ function readSkillFile(context, config2, name, path) {
   if (!clean || clean.split("/").includes("..")) throw new Error("\u6280\u80FD\u6587\u4EF6\u8DEF\u5F84\u65E0\u6548");
   const skill = matchSkill(context, name);
   const root = skill ? skill.source === "builtin" ? join14(config2.skillsRoot, skill.slug) : mapPluginsPath(skill.objectDir ?? "", context.skillRoots.plugins, config2.pluginsRoot) : "";
-  if (!skill || !root || !existsSync6(root)) throw new Error(`\u6280\u80FD\u4E0D\u5B58\u5728\uFF1A${name}`);
+  if (!skill || !root || !existsSync7(root)) throw new Error(`\u6280\u80FD\u4E0D\u5B58\u5728\uFF1A${name}`);
   const full = join14(root, clean);
   const rel = relative8(root, full);
   if (rel === ".." || rel.startsWith(".." + sep8)) throw new Error("\u6280\u80FD\u6587\u4EF6\u8DEF\u5F84\u65E0\u6548");
-  if (!existsSync6(full)) throw new Error(`\u6280\u80FD\u6587\u4EF6\u4E0D\u5B58\u5728\uFF1A${skill.slug}/${clean}`);
+  if (!existsSync7(full)) throw new Error(`\u6280\u80FD\u6587\u4EF6\u4E0D\u5B58\u5728\uFF1A${skill.slug}/${clean}`);
   const info = readFileSync3(full);
   if (info.byteLength > MAX_SKILL_FILE_BYTES) throw new Error("\u6280\u80FD\u6587\u4EF6\u8D85\u8FC7\u5927\u5C0F\u4E0A\u9650");
   return info.toString("utf8");
@@ -41991,7 +43377,7 @@ async function runAgentJob(ctx) {
     if (!job.SessionFile) return;
     try {
       const sessionFile = sessionPathOf(cwd, job.SessionFile);
-      if (!existsSync6(sessionFile)) return;
+      if (!existsSync7(sessionFile)) return;
       const manager = await openSession(cwd, job.SessionFile);
       appendAgentIssueEntry(manager, issue2, { runId: job.RunID });
     } catch (error62) {
@@ -42258,7 +43644,7 @@ async function runAgentJob(ctx) {
 }
 
 // apps/canvas-worker/src/jobs/ffmpeg.ts
-import { existsSync as existsSync7 } from "node:fs";
+import { existsSync as existsSync8 } from "node:fs";
 import { mkdir as mkdir9 } from "node:fs/promises";
 import { dirname as dirname10 } from "node:path";
 
@@ -42649,7 +44035,7 @@ async function runFfmpegJob(ctx) {
     const uploaded = [];
     for (const rel of collectOutputs(request, [final])) {
       const abs = mirror.local(rel);
-      if (!existsSync7(abs)) continue;
+      if (!existsSync8(abs)) continue;
       try {
         const mime = mimeOf(rel);
         const result = await mirror.upload(rel, mime, signal);
@@ -42668,19 +44054,9 @@ async function runFfmpegJob(ctx) {
         };
       }
     }
-    let delivered = true;
     await sink.pushTerminal(final).catch((deliveryError) => {
-      delivered = false;
-      log2(`\u6210\u529F\u7EC8\u6001\u6295\u9012\u5931\u8D25\uFF1A${deliveryError.message}`);
+      log2(`\u6210\u529F\u7EC8\u6001\u6295\u9012\u5931\u8D25\uFF08\u4EA7\u7269\u5DF2\u5165\u5E93\uFF0C\u6309\u6210\u529F\u6536\u53E3\uFF09\uFF1A${deliveryError.message}`);
     });
-    if (!delivered) {
-      return {
-        status: "failed",
-        errorCode: "event_delivery_failed",
-        errorMessage: "\u4EA7\u7269\u5DF2\u5165\u5E93\uFF0C\u4F46\u7EC8\u6001\u4E8B\u4EF6\u6295\u9012\u5931\u8D25",
-        result: { files: uploaded }
-      };
-    }
     return { status: "succeeded", result: { files: uploaded } };
   } finally {
     clearInterval(stopPoll);

@@ -6,22 +6,14 @@ import (
 
 	"lingdong-api/internal/appregistry"
 	"lingdong-api/internal/canvasapi"
-	"lingdong-api/internal/conf"
 	"lingdong-api/internal/controller"
 	"lingdong-api/internal/middleware"
-	"lingdong-api/internal/pkg/metrics"
 	_ "lingdong-api/internal/relay/adapters" // 注册内置渠道适配器（openai 等）
 )
 
 func mountPublic(r *gin.Engine, api *gin.RouterGroup) {
 	// 健康检查（公开）
 	r.GET("/api/health", controller.Health)
-
-	// 长等待探针（公开但**口令保护**，未配 LD_DIAG_HOLD_TOKEN 时返回 404）。
-	//
-	// 刻意放在 /api 组之外：组上的 RateLimit 是按 IP 60rpm，
-	// 而排查超时阶梯时往往是同一个人反复量多次，被限流会污染结论。
-	r.GET("/api/diag/hold", controller.HoldProbe)
 
 	// 同步产物的能力 URL（GET/HEAD /v1/media/{token}）：**必须挂在 v1 组之外**。
 	//
@@ -113,17 +105,6 @@ func mountPublic(r *gin.Engine, api *gin.RouterGroup) {
 	for _, m := range appregistry.Modules() {
 		m.RegisterUserRead(userAppRead)
 		m.RegisterUserWrite(userAppWrite)
-	}
-
-	// Prometheus 指标（B7）：`LD_METRICS_HTTP=1` **且** 配置了 `LD_METRICS_TOKEN` 才挂载。
-	//
-	// 为什么必须成对配置：/metrics 会把端点清单、渠道 id、失败率这些内部拓扑一次性交出去，
-	// 在没做网络隔离的部署上等于挂在公网。只开开关不配口令的部署曾被当成「默认安全」，
-	// 现在这种部署就是 404 —— 不告诉扫描器「这里有个被禁用的指标口」。
-	// 抓取端带 `X-Metrics-Token` 头；口令不匹配也回 404（403 等于确认端点存在）。
-	if cfg := conf.EnvConfig(); cfg.MetricsHTTP && cfg.MetricsToken != "" {
-		registerInflightGauge()
-		r.GET("/metrics", metricsTokenAuth(cfg.MetricsToken), gin.WrapH(metrics.Handler()))
 	}
 
 	// 认证入口（公开，不需要会话）。

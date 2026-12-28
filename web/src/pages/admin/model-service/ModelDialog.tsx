@@ -13,7 +13,6 @@ import { confirmDialog } from "@/components/common/ConfirmDialog";
 import { LANE_CN, PriceRefDialog } from "./PriceRefDialog";
 import {
   useCreateAdminModelMutation,
-  useDeleteAdminModelMutation,
   useUpdateAdminModelMutation,
 } from "@/lib/api";
 import { toastApiError } from "@/lib/apiToast";
@@ -69,7 +68,8 @@ export function ModelDialog({
   tagPalette,
   onClose,
   onSaved,
-  onDeleted,
+  onRequestDelete,
+  deletePending,
 }: {
   open: boolean;
   /** null = 新建 */
@@ -82,8 +82,10 @@ export function ModelDialog({
   onClose: () => void;
   /** 保存成功：把后端的价格告警交给页面 */
   onSaved: (warnings: string[]) => void;
-  /** 删除成功后回到列表（渠道上下文不变） */
-  onDeleted: () => void;
+  /** 删除模型：由列表页统一确认、提交与关闭弹窗 */
+  onRequestDelete: (m: AdminModelItem) => void;
+  /** 删除请求进行中 */
+  deletePending?: boolean;
 }) {
   const editingId = model?.id ?? null;
   const symbol = currentSymbol();
@@ -121,7 +123,6 @@ export function ModelDialog({
 
   const createModel = useCreateAdminModelMutation();
   const updateModel = useUpdateAdminModelMutation();
-  const deleteModel = useDeleteAdminModelMutation();
 
   // 档位**建议词表**（新建时的预填顺序），不是白名单：档位由运营自由配置，
   // 平台不判定上游能不能出。目录拉不到时回落到本地常量 —— 价目表不能因此整块消失。
@@ -452,29 +453,6 @@ export function ModelDialog({
     if (editingId) updateModel.mutate({ id: editingId, body }, { onSuccess, onError: (e) => toastApiError(e) });
     else createModel.mutate(body, { onSuccess, onError: (e) => toastApiError(e) });
   };
-  /** 删除模型：被绑定或作为默认模型时后端会拒（409），这里只做二次确认。 */
-  const askDelete = async () => {
-    if (!editingId) return;
-    const ok = await confirmDialog({
-      title: "删除模型",
-      body: (
-        <>
-          确定删除模型 <b>{editingId}</b>？已被渠道绑定或作为默认模型的不可删除。
-        </>
-      ),
-      okText: "确认删除",
-      okVariant: "danger",
-    });
-    if (!ok) return;
-    deleteModel.mutate(editingId, {
-      onSuccess: () => {
-        toast(`模型 ${editingId} 已删除`);
-        onDeleted();
-      },
-      onError: (e) => toastApiError(e),
-    });
-  };
-
   return (
       <>
       <Dialog
@@ -483,14 +461,13 @@ export function ModelDialog({
         title={editingId ? `编辑模型 ${editingId}` : "新建模型"}
         size="wide"
         actions={[
-          // 删除放在这里而不是行内：行操作已有 4 个（RowActions 上限 4），
-          // 再塞一个会被裁掉或把动作列撑宽。编辑弹窗是"要不要这个模型"的决策现场。
-          ...(editingId
+          // 删除与行内共用列表页的确认与提交入口，避免两套文案/状态。
+          ...(editingId && model
             ? [
                 {
                   label: "删除模型",
-                  onClick: () => void askDelete(),
-                  disabled: deleteModel.isPending,
+                  onClick: () => onRequestDelete(model),
+                  disabled: deletePending,
                 },
               ]
             : []),

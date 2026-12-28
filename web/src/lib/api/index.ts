@@ -35,6 +35,8 @@ import type {
   AdminCallDetail,
   BindingSaveResult,
   BindingsResult,
+  DeleteChannelResult,
+  DeleteModelResult,
   ModelBindingRow,
   Modality,
   BoardResult,
@@ -929,15 +931,15 @@ function useInvalidateCatalog() {
 /**
  * 会改写「渠道行的绑定摘要」的模型写操作：模型列表 + 渠道列表 + 定价一起失效。
  *
- * 渠道行的 `bound_models` 是左栏浮层「N 个模型」计数与渠道删除拦截（「任意绑定含停用」）
- * 判据的**唯一**来源：
+ * 渠道行的 `bound_models` 是左栏浮层「N 个模型」计数与渠道删除确认弹窗
+ *（将解绑/停用哪些模型）的**唯一**来源：
  *  - 在渠道内新建模型带 `initial_binding` → 只失效模型列表就会"右栏已经列出新行，
  *    左栏还写着旧计数"；
  *  - 编辑模型会改图标与展示名（`bound_models[].icon_url` 派生自模型）→ 左栏图示变旧。
- *  - 绑定面板整组保存会增删绑定 → 渠道删除拦截的计数必须跟着变。
+ *  - 绑定面板整组保存会增删绑定 → 渠道行的绑定摘要必须跟着变。
+ *  - 删除模型会级联清理其绑定 → 渠道行摘要必须跟着变。
  *
- * 启停与删除**不进**这个集合：前者不改任何渠道字段；后者被后端拦在"仍有绑定"之外
- *（删除成功 = 本来就没有绑定）。让它们每次都拉一遍全量渠道纯属浪费。
+ * 启停不进这个集合：不改任何渠道字段。
  */
 function useInvalidateCatalogAndChannels() {
   const queryClient = useQueryClient();
@@ -976,9 +978,9 @@ export function useToggleAdminModelMutation() {
 }
 
 export function useDeleteAdminModelMutation() {
-  const invalidate = useInvalidateCatalog();
+  const invalidate = useInvalidateCatalogAndChannels();
   return useMutation({
-    mutationFn: (id: string) => apiClient.delete<null>(`/admin/models/${id}`),
+    mutationFn: (id: string) => apiClient.delete<DeleteModelResult>(`/admin/models/${id}`),
     onSuccess: invalidate,
   });
 }
@@ -992,7 +994,7 @@ export function useDeleteAdminModelMutation() {
  * 只会触发一次多余 refetch，还留下"回写前命中旧值"的窗口。但模型写与渠道写的
  * 失效集合必须保留绑定详情（fit/渠道状态可能变化），见 `invalidateModelBindingDetail`。
  *
- * 少失效渠道列表的表现是：解绑后左栏仍写着「3 个模型」，去删渠道又被后端 409。
+ * 少失效渠道列表的表现是：解绑后左栏仍写着「3 个模型」，渠道绑定摘要与确认弹窗失准。
  *
  * 与模型写操作共用 catalog/channels 两部分（绑定数同时长在两边的行上），但
  * 不复用 `useInvalidateCatalogAndChannels` —— 那条链带着绑定详情失效，与本
@@ -1069,7 +1071,17 @@ export function useApplyModelBindingsMutation() {
     }) => apiClient.put<BindingSaveResult>(`/admin/models/${modelId}/bindings`, { version, bindings }),
     onSuccess: (res, vars) => {
       queryClient.setQueryData<ModelBindingsData>(queryKeys.adminModelBindings(vars.modelId), (prev) =>
-        prev ? { ...prev, model: { ...prev.model, version: res.version }, bindings: res.bindings } : prev,
+        prev
+          ? {
+              ...prev,
+              model: {
+                ...prev.model,
+                version: res.version,
+                ...(res.auto_disabled ? { enabled: false } : {}),
+              },
+              bindings: res.bindings,
+            }
+          : prev,
       );
       invalidate();
     },
@@ -1355,7 +1367,7 @@ export function useUpdateAdminChannelMutation() {
 export function useDeleteAdminChannelMutation() {
   const invalidate = useInvalidateChannels();
   return useMutation({
-    mutationFn: (id: number) => apiClient.delete<null>(`/admin/channels/${id}`),
+    mutationFn: (id: number) => apiClient.delete<DeleteChannelResult>(`/admin/channels/${id}`),
     onSuccess: invalidate,
   });
 }

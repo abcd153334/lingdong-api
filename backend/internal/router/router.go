@@ -2,14 +2,10 @@
 package router
 
 import (
-	"context"
-	"crypto/subtle"
 	"fmt"
 	"net"
 	"net/http"
-	"os"
 	"strings"
-	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -19,11 +15,9 @@ import (
 	"lingdong-api/internal/gateway"
 	"lingdong-api/internal/middleware"
 	"lingdong-api/internal/pkg/errs"
-	"lingdong-api/internal/pkg/metrics"
 	"lingdong-api/internal/pkg/response"
 	"lingdong-api/internal/relay"
 	_ "lingdong-api/internal/relay/adapters" // 注册内置渠道适配器（openai 等）
-	"lingdong-api/internal/service/task"
 	"lingdong-api/internal/webui"
 )
 
@@ -175,57 +169,4 @@ func New() *gin.Engine {
 	mountGateway(r)
 
 	return r
-}
-
-// tasksAPIEnabled 判断是否注册 /v1/tasks 读面（LD_TASKS_API=0 时关闭，仅作灰度回退手段）。
-//
-// 默认开启：不开的话非视频任务的产物对外不可达，属于「能力缺失」而不是「风险开关」。
-func tasksAPIEnabled() bool {
-	switch strings.ToLower(strings.TrimSpace(os.Getenv("LD_TASKS_API"))) {
-	case "0", "false", "off", "no":
-		return false
-	default:
-		return true
-	}
-}
-
-// registerInflightGauge 注册 task_inflight 与 http_inflight_requests 采集函数（只在 /metrics 开启时调用）。
-//
-// task_inflight 必须是「抓取时查库」而不是「进程内计数」：内存计数在重启后归零，
-// 而库里 queued/running 的任务是真实存在的 —— 指标一旦长期偏离事实，告警就没人信了。
-// 采集函数带 2s 超时：Prometheus 默认抓取超时 10s，一次慢查询不能把整个 /metrics 拖死。
-//
-// http_inflight_requests 则相反：它天然是进程内计数，读 middleware 的 atomic 即可（零查库）。
-func registerInflightGauge() {
-	metrics.RegisterGaugeFunc(metrics.NameTaskInflight, func() float64 {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
-		return float64(task.InflightCount(ctx))
-	})
-	metrics.RegisterGaugeFunc(metrics.NameHTTPInflight, func() float64 {
-		return float64(middleware.HTTPInflight())
-	})
-}
-
-// metricsTokenAuth 是 /metrics 的口令中间件。
-//
-// 口令不匹配或缺失一律回 404：403 等于确认「这里有个指标端点，只是口令不对」，
-// 与「未配置口令就不挂载」的策略保持一致（对扫描器完全不可见）。
-// 用常量时间比较，避免按字节回退的时间侧信道（写法与 controller.HoldProbe 一致）。
-func metricsTokenAuth(token string) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		// 空口令 fail-closed：ConstantTimeCompare("","") == 1，不加这一条空口令会变成放行。
-		if token == "" {
-			response.NotFound(c)
-			c.Abort()
-			return
-		}
-		got := strings.TrimSpace(c.GetHeader("X-Metrics-Token"))
-		if subtle.ConstantTimeCompare([]byte(got), []byte(token)) != 1 {
-			response.NotFound(c)
-			c.Abort()
-			return
-		}
-		c.Next()
-	}
 }

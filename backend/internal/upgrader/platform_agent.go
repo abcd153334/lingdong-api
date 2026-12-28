@@ -738,23 +738,19 @@ func (a *agentPlatform) SelfUpgrade(ctx context.Context, st Stage) error {
 	return nil
 }
 
-// appImageRepos 返回本项目应用镜像仓库集合（backend + 辅助服务）。
-// 仓库名与 init-env.sh / compose 同一来源（.env），缺失时用脚本默认值。
+// appImageRepos 返回本项目应用镜像仓库集合（backend + 由 LD_IMAGE 派生的辅助服务）。
 func (a *agentPlatform) appImageRepos(rel releaseInfo) []string {
 	set := make(map[string]bool)
-	if rel.Image != "" {
-		set[repoOf(rel.Image)] = true
-	}
-	envKV, _ := readKV(filepath.Join(a.p.DeployDir, ".env"))
-	for _, item := range []struct{ key, def string }{
-		{"LD_RUNNER_IMAGE", "lingdong-plugin-runner"},
-		{"LD_CANVAS_WORKER_IMAGE", "lingdong-canvas-worker"},
-	} {
-		v := strings.TrimSpace(envKV[item.key])
-		if v == "" {
-			v = item.def
+	base := repoOf(rel.Image)
+	if envKV, err := readKV(filepath.Join(a.p.DeployDir, ".env")); err == nil {
+		if v := strings.TrimSpace(envKV["LD_IMAGE"]); v != "" {
+			base = repoOf(v)
 		}
-		set[repoOf(v)] = true
+	}
+	if base != "" {
+		set[base] = true
+		set[base+"-plugin-runner"] = true
+		set[base+"-canvas-worker"] = true
 	}
 	out := make([]string, 0, len(set))
 	for repo := range set {
@@ -914,15 +910,11 @@ func (a *agentPlatform) PruneImages(ctx context.Context) {
 	project := a.composeProject(ctx)
 	a.cleanupOldContainers(ctx, project, repos)
 	a.cleanupImageRepos(ctx, rel, stagedTag)
-	if os.Getenv("LD_PRUNE_DANGLING") != "0" {
-		if err := a.p.run(ctx, "", "docker", "image", "prune", "-f", "--filter", "dangling=true"); err != nil {
-			logger.L().Warn("清理悬空镜像失败（不影响本次更新）", zap.Error(err))
-		}
+	if err := a.p.run(ctx, "", "docker", "image", "prune", "-f", "--filter", "dangling=true"); err != nil {
+		logger.L().Warn("清理悬空镜像失败（不影响本次更新）", zap.Error(err))
 	}
-	if hours := builderPruneHours(); hours > 0 {
-		if err := a.p.run(ctx, "", "docker", "builder", "prune", "-f", "--filter", "until="+strconv.Itoa(hours)+"h"); err != nil {
-			logger.L().Warn("清理构建缓存失败（不影响本次更新）", zap.Error(err))
-		}
+	if err := a.p.run(ctx, "", "docker", "builder", "prune", "-f", "--filter", "until="+strconv.Itoa(builderPruneHours)+"h"); err != nil {
+		logger.L().Warn("清理构建缓存失败（不影响本次更新）", zap.Error(err))
 	}
 	a.cleanupFiles(false)
 }
@@ -946,17 +938,8 @@ func (a *agentPlatform) CleanupStale(ctx context.Context) {
 	a.cleanupFiles(true)
 }
 
-func builderPruneHours() int {
-	raw := strings.TrimSpace(os.Getenv("LD_BUILDER_PRUNE_HOURS"))
-	if raw == "" {
-		return 168
-	}
-	n, err := strconv.Atoi(raw)
-	if err != nil || n < 0 {
-		return 168
-	}
-	return n
-}
+// builderPruneHours 是构建缓存保留小时数（固定 168 小时）。
+const builderPruneHours = 168
 
 // ---- 小工具 ----
 

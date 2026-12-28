@@ -38,7 +38,6 @@ services:
       # 节点角色必须显式声明：主站 full、线路 api。
       # 不给默认值，是因为"用 api 拓扑却忘了改模式"会让线路继续提供门户接口。
       LD_NODE_MODE: "${LD_NODE_MODE:?必须显式写 full 或 api}"
-      LD_COOKIE_SECURE: "${LD_COOKIE_SECURE:-auto}"
       # 入口（宿主机 nginx / SLB）与容器同处 172.28.0.0/24；回环同样必须信任
       # （docker-proxy 会让容器看到 127.0.0.1，不信任它则所有用户塌成同一个 IP）。
       LD_TRUSTED_PROXIES: "${LD_TRUSTED_PROXIES:-172.28.0.0/24,127.0.0.1/32}"

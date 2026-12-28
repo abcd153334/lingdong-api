@@ -56,26 +56,9 @@ import (
 // 被切断的长请求按"客户端断开"处理：全额释放、不结算（见 deploy README 的断连口径）。
 const httpShutdownDefault = 30 * time.Second
 
-// httpShutdownBudget 解析 LD_HTTP_SHUTDOWN_SEC（整数秒，1–120，默认 30）。
+// httpReadTimeout 解析 LD_HTTP_READ_TIMEOUT（秒，0=不设，默认 120）。
 //
-// 上限 120s：再长就会与 compose stop_grace_period 冲突；长请求应走 drain.sh。
-func httpShutdownBudget() time.Duration {
-	raw := os.Getenv("LD_HTTP_SHUTDOWN_SEC")
-	if raw == "" {
-		return httpShutdownDefault
-	}
-	n, err := strconv.Atoi(raw)
-	if err != nil || n < 1 || n > 120 {
-		logger.L().Warn("LD_HTTP_SHUTDOWN_SEC 非法，使用默认值",
-			zap.String("value", raw), zap.Duration("default", httpShutdownDefault))
-		return httpShutdownDefault
-	}
-	return time.Duration(n) * time.Second
-}
-
-// httpReadTimeout 解析 LD_HTTP_READ_TIMEOUT（秒，0=不设）。
-//
-// 用环境变量而不是常量：不同部署的上传体积与链路差异很大（跨境慢链路传 20MB），
+// 保留为 L2 可选部署覆盖：不同部署的上传体积与链路差异很大（跨境慢链路传 20MB），
 // 120s 是个能挡住慢速攻击、又不至于误杀正常上传的折中值，但运维必须能调。
 func httpReadTimeout() time.Duration {
 	raw := os.Getenv("LD_HTTP_READ_TIMEOUT")
@@ -117,7 +100,7 @@ func main() {
 	// 敏感环境变量已进入 Env 结构，立刻从进程环境中移除：
 	// 插件子进程与同 UID 的 /proc/<pid>/environ 都读不到宿主密钥（B0 的跨平台主措施）。
 	conf.UnsetSensitiveEnv()
-	logger.Init(env.LogLevel)
+	logger.Init("info")
 	defer logger.Sync()
 	log := logger.L()
 
@@ -151,12 +134,6 @@ func main() {
 	} else {
 		log.Info("节点模式：完整（门户 + API）",
 			zap.Bool("cluster", env.ClusterMode))
-	}
-
-	if !env.CallIOEnabled {
-		// 不阻塞启动：这是容量/合规开关，不是可用性开关。但桌面端「调用日志」
-		// 的云端请求/响应正文依赖它；不提示的话，用户只会看到「正文为空」。
-		log.Warn("调用报文留存未开启：桌面端调用日志将看不到云端请求/响应正文（设置 LD_CALL_IO=1 开启）")
 	}
 
 	gdb, err := db.Init(env.DatabaseURL)
@@ -194,7 +171,7 @@ func main() {
 		if err := db.Seed(gdb); err != nil {
 			return fmt.Errorf("种子数据: %w", err)
 		}
-		// 出厂预设（现网导出的 5 组 + 代码策展的方舟组）：独立开关 LD_BUILTIN_PRESETS、
+		// 出厂预设（现网导出的 5 组 + 代码策展的方舟组）：
 		// 每组独立幂等标记，模型与渠道默认停用、渠道空密钥；出厂渠道上的绑定默认启用，
 		// 运营填密钥 + 启渠道 + 启模型三步即可用（绑定不需要再单独开）。
 		// 必须在 AutoMigrate / Seed 之后（依赖 vendors 与 models 表）。
@@ -471,7 +448,7 @@ func main() {
 		// 真机压测（F7）确认了代价：声明 Content-Length: 4096 却只发 10 字节，
 		// 连接被保持 25s 以上没有任何响应 —— 无需认证就能用慢 body 占满连接数。
 		// 默认 120s：正常请求（含大文件上传）远用不到，慢速攻击最多占 2 分钟。
-		// LD_HTTP_READ_TIMEOUT=0 可关掉（例如排查长轮询问题时）。
+		// LD_HTTP_READ_TIMEOUT=0 可关掉（L2 可选覆盖，例如排查长轮询问题时）。
 		ReadTimeout: httpReadTimeout(),
 		IdleTimeout: 120 * time.Second,
 		// 头部上限：Go 默认 1 MiB，等于「一个未认证请求就能让我们分配 1 MiB」。
@@ -519,12 +496,12 @@ func main() {
 	// 新提交的任务只会被冻结、永远不会被推进，直到下一个实例接手
 	// （任务轮询节拍 5s，但 leader 锁要等 TTL 60s 过期，最迟约 90s）。
 	// 先停入口再排空后台，才是"不再产生新工作、把已有工作做完"。
-	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), httpShutdownBudget())
+	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), httpShutdownDefault)
 	defer shutdownCancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		log.Error("HTTP 服务关闭失败", zap.Error(err))
 	}
-	// Worker 的退出等待有自己的上限（LD_TASK_DRAIN，默认 30s），不能被上面 30s 的
+	// Worker 的退出等待有自己的上限（30s），不能被上面 30s 的
 	// HTTP 超时 ctx 掐断，因此用独立的挂钟预算。
 	mgr.Stop()
 	// 预检失败记录是异步批量写的：HTTP 停了但队列里可能还有尾巴，

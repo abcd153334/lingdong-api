@@ -5,7 +5,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -50,6 +49,8 @@ const (
 	mediaProxyHeaderWait = 20 * time.Second
 	// mediaProxyMaxBytes 是允许代理的单件上限，防「上游给了个 2GB 的链接」把带宽打满。
 	mediaProxyMaxBytes = 64 << 20
+	// mediaProxyMaxMB 是单件上限的 MiB 表示（供 mediaMaxMB 返回）。
+	mediaProxyMaxMB = 64
 	// mediaProxyMaxRedirects 是跟随跳转的上限（CDN 302 到边缘节点是常态）。
 	mediaProxyMaxRedirects = 3
 )
@@ -211,13 +212,9 @@ func copyHeader(c *gin.Context, resp *http.Response, keys ...string) {
 	}
 }
 
-// mediaMaxMB 读取代理体积上限（LD_MEDIA_MAX_MB，0 表示用默认值）。
+// mediaMaxMB 返回代理体积上限（固定 64 MiB；0 表示用默认值）。
 func mediaMaxMB() int {
-	n, err := strconv.Atoi(strings.TrimSpace(os.Getenv("LD_MEDIA_MAX_MB")))
-	if err != nil || n <= 0 {
-		return 0
-	}
-	return n
+	return mediaProxyMaxMB
 }
 
 // allowMediaProxy 是按 IP 的固定窗口限流。

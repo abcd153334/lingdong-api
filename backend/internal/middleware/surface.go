@@ -21,7 +21,6 @@ import (
 //   - /api/pay/       支付回调（回调固定主站，但渠道重试/DNS 变更可能落到任意节点）
 //   - /api/icons/     /v1/models 返回的 icon_url 指向这里，而 <img> 带不了凭证
 //   - /f/             历史上传直链（本地后端产物；云存储下通常 302 到桶）
-//   - /api/diag/hold  长等待探针；本身要求口令，未配置时返回 404
 var apiSurfacePrefixes = []string{
 	"/v1/",
 	"/v1beta/",
@@ -36,7 +35,6 @@ var apiSurfacePrefixes = []string{
 	"/api/icons/",
 	"/api/model-contracts/",
 	"/f/",
-	"/api/diag/hold",
 }
 
 // apiSurfaceExact 是必须**精确匹配**的路径（避免 /api/healthxyz 这类前缀逃逸）。
@@ -46,7 +44,6 @@ var apiSurfaceExact = map[string]bool{
 	"/api/pricing":           true,
 	"/api/auth/capabilities": true,
 	"/api/portal/config":     true,
-	"/metrics":               true,
 }
 
 // APISurfaceAllows 判断某路径是否属于「纯 API 节点」的对外面。

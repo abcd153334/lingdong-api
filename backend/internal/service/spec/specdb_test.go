@@ -15,6 +15,7 @@ import (
 	"lingdong-api/internal/db"
 	"lingdong-api/internal/model"
 	"lingdong-api/internal/relay"
+	specdsl "lingdong-api/internal/relay/spec"
 )
 
 // 本文件覆盖规格服务的持久层语义：唯一性、引用保护、乐观锁、写后失效。
@@ -49,7 +50,8 @@ func withSpecDB(t *testing.T) *gorm.DB {
 	if err != nil {
 		t.Fatalf("连接测试 schema 失败: %v", err)
 	}
-	if err := gdb.AutoMigrate(&model.AdapterSpec{}, &model.Channel{}); err != nil {
+	if err := gdb.AutoMigrate(&model.AdapterSpec{}, &model.Channel{}, &model.Vendor{},
+		&model.Model{}, &model.ModelBinding{}, &model.ModelContract{}); err != nil {
 		t.Fatalf("迁移测试表失败: %v", err)
 	}
 	// 与 db.EnsureIndexes 同口径的部分唯一索引：slug 只在未软删行上唯一。
@@ -302,6 +304,96 @@ func TestInvalidateClearsRelayNegativeCache(t *testing.T) {
 	createSpec(t, Input{Slug: "relay-a", Label: "中转 A", Spec: json.RawMessage(minimalSpec)})
 	if !relay.CanResolve("spec:relay-a") {
 		t.Fatal("新建规格后应立即能被注册表解析（负缓存未清）")
+	}
+}
+
+// TestSpecImpactUsesModelContractEndpoints 守契约迁移后的读路径：
+// models.endpoints 已删除，引用影响面与规格编辑保护必须从 model_contracts 推导端点。
+func TestSpecImpactUsesModelContractEndpoints(t *testing.T) {
+	gdb := withSpecDB(t)
+	if err := gdb.Create(&model.Vendor{ID: "v1", Name: "V1"}).Error; err != nil {
+		t.Fatalf("建供应商失败: %v", err)
+	}
+	if err := gdb.Create(&model.Model{ID: "m-img", DisplayName: "图片模型", Vendor: "v1", Modality: "image"}).Error; err != nil {
+		t.Fatalf("建模型失败: %v", err)
+	}
+	if err := gdb.Create(&model.ModelContract{
+		ModelID: "m-img", ContractHash: "test",
+		Payload: model.JSON(`{"operations":[{"shape":"image.generate"}]}`),
+	}).Error; err != nil {
+		t.Fatalf("建模型契约失败: %v", err)
+	}
+
+	specJSON := `{"endpoints":{"images/generations":{
+		"path":"/v1/images/generate",
+		"extract":{"result_urls":{"path":"$.data[*].url"}}
+	}}}`
+	item := createSpec(t, Input{Slug: "relay-a", Label: "中转 A", Spec: json.RawMessage(specJSON)})
+	ch := model.Channel{Name: "引用渠道", AdapterID: "spec:relay-a", MultiKeyMode: "random", Status: 1, AutoBan: true}
+	if err := gdb.Create(&ch).Error; err != nil {
+		t.Fatalf("建渠道失败: %v", err)
+	}
+	if err := gdb.Create(&model.ModelBinding{
+		ModelID: "m-img", ChannelID: ch.ID, UpstreamModel: "m-img", Enabled: true,
+	}).Error; err != nil {
+		t.Fatalf("建绑定失败: %v", err)
+	}
+
+	imp, err := ImpactOf(context.Background(), item.ID, "")
+	if err != nil {
+		t.Fatalf("ImpactOf 失败（不应查询已删除的 models.endpoints）: %v", err)
+	}
+	if len(imp.Models) != 1 || imp.Models[0].ID != "m-img" {
+		t.Fatalf("受影响模型不对: %+v", imp.Models)
+	}
+	if len(imp.Models[0].Endpoints) != 1 || imp.Models[0].Endpoints[0] != "images/generations" {
+		t.Fatalf("受影响模型端点应从契约推导: %+v", imp.Models[0].Endpoints)
+	}
+
+	// 删除在用端点：必须被字段级错误挡住，而不是 SQL 错误。
+	_, err = Update(context.Background(), item.ID, Input{
+		Spec:    json.RawMessage(minimalSpec),
+		Version: item.Version,
+	})
+	if err == nil || !strings.Contains(err.Error(), "endpoints") {
+		t.Fatalf("删除在用端点应返回 endpoints 字段错误，实际 %v", err)
+	}
+
+	// 规格不支持的契约端点（audio/lyrics）不得阻断规格编辑。
+	if err := gdb.Create(&model.Model{
+		ID: "m-music", DisplayName: "音乐模型", Vendor: "v1", Modality: "music",
+	}).Error; err != nil {
+		t.Fatalf("建音乐模型失败: %v", err)
+	}
+	if err := gdb.Create(&model.ModelContract{
+		ModelID: "m-music", ContractHash: "test-music",
+		Payload: model.JSON(`{"operations":[{"shape":"music.generate"},{"shape":"lyrics.generate"}]}`),
+	}).Error; err != nil {
+		t.Fatalf("建音乐契约失败: %v", err)
+	}
+	musicCh := model.Channel{Name: "音乐渠道", AdapterID: "spec:relay-music", MultiKeyMode: "random", Status: 1, AutoBan: true}
+	if err := gdb.Create(&musicCh).Error; err != nil {
+		t.Fatalf("建音乐渠道失败: %v", err)
+	}
+	if err := gdb.Create(&model.ModelBinding{
+		ModelID: "m-music", ChannelID: musicCh.ID, UpstreamModel: "m-music", Enabled: true,
+	}).Error; err != nil {
+		t.Fatalf("建音乐绑定失败: %v", err)
+	}
+	musicSpec := `{"endpoints":{
+		"audio/music/generations":{"path":"/v1/music/submit","extract":{"task_id":"$.task_id"},"async":{"mode":"task","poll":"audio/music/generations@poll"}},
+		"audio/music/generations@poll":{"path":"/v1/music/result/{task_id}","extract":{"status":"$.status","result_urls":{"path":"$.clips[*].audio_url"}},"status_map":{"succeeded":["DONE"],"failed":["FAILED"]}}
+	}}`
+	parsed, err := specdsl.Decode([]byte(musicSpec))
+	if err != nil {
+		t.Fatalf("解析音乐规格失败: %v", err)
+	}
+	missing, err := missingEndpoints(context.Background(), gdb, "relay-music", parsed)
+	if err != nil {
+		t.Fatalf("missingEndpoints 失败: %v", err)
+	}
+	if len(missing) != 0 {
+		t.Fatalf("audio/lyrics 规格不支持，不应误报缺失端点: %v", missing)
 	}
 }
 

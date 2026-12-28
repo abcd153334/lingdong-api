@@ -245,7 +245,7 @@ func UpdateAdminChannel(c *gin.Context) {
 	response.OK(c, gin.H{"item": item})
 }
 
-// DeleteAdminChannel 处理 DELETE /api/admin/channels/{id}（仍被绑定时拒绝）。
+// DeleteAdminChannel 处理 DELETE /api/admin/channels/{id}（级联解绑并自动停用失去最后可用绑定的模型）。
 func DeleteAdminChannel(c *gin.Context) {
 	id, ok := channelID(c)
 	if !ok {
@@ -254,14 +254,20 @@ func DeleteAdminChannel(c *gin.Context) {
 	// 先取受影响的模型，再删除渠道：删除后 GORM 默认作用域查不到这条渠道，
 	// 无法再按 channel_id 反查绑定。
 	affected, _ := contractderive.ModelsByChannel(db.DB, id)
-	if err := channel.Delete(id); err != nil {
+	res, err := channel.Delete(id)
+	if err != nil {
 		respondChannelErr(c, err)
 		return
 	}
 	contractderive.RebuildModels(db.DB, affected, "channel.delete")
-	audit.RecordOrWarn(db.DB, c.GetUint64("user_id"), audit.ActionChannelDelete, "channel", strconv.FormatUint(id, 10), nil)
+	audit.RecordOrWarn(db.DB, c.GetUint64("user_id"), audit.ActionChannelDelete, "channel", strconv.FormatUint(id, 10),
+		gin.H{"unbound_models": res.UnboundModels, "disabled_models": res.DisabledModels})
 	afterChange(c.Request.Context(), "channel.delete")
-	response.OK(c, nil)
+	response.OK(c, gin.H{
+		"deleted":         id,
+		"unbound_models":  res.UnboundModels,
+		"disabled_models": res.DisabledModels,
+	})
 }
 
 // SetChannelStatus 处理 PUT /api/admin/channel/status（手动启停）。
@@ -429,8 +435,6 @@ func respondChannelErr(c *gin.Context, err error) {
 		response.FailDef(c, errs.InvalidParam.WithMessage(err.Error()))
 	case errors.Is(err, channel.ErrIconInvalid):
 		response.FailDef(c, errs.IconInvalid)
-	case errors.Is(err, channel.ErrBound):
-		response.FailDef(c, errs.ChannelBound)
 	case errors.Is(err, channel.ErrNoAdapter):
 		response.FailDef(c, errs.AdapterUnavailable)
 	default:

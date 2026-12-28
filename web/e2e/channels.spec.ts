@@ -301,7 +301,14 @@ async function stubAdmin(page: Page, opts: StubOptions = {}): Promise<string[]> 
         return route.fulfill({ json: envelope({ item: CHANNELS[0] }) });
       }
       if (/^\/api\/admin\/channels\/\d+$/.test(pathname) && method === "DELETE") {
-        return route.fulfill({ json: envelope(null) });
+        const id = Number(pathname.split("/").pop());
+        return route.fulfill({
+          json: envelope({
+            deleted: id,
+            unbound_models: id === 1 ? 1 : 0,
+            disabled_models: id === 1 ? ["gpt-4o"] : [],
+          }),
+        });
       }
       if (pathname === "/api/admin/channel/test") {
         const result = opts.testOk === false
@@ -424,15 +431,29 @@ test.describe("S4 渠道与适配器 · 管理台", () => {
     expect(body.website).toBe("");
   });
 
-  test("删除有绑定模型的渠道被前置拦截", async ({ page }) => {
+  test("删除有绑定模型的渠道：确认后级联解绑并提示自动停用", async ({ page }) => {
     await seedAuth(page, { role: 0 });
     const calls = await stubAdmin(page);
 
     await openChannel(page, "OpenAI 官方");
     await page.getByRole("button", { name: "删除渠道" }).click();
 
-    await expect(page.getByText(/仍绑定 1 个模型/)).toBeVisible();
+    const dialog = page.getByRole("dialog", { name: "删除渠道" });
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toContainText("1 条模型绑定");
+    await expect(dialog).toContainText("自动停用");
+    await expect(dialog).toContainText("在途任务可能失败");
+    await dialog.getByRole("button", { name: "取消" }).click();
+    await expect(dialog).toHaveCount(0);
     expect(calls).not.toContain("DELETE /api/admin/channels/1");
+
+    await page.getByRole("button", { name: "删除渠道" }).click();
+    await page
+      .getByRole("dialog", { name: "删除渠道" })
+      .getByRole("button", { name: "删除", exact: true })
+      .click();
+    await expect(page.getByText(/1 个模型因失去最后可用绑定已自动停用：gpt-4o/)).toBeVisible();
+    expect(calls).toContain("DELETE /api/admin/channels/1");
   });
 
   test("新建渠道：填写密钥池走 POST 并提示已创建", async ({ page }) => {

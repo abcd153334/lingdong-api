@@ -164,7 +164,6 @@ func TestReclaimDeliveredChargesFrozen(t *testing.T) {
 
 // 无任务且无上游证据：**默认**就全额退（上游一定没被调用，按冻结额收是纯多收）。
 func TestReclaimNoEvidenceRefundsByDefault(t *testing.T) {
-	t.Setenv("LD_RECLAIM_NO_EVIDENCE", "")
 	gdb := workerTestDB(t)
 	u, usage := seedReclaim(t, gdb, 1000, 100)
 
@@ -180,24 +179,6 @@ func TestReclaimNoEvidenceRefundsByDefault(t *testing.T) {
 	}
 	if u2 := readUser(t, gdb, u.ID); u2.Balance != 10000 || u2.Frozen != 0 {
 		t.Fatalf("退款金额不符：balance=%d frozen=%d", u2.Balance, u2.Frozen)
-	}
-}
-
-// 无任务且无上游证据：显式置 charge 时退回历史口径（观察期 / 对账口径不一致时用）。
-func TestReclaimNoEvidenceChargesWhenOptedOut(t *testing.T) {
-	t.Setenv("LD_RECLAIM_NO_EVIDENCE", "charge")
-	gdb := workerTestDB(t)
-	u, usage := seedReclaim(t, gdb, 1000, 100)
-
-	if err := NewUsageReclaimJob().Run(context.Background()); err != nil {
-		t.Fatalf("回收失败: %v", err)
-	}
-	got := readUsage(t, gdb, usage.ID)
-	if got.Status != model.UsageStatusSettled || got.Charge != 1000 {
-		t.Fatalf("退出口径应按冻结额补结：status=%s charge=%d", got.Status, got.Charge)
-	}
-	if u2 := readUser(t, gdb, u.ID); u2.Frozen != 0 {
-		t.Fatalf("冻结未释放：frozen=%d", u2.Frozen)
 	}
 }
 

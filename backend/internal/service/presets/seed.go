@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"lingdong-api/internal/conf"
 	"lingdong-api/internal/model"
 	"lingdong-api/internal/modelcontract"
 	"lingdong-api/internal/pkg/logger"
@@ -21,9 +20,6 @@ import (
 )
 
 func Seed(gdb *gorm.DB) error {
-	if !conf.EnvConfig().BuiltinPresets {
-		return nil
-	}
 	groups := presetGroups()
 	// 先校验声明再写库：拼错一个 vendor / 计价方式，应该在启动时报出组名，
 	// 而不是写了一半才被 modelcfg 拒掉（那时已留下部分行）。

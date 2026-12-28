@@ -48,8 +48,6 @@ sed -e 's|__UPSTREAM__|http://127.0.0.1:8088|g' \
 ```bash
 curl -sSI https://<域名> | head -1                    # 200 或 301
 curl -sS  https://<域名>/api/health                   # 200
-curl -sS  -H "X-Diag-Token: <token>" \
-  "https://<域名>/api/diag/hold?seconds=90"           # 90 秒不被掐断
 ```
 
 浏览器再走一遍：登录 → 建 KEY → `GET /v1/models`。

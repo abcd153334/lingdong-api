@@ -107,10 +107,10 @@ else
     echo "当前编排没有本地 postgres 容器：内置模式请先 bash deploy/ld.sh up；外部模式请设 DEPENDENCY_MODE=external" >&2
     exit 1
   }
-  pg_user="$(read_env POSTGRES_USER lingdong)"
+  pg_user="lingdong"
   pg_pass="$(read_env POSTGRES_PASSWORD '')"
-  pg_db="$(read_env POSTGRES_DB lingdong)"
-  pg_port="$(read_env PG_HOST_PORT 55432)"
+  pg_db="lingdong"
+  pg_port="55432"
   [ -n "$pg_pass" ] || { echo "deploy/.env 缺 POSTGRES_PASSWORD" >&2; exit 1; }
   dsn="postgres://$pg_user:$pg_pass@127.0.0.1:$pg_port/$pg_db?sslmode=disable"
 fi
@@ -147,7 +147,6 @@ cat > "$CONF" <<EOF
 # 更新执行器配置（由 install.sh 生成；改完 systemctl restart lingdong-updater）
 # 含数据库口令 → 权限 600，只给 root 读。
 APP_ENV=$app_env
-LOG_LEVEL=info
 DATABASE_URL=$dsn
 LD_BACKEND_ADDR=127.0.0.1:$app_port
 EOF

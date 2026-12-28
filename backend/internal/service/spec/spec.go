@@ -21,6 +21,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"lingdong-api/internal/apidoc"
 	"lingdong-api/internal/db"
 	"lingdong-api/internal/model"
 	"lingdong-api/internal/pkg/logger"
@@ -409,12 +410,11 @@ func referencing(ctx context.Context, gdb *gorm.DB, slug, base string) ([]Impact
 		ids = append(ids, c.ID)
 	}
 	var rows []struct {
-		ID        string
-		Name      string
-		Endpoints string
+		ID   string
+		Name string
 	}
 	if err := gdb.WithContext(ctx).Raw(`
-		SELECT DISTINCT m.id AS id, COALESCE(m.display_name, m.id) AS name, m.endpoints::text AS endpoints
+		SELECT DISTINCT m.id AS id, COALESCE(m.display_name, m.id) AS name
 		FROM model_bindings mb
 		JOIN models m ON m.id = mb.model_id
 		WHERE mb.channel_id IN ? AND mb.deleted_at IS NULL AND m.deleted_at IS NULL
@@ -425,6 +425,10 @@ func referencing(ctx context.Context, gdb *gorm.DB, slug, base string) ([]Impact
 	for _, r := range rows {
 		modelIDs = append(modelIDs, r.ID)
 	}
+	factsByModel, err := contract.FactsByModels(gdb.WithContext(ctx), modelIDs)
+	if err != nil {
+		return nil, nil, err
+	}
 	// 图标统一走 iconindex：渠道与模型两种情况都在同一个快照里，
 	// 回落规则（模型 → 供应商）不必在这里再实现一遍。
 	icons := iconindex.Resolve(ctx, modelIDs, ids)
@@ -433,9 +437,13 @@ func referencing(ctx context.Context, gdb *gorm.DB, slug, base string) ([]Impact
 	}
 	models := make([]ImpactModel, 0, len(rows))
 	for _, r := range rows {
+		endpoints := make([]string, 0, 2)
+		if facts, ok := factsByModel[r.ID]; ok {
+			endpoints = contract.OperationEndpointsFromStrings(facts.Operations)
+		}
 		models = append(models, ImpactModel{
 			ID: r.ID, Name: r.Name, IconURL: iconref.URL(base, icons.Model(r.ID)),
-			Endpoints: decodeEndpoints(r.Endpoints),
+			Endpoints: endpoints,
 		})
 	}
 	return chans, models, nil
@@ -461,6 +469,12 @@ func missingEndpoints(ctx context.Context, gdb *gorm.DB, slug string, s *specdsl
 	seen := map[string]bool{}
 	for _, m := range models {
 		for _, e := range m.Endpoints {
+			// 只比较规格可声明的端点：契约里可能有 audio/lyrics 等规格不支持的
+			// 端点（只能内置适配器承接），否则编辑音乐/视频规格会被误报阻断。
+			fact, ok := apidoc.SpecEndpointByKey(e)
+			if !ok || !fact.SpecSupported {
+				continue
+			}
 			if have[e] || seen[e] {
 				continue
 			}
@@ -470,15 +484,6 @@ func missingEndpoints(ctx context.Context, gdb *gorm.DB, slug string, s *specdsl
 	}
 	sort.Strings(missing)
 	return missing, nil
-}
-
-// decodeEndpoints 解析 models.endpoints 的 JSON 数组（脏值返回空，不报错）。
-func decodeEndpoints(raw string) []string {
-	var out []string
-	if err := json.Unmarshal([]byte(raw), &out); err != nil || out == nil {
-		return []string{}
-	}
-	return out
 }
 
 // SetStatus 启用/停用规格。

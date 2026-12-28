@@ -370,18 +370,16 @@ const (
 	// CodeModelConflict 是模型乐观锁冲突（面板整组保存 / 表单并发编辑）。
 	// 与 channel_conflict 分开：前端要按 code 决定"重新拉哪份数据"（模型 vs 渠道）。
 	// 此前 ErrVersionConflict 被映射成 400 invalid_param，前端注释里"会 409"是在说谎。
-	CodeModelConflict  = "model_conflict"   // 模型已被他人修改，请刷新后重试
-	CodeModelProtected = "model_protected"  // 模型被绑定/默认引用，禁止删除
-	CodeVendorProtect  = "vendor_protected" // 内置供应商分组不可删除
-	CodeVendorInUse    = "vendor_in_use"    // 供应商分组下仍有模型，禁止删除
-	CodeVendorExists   = "vendor_exists"    // 供应商分组名重复
+	CodeModelConflict = "model_conflict"   // 模型已被他人修改，请刷新后重试
+	CodeVendorProtect = "vendor_protected" // 内置供应商分组不可删除
+	CodeVendorInUse   = "vendor_in_use"    // 供应商分组下仍有模型，禁止删除
+	CodeVendorExists  = "vendor_exists"    // 供应商分组名重复
 	// CodeIconInvalid 是模型/渠道/供应商三处共用的图标取值错误。
 	// 单独给码（而不是复用 invalid_param）是因为处置动作不同：图标错了要重选或重新上传，
 	// 价格/名称错了是改字段。
 	CodeIconInvalid = "icon_invalid"
 
 	// 渠道与适配器域（S4）
-	CodeChannelBound       = "channel_bound"       // 渠道仍被模型绑定，禁止删除
 	CodeAdapterUnavailable = "adapter_unavailable" // 适配器未注册/不可用
 
 	// L2 规格域（adapter_specs）
@@ -744,14 +742,12 @@ var (
 	ModelExists      = Def{CodeModelExists, 409, "模型 ID 已存在"}
 	// ModelConflict 与 ChannelConflict 同构：都是"别人先改了，刷新后重做"。
 	// 409 而非 400：请求本身合法，只是对象版本已过期（乐观锁语义）。
-	ModelConflict  = Def{CodeModelConflict, 409, "模型已被他人修改，请刷新后重试"}
-	ModelProtected = Def{CodeModelProtected, 400, "该模型被渠道绑定或作为类型默认模型引用，请先解除引用"}
-	VendorProtect  = Def{CodeVendorProtect, 400, "内置供应商分组不可删除"}
-	VendorInUse    = Def{CodeVendorInUse, 400, "该分组下仍有模型，请先迁移后再删除"}
-	VendorExists   = Def{CodeVendorExists, 409, "供应商分组名已存在"}
-	IconInvalid    = Def{CodeIconInvalid, 400, "图标不合法，请从内置图标中选择或重新上传"}
+	ModelConflict = Def{CodeModelConflict, 409, "模型已被他人修改，请刷新后重试"}
+	VendorProtect = Def{CodeVendorProtect, 400, "内置供应商分组不可删除"}
+	VendorInUse   = Def{CodeVendorInUse, 400, "该分组下仍有模型，请先迁移后再删除"}
+	VendorExists  = Def{CodeVendorExists, 409, "供应商分组名已存在"}
+	IconInvalid   = Def{CodeIconInvalid, 400, "图标不合法，请从内置图标中选择或重新上传"}
 
-	ChannelBound       = Def{CodeChannelBound, 400, "该渠道仍绑定模型，请先解除绑定后再删除"}
 	AdapterUnavailable = Def{CodeAdapterUnavailable, 503, "适配器不可用"}
 
 	// 规格（L2）：exists/in_use/conflict 都是 409 ——
@@ -1101,11 +1097,10 @@ var registry = map[string]Def{
 	SunoRateLimited.Code:    SunoRateLimited,
 	SunoServerError.Code:    SunoServerError,
 	KeyRotateBusy.Code:      KeyRotateBusy, KeyRotateBlocked.Code: KeyRotateBlocked,
-	ModelExists.Code: ModelExists, ModelConflict.Code: ModelConflict, ModelProtected.Code: ModelProtected,
+	ModelExists.Code: ModelExists, ModelConflict.Code: ModelConflict,
 	VendorProtect.Code: VendorProtect, VendorInUse.Code: VendorInUse, VendorExists.Code: VendorExists,
 	IconInvalid.Code: IconInvalid,
 
-	ChannelBound.Code:       ChannelBound,
 	AdapterUnavailable.Code: AdapterUnavailable,
 
 	AdapterSpecExists.Code: AdapterSpecExists, AdapterSpecInUse.Code: AdapterSpecInUse,

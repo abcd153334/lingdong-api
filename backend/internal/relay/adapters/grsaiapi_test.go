@@ -1180,14 +1180,8 @@ func TestGrsaiSyncImageWaitBudget(t *testing.T) {
 	if grsaiSyncImageDefaultWait < 600*time.Second {
 		t.Fatalf("默认等待上限 %v 覆盖不了单张 540s 的实测耗时", grsaiSyncImageDefaultWait)
 	}
-	// 环境变量只夹上限：写成一天不能原样生效（会把连接与冻结额度占满）。
-	t.Setenv("LD_GRSAI_SYNC_IMAGE_WAIT_SEC", "86400")
-	if got := grsaiSyncImageWait(); got != grsaiSyncImageMaxWait {
-		t.Fatalf("超出上限应夹到 %v，实际 %v", grsaiSyncImageMaxWait, got)
-	}
-	t.Setenv("LD_GRSAI_SYNC_IMAGE_WAIT_SEC", "0")
 	if got := grsaiSyncImageWait(); got != grsaiSyncImageDefaultWait {
-		t.Fatalf("非法值应回落默认，实际 %v", got)
+		t.Fatalf("等待上限应固定为 %v，实际 %v", grsaiSyncImageDefaultWait, got)
 	}
 }
 

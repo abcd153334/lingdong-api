@@ -143,6 +143,30 @@ func TestSkillSpecDSLLimitsMatchCode(t *testing.T) {
 //
 // 背景：/v1/audio/speech 已支持 JSON/multipart 与 reference_audio，但知识包是静态资产；
 // 如果只改运行时代码，助手仍会按旧认知把参考音频当 voice，或不知道平台支持 multipart。
+func TestSkillBridgeBudgetAndEndpointFacts(t *testing.T) {
+	var all strings.Builder
+	for _, d := range skillDocs {
+		out, _, _, ok := ReadSkill(d.ID, 0, 1<<20)
+		if !ok {
+			t.Fatalf("知识包 %s 读不出来", d.ID)
+		}
+		all.WriteString(out)
+		all.WriteString("\n")
+	}
+	text := all.String()
+	for _, kw := range []string{"timeout_secs", "等待预算", "调用端/", "spec_supported"} {
+		if !strings.Contains(text, kw) {
+			t.Fatalf("知识包缺少 bridge/端点约束关键词 %q", kw)
+		}
+	}
+	if strings.Contains(skillBody(t, "24-async-task"), "audio/lyrics | music | 多米、规格声明") {
+		t.Fatal("24-async-task 仍把规格不支持的 audio/lyrics 教成规格声明")
+	}
+	if strings.Contains(skillBody(t, "32-spec-bridge"), "timeout_secs:120") {
+		t.Fatal("32-spec-bridge 不应把长任务示例改成默认 120（示例保留 600 并说明按 SLA）")
+	}
+}
+
 func TestSkillTtsReferenceAudioFacts(t *testing.T) {
 	var all strings.Builder
 	for _, d := range skillDocs {

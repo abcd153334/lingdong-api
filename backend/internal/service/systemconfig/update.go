@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -161,14 +162,10 @@ func Update(ctx context.Context, gdb *gorm.DB, adminID uint64, values map[string
 	}
 	sort.Strings(changed)
 
-	// ⑥ 热更新：SetMany 在同一把写锁内写完整包，随后一次性通知订阅者。
-	conf.System().SetMany(next)
-	// 记录已应用版本（从 DB 读回同版本快照），避免后续旧重载/轮询覆盖刚保存的内存。
-	_ = configsync.ReloadNow(context.Background())
-	uploadcfg.ResetCapCache()
+	// ⑥ 热更新 + 多副本同步（与模型删除清理默认配置共用同一口径）。
+	syncRuntimeMemory(next, changed)
 
-	// ⑦ 多副本同步 + 定价缓存失效（pub/sub 实时；短轮询兜底）
-	configsync.NotifySystem(changed)
+	// ⑦ 定价缓存失效（pub/sub 实时；短轮询兜底）
 	billDiff := billingSwitchDiff(next, prevPlain)
 	if billDiff != nil || anyRepriceKey(changed) {
 		pricing.InvalidatePricingCache()
@@ -186,4 +183,74 @@ func Update(ctx context.Context, gdb *gorm.DB, adminID uint64, values map[string
 		}
 	}
 	return nil
+}
+
+// syncRuntimeMemory 把已落库的配置同步到本机内存并广播给其它实例。
+//
+// Update 与模型删除后的默认配置清理共用这一条口径：SetMany 在同一把写锁内写完整包，
+// 随后从 DB 读回同版本快照记录已应用版本（避免旧重载/轮询覆盖刚保存的内存），
+// 复位能力缓存并一次性通知订阅者。
+func syncRuntimeMemory(values map[string]json.RawMessage, changed []string) {
+	conf.System().SetMany(values)
+	_ = configsync.ReloadNow(context.Background())
+	uploadcfg.ResetCapCache()
+	configsync.NotifySystem(changed)
+}
+
+// RemoveModelFromModalityDefaultsTx 从 system_config.modality_defaults 中移除指向 modelID 的条目。
+//
+// 事务内 FOR UPDATE 锁该行：与 Update 的整表 FOR UPDATE 串行，避免并发保存配置时
+// 把已删除模型写回默认配置。返回清理后的原始 JSON（无变化返回 nil）与被清理的模态列表。
+func RemoveModelFromModalityDefaultsTx(tx *gorm.DB, modelID string) (json.RawMessage, []string, error) {
+	modelID = strings.TrimSpace(modelID)
+	if modelID == "" {
+		return nil, nil, nil
+	}
+	var row model.SystemConfig
+	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+		Where("key = ?", "modality_defaults").Limit(1).Find(&row).Error; err != nil {
+		return nil, nil, err
+	}
+	if row.Key == "" {
+		return nil, nil, nil
+	}
+	var defaults map[string]string
+	if err := json.Unmarshal(row.Value, &defaults); err != nil {
+		return nil, nil, err
+	}
+	removed := make([]string, 0, 1)
+	for modality, id := range defaults {
+		if strings.TrimSpace(id) == modelID {
+			delete(defaults, modality)
+			removed = append(removed, modality)
+		}
+	}
+	if len(removed) == 0 {
+		return nil, nil, nil
+	}
+	sort.Strings(removed)
+	raw, err := json.Marshal(defaults)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := tx.Exec(
+		"UPDATE system_config SET value = ?, updated_at = clock_timestamp() WHERE key = ?",
+		raw, "modality_defaults",
+	).Error; err != nil {
+		return nil, nil, err
+	}
+	return json.RawMessage(raw), removed, nil
+}
+
+// PublishModalityDefaults 把清理后的 modality_defaults 写入本机内存并广播其它实例。
+//
+// 调用方需在事务提交后调用；定价/契约缓存失效由调用方随后统一触发。
+func PublishModalityDefaults(raw json.RawMessage) {
+	if len(raw) == 0 {
+		return
+	}
+	syncRuntimeMemory(
+		map[string]json.RawMessage{"modality_defaults": raw},
+		[]string{"modality_defaults"},
+	)
 }

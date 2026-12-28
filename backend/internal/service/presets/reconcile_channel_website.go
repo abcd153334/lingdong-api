@@ -7,7 +7,6 @@ import (
 	"go.uber.org/zap"
 	"gorm.io/gorm"
 
-	"lingdong-api/internal/conf"
 	"lingdong-api/internal/model"
 	"lingdong-api/internal/pkg/logger"
 )
@@ -34,12 +33,6 @@ func SyncBuiltinChannelWebsites(gdb *gorm.DB) error {
 	if n > 0 {
 		return nil
 	}
-	if !conf.EnvConfig().BuiltinPresets {
-		return gdb.Create(&model.DataMigration{
-			Name: channelWebsiteMarker, AppliedAt: time.Now().UTC(),
-		}).Error
-	}
-
 	return gdb.Transaction(func(tx *gorm.DB) error {
 		updated := int64(0)
 		for _, g := range presetGroups() {

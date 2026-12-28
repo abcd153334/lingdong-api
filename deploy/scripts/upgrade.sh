@@ -87,7 +87,7 @@ require_docker
 
 # 镜像与源码/编排是两套东西：upgrade 只切**镜像**，而 compose、.env.example 随 tag 变。
 # 只切镜像的结果是"跑着 v2.3.1、编排还是 v2.2.14"——新版本新增的环境变量不会传进容器
-# （2026-11-28 从 v2.2.14 引导升到 v2.3.1 实测踩到：LD_BUILTIN_PRESETS 没生效，
+# （2026-11-28 从 v2.2.14 引导升到 v2.3.1 实测踩到：新版编排配置未生效，
 #  必须手工 checkout 才补上）。
 #
 # 这里**不自动 checkout**：本脚本就在这个工作区里，执行中改写自己会让 bash 读到半截语句
@@ -161,10 +161,8 @@ ensure_aux_image() {
   return 1
 }
 if printf '%s\n' "$APP_SERVICES" | grep -qx 'plugin-runner'; then
-  runner_repo="$(read_env LD_RUNNER_IMAGE '')"
-  [ -n "$runner_repo" ] || runner_repo="lingdong-plugin-runner"
-  worker_repo="$(read_env LD_CANVAS_WORKER_IMAGE '')"
-  [ -n "$worker_repo" ] || worker_repo="lingdong-canvas-worker"
+  runner_repo="$(runner_image_repo)"
+  worker_repo="$(canvas_worker_image_repo)"
   ensure_aux_image plugin-runner "$runner_repo" "$TAG_ARG" "$EXPECT_VER" \
     || die "缺少辅助服务镜像 $runner_repo:$TAG_ARG —— 暂存包不完整请重新下载；手工升级请先 tag-release.sh $TAG_ARG --pull"
   ensure_aux_image canvas-worker-agent "$worker_repo" "$TAG_ARG" "$EXPECT_VER" \

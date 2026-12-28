@@ -24,8 +24,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"os"
-	"strconv"
 	"strings"
 	"time"
 
@@ -89,21 +87,9 @@ const DefaultTTL = 24 * time.Hour
 // 避免出现一个十年有效的公开直链。
 const maxTTL = 7 * 24 * time.Hour
 
-// TTL 返回当前生效的有效期（LD_MEDIA_TTL_HOURS，默认 24 小时）。
+// TTL 返回当前生效的有效期（固定 24 小时）。
 func TTL() time.Duration {
-	raw := strings.TrimSpace(os.Getenv("LD_MEDIA_TTL_HOURS"))
-	if raw == "" {
-		return DefaultTTL
-	}
-	n, err := strconv.Atoi(raw)
-	if err != nil || n <= 0 {
-		return DefaultTTL
-	}
-	d := time.Duration(n) * time.Hour
-	if d > maxTTL {
-		return maxTTL
-	}
-	return d
+	return DefaultTTL
 }
 
 // Link 把上游直链包成本站能力 URL（base + /v1/media/{token}）。

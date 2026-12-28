@@ -198,33 +198,6 @@ func TestGzipSmartVary(t *testing.T) {
 	}
 }
 
-// TestGzipLegacyStillWorks 断言 LD_GZIP_SMART=0 的灰度回退路径仍能编译运行
-// （行为是已知有缺陷的旧实现，此处只锁「能跑」）。
-func TestGzipLegacyStillWorks(t *testing.T) {
-	t.Setenv("LD_GZIP_SMART", "0")
-	r := newGzipEngine(Gzip())
-	r.GET("/json", func(c *gin.Context) {
-		c.JSON(http.StatusOK, gin.H{"ok": true})
-	})
-	w := doGzipReq(t, r, http.MethodGet, "/json", "gzip")
-	if w.Header().Get("Content-Encoding") != "gzip" {
-		t.Fatal("旧实现对所有响应都压缩，应带 Content-Encoding")
-	}
-}
-
-// TestGzipSmartMinBytesEnv 断言 LD_GZIP_MIN_BYTES 可调，且 0 表示不限长度。
-func TestGzipSmartMinBytesEnv(t *testing.T) {
-	t.Setenv("LD_GZIP_MIN_BYTES", "0")
-	r := newGzipEngine(GzipSmart())
-	r.GET("/small", func(c *gin.Context) {
-		c.JSON(http.StatusOK, gin.H{"ok": true})
-	})
-	w := doGzipReq(t, r, http.MethodGet, "/small", "gzip")
-	if w.Header().Get("Content-Encoding") != "gzip" {
-		t.Fatal("阈值为 0 时小响应也应压缩")
-	}
-}
-
 // TestGzipSmartUnwrapForResponseController 守住中间件包装后 ResponseController 仍能设置 deadline。
 func TestGzipSmartUnwrapForResponseController(t *testing.T) {
 	gin.SetMode(gin.TestMode)

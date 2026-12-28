@@ -52,11 +52,6 @@ func main() {
 		fmt.Fprintln(os.Stderr, "缺少 DATABASE_URL：用 -dsn 指定，或确认 .env 存在")
 		os.Exit(2)
 	}
-	if !env.BuiltinPresets {
-		fmt.Fprintln(os.Stderr, "LD_BUILTIN_PRESETS 未开启：恢复出厂需要写内置预设")
-		os.Exit(2)
-	}
-
 	gdb, err := db.Init(*dsn)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "连接数据库失败:", err)

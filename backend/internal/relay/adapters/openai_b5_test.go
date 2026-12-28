@@ -178,7 +178,9 @@ func TestStreamChatIdleTimeout(t *testing.T) {
 	defer srv.Close()
 	defer close(release)
 
-	t.Setenv("LD_STREAM_IDLE_TIMEOUT", "150ms")
+	prevIdle := streamIdle
+	streamIdle = func() time.Duration { return 150 * time.Millisecond }
+	t.Cleanup(func() { streamIdle = prevIdle })
 
 	cfg := &relay.ChannelConfig{BaseURL: srv.URL, APIKey: "sk-1"}
 	var frames int

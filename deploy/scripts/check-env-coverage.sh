@@ -5,13 +5,8 @@
 #   1. 代码读取的变量，必须在 deploy/.env.example 登记 —— 否则"有这个开关"没人知道；
 #   2. .env.example 里的变量，代码必须真的读 —— 否则是幽灵变量（写了不生效）。
 #
-# 原先还有第 3 项「docs/deployment/configuration.md 与模板同步」。文档已按
-# 「公开仓只放系统代码」的铁律移出仓库，这一项随之删除（生成器 gen-env-doc.sh 同去）。
-# 保留的这两项不依赖任何文档，仍是有意义的一致性检查。
-#
-# 扫描范围刻意收窄：只认 `os.Getenv("X")` / `getenv*("X")`，且排除 _test.go。
-# 不这么做的话，任何字符串字面量都会被当变量（实测 76 个里有一半是误报），
-# 门禁一旦是噪音，下一步就是被关掉。
+# 扫描范围：识别 os.Getenv / os.LookupEnv / getenv* / envInt / envBool / pollEnv* / lookupEnv*
+# 对字面量变量名的读取，且排除 _test.go。不这么做的话，任何字符串字面量都会被当变量。
 #
 # 用法：bash deploy/scripts/check-env-coverage.sh
 
@@ -22,37 +17,25 @@ TPL="$ROOT_DIR/deploy/.env.example"
 
 [ -f "$TPL" ] || { echo "FAIL 找不到 $TPL" >&2; exit 1; }
 
-# 豁免：测试专用 / 已废弃 / 内部开关（改动这里必须写理由）
+# 豁免：仅内部/开发/测试变量（改动这里必须写理由）
 EXEMPT="
-LD_TEST_DSN              集成测试库（不进部署模板）
-LD_REQUIRE_TEST_DSN      门禁开关（缺 DSN 时必须变红）
-LD_CAPTCHA_TEST_CODE     验证码测试码（非 dev/test 会被拒绝启动）
-LD_STORAGE_GC_SELFTEST   存储 GC 自检
-JWT_SECRET               已废弃（改用服务端会话）
-BILLING_DRYRUN           计费演练开关（研发用）
-LD_CAP_ROUTING           能力路由内部开关
-LD_CATALOG_REQUIRE_BINDING 目录绑定校验内部开关
-LD_CLAUDE_MESSAGES       协议适配内部开关
-LD_DUOMI_NEW_MODELS      适配器内部开关
-LD_RECLAIM_NO_EVIDENCE   回收策略内部开关
-LD_SUBMIT_IDEMPOTENT     提交幂等内部开关
-LD_TASK_USAGE_SETTLE     任务结算内部开关
-APP_PORT                 编排层宿主端口（compose 用，Go 不读）
-POSTGRES_PASSWORD        编排层库口令（compose 用，Go 读 DATABASE_URL）
-REDIS_PASSWORD           编排层 Redis 口令（compose 用，Go 读同名变量时也用它）
-LD_BACKEND_ADDR          父进程注入的实际监听地址（执行器等健康检查用，不是部署配置）
-LD_BACKEND_PID           父进程注入的后端进程号（执行器据此停旧进程，不是部署配置）
-LD_BUILD_VERSION         进程启动时由 main.go 注入的构建号（执行器上报用，不是部署配置）
-DOCKER_CONFIG            Docker 标准客户端配置目录（执行器读取 registry 凭据，不是本系统部署配置）
-LD_DOCKER_SOCKET         仅测试：覆盖 Docker socket 路径（非部署配置）
-LD_TOOLS                 本地工具链目录（scripts/dev.ps1 定义，执行器继承同一个值）
-LD_UPDATER               仅本地开发：auto（默认，后端自动拉起执行器）/ external（由外部进程管）
-APK_MIRROR              compose 构建参数（Go 不读）
-NPM_REGISTRY            compose 构建参数（Go 不读）
-GOPROXY                compose 构建参数（Go 不读）
+LD_CAPTCHA_TEST_CODE       测试验证码（非 dev/test 会被拒绝启动）
+STORAGE_DIR                内部/本地开发存储目录（compose 固定 /app/data）
+LD_CANVAS_LOCAL_MODELS_ROOT 内部模型权重根（compose 固定 /models）
+LD_DB_MAX_OPEN             内部连接池参数（内置默认 100，外部 compose 固定 30）
+LD_DB_MAX_IDLE             内部连接池参数（内置默认 20，外部 compose 固定 10）
+LD_BACKEND_ADDR            父进程注入的实际监听地址（执行器健康检查用，不是部署配置）
+LD_BACKEND_PID             父进程注入的后端进程号（执行器据此停旧进程，不是部署配置）
+LD_BUILD_VERSION           进程启动时由 main.go 注入的构建号（执行器上报用，不是部署配置）
+DOCKER_CONFIG              Docker 标准客户端配置目录（执行器读取 registry 凭据，不是本系统部署配置）
+LD_DOCKER_SOCKET           仅测试：覆盖 Docker socket 路径（非部署配置）
+LD_TOOLS                   本地工具链目录（scripts/dev.ps1 定义，执行器继承同一个值）
+LD_UPDATER                 仅本地开发：auto（默认，后端自动拉起执行器）/ external（由外部进程管）
+LD_TEST_DSN                集成测试库（不进部署模板）
+LD_REQUIRE_TEST_DSN        门禁开关（缺 DSN 时必须变红）
 "
 
-code_vars="$(cd "$ROOT_DIR/backend" && grep -rhoE '(os\.Getenv|getenv[A-Za-z]*)\("[A-Z0-9_]+"' \
+code_vars="$(cd "$ROOT_DIR/backend" && grep -rhoE '(os\.Getenv|os\.LookupEnv|getenv[A-Za-z]*|envInt|envBool|pollEnv[A-Za-z]*|lookupEnv[A-Za-z]*)\("[A-Z0-9_]+"' \
   --include=*.go --exclude=*_test.go . | sed -E 's/.*\("//; s/"$//' | sort -u)"
 tpl_vars="$(grep -oE '^#?[[:space:]]*[A-Z][A-Z0-9_]*=' "$TPL" | sed -E 's/^#?[[:space:]]*//; s/=$//' | sort -u)"
 
@@ -75,16 +58,8 @@ fi
 
 ghost="$(comm -13 <(printf '%s\n' "$code_vars") <(printf '%s\n' "$tpl_vars") | while read -r v; do
   [ -n "$v" ] || continue
-  # compose/脚本层变量（PG/网络/依赖形态）由编排或部署脚本读取，Go 不读属正常
-  case "$v" in POSTGRES_*|LD_SUBNET|APP_PORT|LD_IMAGE|DEPENDENCY_MODE) continue ;; esac
-  # 辅助服务镜像仓库名：由 init-env/tag-release/compose 使用，Go 不读
-  case "$v" in LD_RUNNER_IMAGE|LD_CANVAS_WORKER_IMAGE) continue ;; esac
-  # 宿主回环端口：compose 用它发布 PG，install.sh 用它拼执行器的 DSN，Go 不读
-  case "$v" in PG_HOST_PORT) continue ;; esac
-  # 构建期镜像源：compose build args 用，Go 不读
-  case "$v" in APK_MIRROR|NPM_REGISTRY|GOPROXY) continue ;; esac
-  # 通过常量间接读取的变量
-  case "$v" in LD_DB_MAX_OPEN|LD_DB_MAX_IDLE) continue ;; esac
+  # 编排/脚本层变量：compose 与部署脚本读取，Go 不读属正常
+  case "$v" in POSTGRES_PASSWORD|APP_PORT|LD_IMAGE|DEPENDENCY_MODE) continue ;; esac
   echo "$v"
 done)"
 

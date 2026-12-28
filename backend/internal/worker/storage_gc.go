@@ -3,7 +3,6 @@ package worker
 import (
 	"context"
 	"fmt"
-	"os"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -21,9 +20,8 @@ const storageGCInterval = 24 * time.Hour
 
 // StorageGCJob 做「桶里有、库里没有」的对象对账。
 //
-// 默认 enforce（受管前缀白名单 + 严格 key 形状 + 48h 最小年龄 + 台账存在性四道闸）：
+// 固定 enforce（受管前缀白名单 + 严格 key 形状 + 48h 最小年龄 + 台账存在性四道闸）：
 // 删除失败/进程崩溃留下的对象必须能被自动收敛，否则会永久占用存储。
-// 需要只观察不删除时设 LD_STORAGE_GC=dry，需要完全关闭时设 LD_STORAGE_GC=off。
 type StorageGCJob struct {
 	last atomic.Int64
 	// next 记录下一轮从哪个前缀开始（轮转），避免单前缀孤儿超批量时后续前缀长期饿死。
@@ -39,38 +37,24 @@ func (*StorageGCJob) Name() string { return "storage_gc" }
 // Interval 返回节拍。
 func (*StorageGCJob) Interval() time.Duration { return storageGCInterval }
 
-// Run 执行一轮对账。
-//
-// 环境变量（唯一开关来源）：
-//   - LD_STORAGE_GC=enforce|dry|off（未设置 = enforce）
-//   - LD_STORAGE_GC_SELFTEST=1（额外扫描 _selftest/ 前缀，供真机验证兜底清理）
+// Run 执行一轮对账（固定 enforce 模式）。
 func (j *StorageGCJob) Run(ctx context.Context) error {
 	ref, err := storage.ActiveRef()
 	if err != nil {
 		return err
 	}
 	localMode := ref.Bucket == "" && ref.Backend == "none"
-	mode := strings.ToLower(strings.TrimSpace(os.Getenv("LD_STORAGE_GC")))
-	if mode == "off" {
-		return nil
-	}
-	if mode == "" {
-		mode = "enforce"
-	}
 	if !localMode && ref.Bucket == "" {
 		return nil
 	}
 	prefixes := []string{"files/", "artifacts/", "icons/", "longterm/", "works/", "works-upload/", "app-default/", "blobs/"}
-	if os.Getenv("LD_STORAGE_GC_SELFTEST") == "1" {
-		prefixes = append(prefixes, "_selftest/")
-	}
 	prefixes = j.rotatedPrefixes(prefixes)
 	rep, err := storage.RunStorageGC(ctx, storage.GCOptions{
 		Buckets:  []storage.Ref{ref},
 		Prefixes: prefixes,
 		MinAge:   48 * time.Hour,
 		Limit:    200,
-		DryRun:   mode != "enforce",
+		DryRun:   false,
 		Exists:   tableKeysExist,
 	})
 	deleted := 0

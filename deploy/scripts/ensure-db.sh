@@ -6,8 +6,8 @@
 # 「换目录重新解压 / 删过 .env 后重跑」会得到与卷不一致的口令，postgres 依然 healthy，
 # 后端却以 SQLSTATE 28P01 无限重启，部署脚本只表现为卡在"探测地址"。
 #
-# 关键：对账口径必须与编排一致 —— 内置编排里显式 DATABASE_URL 会覆盖 POSTGRES_*。
-# 只按 POSTGRES_* 修，可能修的是另一个用户/口令，后端仍然 28P01。
+# 关键：对账口径必须与编排一致 —— 内置编排里显式 DATABASE_URL 会覆盖默认派生的连接串。
+# 只按 POSTGRES_PASSWORD 修，可能修的是另一个用户/口令，后端仍然 28P01。
 #
 # 处置：先用 TCP 认证一次；不一致时借容器内本地 socket（initdb 默认 auth-local=trust）
 # 把角色口令对齐到后端实际使用的值。数据不动，只改口令。
@@ -23,7 +23,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib/compose.sh"
 
 # 与编排同口径解析"后端实际会用的凭据"：
 #   1) deploy/.env 显式 DATABASE_URL 优先（compose 里是 ${DATABASE_URL:-...}）；
-#   2) 否则按 POSTGRES_* 派生。
+#   2) 否则按固定用户/库名 lingdong 与 POSTGRES_PASSWORD 派生。
 dsn="$(read_env DATABASE_URL '')"
 from_dsn=0
 if [ -n "$dsn" ]; then
@@ -50,14 +50,14 @@ if [ -n "$dsn" ]; then
     postgres|127.0.0.1|localhost) ;;
     *)
       die "内置模式下 DATABASE_URL 指向 $host，但内置库只在 compose 的 postgres 服务里。
-要连外部库请改 DEPENDENCY_MODE=external；否则注释掉 DATABASE_URL，让它按 POSTGRES_* 派生"
+要连外部库请改 DEPENDENCY_MODE=external；否则注释掉 DATABASE_URL，让它按 POSTGRES_PASSWORD 派生"
       ;;
   esac
   # 容器内回环访问自己（不改其余部分：口令编码、sslmode 等保持原样）
   local_dsn="$(printf '%s' "$dsn" | sed -E 's#@(postgres|localhost)([:/])#@127.0.0.1\2#')"
 else
-  user="$(read_env POSTGRES_USER 'lingdong')"
-  db="$(read_env POSTGRES_DB 'lingdong')"
+  user="lingdong"
+  db="lingdong"
   pw_raw="$(read_env POSTGRES_PASSWORD '')"
   [ -n "$pw_raw" ] || die "POSTGRES_PASSWORD 为空 —— 先在 deploy/.env 配置内置库口令"
   local_dsn="postgres://${user}:${pw_raw}@127.0.0.1:5432/${db}?sslmode=disable"

@@ -8,6 +8,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"lingdong-api/internal/db"
 	"lingdong-api/internal/model"
@@ -15,12 +16,12 @@ import (
 	"lingdong-api/internal/pkg/logger"
 	"lingdong-api/internal/pkg/response"
 	"lingdong-api/internal/service/audit"
-	"lingdong-api/internal/service/contract"
 	"lingdong-api/internal/service/contractderive"
 	"lingdong-api/internal/service/iconref"
 	"lingdong-api/internal/service/lifecycle"
 	"lingdong-api/internal/service/modelcfg"
 	"lingdong-api/internal/service/pricing"
+	"lingdong-api/internal/service/systemconfig"
 )
 
 // rebuildContract 在商业事实/绑定变化后立即重编译契约。
@@ -203,41 +204,61 @@ func ToggleAdminModel(c *gin.Context) {
 	response.OK(c, gin.H{"enabled": *req.Enabled})
 }
 
-// DeleteAdminModel 处理 DELETE /api/admin/models/{id}（绑定/默认引用保护）。
+// DeleteAdminModel 处理 DELETE /api/admin/models/{id}（单事务级联删除）。
+//
+// 不再要求先停用/解绑：同一事务内锁定模型、清理 modality_defaults 中的显式默认引用、
+// 软删模型并硬删绑定/契约/能力配置。历史 tasks/usages/call_io 以模型 ID 字符串留存，不清理。
 func DeleteAdminModel(c *gin.Context) {
-	m, ok := requireModel(c, c.Param("id"))
+	id := c.Param("id")
+	m, ok := requireModel(c, id)
 	if !ok {
 		return
 	}
-	// E6：计数必须**含停用绑定**。原实现只数 enabled=true，于是「绑定全停用」的模型
-	// 可以通过删除校验，删完后 model_bindings 里留下指向不存在模型的孤儿行。
-	var bindings int64
-	if err := db.DB.Model(&model.ModelBinding{}).Where("model_id = ?", m.ID).Count(&bindings).Error; err != nil {
-		response.FailDef(c, errs.Internal)
-		return
-	}
-	if bindings > 0 {
-		response.FailDef(c, errs.ModelProtected)
-		return
-	}
-	// E4：默认模型判定改用定价快照的派生结果（与网关/门户展示同一份口径）。
-	if pricing.IsModalityDefault(m.ID) {
-		response.FailDef(c, errs.ModelProtected)
-		return
-	}
+	var (
+		unbound     int64
+		defaultsRaw json.RawMessage
+		cleared     []string
+	)
 	if err := db.DB.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("model_id = ?", m.ID).Delete(&model.ModelContract{}).Error; err != nil {
+		var locked model.Model
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("id = ?", m.ID).First(&locked).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return modelcfg.ErrNotFound
+			}
 			return err
 		}
-		return tx.Where("id = ?", m.ID).Delete(&model.Model{}).Error
+		if err := tx.Model(&model.ModelBinding{}).Where("model_id = ?", m.ID).Count(&unbound).Error; err != nil {
+			return err
+		}
+		raw, removed, err := systemconfig.RemoveModelFromModalityDefaultsTx(tx, m.ID)
+		if err != nil {
+			return err
+		}
+		defaultsRaw, cleared = raw, removed
+		return modelcfg.DeleteTx(tx, m.ID)
 	}); err != nil {
+		if errors.Is(err, modelcfg.ErrNotFound) {
+			response.FailDef(c, errs.ModelNotFound)
+			return
+		}
 		response.FailDef(c, errs.Internal)
 		return
 	}
-	contract.Invalidate()
-	audit.RecordOrWarn(db.DB, c.GetUint64("user_id"), "model.delete", "model", m.ID, nil)
-	reconcileDocs("model.delete", m.ID)
-	response.OK(c, nil)
+	if len(defaultsRaw) > 0 {
+		systemconfig.PublishModalityDefaults(defaultsRaw)
+	}
+	lifecycle.AfterChange()
+	if cleared == nil {
+		cleared = []string{}
+	}
+	audit.RecordOrWarn(db.DB, c.GetUint64("user_id"), "model.delete", "model", m.ID, gin.H{
+		"vendor":           m.Vendor,
+		"modality":         m.Modality,
+		"unbound":          unbound,
+		"cleared_defaults": cleared,
+	})
+	response.OK(c, gin.H{"deleted": m.ID, "unbound": unbound, "cleared_defaults": cleared})
 }
 
 // reconcileDocs 是模型/绑定侧的统一后置入口（与渠道侧同一个管线）。

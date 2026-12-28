@@ -19,6 +19,15 @@ import (
 // capacityInterval 是容量统计节拍（每小时：磁盘水位的变化以小时计，更密只是徒增日志）。
 const capacityInterval = time.Hour
 
+// 磁盘水位告警阈值（固定值）。
+const (
+	// CapacityWarnPercent 是已用百分比阈值。
+	CapacityWarnPercent = 85
+	// CapacityWarnMinFreeGB 是剩余空间绝对下限（GB）：
+	// 大容量盘按百分比永远告不了警（500G 盘留 10% 还有 50G），小盘按百分比又会太晚。
+	CapacityWarnMinFreeGB = 5
+)
+
 // CapacitySnapshot 是一次容量体检的结果（同时供指标、日志与管理台读取）。
 type CapacitySnapshot struct {
 	// Files / Bytes 是 files 表登记的产物规模（任务产物 + 上传件）。
@@ -100,11 +109,11 @@ func (*CapacityJob) Run(ctx context.Context) error {
 
 // CollectCapacity 采集一次容量快照（导出给单测与管理台按需采集）。
 func CollectCapacity(ctx context.Context, now time.Time) CapacitySnapshot {
-	return collectCapacityWith(ctx, now, conf.EnvConfig())
+	return collectCapacityWith(ctx, now, conf.EnvConfig().StorageDir, CapacityWarnPercent, CapacityWarnMinFreeGB)
 }
 
-// collectCapacityWith 是带显式配置的实体（单测用固定阈值，不改全局 env）。
-func collectCapacityWith(ctx context.Context, now time.Time, cfg conf.Env) CapacitySnapshot {
+// collectCapacityWith 是带显式参数的实体（单测用固定阈值，不改全局配置）。
+func collectCapacityWith(ctx context.Context, now time.Time, storageDir string, warnPercent, minFreeGB int) CapacitySnapshot {
 	snap := CapacitySnapshot{FreeRatio: -1, At: now}
 
 	if bytes, files, err := task.StorageUsage(ctx); err == nil {
@@ -114,7 +123,7 @@ func collectCapacityWith(ctx context.Context, now time.Time, cfg conf.Env) Capac
 		snap.StatsError = "统计产物总量失败: " + err.Error()
 	}
 
-	dir := cfg.StorageDir
+	dir := storageDir
 	if dir == "" {
 		dir = "."
 	}
@@ -139,15 +148,15 @@ func collectCapacityWith(ctx context.Context, now time.Time, cfg conf.Env) Capac
 	metrics.Set(metrics.NameStorageDiskFreeRate, snap.FreeRatio)
 
 	usedPercent := (1 - snap.FreeRatio) * 100
-	minFreeBytes := uint64(cfg.CapacityWarnMinFreeGB) * 1024 * 1024 * 1024
+	minFreeBytes := uint64(minFreeGB) * 1024 * 1024 * 1024
 	switch {
-	case cfg.CapacityWarnPercent > 0 && usedPercent >= float64(cfg.CapacityWarnPercent):
+	case warnPercent > 0 && usedPercent >= float64(warnPercent):
 		snap.Warn = true
-		snap.Warning = fmt.Sprintf("已用 %.1f%% ≥ 阈值 %d%%", usedPercent, cfg.CapacityWarnPercent)
+		snap.Warning = fmt.Sprintf("已用 %.1f%% ≥ 阈值 %d%%", usedPercent, warnPercent)
 	case minFreeBytes > 0 && avail < minFreeBytes:
 		snap.Warn = true
 		snap.Warning = fmt.Sprintf("剩余 %.1f GiB < 下限 %d GiB",
-			float64(avail)/1024/1024/1024, cfg.CapacityWarnMinFreeGB)
+			float64(avail)/1024/1024/1024, minFreeGB)
 	}
 	return snap
 }

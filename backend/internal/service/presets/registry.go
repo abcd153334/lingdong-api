@@ -23,7 +23,7 @@ func presetGroups() []presetGroup {
 // Seed 写入内置厂商预设。
 //
 // 与 `db.Seed` 分开调用而不是塞进它：那一层是"没有它系统跑不起来"的基础设施，
-// 无条件执行；本层是"可关、可恢复"的出厂内容（开关 `LD_BUILTIN_PRESETS`）。
+// 无条件执行；本层是"可恢复"的出厂内容。
 // 两者混在一个函数里，就会重演"想关演示数据却连带丢了模型清单"的老问题。
 
 // siblingGroupCount 返回与本组「同 adapter + 同归一化 base」的种子组数量。

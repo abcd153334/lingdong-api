@@ -41,39 +41,6 @@ func TestHasArtifactOf(t *testing.T) {
 	}
 }
 
-// TestPollEnvInt 锁死轮询参数的读取口径。
-//
-// 三条硬要求：非法值退回默认（不能 0 或负数 → 上限 0 等于整轮不干活）、
-// 超上限截断（防误配置打爆 DB 连接池）、默认值本身不能超过上限。
-func TestPollEnvInt(t *testing.T) {
-	cases := []struct {
-		name string
-		raw  string
-		def  int
-		max  int
-		want int
-	}{
-		{"未设置用默认", "", 200, 2000, 200},
-		{"合法值", "50", 200, 2000, 50},
-		{"含空白", "  50  ", 200, 2000, 50},
-		{"零值非法", "0", 200, 2000, 200},
-		{"负数非法", "-5", 200, 2000, 200},
-		{"非数字非法", "abc", 200, 2000, 200},
-		{"小数非法", "1.5", 200, 2000, 200},
-		{"超上限截断", "999999", 200, 2000, 2000},
-		{"恰好等于上限", "2000", 200, 2000, 2000},
-		{"默认值也受上限约束基线", "", 8, 64, 8},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			t.Setenv("LD_TEST_POLL_ENV", c.raw)
-			if got := pollEnvInt("LD_TEST_POLL_ENV", c.def, c.max); got != c.want {
-				t.Fatalf("pollEnvInt(%q)=%d，期望 %d", c.raw, got, c.want)
-			}
-		})
-	}
-}
-
 // TestPollBatchOrdering 验证取批顺序真的是「未轮询优先 → 最久未轮询优先 → id 升序」。
 //
 // 这是 B4-1 的公平性核心：旧实现每轮固定 `id ASC`（且全局 Sleep 1s），

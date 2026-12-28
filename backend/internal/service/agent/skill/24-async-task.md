@@ -41,10 +41,11 @@ priority: 24
 | `video/generations` | video | 全部异步适配器 |
 | `video/regenerations` | video | 仅 metaso |
 | `images/generations` | image | 同步面：全部图像适配器；`async: true` 面：多米、Grsai、规格声明 |
-| `audio/music/generations` | music | 多米、规格声明 |
-| `audio/lyrics` | music | 多米、规格声明 |
+| `audio/music/generations` | music | 多米、规格声明（mode=task） |
+| `audio/lyrics` | music | 仅内置多米；**规格不支持**（`schema_get(endpoints)` 里 `spec_supported=false`） |
 
 异步端点承接能力以 `adapter.list` / `system.overview` 的运行时结果为准；本表是当前内置适配器的快照。
+是否可写入规格以 `schema_get(endpoints)` 的 `spec_supported` 为准：`supported=false` 的端点（如 `audio/lyrics`、`video/regenerations`）只能用内置适配器，不要写进 spec。
 
 模型契约里的端点只能是上面这些键；提案里不要写模型 `endpoints`。写成别的（或声明了而没有任何启用绑定能承接）
 会在保存期被拒。**判据是端点不是模态**：一个渠道能做视频，不代表它能做音乐。

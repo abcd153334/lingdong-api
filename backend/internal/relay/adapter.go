@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -593,23 +592,8 @@ func SupportsDeclarativeConfig(adapterID string) bool {
 	return ok && s.SupportsDeclarativeConfig()
 }
 
-// capRoutingEnforced 是能力选路的灰度开关（LD_CAP_ROUTING）。
-//
-// 默认开启：插件的 Forward 本来就不支持这些端点，不拦的话会变成「协议错 → 记渠道失败 →
-// 熔断」，比 503 更难排查。置 0 可退回「不做能力过滤」的旧行为（应急用，不建议长期）。
-func capRoutingEnforced() bool {
-	switch strings.ToLower(strings.TrimSpace(os.Getenv("LD_CAP_ROUTING"))) {
-	case "0", "false", "no":
-		return false
-	}
-	return true
-}
-
 // adapterSupports 是端点能力的唯一判定入口（不要在别处再写一份）。
 func adapterSupports(a Adapter, kind endpointKind) bool {
-	if !capRoutingEnforced() {
-		return true
-	}
 	if s, ok := a.(EndpointSupporter); ok {
 		return s.SupportsEndpoint(kind)
 	}

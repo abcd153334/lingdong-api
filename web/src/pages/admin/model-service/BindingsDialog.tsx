@@ -314,7 +314,7 @@ export function BindingsDialog({
     });
   };
 
-  /** 全取消勾选（§4.8）：在售模型禁用保存 + 指引先停用；停用模型允许清空。 */
+  /** 全取消勾选：在售模型清空前需二次确认（后端会在同一事务自动停用模型）；端点覆盖仍由 saveBlocked 拦截。 */
   const inSale = model?.enabled ?? true;
   const allUnchecked = q.data != null && draftRows.size === 0;
   const anyModalityOK = [...draftRows].some(([ch, b]) => {
@@ -324,16 +324,25 @@ export function BindingsDialog({
     return opt?.modality_ok ?? f?.modality_ok ?? false;
   });
   const saveBlocked =
-    allUnchecked && inSale
-      ? "要全部解绑，请先在列表的状态列停用该模型"
-      : coverageGap.length > 0 && usableCount > 0 && anyModalityOK
-        ? `端点无承接：${coverageGap.join("、")}`
-        : "";
+    coverageGap.length > 0 && usableCount > 0 && anyModalityOK
+      ? `端点无承接：${coverageGap.join("、")}`
+      : "";
 
-  const save = () => {
+  const save = async () => {
     if (!q.data) return;
-    if (!dirty) return;
+    if (!dirty || apply.isPending) return;
     const bindings = [...draftRows.values()];
+    if (allUnchecked && inSale) {
+      const ok = await confirmDialog({
+        title: "清空全部绑定",
+        body: (
+          <p>清空后将解除该模型的全部渠道绑定，并自动停用模型（所有渠道下线）。是否继续？</p>
+        ),
+        okText: "清空并停用",
+        okVariant: "danger",
+      });
+      if (!ok) return;
+    }
     apply.mutate(
       { modelId: q.data.model.id, version, bindings },
       {
@@ -341,7 +350,7 @@ export function BindingsDialog({
           // 缓存已由 mutation 的 setQueryData 回写成响应值；这里只清用户意图。
           dispatch({ type: "saved" });
           for (const n of res.notes ?? []) toast.warning(n.message);
-          toast.success("绑定已保存");
+          toast.success(res.auto_disabled ? "绑定已清空，模型已自动停用" : "绑定已保存");
           onSaved?.();
         },
         onError: (e) => {
@@ -515,7 +524,7 @@ export function BindingsDialog({
             !!saveBlocked ||
             apply.isPending ||
             channels.length === 0,
-          onClick: save,
+          onClick: () => void save(),
         },
       ]}
     >
@@ -546,7 +555,7 @@ export function BindingsDialog({
           ) : null}
 
           <p className="muted small">
-            勾选即绑定并启用，取消勾选即解绑。需要主备时把备用渠道的「分层优先级」设为 2
+            勾选即绑定并启用，取消勾选即解绑；清空全部绑定会自动停用模型。需要主备时把备用渠道的「分层优先级」设为 2
             ，主线路全部失败才会用到。
           </p>
 
@@ -573,12 +582,6 @@ export function BindingsDialog({
             </p>
           ) : usableCount === 0 ? (
             <p className="muted small">当前没有可用渠道，模型不会对外提供。</p>
-          ) : null}
-
-          {saveBlocked && allUnchecked && inSale ? (
-            <p className="ms-bind__error" role="alert">
-              要全部解绑，请先在列表的状态列停用该模型。
-            </p>
           ) : null}
         </div>
       )}

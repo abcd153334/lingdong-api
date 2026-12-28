@@ -356,8 +356,10 @@ func TestDuomiSyncImageEmptyArtifactsIsFailure(t *testing.T) {
 
 // TestDuomiSyncImageTimeoutIsTyped 确认超时返回 relay.SyncWaitTimeoutError（dispatch 据此给 504）。
 func TestDuomiSyncImageTimeoutIsTyped(t *testing.T) {
-	// 等待上限压到 2 秒：轮询间隔 1s，够跑两轮。
-	t.Setenv("LD_DUOMI_SYNC_IMAGE_WAIT_SEC", "2")
+	// 等待上限临时压到 2 秒：轮询间隔 1s，够跑两轮。
+	prevWait := duomiSyncImageWait
+	duomiSyncImageWait = func() time.Duration { return 2 * time.Second }
+	t.Cleanup(func() { duomiSyncImageWait = prevWait })
 	ts, _ := startSyncSrv(t, &startDuomiSync{polls: 1 << 20}) // 永远 running
 
 	_, err := forwardDuomi(t, duomiCfg(ts.URL, nil), "gpt-image-2", "/v1/images/generations",
@@ -432,30 +434,10 @@ func duomiAspectFromSizeForTest(raw string) string {
 	return size.Ratio
 }
 
-// TestDuomiSyncImageWaitEnv 确认等待上限可被环境变量覆盖（压测/应急入口）。
-func TestDuomiSyncImageWaitEnv(t *testing.T) {
-	t.Setenv("LD_DUOMI_SYNC_IMAGE_WAIT_SEC", "42")
-	if got := duomiSyncImageWait().Seconds(); got != 42 {
-		t.Fatalf("环境变量未生效，实际 %v", got)
-	}
-	t.Setenv("LD_DUOMI_SYNC_IMAGE_WAIT_SEC", "not-a-number")
+// TestDuomiSyncImageWaitFixed 确认等待上限固定为默认值（原环境变量覆盖已移除）。
+func TestDuomiSyncImageWaitFixed(t *testing.T) {
 	if got := duomiSyncImageWait(); got != duomiSyncImageDefaultWait {
-		t.Fatalf("非法值应回落默认，实际 %v", got)
-	}
-	// 越界值必须夹到上限，不能"原样生效"：写成 86400 会让一个请求占住连接与
-	// 冻结额度一整天，而反向代理早在 960s 就断了，表现为"额度不释放"的假故障。
-	t.Setenv("LD_DUOMI_SYNC_IMAGE_WAIT_SEC", "86400")
-	if got := duomiSyncImageWait(); got != duomiSyncImageMaxWait {
-		t.Fatalf("超过上限应夹到 %v，实际 %v", duomiSyncImageMaxWait, got)
-	}
-	// 小值不夹：压测与单测都要靠它把等待压到秒级（TestDuomiSyncImageTimeoutIsTyped 就是 2s）。
-	t.Setenv("LD_DUOMI_SYNC_IMAGE_WAIT_SEC", "2")
-	if got := duomiSyncImageWait(); got != 2*time.Second {
-		t.Fatalf("小值应原样生效，实际 %v", got)
-	}
-	t.Setenv("LD_DUOMI_SYNC_IMAGE_WAIT_SEC", "0")
-	if got := duomiSyncImageWait(); got != duomiSyncImageDefaultWait {
-		t.Fatalf("0 应回落默认，实际 %v", got)
+		t.Fatalf("等待上限应固定为 %v，实际 %v", duomiSyncImageDefaultWait, got)
 	}
 }
 

@@ -109,7 +109,7 @@ var specFieldNotes = map[string]map[string]string{
 	"async": {
 		"mode":         "task（默认，平台任务队列轮询）/ bridge（本次请求内等到结果）",
 		"poll":         "必须恰好等于 <端点键>@poll，且该 poll 端点必须存在于同一规格",
-		"timeout_secs": "只属于 bridge：等待上限秒数，缺省 120，最大 900",
+		"timeout_secs": "只属于 bridge：本次请求内等待上游的总预算秒数，缺省 120，最大 900；不是上游超时，必须小于调用端/反代等待预算",
 		"interval_ms":  "只属于 bridge：轮询间隔毫秒，缺省 1000，范围 200–5000",
 	},
 }
@@ -122,6 +122,8 @@ var specRules = []string{
 	"提交端点声明 async 时必须给 extract.task_id；async.poll 指向的端点必须真实存在",
 	"异步提交端点（PhaseSubmit）只能用 mode=task；同步端点声明 async 时必须 mode=bridge（提交后在本次请求内等到结果）",
 	"bridge 形态额外要求：@poll 端点给出 extract.result 或 result_urls，提交端点给 extract.task_id；且只有二进制端点与图像生成端点能用 bridge（其余响应契约承载不了产物）",
+	"bridge 的 timeout_secs 是本次请求内的总等待预算（缺省 120、最大 900），不是上游超时；必须小于调用端/反向代理的等待预算，分钟级任务不要用 bridge",
+	"端点能否写入规格以 schema_get(endpoints) 的 spec_supported 为准；supported=false 的端点（如 audio/lyrics）不能写进 spec",
 	"@poll 端点必须给 extract.status 与 status_map，且不接受 body / passthrough / 再声明 async",
 	"status_map 必须给 succeeded 与 failed（终态判定）；queued/running/canceled 可省略；上游状态连续 3 次不认识会判配置错（不会再空等到超时）；同一个上游状态值不能同时映射到两个平台态",
 	"同步端点至少要给 extract.result / result_urls / text 之一，否则拿不到产物",

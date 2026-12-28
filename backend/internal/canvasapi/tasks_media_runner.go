@@ -10,8 +10,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -71,18 +69,7 @@ const (
 )
 
 func canvasTaskConcurrency() int {
-	raw := strings.TrimSpace(os.Getenv("LD_CANVAS_MEDIA_CONCURRENCY"))
-	if raw == "" {
-		return canvasTaskDefaultConcurrency
-	}
-	n, err := strconv.Atoi(raw)
-	if err != nil || n <= 0 {
-		return canvasTaskDefaultConcurrency
-	}
-	if n > 16 {
-		n = 16
-	}
-	return n
+	return canvasTaskDefaultConcurrency
 }
 
 // canvasTaskTypeOf 决定任务类型（image/video/tts/music）。

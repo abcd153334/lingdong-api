@@ -5,7 +5,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"lingdong-api/internal/conf"
 	"lingdong-api/internal/pkg/response"
 	"lingdong-api/internal/worker"
 )
@@ -19,7 +18,6 @@ import (
 // 快照由 CapacityJob 每小时刷新；进程刚起、Job 还没跑过时**按需即时采集一次**，
 // 否则运营打开页面只会看到「从未采集」，误以为监控坏了。
 func AdminCapacity(c *gin.Context) {
-	cfg := conf.EnvConfig()
 	snap := worker.Capacity()
 	if snap.At.IsZero() {
 		snap = worker.CollectCapacity(c.Request.Context(), time.Now())
@@ -27,10 +25,10 @@ func AdminCapacity(c *gin.Context) {
 	response.OK(c, gin.H{
 		"snapshot": snap,
 		"thresholds": gin.H{
-			"warn_percent": cfg.CapacityWarnPercent,
-			"min_free_gb":  cfg.CapacityWarnMinFreeGB,
+			"warn_percent": worker.CapacityWarnPercent,
+			"min_free_gb":  worker.CapacityWarnMinFreeGB,
 		},
-		"task_retention_days": cfg.TaskRetentionDays,
-		"metrics_enabled":     cfg.MetricsHTTP,
+		"task_retention_days": 0,
+		"metrics_enabled":     false,
 	})
 }

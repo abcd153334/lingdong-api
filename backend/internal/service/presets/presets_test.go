@@ -78,10 +78,7 @@ func withPresetDB(t *testing.T) *gorm.DB {
 
 func enablePresets(t *testing.T) {
 	t.Helper()
-	// 先注册复原再改环境：t.Cleanup 是 LIFO，先注册的**最后**执行，
-	// 那时 t.Setenv 已把环境变量还原，重新 Load 才是真正的复原值。
 	t.Cleanup(func() { conf.Load() })
-	t.Setenv("LD_BUILTIN_PRESETS", "1")
 	conf.Load()
 }
 
@@ -304,26 +301,6 @@ func TestSeedDoesNotHijackExistingModel(t *testing.T) {
 	// 「N-1 条新增 + 1 条既有」== 声明的模型总数。
 	if int(total) != seedModelCount() {
 		t.Fatalf("应是「%d 条新增 + 1 条既有」，实际 %d", seedModelCount()-1, total)
-	}
-}
-
-// ④ 开关关掉时一行都不写（LD_BUILTIN_PRESETS=0）。
-func TestSeedRespectsFlag(t *testing.T) {
-	gdb := withPresetDB(t)
-	t.Setenv("LD_BUILTIN_PRESETS", "0")
-	conf.Load()
-	// 复原：Env 是进程级单例，不清掉会把开关泄漏给同包其它用例。
-	t.Cleanup(func() { conf.Load() })
-
-	if err := Seed(gdb); err != nil {
-		t.Fatalf("关闭开关时不应报错: %v", err)
-	}
-	var n int64
-	if err := gdb.Model(&model.Model{}).Count(&n).Error; err != nil {
-		t.Fatalf("统计失败: %v", err)
-	}
-	if n != 0 {
-		t.Fatalf("开关关闭时不该写入任何模型，实际 %d", n)
 	}
 }
 

@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
-	"time"
 
 	"lingdong-api/internal/usermodel"
 )
@@ -149,17 +148,10 @@ func TestAgentEntryUsable(t *testing.T) {
 	}
 }
 
-// token TTL 由环境变量控制，非法值必须回退默认 6h（不能变成 0 或负数）。
+// token TTL 固定为默认 6h（原环境变量覆盖已移除）。
 func TestAgentTokenTTL(t *testing.T) {
-	t.Setenv("LD_CANVAS_AGENT_TOKEN_TTL", "2h")
-	if got := agentTokenTTL(); got != 2*time.Hour {
-		t.Fatalf("TTL=%v want 2h", got)
-	}
-	for _, value := range []string{"", "not-a-duration", "-1h", "0s"} {
-		t.Setenv("LD_CANVAS_AGENT_TOKEN_TTL", value)
-		if got := agentTokenTTL(); got != defaultAgentTokenTTL {
-			t.Fatalf("%q 应回退默认值，得到 %v", value, got)
-		}
+	if got := agentTokenTTL(); got != defaultAgentTokenTTL {
+		t.Fatalf("TTL=%v want %v", got, defaultAgentTokenTTL)
 	}
 }
 

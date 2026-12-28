@@ -204,47 +204,6 @@ func TestRetryRejectsDisabledOrMissingModel(t *testing.T) {
 	}
 }
 
-// TestIdempotencyKillSwitch 验证灰度开关 LD_SUBMIT_IDEMPOTENT=0 能整体关掉幂等。
-//
-// 开关必须真的挡住「查已有任务」这一步：只忽略返回值不算关（任务仍会被复用，
-// 客户端以为新提交了、实际拿到旧任务）。关掉后必须真的走完整条提交链路。
-func TestIdempotencyKillSwitch(t *testing.T) {
-	gdb := withTestDB(t)
-	ctx := context.Background()
-	uid, kid := seedUserAndKey(t, gdb, 100000)
-
-	first := &model.Task{
-		UserID: uid, KeyID: kid, Model: "gone-model", Modality: "video", Status: StatusQueued,
-		Kind: KindVideo, IdempotencyKey: "k-off",
-	}
-	if err := gdb.Create(first).Error; err != nil {
-		t.Fatalf("造首条任务失败: %v", err)
-	}
-	key := &model.APIKey{ID: kid, UserID: uid, Status: 1, Group: "default"}
-
-	t.Setenv("LD_SUBMIT_IDEMPOTENT", "0")
-	got, err := Submit(ctx, SubmitInput{
-		Key: key, Req: &SubmitRequest{Model: "gone-model", Body: []byte(`{"model":"gone-model"}`)},
-		ExpectModality: "video", IdempotencyKey: "k-off",
-	})
-	if err == nil {
-		t.Fatalf("开关关闭时不应复用已有任务，实际返回 id=%d", got.ID)
-	}
-	if !strings.Contains(err.Error(), "模型") {
-		t.Fatalf("开关关闭后应走到模型校验，实际错误 %v", err)
-	}
-
-	// 归一函数在开关关闭时必须直接返回空串（这才是「不落库」的保证）。
-	if v, err := normalizeIdempotencyKey("k-off"); err != nil || v != "" {
-		t.Fatalf("开关关闭时归一应返回空串，实际 %q / %v", v, err)
-	}
-	// 开关打开时非法值仍要 400（不能在关掉时顺手放过非法输入）。
-	t.Setenv("LD_SUBMIT_IDEMPOTENT", "1")
-	if _, err := normalizeIdempotencyKey("订单-001"); !errors.Is(err, ErrInvalidParam) {
-		t.Fatalf("开关打开时非法键必须 400，实际 %v", err)
-	}
-}
-
 // makeFailedTask 造一条 failed 任务，**不碰定价目录**。
 //
 // 与 seedFailedTask 的唯一区别：后者会顺手 ensurePricedModel，于是「模型不存在」这条

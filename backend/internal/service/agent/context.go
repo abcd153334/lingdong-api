@@ -102,6 +102,7 @@ func promptSections() []promptSection {
 
 		{ID: "capability", Priority: promptDropMid, Body: "平台表达力：规格 DSL 能表达异步 —— 分钟级任务 async.mode=task（平台队列轮询），" +
 			"同步端点但上游异步 async.mode=bridge（本次请求内等结果并下载产物）。\n" +
+			"bridge 等待预算必须小于调用端/反向代理等待预算，分钟级视频/音乐不要用 bridge。\n" +
 			"「提交 + 查询」两个 HTTP 接口就能拿到结果的接口一律是 L2，不要判 L3。\n" +
 			"异步能力按**端点**判定（不是按模态）。任务读面全站一套：GET /v1/tasks/{id} 查状态、GET /v1/tasks/{id}/artifacts 取产物。\n\n"},
 	}

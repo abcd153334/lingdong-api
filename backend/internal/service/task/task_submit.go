@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 	"time"
 
@@ -456,12 +455,6 @@ const maxIdempotencyKeyLen = 64
 //  2. 幂等键会写日志，控制字符能伪造日志行；
 //  3. 超长直接拒绝而不是截断：截断会把两个不同的键折叠成同一个，凭空吞掉一次提交。
 func normalizeIdempotencyKey(raw string) (string, error) {
-	// 灰度开关（LD_SUBMIT_IDEMPOTENT，默认开）：置 0 时**整体忽略**客户端幂等键，
-	// 退回改造前的行为（每次提交都建新任务）。保留这个开关是为了在出现
-	// 「客户端复用同一个键做不同请求」这类误用时能立刻止血，而不必回滚整批代码。
-	if !submitIdempotentEnabled() {
-		return "", nil
-	}
 	v := strings.TrimSpace(raw)
 	if v == "" {
 		return "", nil
@@ -476,19 +469,6 @@ func normalizeIdempotencyKey(raw string) (string, error) {
 		}
 	}
 	return v, nil
-}
-
-// submitIdempotentEnabled 读取客户端幂等开关（LD_SUBMIT_IDEMPOTENT，默认开）。
-//
-// 每次调用都读 env（不缓存）：灰度/止血时改环境变量重启即可生效，
-// 且单测里用 t.Setenv 就能精确控制这一条路径，不需要额外的注入点。
-func submitIdempotentEnabled() bool {
-	switch strings.ToLower(strings.TrimSpace(os.Getenv("LD_SUBMIT_IDEMPOTENT"))) {
-	case "0", "false", "off", "no":
-		return false
-	default:
-		return true
-	}
 }
 
 // findByIdempotencyKey 按「KEY + 端点 + 幂等键」查已有任务（未命中返回 false，不返回错误）。

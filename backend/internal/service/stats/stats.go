@@ -38,16 +38,12 @@ const (
 
 /* ------------------------------ usage_daily 聚合 ------------------------------ */
 
-// RollupLookbackDays 是重算窗口（天）：默认 3 天。
+// RollupLookbackDays 是重算窗口（天）：固定 3 天。
 //
 // 原实现只重算「昨天 + 今天」，而 usages 行可能在结算后才被写入终态
 // （异步任务结算跨天、回收任务 10 分钟后补账、归档前的手工修数），
-// 只回看 1 天会让这些迟到的终态永远进不了聚合。3 天足够覆盖全部回写路径，
-// 又不会让单轮扫描量失控（LD_USAGE_ROLLUP_DAYS 可调，0/负值回落默认）。
+// 只回看 1 天会让这些迟到的终态永远进不了聚合。3 天足够覆盖全部回写路径。
 func RollupLookbackDays() int {
-	if n := conf.EnvConfig().UsageRollupDays; n > 0 {
-		return n
-	}
 	return 3
 }
 

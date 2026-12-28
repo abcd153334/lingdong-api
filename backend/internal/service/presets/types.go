@@ -46,7 +46,7 @@ import (
 //     "结构完整、能通过保存期校验"的最小集合，不代表任何厂商报价。写入时打一条 warn。
 //
 // 这一层是"出厂内容"的唯一来源。`db.Seed` 只写基础设施（管理员 / system_config /
-// 默认应用 / 供应商 / 套餐），两者互不依赖，开关也只有一个是 `LD_BUILTIN_PRESETS`。
+// 默认应用 / 供应商 / 套餐），两者互不依赖。
 
 type presetGroup struct {
 	// MarkerKey 是幂等标记（system_config 主键）。每组独立，理由见包注释第 2 条。

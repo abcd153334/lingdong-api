@@ -120,32 +120,25 @@ func mountGateway(r *gin.Engine) {
 	//
 	// 只注册读面（查询/产物/取消）：写面（提交）由各模态专用端点负责，
 	// 这样各模态的入参校验能保持在自己的 controller 里。
-	if tasksAPIEnabled() {
-		v1.GET("/tasks", controller.GatewayTaskList)
-		v1.GET("/tasks/:id", controller.GatewayTaskGet)
-		// 产物是**独立资源**（new-api 同构）：清单与字节分开取，
-		// 轮询状态时不必把几十条产物一起拖回来。
-		v1.GET("/tasks/:id/artifacts", controller.GatewayTaskArtifacts)
-		// HEAD 与 GET 必须成对：CDN/监控用 `curl -I` 探活是常态，
-		// 漏注册会落到 NoRoute（对 /v1 是 404「路径不存在」），把「接口正常」
-		// 探成「接口没了」。handler 侧对 HEAD 走元信息轻路径，不读对象字节。
-		v1.GET("/tasks/:id/artifacts/:key/content", controller.GatewayTaskArtifactContent)
-		v1.HEAD("/tasks/:id/artifacts/:key/content", controller.GatewayTaskArtifactContent)
-		v1.DELETE("/tasks/:id", controller.GatewayTaskCancel)
-		// OpenAI Video 的读面（提交在下面与 /v1/video/generations 共用 handler）。
-		// 与 /v1/tasks/* 同源，形状是视频对象；content 固定取第 0 个产物。
-		v1.GET("/videos/:id", controller.GatewayVideoGet)
-		v1.GET("/videos/:id/content", controller.GatewayVideoContent)
-		v1.HEAD("/videos/:id/content", controller.GatewayVideoContent)
-	}
+	v1.GET("/tasks", controller.GatewayTaskList)
+	v1.GET("/tasks/:id", controller.GatewayTaskGet)
+	// 产物是**独立资源**（new-api 同构）：清单与字节分开取，
+	// 轮询状态时不必把几十条产物一起拖回来。
+	v1.GET("/tasks/:id/artifacts", controller.GatewayTaskArtifacts)
+	// HEAD 与 GET 必须成对：CDN/监控用 `curl -I` 探活是常态，
+	// 漏注册会落到 NoRoute（对 /v1 是 404「路径不存在」），把「接口正常」
+	// 探成「接口没了」。handler 侧对 HEAD 走元信息轻路径，不读对象字节。
+	v1.GET("/tasks/:id/artifacts/:key/content", controller.GatewayTaskArtifactContent)
+	v1.HEAD("/tasks/:id/artifacts/:key/content", controller.GatewayTaskArtifactContent)
+	v1.DELETE("/tasks/:id", controller.GatewayTaskCancel)
+	// OpenAI Video 的读面（提交在下面与 /v1/video/generations 共用 handler）。
+	// 与 /v1/tasks/* 同源，形状是视频对象；content 固定取第 0 个产物。
+	v1.GET("/videos/:id", controller.GatewayVideoGet)
+	v1.GET("/videos/:id/content", controller.GatewayVideoContent)
+	v1.HEAD("/videos/:id/content", controller.GatewayVideoContent)
 	// 视频查询壳（与 POST /v1/video/generations 配对）：结构与 /v1/tasks/{id}
 	// 同源，只多一层 {code,message,data} 与 result_url。
-	//
-	// 必须与 /v1/tasks 同一个开关：它是任务状态的另一条读面，开关关掉却还能读，
-	// 等于"关不掉任务读面"（运维以为已经停止对外提供）。
-	if tasksAPIEnabled() {
-		v1.GET("/video/generations/:id", controller.GatewayVideoTaskGet)
-	}
+	v1.GET("/video/generations/:id", controller.GatewayVideoTaskGet)
 
 	// /suno：new-api 的 SUNO 协议面（**顶层路径，无 /v1 前缀**）。
 	//
@@ -158,12 +151,9 @@ func mountGateway(r *gin.Engine) {
 	suno := r.Group("/suno")
 	suno.Use(middleware.AccessLog(), middleware.IngressFormat(), relay.PreflightRecorder(), middleware.TokenAuth())
 	suno.POST("/submit/:action", controller.SunoSubmit)
-	// 读面与 /v1/tasks 同一个开关：运维关掉任务读面时，不该还有一条
-	// `/suno/fetch` 能读到同样的东西（那等于关不掉）。
-	if tasksAPIEnabled() {
-		suno.GET("/fetch/:task_id", controller.SunoFetch)
-		suno.POST("/fetch", controller.SunoFetchBatch)
-	}
+	// 读面与 /v1/tasks 同源。
+	suno.GET("/fetch/:task_id", controller.SunoFetch)
+	suno.POST("/fetch", controller.SunoFetchBatch)
 
 	// /v1beta：Gemini（Google Generative Language）协议面。
 	//

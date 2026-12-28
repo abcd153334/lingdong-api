@@ -10,7 +10,6 @@ import (
 	"gorm.io/gorm"
 	gormlogger "gorm.io/gorm/logger"
 
-	"lingdong-api/internal/conf"
 	"lingdong-api/internal/db"
 	"lingdong-api/internal/model"
 )
@@ -20,16 +19,9 @@ const storeTestSchema = "ld_test_callio_store"
 // withStoreDB 在独立 schema 里准备 call_io 表并指向 db.DB。
 // 未设置 LD_TEST_DSN 时跳过（与其它集成用例同一约定）。
 //
-// 固定 full 口径：本文件的用例断言的是「脱敏后的原文」与「预截断」，
-// 而默认口径是 meta（只留结构摘要）。不显式声明的话，用例会因为
-// "正文没进库"而失败 —— 那不是缺陷，是切错了口径。
+// 固定 full 口径：本文件的用例断言的是「脱敏后的原文」与「预截断」。
 func withStoreDB(t *testing.T) {
 	t.Helper()
-	t.Setenv("LD_CALL_IO", "1")
-	t.Setenv("LD_CALL_IO_BODY", "full")
-	// Store 的上限来自 conf.EnvConfig()，未 Load 时是零值 → LimitsOf 返回 0 →
-	// 每次 Store 都静默 false，用例会误报成"写入失败"而不是"没初始化"。
-	conf.Load()
 	dsn := os.Getenv("LD_TEST_DSN")
 	if dsn == "" {
 		t.Skip("未设置 LD_TEST_DSN，跳过数据库集成用例")

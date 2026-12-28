@@ -76,8 +76,8 @@ func TestApplyBindingsTxCAS(t *testing.T) {
 	}
 }
 
-// TestApplyBindingsTxBlocksZeroUsableOnSale 守在售模型不能被整组清空。
-func TestApplyBindingsTxBlocksZeroUsableOnSale(t *testing.T) {
+// TestApplyBindingsTxClearsAndAutoDisablesOnSale 守在售模型清空全部绑定时自动停用（同一 CAS 落库）。
+func TestApplyBindingsTxClearsAndAutoDisablesOnSale(t *testing.T) {
 	gdb := withCfgDB(t)
 	m := mkModel(t, gdb, "m-onsale2", true)
 	chA := mkChannel(t, gdb, "cA", "openai", 1)
@@ -85,17 +85,19 @@ func TestApplyBindingsTxBlocksZeroUsableOnSale(t *testing.T) {
 	if err := DiffBindingsTx(gdb, m.ID, []Binding{{ChannelID: chA, UpstreamModel: "u", Weight: 1, Priority: 1, Enabled: true}}); err != nil {
 		t.Fatalf("种子绑定失败: %v", err)
 	}
-	// 在售模型清空 → 拒绝（规则 ⑥）。
-	if _, _, err := ApplyBindingsTx(gdb, m, m.Version, nil); err == nil {
-		t.Fatal("在售模型清空绑定应被拒")
+	// 在售模型清空 → 允许，但必须同时把模型停用并推进版本（防止目录仍显示在售却无可用绑定）。
+	if _, _, err := ApplyBindingsTx(gdb, m, m.Version, nil); err != nil {
+		t.Fatalf("清空绑定应放行并自动停用，实际 %v", err)
 	}
-	// 停用模型后清空 → 放行。
-	if err := gdb.Model(&model.Model{}).Where("id = ?", m.ID).Update("enabled", false).Error; err != nil {
-		t.Fatalf("停用模型失败: %v", err)
+	var after model.Model
+	if err := gdb.Where("id = ?", m.ID).Take(&after).Error; err != nil {
+		t.Fatalf("读取模型失败: %v", err)
 	}
-	m.Enabled = false
-	if _, _, err := ApplyBindingsTx(gdb, m, m.Version+1, nil); err != nil {
-		t.Fatalf("停用模型清空绑定应放行，实际 %v", err)
+	if after.Enabled {
+		t.Fatal("清空全部绑定后模型应自动停用")
+	}
+	if after.Version != m.Version+1 {
+		t.Fatalf("版本应推进 1（%d → %d），实际 %d", m.Version, m.Version+1, after.Version)
 	}
 	var n int64
 	if err := gdb.Model(&model.ModelBinding{}).Where("model_id = ?", m.ID).Count(&n).Error; err != nil {

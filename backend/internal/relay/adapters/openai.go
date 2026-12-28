@@ -30,6 +30,9 @@ const maxUpstreamBodyBytes = relay.MaxUpstreamBodyBytes
 // 但也不能不设上限，否则上游回一个无限流就能把网关内存吃满。
 const maxTTSBodyBytes = relay.MaxBinaryBodyBytes
 
+// streamIdle 是流式空闲超时（默认 120s；单测可临时替换为短时长）。
+var streamIdle = relay.StreamIdleTimeout
+
 func init() {
 	// 注册失败说明适配器命名冲突（编码错误），仅在断言层面暴露。
 	_ = relay.RegisterAdapter(OpenAI{})
@@ -587,7 +590,7 @@ func (a OpenAI) streamTo(ctx context.Context, cfg *relay.ChannelConfig, r *relay
 	// net/http 不对外暴露连接读截止时间，唯一可靠的中断手段就是取消请求上下文
 	// （取消后 transport 直接关连接，读端立刻返回错误）。
 	// 计时器在「收到每一帧后」重置，语义正好是「多久没有任何字节」。
-	idle := relay.StreamIdleTimeout()
+	idle := streamIdle()
 	sctx, guard := relay.NewIdleGuard(ctx, idle)
 	defer guard.Stop()
 

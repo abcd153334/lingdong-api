@@ -14,6 +14,7 @@
 *.conf text eol=lf
 *.template text eol=lf
 *.example text eol=lf
+deploy/.env text eol=lf
 *.toml text eol=lf
 # systemd 单元必须是 LF：CRLF 会让 systemd 报 "Failed to parse" 而 unit 静默不生效
 *.service text eol=lf

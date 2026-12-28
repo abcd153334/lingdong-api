@@ -195,19 +195,16 @@ if [ "$DEPENDENCY_MODE" = "external" ]; then
         fi
         srv_ver="$(PGCONNECT_TIMEOUT=5 psql "$dsn" -w -Atc 'show server_version' 2>/dev/null | tr -d '\r' | head -n1 || true)"
         max_conn="$(PGCONNECT_TIMEOUT=5 psql "$dsn" -w -Atc 'show max_connections' 2>/dev/null | tr -d '\r' | head -n1 || true)"
-        open="$(read_env LD_DB_MAX_OPEN '30')"
+        # 外部编排固定连接池 30/10（不再支持环境变量覆盖）。
+        open="30"
         [ -n "$srv_ver" ] && log "数据库版本：$srv_ver（客户端：$(psql --version 2>/dev/null | head -n1)）"
         case "$max_conn" in
           ''|*[!0-9]*) warn "无法读取 max_connections，跳过连接数预算检查" ;;
           *)
-            if [ -n "$open" ] && [ "$open" -ge 0 ] 2>/dev/null; then
-              if [ $((open + 10)) -ge "$max_conn" ]; then
-                fail "LD_DB_MAX_OPEN=$open 对 max_connections=$max_conn 过大（需 open+10 < max），建议改成 20~30"
-              else
-                pass "连接数预算：$open + 10 < $max_conn"
-              fi
+            if [ $((open + 10)) -ge "$max_conn" ]; then
+              fail "外部库连接池固定 30/10，对 max_connections=$max_conn 过大（需 30+10 < max），请调高数据库上限"
             else
-              warn "LD_DB_MAX_OPEN=$open 不是整数，跳过连接数预算检查"
+              pass "连接数预算：$open + 10 < $max_conn"
             fi
             ;;
         esac

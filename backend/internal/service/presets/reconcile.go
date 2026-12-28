@@ -8,7 +8,6 @@ import (
 	"go.uber.org/zap"
 	"gorm.io/gorm"
 
-	"lingdong-api/internal/conf"
 	"lingdong-api/internal/model"
 	"lingdong-api/internal/modelcontract"
 	"lingdong-api/internal/pkg/logger"
@@ -29,7 +28,6 @@ const reconcileMarker = "m69_ark_preset_reconcile_v5"
 // 边界（不可放宽）：
 //   - 只处理 preset_group='builtin.volcengine_ark' 的模型；
 //   - 只处理 model_capabilities.updated_by=0（从未在管理台保存过）的行；
-//   - LD_BUILTIN_PRESETS=0 时直接写标记返回，不触碰任何内置行；
 //   - 单条失败只记 ERROR，不阻断启动。
 func ReconcileBuiltinCapabilities(gdb *gorm.DB) error {
 	if gdb == nil {
@@ -44,12 +42,6 @@ func ReconcileBuiltinCapabilities(gdb *gorm.DB) error {
 	if n > 0 {
 		return nil
 	}
-	if !conf.EnvConfig().BuiltinPresets {
-		return gdb.Create(&model.DataMigration{
-			Name: reconcileMarker, AppliedAt: time.Now(),
-		}).Error
-	}
-
 	g := arkPreset()
 	rowGroup := g.RowGroup()
 	for _, preset := range g.Models {

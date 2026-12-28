@@ -58,7 +58,7 @@ func Main(argv []string) int {
 	}
 
 	env := loadEnvForUpdater(*kind, *repoRoot)
-	logger.Init(env.LogLevel)
+	logger.Init("info")
 	defer logger.Sync()
 	log := logger.L()
 	reconcileSelf()

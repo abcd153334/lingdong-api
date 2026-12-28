@@ -7,7 +7,6 @@ import (
 	"go.uber.org/zap"
 	"gorm.io/gorm"
 
-	"lingdong-api/internal/conf"
 	"lingdong-api/internal/model"
 	"lingdong-api/internal/modelcontract"
 	"lingdong-api/internal/pkg/logger"
@@ -38,12 +37,6 @@ func ReconcileBuiltinMusicTagsParam(gdb *gorm.DB) error {
 	if n > 0 {
 		return nil
 	}
-	if !conf.EnvConfig().BuiltinPresets {
-		return gdb.Create(&model.DataMigration{
-			Name: musicTagsParamMarker, AppliedAt: time.Now(),
-		}).Error
-	}
-
 	for _, g := range presetGroups() {
 		rowGroup := g.RowGroup()
 		for _, preset := range g.Models {

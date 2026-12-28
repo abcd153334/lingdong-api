@@ -25,7 +25,7 @@ const (
 // CallIOPurgeJob 按 LD_CALL_IO_RETENTION_DAYS 清理过期报文。
 //
 // 默认 7 天；配成 0 时**只报告不删**（统计过期存量并打日志），
-// 与 LD_TASK_RETENTION_DAYS 同一语义：删数据是不可逆动作，不能由升级替运营决定。
+// 与任务保留策略同一语义：删数据是不可逆动作，不能由升级替运营决定。
 type CallIOPurgeJob struct{}
 
 // NewCallIOPurgeJob 构造报文清理任务。

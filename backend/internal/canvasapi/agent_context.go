@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"path"
 	"path/filepath"
 	"sort"
@@ -155,15 +154,8 @@ func projectBrandName(ctx context.Context, projectID string) string {
 	return strings.TrimSpace(appsvc.DisplayNameOf(app))
 }
 
-// agentTokenTTL 读取 `LD_CANVAS_AGENT_TOKEN_TTL`（Go duration），缺省 6h。
+// agentTokenTTL 返回助手令牌有效期（固定 6h）。
 func agentTokenTTL() time.Duration {
-	raw := strings.TrimSpace(os.Getenv("LD_CANVAS_AGENT_TOKEN_TTL"))
-	if raw == "" {
-		return defaultAgentTokenTTL
-	}
-	if d, err := time.ParseDuration(raw); err == nil && d > 0 {
-		return d
-	}
 	return defaultAgentTokenTTL
 }
 

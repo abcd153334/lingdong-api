@@ -11,7 +11,6 @@ import { ApiError } from "./apiClient";
  */
 const ENTITY_ERRORS: Record<string, string> = {
   model_exists: "模型 ID 已存在",
-  model_protected: "该模型已被渠道绑定或作为默认模型引用，无法删除",
   vendor_protected: "内置供应商分组不可删除",
   vendor_in_use: "该分组下仍有模型，请先迁移后再删除",
   vendor_exists: "分组名已存在",

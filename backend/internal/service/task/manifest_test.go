@@ -132,7 +132,6 @@ func TestMergeUpstreamUsage(t *testing.T) {
 	p := params{Seconds: 5, RefVideoSeconds: 3}
 
 	t.Run("上游更短时保留请求值", func(t *testing.T) {
-		t.Setenv("LD_TASK_USAGE_SETTLE", "1")
 		got, anom := mergeUpstreamUsage(base, relay.TaskUsage{OutputSeconds: 3}, p)
 		if got.VideoSeconds != 5 {
 			t.Fatalf("上游更短应按请求值收（不少收），实际 %d", got.VideoSeconds)
@@ -143,7 +142,6 @@ func TestMergeUpstreamUsage(t *testing.T) {
 	})
 
 	t.Run("上游更长时按上游收", func(t *testing.T) {
-		t.Setenv("LD_TASK_USAGE_SETTLE", "1")
 		got, anom := mergeUpstreamUsage(base, relay.TaskUsage{OutputSeconds: 9}, p)
 		if got.VideoSeconds != 9 {
 			t.Fatalf("上游更长应按上游收，实际 %d", got.VideoSeconds)
@@ -154,7 +152,6 @@ func TestMergeUpstreamUsage(t *testing.T) {
 	})
 
 	t.Run("小数秒四舍五入而非向上取整", func(t *testing.T) {
-		t.Setenv("LD_TASK_USAGE_SETTLE", "1")
 		// 5.2 秒按 5 计。Ceil 会算成 6（多收 15%），而用户能拿视频时长举证；
 		// 计费粒度是秒，四舍五入才与观感一致。Ark 的 duration 是整数，本改动
 		// 只影响 frames/24 换算出的小数（如 121 帧 = 5.04 秒）。
@@ -165,7 +162,6 @@ func TestMergeUpstreamUsage(t *testing.T) {
 	})
 
 	t.Run("帧数换算 121/24 不得算成 6 秒", func(t *testing.T) {
-		t.Setenv("LD_TASK_USAGE_SETTLE", "1")
 		got, _ := mergeUpstreamUsage(base, relay.TaskUsage{OutputSeconds: 121.0 / 24}, p)
 		if got.VideoSeconds != 5 {
 			t.Fatalf("121 帧（5.04 秒）应按 5 计，实际 %d", got.VideoSeconds)
@@ -173,7 +169,6 @@ func TestMergeUpstreamUsage(t *testing.T) {
 	})
 
 	t.Run("帧数换算 133/24 按 6 秒", func(t *testing.T) {
-		t.Setenv("LD_TASK_USAGE_SETTLE", "1")
 		got, _ := mergeUpstreamUsage(base, relay.TaskUsage{OutputSeconds: 133.0 / 24}, p)
 		if got.VideoSeconds != 6 {
 			t.Fatalf("133 帧（5.54 秒）应按 6 计，实际 %d", got.VideoSeconds)
@@ -181,7 +176,6 @@ func TestMergeUpstreamUsage(t *testing.T) {
 	})
 
 	t.Run("智能时长以上游为准（不再按预算收）", func(t *testing.T) {
-		t.Setenv("LD_TASK_USAGE_SETTLE", "1")
 		// 预算 30 秒是冻结上限，不是应收。用户选「智能时长」本意是让模型决定，
 		// 按预算收等于「选了就被收最贵」。
 		auto := params{Seconds: 30, SecondsAuto: true}
@@ -195,7 +189,6 @@ func TestMergeUpstreamUsage(t *testing.T) {
 	})
 
 	t.Run("智能时长上游更长时按上游收", func(t *testing.T) {
-		t.Setenv("LD_TASK_USAGE_SETTLE", "1")
 		auto := params{Seconds: 30, SecondsAuto: true}
 		got, _ := mergeUpstreamUsage(billing.Usage{VideoSeconds: 30}, relay.TaskUsage{OutputSeconds: 40}, auto)
 		if got.VideoSeconds != 40 {
@@ -204,7 +197,6 @@ func TestMergeUpstreamUsage(t *testing.T) {
 	})
 
 	t.Run("智能时长但上游没报时长必须留痕", func(t *testing.T) {
-		t.Setenv("LD_TASK_USAGE_SETTLE", "1")
 		auto := params{Seconds: 30, SecondsAuto: true}
 		got, anom := mergeUpstreamUsage(billing.Usage{VideoSeconds: 30}, relay.TaskUsage{}, auto)
 		if got.VideoSeconds != 30 {
@@ -216,7 +208,6 @@ func TestMergeUpstreamUsage(t *testing.T) {
 	})
 
 	t.Run("上游谎报超大秒数被 clamp", func(t *testing.T) {
-		t.Setenv("LD_TASK_USAGE_SETTLE", "1")
 		got, _ := mergeUpstreamUsage(base, relay.TaskUsage{OutputSeconds: 86400}, p)
 		if got.VideoSeconds != billing.MaxVideoSeconds {
 			t.Fatalf("应 clamp 到 %d，实际 %d", billing.MaxVideoSeconds, got.VideoSeconds)
@@ -224,7 +215,6 @@ func TestMergeUpstreamUsage(t *testing.T) {
 	})
 
 	t.Run("参考视频取 max", func(t *testing.T) {
-		t.Setenv("LD_TASK_USAGE_SETTLE", "1")
 		got, anom := mergeUpstreamUsage(base, relay.TaskUsage{InputSeconds: 8}, p)
 		if got.RefVideoSeconds != 8 {
 			t.Fatalf("参考视频应取 max(上游,请求)=8，实际 %d", got.RefVideoSeconds)
@@ -235,7 +225,6 @@ func TestMergeUpstreamUsage(t *testing.T) {
 	})
 
 	t.Run("图片张数只做对照不改结算", func(t *testing.T) {
-		t.Setenv("LD_TASK_USAGE_SETTLE", "1")
 		got, anom := mergeUpstreamUsage(base, relay.TaskUsage{ImageCount: 4}, p)
 		if got.ImageN != 2 {
 			t.Fatalf("图片张数不应被上游值改写（结算以成功转存数为准），实际 %d", got.ImageN)
@@ -245,30 +234,7 @@ func TestMergeUpstreamUsage(t *testing.T) {
 		}
 	})
 
-	t.Run("shadow 模式不改结算", func(t *testing.T) {
-		t.Setenv("LD_TASK_USAGE_SETTLE", "shadow")
-		got, anom := mergeUpstreamUsage(base, relay.TaskUsage{OutputSeconds: 9}, p)
-		if got.VideoSeconds != 5 {
-			t.Fatalf("shadow 模式不得改结算用量，实际 %d", got.VideoSeconds)
-		}
-		if !hasFlag(anom, "usage_upstream_higher") {
-			t.Fatalf("shadow 模式仍应记录 anomaly，实际 %v", anom)
-		}
-	})
-
-	t.Run("关闭模式完全忽略上游", func(t *testing.T) {
-		t.Setenv("LD_TASK_USAGE_SETTLE", "0")
-		got, anom := mergeUpstreamUsage(base, relay.TaskUsage{OutputSeconds: 9}, p)
-		if got.VideoSeconds != 5 {
-			t.Fatalf("关闭模式应完全忽略上游，实际 %d", got.VideoSeconds)
-		}
-		if len(anom) != 0 {
-			t.Fatalf("关闭模式不应写 anomaly，实际 %v", anom)
-		}
-	})
-
 	t.Run("上游零值不触发任何改写", func(t *testing.T) {
-		t.Setenv("LD_TASK_USAGE_SETTLE", "1")
 		got, anom := mergeUpstreamUsage(base, relay.TaskUsage{}, p)
 		if !reflect.DeepEqual(got, base) {
 			t.Fatalf("零值用量不应改写：got %+v", got)
@@ -326,28 +292,6 @@ func TestResultURLAtFromManifest(t *testing.T) {
 	bad := &model.Task{ArtifactManifest: model.JSON(`[{"i":0,"u":"file:///etc/passwd"}]`)}
 	if u, ok := ResultURLAtFromManifest(bad, 0); !ok || u != "" {
 		t.Fatalf("非 http(s) 链接应被拒，实际 (%q,%v)", u, ok)
-	}
-}
-
-// TestTaskUsageSettleMode 覆盖开关解析（默认 1）。
-func TestTaskUsageSettleMode(t *testing.T) {
-	cases := map[string]string{
-		"":         "1",
-		"1":        "1",
-		"true":     "1",
-		"shadow":   "shadow",
-		" SHADOW ": "shadow",
-		"0":        "0",
-		"off":      "0",
-		"false":    "0",
-		"no":       "0",
-		"disable":  "1", // 拼错 → 保持默认（参与结算）
-	}
-	for env, want := range cases {
-		t.Setenv("LD_TASK_USAGE_SETTLE", env)
-		if got := taskUsageSettleMode(); got != want {
-			t.Fatalf("LD_TASK_USAGE_SETTLE=%q → %q, want %q", env, got, want)
-		}
 	}
 }
 

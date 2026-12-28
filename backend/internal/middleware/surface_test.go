@@ -18,7 +18,6 @@ func TestAPISurfaceAllowList(t *testing.T) {
 		"/api/model-contracts",
 		"/api/model-contracts/stream",
 		"/api/model-contracts/models/gpt-4o",
-		"/metrics",
 		"/v1/models",
 		"/v1/chat/completions",
 		"/v1/media/abc",
@@ -40,7 +39,6 @@ func TestAPISurfaceAllowList(t *testing.T) {
 		"/api/apps/default/release",
 		"/api/apps/default/p/ticket/ticket", // 插件数据对外只读面（默认关闭，路径本身要放行）
 		"/f/01jabc/file.png",
-		"/api/diag/hold",
 	}
 	for _, p := range allowed {
 		if !APISurfaceAllows(p) {

@@ -369,10 +369,12 @@ func TouchTx(tx *gorm.DB, id string) error {
 	return nil
 }
 
-// DeleteTx 删除模型：软删模型行 + 硬删绑定。
+// DeleteTx 删除模型：软删模型行，并硬删绑定、契约与能力配置。
 //
 // 绑定必须硬删：软删行会继续占用 (model_id, channel_id) 唯一索引，
 // 之后同名模型重建再绑定同一渠道会直接 23505。
+// 契约与能力配置是模型的从属配置，不随软删隐藏，必须一并硬删避免孤儿行。
+// 历史 tasks/usages/call_io 以模型 ID 字符串留存，不在此清理。
 func DeleteTx(tx *gorm.DB, id string) error {
 	res := tx.Where("id = ?", id).Delete(&model.Model{})
 	if res.Error != nil {
@@ -381,7 +383,13 @@ func DeleteTx(tx *gorm.DB, id string) error {
 	if res.RowsAffected == 0 {
 		return ErrNotFound
 	}
-	return tx.Unscoped().Where("model_id = ?", id).Delete(&model.ModelBinding{}).Error
+	if err := tx.Unscoped().Where("model_id = ?", id).Delete(&model.ModelBinding{}).Error; err != nil {
+		return err
+	}
+	if err := tx.Where("model_id = ?", id).Delete(&model.ModelContract{}).Error; err != nil {
+		return err
+	}
+	return tx.Where("model_id = ?", id).Delete(&model.ModelCapabilityConfig{}).Error
 }
 
 // UpsertVendorTx 新建供应商分组（与人工路径同口径：ID 即小写标识，重名拒绝）。

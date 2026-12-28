@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
-	"os"
 	"strings"
 	"time"
 
@@ -208,25 +207,6 @@ func lockSucceed(ctx context.Context, taskID uint64) (func(), bool) {
 // 上游用量合并（决策 D / B3-3）
 // ────────────────────────────────────────────────────────────────────────────
 
-// taskUsageSettleMode 返回上游用量的生效方式（LD_TASK_USAGE_SETTLE，默认 "1"）。
-//
-//   - "1"：上游用量参与结算（取 max(上游, 请求)，不少收）；
-//   - "shadow"：只落库 + 写 anomaly，**不改结算**（灰度观察口径偏差）；
-//   - "0"：完全忽略上游用量（回退到改造前行为）。
-//
-// 灰度顺序必须是 shadow → 1：直接切 1 时若某适配器的解析有偏差，
-// 会立刻在账单上体现，而 shadow 阶段能先比对 24 小时的偏差幅度。
-func taskUsageSettleMode() string {
-	switch strings.ToLower(strings.TrimSpace(os.Getenv("LD_TASK_USAGE_SETTLE"))) {
-	case "0", "off", "false", "no":
-		return "0"
-	case "shadow":
-		return "shadow"
-	default:
-		return "1"
-	}
-}
-
 // mergeUpstreamUsage 把上游自报用量合并进计费用量，返回新用量与需要写进 anomaly 的标记。
 //
 // 视频秒数分**两种口径**，混成一条就是确定性错账：
@@ -251,10 +231,6 @@ func mergeUpstreamUsage(
 	usage billing.Usage, up relay.TaskUsage, p params,
 ) (billing.Usage, []string) {
 	var anomalies []string
-	mode := taskUsageSettleMode()
-	if mode == "0" {
-		return usage, anomalies
-	}
 
 	// ---- 视频秒数 ----
 	if up.OutputSeconds > 0 {
@@ -289,9 +265,7 @@ func mergeUpstreamUsage(
 		// 本字段是多段参考素材的累计秒数，10 段 10 分钟 = 6000 秒按 3600 截
 		// 就是白送 40%；但完全放开又会放过上游谎报（曾见 86400）。
 		merged = billing.ClampRefVideoSeconds(merged, usage.RefVideos)
-		if mode == "1" {
-			usage.VideoSeconds = merged
-		}
+		usage.VideoSeconds = merged
 	} else if p.SecondsAuto {
 		// 智能时长但上游既没给 duration 也没给 frames（适配器已尝试用帧数换算）：
 		// 只能回落到冻结预算，但**必须留痕** —— 否则「某条渠道永远不报时长，
@@ -310,9 +284,7 @@ func mergeUpstreamUsage(
 		if merged > billing.MaxVideoSeconds {
 			merged = billing.MaxVideoSeconds
 		}
-		if mode == "1" {
-			usage.RefVideoSeconds = merged
-		}
+		usage.RefVideoSeconds = merged
 	}
 
 	// ---- 上游图片张数只做对照（结算以成功转存数为准）----

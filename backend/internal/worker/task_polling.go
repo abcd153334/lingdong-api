@@ -3,8 +3,6 @@ package worker
 import (
 	"context"
 	"errors"
-	"os"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -80,7 +78,7 @@ const (
 	taskOrphanInterval = 2 * time.Minute
 )
 
-// 环境变量默认值与上限（上限是为了防止误配置把 DB 连接池打爆）。
+// 轮询批次与并发（固定值；上限常量保留给单测做一致性断言）。
 const (
 	taskPollBatchDefault       = 200
 	taskPollBatchMax           = 2000
@@ -110,7 +108,7 @@ func (j *TaskPollingJob) Run(ctx context.Context) error {
 	if ctx.Err() != nil {
 		return nil
 	}
-	return j.pollPass(ctx, pollEnvInt("LD_TASK_POLL_BATCH", taskPollBatchDefault, taskPollBatchMax))
+	return j.pollPass(ctx, taskPollBatchDefault)
 }
 
 // TaskExpireJob 推进已过 deadline 的在途任务（expired + 全额释放）。
@@ -133,7 +131,7 @@ func (j *TaskExpireJob) Run(ctx context.Context) error {
 	if ctx.Err() != nil {
 		return nil
 	}
-	j.expirePass(ctx, pollEnvInt("LD_TASK_POLL_BATCH", taskPollBatchDefault, taskPollBatchMax))
+	j.expirePass(ctx, taskPollBatchDefault)
 	return nil
 }
 
@@ -158,7 +156,7 @@ func (j *TaskOrphanJob) Run(ctx context.Context) error {
 	if ctx.Err() != nil {
 		return nil
 	}
-	j.orphanPass(ctx, pollEnvInt("LD_TASK_POLL_BATCH", taskPollBatchDefault, taskPollBatchMax))
+	j.orphanPass(ctx, taskPollBatchDefault)
 	return nil
 }
 
@@ -245,7 +243,7 @@ func (j *TaskPollingJob) pollPass(ctx context.Context, batch int) error {
 		return nil
 	}
 
-	conc := pollEnvInt("LD_TASK_POLL_CONCURRENCY", taskPollConcurrencyDefault, taskPollConcurrencyMax)
+	conc := taskPollConcurrencyDefault
 	if conc > len(rows) {
 		conc = len(rows)
 	}
@@ -758,26 +756,5 @@ func clearTaskPollFail(id uint64) int {
 	defer taskPollFails.Unlock()
 	n := taskPollFails.m[id].n
 	delete(taskPollFails.m, id)
-	return n
-}
-
-// pollEnvInt 读取正整数环境变量（缺省/非法用默认值，超过上限按上限截断）。
-//
-// 上限不是为了"保守"，而是防误配置：Batch 填成 100000 会让每轮把整表读进内存，
-// 并发填成 1000 会瞬间耗尽 DB 连接池（MaxOpen 默认 50），表现为全站 500。
-func pollEnvInt(name string, def, max int) int {
-	raw := strings.TrimSpace(os.Getenv(name))
-	if raw == "" {
-		return def
-	}
-	n, err := strconv.Atoi(raw)
-	if err != nil || n <= 0 {
-		logger.L().Warn("轮询参数非法，使用默认值",
-			zap.String("name", name), zap.String("value", raw), zap.Int("default", def))
-		return def
-	}
-	if n > max {
-		return max
-	}
 	return n
 }

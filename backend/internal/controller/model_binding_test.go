@@ -245,8 +245,8 @@ func TestApplyBindingsLeavesOtherChannelsUntouched(t *testing.T) {
 	}
 }
 
-// TestApplyBindingsRejectsZeroUsableOnSale 在售模型清空绑定的边界。
-func TestApplyBindingsRejectsZeroUsableOnSale(t *testing.T) {
+// TestApplyBindingsClearsAndAutoDisablesOnSale 在售模型清空全部绑定：自动停用并硬删绑定。
+func TestApplyBindingsClearsAndAutoDisablesOnSale(t *testing.T) {
 	gdb := withBindingDB(t)
 	m := model.Model{ID: "gpt-4o", DisplayName: "GPT-4o", Vendor: "openai", Modality: "chat", Enabled: true}
 	if err := gdb.Select("*").Create(&m).Error; err != nil {
@@ -259,28 +259,23 @@ func TestApplyBindingsRejectsZeroUsableOnSale(t *testing.T) {
 		t.Fatalf("绑定应 200，实际 %d：%s", w.Code, w.Body.String())
 	}
 
-	// 在售模型清空 → 400。
+	// 在售模型清空 → 200，自动停用，绑定硬删干净。
 	w := putAll(t, r, "gpt-4o", `[]`)
-	if w.Code != http.StatusBadRequest {
-		t.Fatalf("在售模型清空绑定应 400，实际 %d：%s", w.Code, w.Body.String())
+	if w.Code != http.StatusOK {
+		t.Fatalf("在售模型清空绑定应 200（自动停用），实际 %d：%s", w.Code, w.Body.String())
 	}
-	if !strings.Contains(w.Body.String(), "先停用该模型") {
-		t.Fatalf("400 必须给出可执行建议，实际：%s", w.Body.String())
+	if !strings.Contains(w.Body.String(), `"auto_disabled":true`) {
+		t.Fatalf("响应应标记 auto_disabled=true：%s", w.Body.String())
 	}
-	var still int64
-	if err := gdb.Model(&model.ModelBinding{}).Where("model_id = ?", m.ID).Count(&still).Error; err != nil {
-		t.Fatalf("统计绑定失败: %v", err)
+	var after model.Model
+	if err := gdb.Where("id = ?", m.ID).Take(&after).Error; err != nil {
+		t.Fatalf("读取模型失败: %v", err)
 	}
-	if still != 1 {
-		t.Fatalf("被拒的请求不应改动库内绑定，实际剩 %d 条", still)
+	if after.Enabled {
+		t.Fatal("清空全部绑定后模型应自动停用")
 	}
-
-	// 先停用模型 → 再清空：200 且真的硬删干净。
-	if err := gdb.Model(&model.Model{}).Where("id = ?", m.ID).Update("enabled", false).Error; err != nil {
-		t.Fatalf("停用模型失败: %v", err)
-	}
-	if w := putAll(t, r, "gpt-4o", `[]`); w.Code != http.StatusOK {
-		t.Fatalf("停用后清空应 200，实际 %d：%s", w.Code, w.Body.String())
+	if after.Version != m.Version+2 {
+		t.Fatalf("清空绑定应推进一次版本（首次绑定 +1、清空再 +1），实际版本 %d", after.Version)
 	}
 	var ghosts int64
 	if err := gdb.Unscoped().Model(&model.ModelBinding{}).Where("model_id = ?", m.ID).Count(&ghosts).Error; err != nil {

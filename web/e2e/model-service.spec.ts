@@ -83,6 +83,12 @@ async function stub(page: Page, captured: string[] = []) {
       captured.push(`GET ${p}?${u.searchParams.toString()}`);
       return route.fulfill({ json: envelope({ items: CHANNELS, adapters: ADAPTERS, groups: ["default"], total: 3 }) });
     }
+    if (/^\/api\/admin\/channels\/\d+$/.test(p) && req.method() === "DELETE") {
+      const id = Number(p.split("/").pop());
+      return route.fulfill({
+        json: envelope({ deleted: id, unbound_models: 0, disabled_models: [] }),
+      });
+    }
     if (/^\/api\/admin\/channels\/\d+\/upstream-models$/.test(p)) {
       return route.fulfill({
         json: envelope({

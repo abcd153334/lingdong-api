@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 # 超时不等式门禁（不依赖 docker）：
 #
-#   stop_grace_period >= LD_HTTP_SHUTDOWN_SEC + LD_TASK_DRAIN + 5s
+#   stop_grace_period >= HTTP 优雅关闭常量 + Worker drain 常量 + 5s
 #
-# 只改一层等于没改：HTTP 还在排空、compose 已经 SIGKILL，表现是"优雅关闭配置了但没用"。
+# HTTP 关闭与 Worker drain 已固定为 Go 常量（不再支持环境变量覆盖），
+# 这里直接从源码提取常量再与 compose 的 stop_grace_period 比对。
 # 用法：bash deploy/scripts/check-timeouts.sh
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-source "$SCRIPT_DIR/lib/common.sh"
+ROOT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
 
 to_sec() {
   local v="$1"
@@ -22,21 +23,30 @@ to_sec() {
   esac
 }
 
-shutdown="$(read_env LD_HTTP_SHUTDOWN_SEC 30)"
-drain="$(read_env LD_TASK_DRAIN 30s)"
-shutdown_sec="$(to_sec "$shutdown")"
-drain_sec="$(to_sec "$drain")"
+# 从 Go 源码提取 `<name> = <N> * time.Second` 的秒数（找不到输出空）。
+go_const_seconds() {
+  local file="$1" name="$2"
+  [ -f "$file" ] || return 0
+  grep -E "^[[:space:]]*(const[[:space:]]+)?${name}[[:space:]]*=" "$file" \
+    | head -n1 \
+    | grep -oE '[0-9]+[[:space:]]*\*[[:space:]]*time\.Second' \
+    | grep -oE '[0-9]+' \
+    | head -n1 || true
+}
+
+shutdown_sec="$(go_const_seconds "$ROOT_DIR/backend/main.go" httpShutdownDefault)"
+drain_sec="$(go_const_seconds "$ROOT_DIR/backend/internal/worker/manager.go" drainDefault)"
 
 fail=0
 ok() { printf '  \033[32m✓\033[0m %s\n' "$1"; }
 ng() { printf '  \033[31m✗\033[0m %s\n' "$1"; fail=1; }
 
-if [ "$shutdown_sec" -lt 1 ] || [ "$shutdown_sec" -gt 120 ]; then
-  ng "LD_HTTP_SHUTDOWN_SEC=${shutdown} 非法（应为 1–120 的整数秒）"
+if ! printf '%s' "$shutdown_sec" | grep -qE '^[0-9]+$'; then
+  ng "无法从 backend/main.go 解析 httpShutdownDefault 常量"
   shutdown_sec=30
 fi
-if [ "$drain_sec" -lt 0 ]; then
-  ng "LD_TASK_DRAIN=${drain} 非法（应为 30s / 1m 这类 duration）"
+if ! printf '%s' "$drain_sec" | grep -qE '^[0-9]+$'; then
+  ng "无法从 backend/internal/worker/manager.go 解析 drainDefault 常量"
   drain_sec=30
 fi
 need=$(( shutdown_sec + drain_sec + 5 ))

@@ -7,9 +7,7 @@
 package pricing
 
 import (
-	"os"
 	"sort"
-	"strings"
 	"sync"
 	"time"
 
@@ -214,23 +212,6 @@ func copyStringMap(in map[string]string) map[string]string {
 		out[k] = v
 	}
 	return out
-}
-
-// IsModalityDefault 判断模型是否为某模态的默认模型（管理台/门户共用同一份派生结果）。
-func IsModalityDefault(modelID string) bool {
-	if modelID == "" {
-		return false
-	}
-	s, err := Get()
-	if err != nil || s == nil {
-		return false
-	}
-	for _, id := range s.Defaults {
-		if id == modelID {
-			return true
-		}
-	}
-	return false
 }
 
 // ConfiguredDefaults 返回 system_config.modality_defaults 的原始配置（可能含已失效项）。
@@ -487,15 +468,9 @@ func GroupNames() []string {
 	return out
 }
 
-// catalogRequireBinding 判断目录是否只收「存在启用绑定」的模型
-// （LD_CATALOG_REQUIRE_BINDING，默认开）。
+// catalogRequireBinding 判断目录是否只收「存在启用绑定」的模型（固定开启）。
 func catalogRequireBinding() bool {
-	switch strings.ToLower(strings.TrimSpace(os.Getenv("LD_CATALOG_REQUIRE_BINDING"))) {
-	case "0", "false", "off", "no":
-		return false
-	default:
-		return true
-	}
+	return true
 }
 
 var (

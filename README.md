@@ -59,7 +59,7 @@ bash deploy/ld.sh up
 ```
 
 也可以下载最新 Tag 的 ZIP，解压后执行同一条 `bash deploy/ld.sh up`。
-不需要指定版本号，也不需要额外 checkout。
+不需要指定版本号，也不需要额外 checkout。仓库已内置统一 `deploy/.env`（核心默认配置，密钥留空由首次启动自动生成各实例独立随机值，`LD_ALLOWED_ORIGINS` 默认留空），直接部署即可；管理员按需修改 `deploy/.env`。
 
 ### 4. 打开
 

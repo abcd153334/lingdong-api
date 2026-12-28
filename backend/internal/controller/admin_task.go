@@ -234,7 +234,7 @@ func AdminTaskRetry(c *gin.Context) {
 //  3. **先删对象再删行**（在 service 层实现）：对象删不掉就保留任务行，等下一轮重试 ——
 //     否则会留下「行没了、对象还在」的孤儿，除了手工扫桶再也发现不了。
 //
-// 与保留策略（LD_TASK_RETENTION_DAYS）的区别：本接口是**单条人工操作**，必须写审计；
+// 与保留策略（固定只报告）的区别：本接口是**单条人工操作**，必须写审计；
 // 保留策略是批量后台动作，只落日志与指标。
 func AdminTaskPurge(c *gin.Context) {
 	// 只认 `true` / `1`，其余一律拒绝：`?purge=` 或 `?purge=false` 都不该删数据。

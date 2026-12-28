@@ -16,10 +16,12 @@ priority: 32
 （`images/generations`，回 OpenAI 的 `data[].url`）。其余 JSON 契约（rerank / moderation /
 embeddings）承载不了产物，保存期会拒。
 
+`timeout_secs` 是平台在本次请求内等待上游的总预算（缺省 120、最大 900），**不是上游超时**；它必须小于调用端/反向代理的等待预算。分钟级视频/音乐必须 `mode=task`，不能用 bridge；超过平台上限的同步上游不适合规格桥接。示例里的 `600` 是长任务示例值，短任务用默认 120，按上游 SLA 设置，不要照抄最大值。
+
 四件套缺一不可：
 
 1. 提交端点：`extract.task_id`（从提交响应里取上游任务号）；
-2. `async: {mode:"bridge", poll:"<端点>@poll", timeout_secs:600, interval_ms:1000}`；
+2. `async: {mode:"bridge", poll:"<端点>@poll", timeout_secs:600, interval_ms:1000}`（600 为长任务示例，按 SLA 调整）；
 3. `@poll` 端点：`path` 含 `{task_id}`、`extract.status`、`status_map`、`extract.result`
    或 `extract.result_urls`；
 4. 提交端点上的 `response_content_type`（下载体没有 Content-Type 时的兜底，如 `audio/wav`）。

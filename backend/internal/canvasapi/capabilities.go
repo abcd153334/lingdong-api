@@ -2,7 +2,6 @@ package canvasapi
 
 import (
 	"encoding/json"
-	"os"
 	"strings"
 	"time"
 
@@ -15,13 +14,9 @@ import (
 	"lingdong-api/internal/pluginrunner"
 )
 
-// canvasWorkerEnabled 是全局总开关（缺省开启：部署了 worker 就应当可用）。
-//
-// 为什么单独一个开关：发布/排障时需要「保留代码、立刻退回 503」，而不是回滚镜像。
-// 关闭后所有执行面能力都为 false，但媒体生成（在 Go 内）不受影响。
+// canvasWorkerEnabled 是全局总开关（固定开启：部署了 worker 就应当可用）。
 func canvasWorkerEnabled() bool {
-	raw := strings.ToLower(strings.TrimSpace(os.Getenv("LD_CANVAS_WORKER_ENABLED")))
-	return raw != "0" && raw != "false" && raw != "off"
+	return true
 }
 
 // workerOnlineWindow 与 worker 心跳间隔绑定：30s 没心跳即视为离线。

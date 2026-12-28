@@ -2,7 +2,6 @@ package worker
 
 import (
 	"context"
-	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -113,7 +112,7 @@ func (j *UsageReclaimJob) Run(ctx context.Context) error {
 	defer j.mu.Unlock()
 
 	cutoff := time.Now().Add(-usageReclaimTTL)
-	dryRun := os.Getenv("BILLING_DRYRUN") == "1"
+	dryRun := false
 	var cursor uint64
 	reclaimed := 0
 
@@ -328,8 +327,6 @@ func (j *UsageReclaimJob) clearStrike(usageID uint64) {
 // 默认 **refund**：这类孤账最常见的来源是「Freeze 与 tasks.Create 之间崩溃」——
 // 上游根本没被调用过，按冻结额收就是纯多收（用户拿到 0 却付了全额）。
 // 反过来收错（本该收却退了）的代价只是少收一次，而且有 anomaly 留痕可复核。
-//
-// LD_RECLAIM_NO_EVIDENCE=charge 可退回历史口径（观察期或对账口径不一致时用）。
 func reclaimNoEvidenceRefund() bool {
-	return !strings.EqualFold(strings.TrimSpace(os.Getenv("LD_RECLAIM_NO_EVIDENCE")), "charge")
+	return true
 }

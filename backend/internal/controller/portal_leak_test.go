@@ -41,7 +41,6 @@ var leakWords = []string{"渠道", "上游", "适配器", "换渠道"}
 // 反过来，如果谁把管理台专用的 Def 拿去给门户用，也需要在这里删掉对应条目才会过。
 var adminOnlyDefCodes = map[string]bool{
 	errs.CodeChannelNameExists:    true, // 保存渠道时重名
-	errs.CodeChannelBound:         true, // 删除渠道前检查绑定
 	errs.CodeChannelConflict:      true, // 渠道被他人并发修改（版本 CAS 冲突），只在管理台保存/密钥池 PATCH 出现
 	errs.CodeAdapterUnavailable:   true, // 管理台选路/注册表
 	errs.CodeAdapterNotRegistered: true, // 管理台保存渠道时 adapter_id 不存在
@@ -51,7 +50,6 @@ var adminOnlyDefCodes = map[string]bool{
 	errs.CodeAdapterSpecInUse:    true,
 	errs.CodeAdapterSpecConflict: true,
 	errs.CodeAdapterSpecInvalid:  true,
-	errs.CodeModelProtected:      true, // 删除模型前检查渠道绑定
 	// 通知域：这里的「通道」是邮件/短信/Webhook 的投递通道，与 AI 渠道无关，
 	// 且只出现在管理台的通知配置与自检里，用户端永不返回。
 	errs.CodeNotifyChannelDisabled: true,

@@ -3,7 +3,6 @@ package middleware
 import (
 	"compress/gzip"
 	"net/http"
-	"os"
 	"strconv"
 	"strings"
 
@@ -38,46 +37,10 @@ var compressibleTypes = map[string]bool{
 	"application/x-www-form-urlencoded": true,
 }
 
-// Gzip 是压缩中间件的统一入口：默认走惰性智能压缩，LD_GZIP_SMART=0 时回落旧实现。
-//
-// 旧实现（GzipLegacy）对**所有**响应无条件设 Content-Encoding: gzip 并包装 Writer，
-// 而产物下载走 c.DataFromReader 写死原始 Content-Length —— 二者叠加会让客户端
-// 按未压缩长度读取压缩体，视频/图片/音频/文件直链全部截断。
+// Gzip 是压缩中间件的统一入口：走惰性智能压缩。
 func Gzip() gin.HandlerFunc {
-	if !envBool("LD_GZIP_SMART", true) {
-		return gzipLegacy()
-	}
 	return GzipSmart()
 }
-
-// gzipLegacy 是改造前的实现，仅为灰度对比保留（行为已知有缺陷，不要在新环境启用）。
-func gzipLegacy() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		if !strings.Contains(c.GetHeader("Accept-Encoding"), "gzip") {
-			c.Next()
-			return
-		}
-		gz := gzip.NewWriter(c.Writer)
-		defer gz.Close()
-
-		c.Header("Content-Encoding", "gzip")
-		c.Header("Vary", "Accept-Encoding")
-		c.Writer = &gzipResponseWriter{ResponseWriter: c.Writer, w: gz}
-		c.Next()
-	}
-}
-
-type gzipResponseWriter struct {
-	gin.ResponseWriter
-	w *gzip.Writer
-}
-
-func (g *gzipResponseWriter) Write(b []byte) (int, error) {
-	return g.w.Write(b)
-}
-
-// Unwrap 让 http.ResponseController 能穿透包装层设置读写 deadline。
-func (g *gzipResponseWriter) Unwrap() http.ResponseWriter { return g.ResponseWriter }
 
 // GzipSmart 是惰性智能压缩：包装 Writer 时**不做任何决定**，延迟到首次写响应头时按
 // 实际 Content-Type / Content-Length 判定，不满足条件就原样透传（不包装、不改头）。
@@ -87,15 +50,12 @@ func (g *gzipResponseWriter) Unwrap() http.ResponseWriter { return g.ResponseWri
 //  2. Content-Type 属于文本类白名单（text/*、application/json 等）
 //  3. 响应未显式声明 Content-Encoding（上游可能已经压过）
 //  4. 不是 SSE（text/event-stream 不在白名单里，天然排除）且未设置 X-No-Compress
-//  5. 长度未知，或已知长度 > LD_GZIP_MIN_BYTES（默认 1024）
+//  5. 长度未知，或已知长度 > gzipMinBytesDef（1024）
 //
 // opt-out 约定：handler 在写任何字节**之前** `c.Header("X-No-Compress", "1")`；
 // 中间件读取后会删掉该头，不对外暴露内部约定。
 func GzipSmart() gin.HandlerFunc {
-	minBytes := envInt("LD_GZIP_MIN_BYTES", gzipMinBytesDef)
-	if minBytes < 0 {
-		minBytes = 0
-	}
+	minBytes := gzipMinBytesDef
 	return func(c *gin.Context) {
 		if !acceptsGzip(c.GetHeader("Accept-Encoding")) {
 			c.Next()
@@ -290,32 +250,4 @@ func qValue(params []string) (float64, bool) {
 		return q, true
 	}
 	return 0, false
-}
-
-// envBool 读取布尔环境变量（未设置或无法解析时用默认值）。
-func envBool(key string, def bool) bool {
-	v := strings.ToLower(strings.TrimSpace(os.Getenv(key)))
-	switch v {
-	case "":
-		return def
-	case "1", "true", "yes", "on":
-		return true
-	case "0", "false", "no", "off":
-		return false
-	default:
-		return def
-	}
-}
-
-// envInt 读取整型环境变量（未设置或非法时用默认值）。
-func envInt(key string, def int) int {
-	raw := strings.TrimSpace(os.Getenv(key))
-	if raw == "" {
-		return def
-	}
-	n, err := strconv.Atoi(raw)
-	if err != nil {
-		return def
-	}
-	return n
 }

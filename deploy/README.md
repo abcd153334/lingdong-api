@@ -38,7 +38,7 @@
 | 软件 | Docker 24+、Docker Compose v2、git、curl |
 | 配置 | 2 核 4G 起步；磁盘可用空间 ≥ 20G |
 | 权限 | 能执行 `sudo`（安装软件、管理 Docker） |
-| 出网 DNS | 宿主机与容器必须能稳定解析外网域名（如支付渠道 `api.xunhupay.com`）：不要把不可达 DNS（如 `4.4.4.4`）写入 `/etc/resolv.conf`；若该机 UDP 53 丢包明显，在 `/etc/resolv.conf` 追加 `options use-vc` 让 Go 解析器走 TCP DNS（实测稳定）；修改宿主机 DNS 后需重建 backend 容器（`docker compose --env-file .env up -d --no-deps --force-recreate backend`）才会写入容器 |
+| 出网 DNS | 宿主机与容器必须能稳定解析外网域名（如支付渠道 `api.xunhupay.com`、镜像仓库 `ghcr.io`/`docker.io`）。**不要假设某个公共 DNS 一定可达**：部分主机出网 53（UDP/TCP）会被限速或整体阻断，表现为 `use-vc` 后仍超时、Docker 报 `dial tcp [2600:...]:443: connect: network is unreachable`。正确做法是先实测（`getent ahostsv4` + `curl`），若 53 不可靠则在本机部署加密 DNS 转发器（如 CoreDNS 监听 `127.0.0.1:53` 与 `docker0` 网关 `172.17.0.1:53`，`forward . tls://1.1.1.1 tls://1.0.0.1`）。**构建容器与运行容器都要覆盖**：Docker 会过滤宿主机 resolv.conf 里的回环 DNS，`/etc/docker/daemon.json` 必须写 `"dns": ["172.17.0.1"]`（否则构建容器回落到不可达的 `8.8.8.8/8.8.4.4`，表现为 `apt-get`/`npm`/`go` 解析失败）；firewalld 需放行 `172.17.0.0/16 → 53/tcp+udp`（否则构建容器访问网关 53 被 reject）；`/etc/resolv.conf` 指向 `127.0.0.1` 并在网卡/NetworkManager 配置持久化（`PEERDNS=no`、`DNS1=127.0.0.1`）；`coredns.service` 设 `After=docker.service` 并常驻。改完必须 `systemctl restart docker`（dockerd 缓存上游 DNS），再分别用构建容器与运行容器内 `nslookup`/`curl` 复验 |
 | 端口 | 本机 `8088` 不被占用；要对外提供 HTTPS 时再准备 `80/443` |
 
 先检查：
@@ -109,8 +109,10 @@ cd lingdong-api
 bash deploy/ld.sh up
 ```
 
-这条命令会自动完成：生成 `deploy/.env`（含随机密钥）→ 构建或拉取镜像 → 启动数据库、
-缓存和应用 → 等待健康检查通过 → 打印管理台地址。
+仓库已内置统一 `deploy/.env`（仅核心 10 键，密钥默认留空，首次启动由 `init-env.sh` 自动生成各实例独立随机密钥并写回；`LD_ALLOWED_ORIGINS` 默认留空表示同源部署），
+无需复制 `.env.example` 或手工填写；需要跨域、外部库或自定义密钥时由管理员直接修改 `deploy/.env`（非空值不会被脚本覆盖）。
+`bash deploy/ld.sh up` 会完成：读取 `deploy/.env` → 构建或拉取镜像 → 启动数据库、缓存和应用 →
+等待健康检查通过 → 打印管理台地址。
 
 看到类似下面的输出就算成功：
 
@@ -256,17 +258,16 @@ Redis 里存限流计数和定时任务锁，被淘汰会导致限流失效或�
 
 ### 6.4 配置并启动
 
-```bash
-bash deploy/ld.sh init --external
-```
-
-它会生成 `deploy/.env`。只需要改这三行：
+仓库默认 `deploy/.env` 是内置数据库模式。切外部库时由管理员修改 `deploy/.env`（或删除它后执行 `bash deploy/ld.sh init --external` 重新生成外部模板），只需修改以下键：
 
 ```dotenv
+DEPENDENCY_MODE=external
 DATABASE_URL=postgres://lingdong:<口令>@<数据库IP>:5432/lingdong?sslmode=require
 REDIS_ADDR=<RedisIP>:6379
 REDIS_PASSWORD=<Redis口令>
 ```
+
+同时移除或注释内置模式使用的 `POSTGRES_PASSWORD` 键。外部编排固定使用 30/10 连接池，无需配置连接池变量。
 
 注意：
 
@@ -285,7 +286,7 @@ curl -sS http://127.0.0.1:8088/api/health?deep=1
 
 健康检查里 `db` 和 `redis` 都是 `ok` 才算成功。
 容器 healthcheck 用浅探 `/api/health` 作 liveness，`?deep=1` 留给监控/发布检查（避免依赖抖动触发 unhealthy/重启循环）。
-上传/大体积路由可用 `LD_HTTP_UPLOAD_READ_TIMEOUT`（秒，默认 600）放宽读超时；后端连接池默认 100，内置 PostgreSQL 已显式 `max_connections=200`，外部库请保证上限大于 `LD_DB_MAX_OPEN`。
+上传/大体积路由可用 `LD_HTTP_UPLOAD_READ_TIMEOUT`（秒，默认 600）放宽读超时；内置连接池默认 100/20（内置 PostgreSQL 已显式 `max_connections=200`），外部编排固定 30/10，请保证外部库上限大于 30。
 
 ### 6.5 常见错误
 
@@ -293,8 +294,8 @@ curl -sS http://127.0.0.1:8088/api/health?deep=1
 |---|---|---|
 | 启动即退出 | 地址写了 `127.0.0.1` / `postgres` | 换成数据库服务器的内网 IP |
 | 认证失败 | 口令错、URL 未转义、库用户无权限 | 用 `psql` 手工连一次确认 |
-| 连接数不够 | 应用连接池大于数据库上限 | 调小 `LD_DB_MAX_OPEN`（外部模式默认 30） |
-| 定时任务不跑 | Redis 不可用，且开启了严格 leader 锁 | 修 Redis；单机可临时设 `LD_LEADER_LOCK_STRICT=0` |
+| 连接数不够 | 外部库 `max_connections` 过低 | 保证数据库上限大于 30（外部编排固定 30/10 连接池） |
+| 定时任务不跑 | Redis 不可用（严格 leader 锁固定开启） | 修 Redis |
 
 ---
 
@@ -302,13 +303,16 @@ curl -sS http://127.0.0.1:8088/api/health?deep=1
 
 > 新手请先用单机内置数据库。多机不是“性能开关”，配置错会比单机更脆弱。
 
-多机要求下面 5 件事同时满足：
+多机要求下面各项同时满足：
 
 1. 所有节点连**同一个** PostgreSQL 主库。
 2. 所有节点连**同一个** Redis。
 3. 所有节点的 `APP_ENCRYPTION_KEY` 完全一致（不一致会导致 A 机签的链接 B 机打不开）。
 4. 对象存储必须是云存储（本地磁盘只属于一台机器）。
 5. 所有节点时区一致，并开启 NTP 时间同步。
+6. 每个实例设置唯一的 `LD_INSTANCE_ID`（默认取 hostname，容器同 hostname 时会冲突）。
+7. 生产已预迁移或多机滚动升级时，可在 `.env` 设置 `LD_SCHEMA_MIGRATE=off` 跳过阻塞 DDL（启动仍校验 schema/索引）。
+8. HTTPS/跨注册域部署按需设置 `LD_COOKIE_SECURE=true` 与 `LD_COOKIE_SAMESITE=none`（跨站必须配合 Secure）。
 
 每台机器执行：
 
@@ -342,20 +346,27 @@ TAG="$TAG" docker compose -p <节点名> \
 
 ## 9. 配置速查
 
-全部配置项和注释见 `deploy/.env.example`。最常用的 10 个：
+仓库已内置 `deploy/.env`（开箱即用默认值，仅保留核心 10 键）；完整说明见 `deploy/.env.example`。
 
 | 键 | 用途 | 默认 |
 |---|---|---|
 | `APP_ENV` | 运行环境，生产填 `prod` | `prod` |
-| `APP_ENCRYPTION_KEY` | 库内密文主密钥 | 自动生成，勿改 |
-| `LD_IMAGE` | 镜像仓库名（不含版本号） | 自动写入 |
 | `DEPENDENCY_MODE` | `builtin` 或 `external` | `builtin` |
-| `POSTGRES_PASSWORD` | 内置数据库口令 | 自动生成 |
-| `DATABASE_URL` | 外部数据库地址 | 外部模式必填 |
-| `REDIS_ADDR` / `REDIS_PASSWORD` | Redis 地址与口令 | 内置自动生成 |
+| `APP_ENCRYPTION_KEY` | 库内密文主密钥 | 留空，首次 init 自动生成，勿随意更换 |
+| `POSTGRES_PASSWORD` | 内置数据库口令 | 留空，首次 init 自动生成 |
+| `REDIS_PASSWORD` | Redis 口令 | 留空，首次 init 自动生成 |
+| `LD_IMAGE` | 镜像仓库名（不含版本号；runner/worker 镜像由它派生） | 已配置 |
 | `APP_PORT` | 宿主机端口 | `8088` |
-| `LD_COOKIE_SECURE` | 登录 Cookie 安全策略 | `auto` |
-| `LD_CLUSTER_MODE` | 多机共库 | `0` |
+| `LD_ALLOWED_ORIGINS` | 跨域 Web 允许来源（留空 = 只允许同源） | 留空 |
+| `PLUGIN_RUNNER_TOKEN` | 工具 runner 内部鉴权 token | 留空，首次 init 自动生成 |
+| `LD_CANVAS_WORKER_SECRET` | 画布执行面共享密钥 | 留空，首次 init 自动生成 |
+
+外部库模式额外填写 `DATABASE_URL`、`REDIS_ADDR`、`REDIS_PASSWORD`；特殊部署可按需在 `deploy/.env` 追加可选覆盖项（见 `.env.example`）：`LD_NODE_MODE`、`LD_CLUSTER_MODE`、`LD_TRUSTED_PROXIES`、`LD_TZ`、`LD_UPSTREAM_ALLOW_PRIVATE`、`LD_COOKIE_SECURE`、`LD_COOKIE_SAMESITE`、`LD_SCHEMA_MIGRATE`、`LD_INSTANCE_ID`、`LD_HTTP_READ_TIMEOUT`、`LD_HTTP_UPLOAD_READ_TIMEOUT`、`LD_ARCHIVE_BASE`。其余内部参数已硬编码，不再支持环境变量覆盖。
+
+`LD_ALLOWED_ORIGINS` 默认留空（只允许同源）；独立 Web 跨域部署时在 `deploy/.env` 填写精确来源并执行 `bash deploy/ld.sh up`。
+管理员修改 `deploy/.env` 后请自行管理该文件的版本差异。
+
+旧版本 `.env` 中残留的已移除键不会报错（代码不再读取），可保留或清理为新 10 键；如旧部署自定义过数据库用户/库名/宿主端口或辅助服务镜像仓库名，请按新固定值（`lingdong`/`55432`）与 `LD_IMAGE` 派生规则调整。
 
 ---
 
@@ -371,7 +382,8 @@ deploy/
   canvas-worker.Dockerfile      画布执行节点镜像（助手 / 导出 / 白模 / Kiln / 本地模型）
   plugin-runner/                runner 运行产物（由主仓库脚本生成）
   canvas-worker/                画布执行节点运行产物（由主仓库脚本生成）
-  .env.example                  配置字典
+  .env                          默认部署配置（入库，开箱即用；管理员可修改）
+  .env.example                  配置字典与默认值参考
   scripts/                      初始化、体检、备份、恢复、升级
   edge/                         HTTPS 入口模板（宝塔 / nginx）
   optional/agent/               一键更新执行器
@@ -399,7 +411,7 @@ deploy/
 脚本带了 Windows 的 BOM 或换行符。重新拉取最新版本，或确认在服务器上用 `bash deploy/ld.sh up`。
 
 **登录成功但马上 401**
-前面没开 HTTPS，或 `LD_COOKIE_SECURE=true` 但访问的是 http。改成 `auto` 或配置 TLS。
+前面没开 HTTPS，或 `LD_COOKIE_SECURE=true` 但访问的是 http。保持默认 `auto` 或配置 TLS。
 
 **所有用户 IP 都是 127.0.0.1**
 入口层没传真实 IP，或 `LD_TRUSTED_PROXIES` 少了 `127.0.0.1/32`。
@@ -414,7 +426,7 @@ deploy/
 对象只存在一台机器上；多机必须用云存储。
 
 **定时任务不跑**
-Redis 不可用且 `LD_LEADER_LOCK_STRICT=1`。修 Redis；单实例可临时设 `0`。
+Redis 不可用（Worker 严格 leader 锁固定开启，不会自认 leader）。修 Redis。
 
 ---
 
@@ -439,6 +451,8 @@ git fetch --tags --force
 git checkout <目标版本>
 bash deploy/ld.sh up
 ```
+
+> 新版本仓库已内置默认 `deploy/.env`。已有部署如果原 `deploy/.env` 是未跟踪文件，直接 `git checkout` 可能因会被覆盖而失败：先备份并移走旧 `.env`，检出后再恢复管理员配置（可用 `git update-index --skip-worktree deploy/.env` 避免本地配置让 git 变脏）。管理员改过入库 `.env` 后，`git pull` 冲突需自行合并。
 
 ### 手工回滚
 
@@ -468,6 +482,6 @@ sudo bash deploy/ld.sh updater
 ## 附录 C：在线更新进度、资源清理与 `ld.sh up` 版本来源
 
 - 管理台在线更新会显示真实进度：源码包下载字节、各镜像拉取字节；若回退到本地构建（无法获取字节总数），显示“进行中/本地构建中”而非固定百分比。
-- 成功更新后只保留当前版本、上一版回滚镜像与仍在暂存的镜像；旧应用容器、旧镜像 tag、悬空镜像、7 天前构建缓存、`.update` 旧目录/备份与 `.release.rollback-*` 会清理。失败/回滚现场保留。可用 `LD_PRUNE_DANGLING=0` 关闭悬空镜像清理、`LD_BUILDER_PRUNE_HOURS` 调整构建缓存保留小时数（默认 168）。
+- 成功更新后只保留当前版本、上一版回滚镜像与仍在暂存的镜像；旧应用容器、旧镜像 tag、悬空镜像、7 天前构建缓存、`.update` 旧目录/备份与 `.release.rollback-*` 会清理。失败/回滚现场保留。悬空镜像清理固定开启，构建缓存固定保留 168 小时。
 - 版本解析统一优先级：显式 `TAG` > 根 `VERSION` > `deploy/.release` > git exact tag。在线更新后旧 git checkout 不会再让 `bash deploy/ld.sh up` 拉取/启动旧版本；若源码与目标版本不一致且本地无镜像，请先 `git fetch --tags --force && git checkout <TAG>` 或执行 `bash deploy/ld.sh up --pull`。
 - 发布包流程下 `.release.commit` 由执行器传入目标提交；`upgrade.sh` 的源码对齐检查与 `ld.sh` 使用同一口径。

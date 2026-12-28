@@ -10,7 +10,6 @@ import (
 	"gorm.io/gorm"
 
 	"lingdong-api/internal/apidoc"
-	"lingdong-api/internal/conf"
 	"lingdong-api/internal/model"
 	"lingdong-api/internal/modelcap"
 	"lingdong-api/internal/pkg/logger"
@@ -41,12 +40,6 @@ func ReconcileBuiltinImagePixels(gdb *gorm.DB) error {
 	if n > 0 {
 		return nil
 	}
-	if !conf.EnvConfig().BuiltinPresets {
-		return gdb.Create(&model.DataMigration{
-			Name: pixelReconcileMarker, AppliedAt: time.Now(),
-		}).Error
-	}
-
 	for _, g := range presetGroups() {
 		rowGroup := g.RowGroup()
 		for _, preset := range g.Models {

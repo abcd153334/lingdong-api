@@ -11,28 +11,10 @@ import (
 	"time"
 )
 
-// TestStreamIdleTimeoutEnv 守住「流式空闲超时」的唯一读取口径。
-//
-// 这条用例原本在 adapters 包（测包内私有 streamIdleTimeout）。函数上移到 relay 后
-// 必须跟着搬 —— 留在原处就只能测一个已经不存在的函数，等于把口径变成无覆盖。
-func TestStreamIdleTimeoutEnv(t *testing.T) {
-	cases := []struct {
-		env  string
-		want time.Duration
-	}{
-		{"", streamIdleDefault},
-		{"90s", 90 * time.Second},
-		{"1m30s", 90 * time.Second},
-		{"0", streamIdleDefault},
-		{"-5s", streamIdleDefault},
-		{"abc", streamIdleDefault},
-		{"2h", 30 * time.Minute}, // 上限 30 分钟
-	}
-	for _, c := range cases {
-		t.Setenv("LD_STREAM_IDLE_TIMEOUT", c.env)
-		if got := StreamIdleTimeout(); got != c.want {
-			t.Fatalf("env=%q 应得到 %s，实际 %s", c.env, c.want, got)
-		}
+// TestStreamIdleTimeoutFixed 守住「流式空闲超时」的固定口径。
+func TestStreamIdleTimeoutFixed(t *testing.T) {
+	if got := StreamIdleTimeout(); got != streamIdleDefault {
+		t.Fatalf("流式空闲超时应固定为 %s，实际 %s", streamIdleDefault, got)
 	}
 }
 

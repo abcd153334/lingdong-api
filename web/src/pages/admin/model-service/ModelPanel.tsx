@@ -16,10 +16,12 @@ import { Tag } from "@/components/common/StatusTag";
 import {
   useAdminModelsQuery,
   useDeleteAdminChannelMutation,
+  useDeleteAdminModelMutation,
   useSetChannelStatusMutation,
   useTestChannelMutation,
   useToggleAdminModelMutation,
 } from "@/lib/api";
+import { toastApiError } from "@/lib/apiToast";
 import { ApiError, DEFAULT_PAGE_SIZE } from "@/lib/apiClient";
 import { actionsCol } from "@/lib/table";
 import type { AdminModelItem, ChannelItem, Modality, TagColorOption } from "@/types";
@@ -130,6 +132,7 @@ export function ModelPanel({
   const [vendorOpen, setVendorOpen] = useState(false);
   const [contractModel, setContractModel] = useState<AdminModelItem | null>(null);
   const [testingId, setTestingId] = useState<number | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [pullOpen, setPullOpen] = useState(false);
 
   const params = useMemo(
@@ -181,6 +184,7 @@ export function ModelPanel({
   const channelById = useMemo(() => new Map(channels.map((c) => [c.id, c])), [channels]);
 
   const deleteChannel = useDeleteAdminChannelMutation();
+  const deleteModel = useDeleteAdminModelMutation();
   const statusMut = useSetChannelStatusMutation();
   const testMut = useTestChannelMutation();
   const toggleModel = useToggleAdminModelMutation();
@@ -240,12 +244,8 @@ export function ModelPanel({
   };
 
   const removeChannel = async (ch: ChannelItem) => {
-    if (ch.bound_models.length) {
-      // 与后端判据逐字一致：**任意绑定（含停用）**都拦住删除。
-      // 少于这条判据的表现是前端放行、后端 409，运营看到「空渠道却删不掉」。
-      toast.error(`「${ch.name}」仍绑定 ${ch.bound_models.length} 个模型，请先解绑`);
-      return;
-    }
+    if (deleteChannel.isPending) return;
+    const bound = ch.bound_models.length;
     const ok = await confirmDialog({
       title: "删除渠道",
       body: (
@@ -253,7 +253,14 @@ export function ModelPanel({
           <p>
             将删除渠道 <b>#{ch.id} {ch.name}</b>（{ch.adapter_id}，{ch.key_count} 个密钥）。
           </p>
-          <p className="muted small">密钥池与健康快照一并移除，删除后无法恢复。</p>
+          {bound > 0 ? (
+            <p>
+              将同时解除该渠道上的 <b>{bound}</b> 条模型绑定；失去最后可用绑定的已启用模型会自动停用。
+            </p>
+          ) : null}
+          <p className="muted small">
+            {bound > 0 ? "在途任务可能失败并按超时退款。" : ""}密钥池与健康快照一并移除，删除后无法恢复。
+          </p>
         </div>
       ),
       okText: "删除",
@@ -261,13 +268,55 @@ export function ModelPanel({
     });
     if (!ok) return;
     deleteChannel.mutate(ch.id, {
-      onSuccess: () => {
-        toast.success("渠道已删除");
+      onSuccess: (res) => {
+        const disabled = res.disabled_models ?? [];
+        if (disabled.length > 0) {
+          toast.warning(
+            `渠道已删除；${disabled.length} 个模型因失去最后可用绑定已自动停用：${disabled.join("、")}`,
+          );
+        } else {
+          toast.success("渠道已删除");
+        }
         onChannelDeleted(ch.adapter_id);
       },
       onError: (e) => toast.error(e instanceof ApiError ? e.message : "删除失败，请稍后重试"),
     });
   };
+
+  /** 模型删除（行内与编辑弹窗共用）：单事务级联清理，只需一次简单确认。 */
+  const requestDeleteModel = useCallback(
+    async (m: AdminModelItem) => {
+      if (deleteModel.isPending) return;
+      const name = m.display_name || m.id;
+      const bound = m.bindings_total ?? 0;
+      const ok = await confirmDialog({
+        title: "删除模型",
+        body: (
+          <div>
+            <p>
+              将删除模型 <b>{name}</b>（<span className="mono">{m.id}</span>）。
+            </p>
+            {bound > 0 ? <p>将同时解除 {bound} 条渠道绑定。</p> : null}
+            <p>能力配置与契约将一并清理；作为类型默认模型的显式引用会自动移除并回落默认。</p>
+            <p className="muted small">历史调用记录与账单保留。删除后不可恢复。</p>
+          </div>
+        ),
+        okText: "删除",
+        okVariant: "danger",
+      });
+      if (!ok) return;
+      setDeletingId(m.id);
+      deleteModel.mutate(m.id, {
+        onSuccess: () => {
+          toast.success(`模型 ${m.id} 已删除`);
+          setDialog((d) => (d.model?.id === m.id ? { ...d, open: false } : d));
+        },
+        onError: (e) => toastApiError(e),
+        onSettled: () => setDeletingId(null),
+      });
+    },
+    [deleteModel],
+  );
 
   /**
    * 模型级启停（**全局**：所有渠道一起生效）。
@@ -432,6 +481,13 @@ export function ModelPanel({
               label: "渠道",
               onClick: () => setBindOpen({ open: true, modelId: m.id }),
             },
+            {
+              icon: "trash",
+              label: "删除模型",
+              tone: "danger",
+              busy: deletingId === m.id,
+              onClick: () => void requestDeleteModel(m),
+            },
           ];
         },
         "操作",
@@ -439,7 +495,7 @@ export function ModelPanel({
       ),
     );
     return base;
-  }, [channel, requestToggle, vendorById, channelById]);
+  }, [channel, requestToggle, requestDeleteModel, deletingId, vendorById, channelById]);
 
   const filterFields: FilterField[] = [
     { t: "search", id: "fKw", label: "关键词", placeholder: "搜索模型 ID / 名称" },
@@ -632,7 +688,8 @@ export function ModelPanel({
                 type="button"
                 className="icon-btn icon-btn--danger"
                 aria-label="删除渠道"
-                title="删除渠道（需先解绑全部模型）"
+                title="删除渠道"
+                disabled={deleteChannel.isPending}
                 onClick={() => void removeChannel(channel)}
               >
                 <Icon name="trash" size={16} />
@@ -733,7 +790,8 @@ export function ModelPanel({
         tagPalette={tagPalette}
         onClose={() => setDialog((d) => ({ ...d, open: false }))}
         onSaved={(w) => setWarnings(w)}
-        onDeleted={() => setDialog((d) => ({ ...d, open: false }))}
+        onRequestDelete={(m) => void requestDeleteModel(m)}
+        deletePending={deleteModel.isPending}
       />
 
       <CapabilityDialog

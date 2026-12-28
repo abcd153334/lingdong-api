@@ -20,7 +20,6 @@ import (
 
 	"go.uber.org/zap"
 
-	"lingdong-api/internal/conf"
 	"lingdong-api/internal/db"
 	"lingdong-api/internal/model"
 	"lingdong-api/internal/pkg/logger"
@@ -63,11 +62,8 @@ var (
 	stopped atomic.Bool
 )
 
-// Enabled 报告是否记录预检失败（LD_CALL_PREFLIGHT_LOG）。
+// Enabled 报告是否记录预检失败（固定开启）。
 func Enabled() bool {
-	if !conf.EnvConfig().CallPreflightLog {
-		return false
-	}
 	// 没有数据库（单测/工具）时直接不启用，避免 nil 指针。
 	return db.DB != nil
 }

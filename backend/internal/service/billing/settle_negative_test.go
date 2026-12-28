@@ -78,8 +78,7 @@ func callSnap() Snapshot {
 // 所有请求都被 402 挡住，而平台账上多了一笔收不回来的欠款。现在默认不透支：
 // 能扣多少扣多少（余额落到 0），差额写 negative_balance_blocked 并留 anomaly。
 func TestSettleNegativeBlockedByDefault(t *testing.T) {
-	t.Setenv("LD_NEGATIVE_LIMIT", "") // 默认 0 = 不透支
-	ResetLimitsForTest()              // 进程级缓存需重置，否则读到上一次用例的值
+	ResetLimitsForTest()
 	gdb := withTestDB(t)
 	ctx := context.Background()
 
@@ -155,69 +154,6 @@ func TestSettleNegativeBlockedByDefault(t *testing.T) {
 	}
 	if txn.BalanceAfter != 0 {
 		t.Fatalf("settle 流水 balance_after 应为 0，实际 %d", txn.BalanceAfter)
-	}
-}
-
-// TestSettleNegativeAllowedWhenConfigured 断言显式配置透支额度后，允许负到该额度。
-//
-// 需要透支的业务（后付费大客户、内部账号）用 LD_NEGATIVE_LIMIT 显式开启，
-// 而不是像改造前那样对所有人默认开放。
-func TestSettleNegativeAllowedWhenConfigured(t *testing.T) {
-	t.Setenv("LD_NEGATIVE_LIMIT", "0.001") // 1000 微
-	ResetLimitsForTest()
-	gdb := withTestDB(t)
-	ctx := context.Background()
-
-	prevWarn := quotaNegativeWarn
-	var warned int
-	quotaNegativeWarn = func(userID, keyID, usageID uint64, settled, frozen, balanceAfter int64) { warned++ }
-	defer func() { quotaNegativeWarn = prevWarn }()
-
-	u := &model.User{Username: "neg-allowed", PasswordHash: "x", Balance: 1000, Group: "default", AffCode: "aa1"}
-	if err := gdb.Create(u).Error; err != nil {
-		t.Fatalf("造用户失败: %v", err)
-	}
-	k := &model.APIKey{UserID: u.ID, KeyCipher: "x", KeyHash: "ha1", Name: "k", Status: 1, Group: "default"}
-	if err := gdb.Create(k).Error; err != nil {
-		t.Fatalf("造密钥失败: %v", err)
-	}
-
-	svc := New(gdb)
-	sess, err := svc.Freeze(ctx, FreezeInput{
-		UserID: u.ID, KeyID: k.ID, Model: "vid", Modality: "video", Group: "default",
-		Snapshot: callSnap(), Amount: 200,
-	})
-	if err != nil {
-		t.Fatalf("Freeze 失败: %v", err)
-	}
-	if err := gdb.Model(&model.User{}).Where("id = ?", u.ID).Update("balance", 50).Error; err != nil {
-		t.Fatalf("调整余额失败: %v", err)
-	}
-	if _, err := svc.Settle(ctx, sess, SettleInput{StatusCode: 200, ChannelID: 1, AdapterID: "openai"}); err != nil {
-		t.Fatalf("结算不应被拒绝: %v", err)
-	}
-
-	var got model.User
-	if err := gdb.First(&got, u.ID).Error; err != nil {
-		t.Fatal(err)
-	}
-	// charge 500，余额 50 → 结算后 -250（在 1000 微的透支额度内）
-	if got.Balance != -250 {
-		t.Fatalf("余额应为 -250（透支额度内允许），实际 %d", got.Balance)
-	}
-	var usage model.Usage
-	if err := gdb.First(&usage, sess.UsageID).Error; err != nil {
-		t.Fatal(err)
-	}
-	if usage.Charge != 500 {
-		t.Fatalf("实际扣费应为 500，实际 %d", usage.Charge)
-	}
-	if strings.Contains(usage.Anomaly, model.AnomalyNegativeBalanceBlocked) {
-		t.Fatalf("配置了透支额度就不应写 negative_balance_blocked，实际 %q", usage.Anomaly)
-	}
-	// 余额真的变负 → 必须留结构化告警（允许透支不等于不告警）。
-	if warned != 1 {
-		t.Fatalf("余额转负应触发一次告警，实际 %d", warned)
 	}
 }
 
@@ -302,39 +238,10 @@ func TestChargeCapFor(t *testing.T) {
 	}
 }
 
-// TestZeroFrozenCap 锁定零冻结兜底的默认值与环境变量覆盖。
+// TestZeroFrozenCap 锁定零冻结兜底为固定默认值（原环境变量覆盖已移除）。
 func TestZeroFrozenCap(t *testing.T) {
 	t.Cleanup(func() { ResetLimitsForTest() })
-
-	// 默认：2 货币单位（与 qpc 无关 —— 刻度概念已删除）。
-	t.Setenv("LD_ZERO_FROZEN_CAP", "")
-	ResetLimitsForTest()
 	if got := zeroFrozenCap(); got != DefaultZeroFrozenCap {
-		t.Fatalf("默认零冻结兜底应 %d，got %d", DefaultZeroFrozenCap, got)
+		t.Fatalf("零冻结兜底应固定为 %d，got %d", DefaultZeroFrozenCap, got)
 	}
-	// 显式覆盖：环境变量按「货币单位」写，"0.5" = 500000 微。
-	t.Setenv("LD_ZERO_FROZEN_CAP", "0.5")
-	ResetLimitsForTest()
-	if got := zeroFrozenCap(); got != 500_000 {
-		t.Fatalf("显式覆盖应 500000，got %d", got)
-	}
-}
-
-// TestZeroFrozenCapPanicsOnInvalidEnv 锁定「非法金额必须启动即崩」。
-//
-// 上一版是"解析失败退回默认值"，症状是金额上限悄悄变回旧值且线上无从发现；
-// 现在宁可 panic —— 这类配置每次结算都要读，静默回落的代价是多收/少收。
-func TestZeroFrozenCapPanicsOnInvalidEnv(t *testing.T) {
-	t.Setenv("LD_ZERO_FROZEN_CAP", "abc")
-	ResetLimitsForTest()
-	t.Cleanup(func() {
-		t.Setenv("LD_ZERO_FROZEN_CAP", "")
-		ResetLimitsForTest()
-	})
-	defer func() {
-		if r := recover(); r == nil {
-			t.Fatal("非法金额必须 panic，不能静默回落默认值")
-		}
-	}()
-	_ = zeroFrozenCap()
 }

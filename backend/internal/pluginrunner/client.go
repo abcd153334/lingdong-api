@@ -34,18 +34,19 @@ type Config struct {
 	Timeout time.Duration
 }
 
-// FromEnv 读取 `PLUGIN_RUNNER_URL` / `PLUGIN_RUNNER_TOKEN` / `PLUGIN_RUNNER_TIMEOUT_MS`。
+// runner 地址与调用超时固定（原 PLUGIN_RUNNER_URL / PLUGIN_RUNNER_TIMEOUT_MS 已移除）。
+const (
+	runnerBaseURL = "http://plugin-runner:8090"
+	// runnerTimeout 是 30s 调用上限 + 5s 余量，保持原默认部署行为。
+	runnerTimeout = 30*time.Second + 5*time.Second
+)
+
+// FromEnv 读取 `PLUGIN_RUNNER_TOKEN`；runner 地址与超时为固定常量。
 func FromEnv() Config {
-	timeout := 125 * time.Second
-	if raw := strings.TrimSpace(os.Getenv("PLUGIN_RUNNER_TIMEOUT_MS")); raw != "" {
-		if ms, err := time.ParseDuration(raw + "ms"); err == nil && ms > 0 {
-			timeout = ms + 5*time.Second
-		}
-	}
 	return Config{
-		BaseURL: strings.TrimRight(strings.TrimSpace(os.Getenv("PLUGIN_RUNNER_URL")), "/"),
+		BaseURL: runnerBaseURL,
 		Token:   strings.TrimSpace(os.Getenv("PLUGIN_RUNNER_TOKEN")),
-		Timeout: timeout,
+		Timeout: runnerTimeout,
 	}
 }
 

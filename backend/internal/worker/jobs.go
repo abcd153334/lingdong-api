@@ -13,8 +13,7 @@ func Jobs() []Job {
 		// 任务链路三个 Job 各自独立（B7-5）：轮询出站、到期推进、孤儿回收互不挤占。
 		NewTaskPollingJob(), NewTaskExpireJob(), NewTaskOrphanJob(),
 		// 终态复查（W1）：捞出「已判失败、上游其实成功」的任务。
-		// 必须独立于任务链路那三个：它要按 recheck_at 排序（另一条索引），
-		// 且要能被 LD_TASK_RECHECK=0 单独停掉（事故现场只停「对已退款用户补扣」）。
+		// 必须独立于任务链路那三个：它要按 recheck_at 排序（另一条索引）。
 		NewTaskRecheckJob(),
 		NewTaskReclaimJob(), NewUsageReclaimJob(), NewFilePurgeJob(), NewLongTermPurgeJob(), NewArtifactPurgeJob(),
 		// 产物补转存：SUCCESS 路径转存失败的条目（f=0）在终态后没有任何路径会重试，
@@ -23,7 +22,7 @@ func Jobs() []Job {
 		NewOrderExpireJob(), NewOrderQueryJob(), NewOrderRefundQueryJob(), NewUsageRollupJob(), NewUsageArchiveJob(),
 		NewChannelProbeJob(), NewReconcileJob(),
 		NewTaskRetentionJob(), NewCapacityJob(), NewCallIOPurgeJob(),
-		// 孤儿对账：默认 enforce（受管前缀/严格形状/48h/台账四道闸）；LD_STORAGE_GC=dry|off 可降级。
+		// 孤儿对账：enforce（受管前缀/严格形状/48h/台账四道闸）。
 		NewStorageGCJob(),
 		// 计价配置体检：坏价目行只在启动日志出现过一次，运行期必须能被看板发现。
 		NewSpecPriceGuardJob(),

@@ -190,18 +190,19 @@ func ApplyModelBindings(c *gin.Context) {
 		failBindingErr(c, err)
 		return
 	}
+	autoDisabled := len(out) == 0 && m.Enabled
 	pricing.InvalidatePricingCache()
 	audit.RecordOrWarn(db.DB, c.GetUint64("user_id"), audit.ActionModelBindingsUpdate, "model",
 		m.ID, gin.H{
 			"added": diff.added, "removed": diff.removed, "updated": diff.updated,
-			"version": req.Version + 1,
+			"version": req.Version + 1, "auto_disabled": autoDisabled,
 		})
 	// 绑定决定「模型是否在售」与契约端点，文档归属必须跟着重算。
 	rebuildContract(m.ID)
 	reconcileDocs("model.binding", m.ID)
 	// version 必须回传：面板保存成功后继续改、再保存时要用新版本做 CAS，
 	// 缺了它前端还拿旧版本 → 一次必然的假 409（D2）。
-	response.OK(c, gin.H{"version": req.Version + 1, "bindings": out, "notes": notes})
+	response.OK(c, gin.H{"version": req.Version + 1, "bindings": out, "notes": notes, "auto_disabled": autoDisabled})
 }
 
 // computeBindingsDiff 比较保存前后的绑定集合（按 channel_id）。

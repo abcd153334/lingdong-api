@@ -163,12 +163,10 @@ resolve_dsn() {
     printf '%s' "$explicit"; return 0
   fi
   if [ -n "$explicit" ]; then printf '%s' "$explicit"; return 0; fi
-  local pw user db
+  local pw
   pw="$(read_env POSTGRES_PASSWORD '')"
-  user="$(read_env POSTGRES_USER 'lingdong')"
-  db="$(read_env POSTGRES_DB 'lingdong')"
   [ -n "$pw" ] || die "POSTGRES_PASSWORD 为空：无法派生 DATABASE_URL"
-  printf 'postgres://%s:%s@postgres:5432/%s?sslmode=disable' "$user" "$pw" "$db"
+  printf 'postgres://lingdong:%s@postgres:5432/lingdong?sslmode=disable' "$pw"
 }
 
 sha256_of() {
@@ -198,6 +196,19 @@ app_image() {
   esac
   printf '%s:%s' "$repo" "$tag"
 }
+
+# 辅助服务镜像仓库名：只由 LD_IMAGE 派生（与 compose 的 ${LD_IMAGE}-plugin-runner / -canvas-worker 一致）。
+_derived_image_repo() {
+  local suffix="$1" repo
+  repo="$(read_env LD_IMAGE '')"
+  [ -n "$repo" ] || die "LD_IMAGE 未配置（deploy/.env 中填镜像仓库名，不含 tag；bash deploy/ld.sh init 可生成）"
+  case "${repo##*/}" in
+    *:*) die "LD_IMAGE 不能包含 tag：$repo（只写仓库名，版本由 TAG 决定）" ;;
+  esac
+  printf '%s-%s' "$repo" "$suffix"
+}
+runner_image_repo() { _derived_image_repo plugin-runner; }
+canvas_worker_image_repo() { _derived_image_repo canvas-worker; }
 
 # 端口是否已被监听。三种探测手段按可用性降级：
 #   ss（Linux 默认有）→ lsof → /dev/tcp（bash 内建，最慢但一定能跑）。

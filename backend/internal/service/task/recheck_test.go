@@ -66,43 +66,19 @@ func TestRecheckDelayMonotonic(t *testing.T) {
 		}
 		prev = d
 		total += d
-		// 统计**默认窗口**（6h）内会发生的复查次数，而不是硬上限 72h ——
-		// 后者是误配保护，不是正常运行时的工作量。
+		// 统计**固定窗口**（24h）内会发生的复查次数。
 		if total <= recheckWindowDefault {
 			runs++
 		}
 	}
-	if runs > 13 {
-		t.Fatalf("%v 窗口内安排了 %d 次复查，超过 13 次上限", recheckWindowDefault, runs)
+	if runs > 32 {
+		t.Fatalf("%v 窗口内安排了 %d 次复查，超过 32 次上限", recheckWindowDefault, runs)
 	}
-	if runs < 8 {
+	if runs < 24 {
 		t.Fatalf("%v 窗口内只有 %d 次复查，太少：上游在 1 小时后才完成的占比并不低", recheckWindowDefault, runs)
 	}
 	if recheckDelay(0) < time.Minute {
 		t.Fatalf("首档退避 %v 太短：判超时的同一秒上游几乎不可能刚好完成", recheckDelay(0))
-	}
-}
-
-// TestRecheckWindowCap：误配必须被硬上限截断，而不是照单全收。
-func TestRecheckWindowCap(t *testing.T) {
-	t.Setenv("LD_TASK_RECHECK_HOURS", "1000")
-	if got := recheckWindow(); got != recheckWindowMax {
-		t.Fatalf("1000h 应被截断到 %v，实际 %v", recheckWindowMax, got)
-	}
-	t.Setenv("LD_TASK_RECHECK_HOURS", "abc")
-	if got := recheckWindow(); got != recheckWindowDefault {
-		t.Fatalf("非法值应回落到默认 %v，实际 %v", recheckWindowDefault, got)
-	}
-	// 0 与负数不能被当成「窗口为 0」：那等于该功能静默关闭，而配置看起来是"填了值"。
-	for _, v := range []string{"0", "-1"} {
-		t.Setenv("LD_TASK_RECHECK_HOURS", v)
-		if got := recheckWindow(); got != recheckWindowDefault {
-			t.Errorf("%q 应回落到默认 %v，实际 %v（0 会让功能静默消失）", v, recheckWindowDefault, got)
-		}
-	}
-	t.Setenv("LD_TASK_RECHECK_HOURS", "3")
-	if got := recheckWindow(); got != 3*time.Hour {
-		t.Fatalf("3h 应原样生效，实际 %v", got)
 	}
 }
 

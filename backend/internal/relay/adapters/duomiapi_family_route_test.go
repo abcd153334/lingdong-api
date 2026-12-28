@@ -124,31 +124,6 @@ func TestDuomiOverrideWinsOverFamily(t *testing.T) {
 	}
 }
 
-// 新模型总开关必须覆盖同步桥。
-//
-// 旧实现只在 SubmitTask 里检查：运营置 0 止血图像模型后，
-// /v1/images/generations 仍然照常出网、照常扣费 —— 开关形同虚设。
-func TestDuomiNewModelGateOnSyncPath(t *testing.T) {
-	t.Setenv("LD_DUOMI_NEW_MODELS", "0")
-	ts, rec := startSyncSrv(t, &startDuomiSync{polls: 1})
-
-	_, err := forwardDuomi(t, duomiCfg(ts.URL, nil), "gpt-image-2.6-sunburst",
-		"/v1/images/generations", `{"model":"gpt-image-2.6-sunburst","prompt":"a cat"}`)
-	if err == nil {
-		t.Fatal("开关关闭时同步桥也必须拒绝")
-	}
-	if !strings.Contains(err.Error(), "LD_DUOMI_NEW_MODELS") {
-		t.Fatalf("文案应点名开关，实际 %q", err.Error())
-	}
-	var ce *relay.ConfigError
-	if !errors.As(err, &ce) {
-		t.Fatalf("必须是 ConfigError，实际 %T", err)
-	}
-	if rec.submitPath != "" {
-		t.Fatalf("关闭后不该有任何上游调用，实际提交到 %q", rec.submitPath)
-	}
-}
-
 // 同步桥同样要能承接族内新型号（不只是异步）。
 func TestDuomiFamilyZeroConfigSync(t *testing.T) {
 	ts, rec := startSyncSrv(t, &startDuomiSync{polls: 1})

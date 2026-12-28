@@ -1,9 +1,6 @@
 package relay
 
 import (
-	"os"
-	"strings"
-
 	"github.com/gin-gonic/gin"
 
 	"lingdong-api/internal/gateway"
@@ -16,13 +13,6 @@ import (
 // 它是 chat 能力的另一种线格式：模型白名单、计费公式、渠道选择、冻结与结算
 // 全部复用对话补全那一套，唯一新增的是请求解码与响应编码（claudeconv）。
 func Messages(c *gin.Context) {
-	if !claudeMessagesEnabled() {
-		// 灰度期关闭：明确 501 + Claude 形状，而不是 404 ——
-		// 404 会让客户端以为地址写错了，反复检查 base_url。
-		gateway.FailDefMsg(c, errs.NotImplemented,
-			"该接口暂未开放，请稍后再试或改用 /v1/chat/completions")
-		return
-	}
 	relayRequestIn(c, kindMessages, claudeconv.Codec{})
 }
 
@@ -35,17 +25,4 @@ func Messages(c *gin.Context) {
 func MessagesCountTokens(c *gin.Context) {
 	gateway.FailDefMsg(c, errs.NotImplemented,
 		"该接口暂不提供词块计数，请按本地估算管理上下文长度")
-}
-
-// claudeMessagesEnabled 判断 Messages 入站是否开放（LD_CLAUDE_MESSAGES）。
-//
-// 默认开；显式设 0/false/off 关闭 —— 关闭后所有请求立刻 501（秒级止血），
-// 不需要回滚镜像。
-func claudeMessagesEnabled() bool {
-	switch strings.ToLower(strings.TrimSpace(os.Getenv("LD_CLAUDE_MESSAGES"))) {
-	case "0", "false", "off", "no":
-		return false
-	default:
-		return true
-	}
 }

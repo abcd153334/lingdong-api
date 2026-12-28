@@ -1,9 +1,6 @@
 package billing
 
 import (
-	"fmt"
-	"os"
-	"strings"
 	"sync"
 
 	"lingdong-api/internal/pkg/money"
@@ -33,26 +30,9 @@ var (
 )
 
 func loadLimits() {
-	maxChargeVal = envAmount("LD_MAX_CHARGE", DefaultMaxCharge)
-	zeroFrozenCapVal = envAmount("LD_ZERO_FROZEN_CAP", DefaultZeroFrozenCap)
-	negativeLimitVal = envAmount("LD_NEGATIVE_LIMIT", 0)
-}
-
-// envAmount 解析金额类环境变量。
-//
-// 非法值直接 panic：这类配置错了只会让"少收/多收"在线上静默发生，
-// 而它每次结算都要读，事后无从发现。宁可启动即崩，也不能退回默认值
-// —— 上一版用 `int64(parse)` 失败即回默认，正是"金额上限悄悄变成旧值"的根因。
-func envAmount(name string, def int64) int64 {
-	raw := strings.TrimSpace(os.Getenv(name))
-	if raw == "" {
-		return def
-	}
-	v, err := money.Parse(raw)
-	if err != nil {
-		panic(fmt.Sprintf("billing: 环境变量 %s=%q 不是合法金额（示例：\"20000.00\"）：%v", name, raw, err))
-	}
-	return v
+	maxChargeVal = DefaultMaxCharge
+	zeroFrozenCapVal = DefaultZeroFrozenCap
+	negativeLimitVal = 0
 }
 
 // maxCharge 返回单次结算上限（微）。

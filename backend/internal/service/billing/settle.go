@@ -3,7 +3,6 @@ package billing
 import (
 	"context"
 	"encoding/json"
-	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -134,7 +133,7 @@ func (s *Service) Settle(ctx context.Context, sess *Session, in SettleInput) (Se
 		diff := charge - sess.Frozen
 		newBalance := u.Balance - diff
 		// 只在**加扣**（diff > 0）时降额。diff < 0 是退款，它只会把余额往上抬，
-		// 永远不可能击穿下限；若不判断，用户在透支线下时（人工改库／调低 LD_NEGATIVE_LIMIT）
+		// 永远不可能击穿下限；若不判断，用户在透支线下时（人工改库）
 		// allowedDiff 会被钳成 0，charge 反而被抬回冻结额，退款被静默吞成全额扣费。
 		if limit := negativeLimit(); diff > 0 && newBalance < -limit {
 			allowedDiff := u.Balance + limit
@@ -341,15 +340,9 @@ func (s *Service) resultOf(ctx context.Context, sess *Session) SettleResult {
 	return out
 }
 
-// settleDBTimeout 是账务写操作的独立超时（与请求生命周期解耦后仍需上限，避免锁等待无限挂起）。
+// settleDBTimeout 是账务写操作的独立超时（固定 10s，保持当前部署行为）。
 func settleDBTimeout() time.Duration {
-	raw := strings.TrimSpace(os.Getenv("LD_SETTLE_DB_TIMEOUT"))
-	if raw != "" {
-		if n, err := strconv.ParseInt(raw, 10, 64); err == nil && n > 0 && n <= 60 {
-			return time.Duration(n) * time.Second
-		}
-	}
-	return 5 * time.Second
+	return 10 * time.Second
 }
 
 // dbCtx 把任意上下文转换为「不受取消影响 + 有超时」的账务上下文。

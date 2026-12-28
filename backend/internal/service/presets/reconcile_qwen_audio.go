@@ -8,7 +8,6 @@ import (
 	"go.uber.org/zap"
 	"gorm.io/gorm"
 
-	"lingdong-api/internal/conf"
 	"lingdong-api/internal/model"
 	"lingdong-api/internal/modelcap"
 	"lingdong-api/internal/pkg/logger"
@@ -41,12 +40,6 @@ func ReconcileQwenAudioCapabilities(gdb *gorm.DB) error {
 	if n > 0 {
 		return nil
 	}
-	if !conf.EnvConfig().BuiltinPresets {
-		return gdb.Create(&model.DataMigration{
-			Name: qwenAudioReconcileMarker, AppliedAt: time.Now(),
-		}).Error
-	}
-
 	g := qwenAudioPreset()
 	rowGroup := g.RowGroup()
 	for _, preset := range g.Models {
