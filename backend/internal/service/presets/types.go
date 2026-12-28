@@ -134,10 +134,13 @@ type presetModel struct {
 //   - 价目/模板能推导出的部分（tiers、edit、async）不在这里重复声明；
 //   - 这里只放「推导不出来、又必须精确」的事实：参考图上限、张数、像素矩阵。
 type presetCapability struct {
-	RefImagesMax int64   `json:"ref_images_max,omitempty"`
-	RefAudiosMax int64   `json:"ref_audios_max,omitempty"`
-	RefVideosMax int64   `json:"ref_videos_max,omitempty"`
-	Counts       []int64 `json:"counts,omitempty"`
+	RefImagesMax             int64    `json:"ref_images_max,omitempty"`
+	RefAudiosMax             int64    `json:"ref_audios_max,omitempty"`
+	RefAudiosMinSeconds      *float64 `json:"ref_audios_min_seconds,omitempty"`
+	RefAudiosMaxSeconds      *float64 `json:"ref_audios_max_seconds,omitempty"`
+	RefAudiosMaxTotalSeconds *float64 `json:"ref_audios_max_total_seconds,omitempty"`
+	RefVideosMax             int64    `json:"ref_videos_max,omitempty"`
+	Counts                   []int64  `json:"counts,omitempty"`
 	// Aspects 是图片画幅；VideoAspects 是视频画幅（含 adaptive）。
 	Aspects      []string                     `json:"aspects,omitempty"`
 	VideoAspects []string                     `json:"video_aspects,omitempty"`

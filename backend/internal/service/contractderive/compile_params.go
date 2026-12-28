@@ -458,6 +458,23 @@ func validateRules(capability modelcontract.ModelCapability, rules modelcap.Rule
 			add("rules.video", "required", "视频模型必须配置能力规则")
 			return issues
 		}
+		if r := rules.ReferenceAudios; r != nil {
+			if r.MinSeconds != nil && *r.MinSeconds < 0 {
+				add("rules.referenceAudios.minSeconds", "invalid", "参考音频最短时长不能为负数")
+			}
+			if r.MaxSeconds != nil && *r.MaxSeconds < 0 {
+				add("rules.referenceAudios.maxSeconds", "invalid", "参考音频最长时长不能为负数")
+			}
+			if r.MaxTotalSeconds != nil && *r.MaxTotalSeconds < 0 {
+				add("rules.referenceAudios.maxTotalSeconds", "invalid", "参考音频总时长上限不能为负数")
+			}
+			if r.MinSeconds != nil && r.MaxSeconds != nil && *r.MinSeconds > *r.MaxSeconds {
+				add("rules.referenceAudios.minSeconds", "invalid", "参考音频最短时长不能大于最长时长")
+			}
+			if r.MaxTotalSeconds != nil && r.MaxSeconds != nil && *r.MaxTotalSeconds < *r.MaxSeconds {
+				add("rules.referenceAudios.maxTotalSeconds", "invalid", "参考音频总时长上限不能小于单段最长时长")
+			}
+		}
 		declared := map[string]bool{}
 		for _, option := range modelcap.Values(rules.Video.Resolutions) {
 			declared[strings.ToLower(strings.TrimSpace(option))] = true

@@ -140,7 +140,7 @@ func VideoCoreFields(o VideoCoreOpts) []Field {
 				"`image_to_video` 的唯一图片按首帧（价内）计；`first_last_frame` 必须同时给 `first_frame` 与 `last_frame`；" +
 				"`multi_ref` 的图片按参考图计费。老客户端不传时行为不变。"),
 		plat("audio", TypeAny, ReqOptional, "—", "参考音频。一条写字符串，多条写数组。").
-			withNote("用于配音、音色或节奏参考，按条计费。与 `image` 同时给就是「图 + 音」的生成方式，不需要额外声明模式。"),
+			withNote("用于配音、音色或节奏参考；条数/时长/计费以模型能力与价目为准。与 `image` 同时给就是「图 + 音」的生成方式，不需要额外声明模式。"),
 		plat("video", TypeAny, ReqOptional, "—", "参考视频。一条写字符串，多条写数组。").
 			withNote("用于运镜、动作或风格参考，按秒计费；平台会在提交前探测素材时长，读不到就报错。"),
 		inputReference(),

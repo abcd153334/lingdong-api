@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"lingdong-api/internal/apidoc"
+	"lingdong-api/internal/modelcap"
 )
 
 // 本文件守「出厂种子本身」的三条底线。它不连库 —— 数据脏了不该等到写库才炸。
@@ -115,5 +116,57 @@ func TestBuiltinGroupKeysUnique(t *testing.T) {
 		if !strings.HasPrefix(g.RowGroup(), "builtin.") {
 			t.Errorf("%s 的行标记不是 builtin.*：%q", g.MarkerKey, g.RowGroup())
 		}
+	}
+}
+
+// TestBuiltinMetasoH3RefAudioConstraints 秘塔两个 H3 通道必须声明同一套参考音频时长约束（含 fast 通道的条数）。
+func TestBuiltinMetasoH3RefAudioConstraints(t *testing.T) {
+	want := map[string]bool{"minimax-h3": false, "minimax-h3-fast": false}
+	for _, g := range builtinPresetGroups() {
+		if g.MarkerKey != "builtin_presets.metaso" && g.MarkerKey != "builtin_presets.metaso-2" {
+			continue
+		}
+		for _, m := range g.Models {
+			if _, ok := want[m.ID]; !ok || m.Capability == nil {
+				continue
+			}
+			c := m.Capability
+			if c.RefAudiosMax != 3 || c.RefAudiosMinSeconds == nil || *c.RefAudiosMinSeconds != 2 ||
+				c.RefAudiosMaxSeconds == nil || *c.RefAudiosMaxSeconds != 15 ||
+				c.RefAudiosMaxTotalSeconds == nil || *c.RefAudiosMaxTotalSeconds != 15 {
+				t.Errorf("%s/%s 参考音频约束错误：%+v", g.MarkerKey, m.ID, c)
+			}
+			want[m.ID] = true
+		}
+	}
+	for id, found := range want {
+		if !found {
+			t.Errorf("未在秘塔预设中找到带约束的 %s", id)
+		}
+	}
+}
+
+// TestMergePresetCapabilityBackfillsRefAudioDurations 存量 {max:3} 规则必须按字段补齐时长，且不覆盖已有非空值。
+func TestMergePresetCapabilityBackfillsRefAudioDurations(t *testing.T) {
+	minSec, maxSec, totalSec := 2.0, 15.0, 15.0
+	cap := &presetCapability{
+		RefAudiosMax:             3,
+		RefAudiosMinSeconds:      &minSec,
+		RefAudiosMaxSeconds:      &maxSec,
+		RefAudiosMaxTotalSeconds: &totalSec,
+	}
+	rules := &modelcap.Rules{Kind: "video", ReferenceAudios: &modelcap.RefCount{Max: 3}}
+	mergePresetCapability(rules, cap)
+	if rules.ReferenceAudios == nil || rules.ReferenceAudios.MinSeconds == nil || *rules.ReferenceAudios.MinSeconds != 2 ||
+		rules.ReferenceAudios.MaxSeconds == nil || *rules.ReferenceAudios.MaxSeconds != 15 ||
+		rules.ReferenceAudios.MaxTotalSeconds == nil || *rules.ReferenceAudios.MaxTotalSeconds != 15 {
+		t.Fatalf("存量规则未补齐时长：%+v", rules.ReferenceAudios)
+	}
+
+	existingMax := 30.0
+	rules2 := &modelcap.Rules{Kind: "video", ReferenceAudios: &modelcap.RefCount{Max: 3, MaxSeconds: &existingMax}}
+	mergePresetCapability(rules2, cap)
+	if rules2.ReferenceAudios.MaxSeconds == nil || *rules2.ReferenceAudios.MaxSeconds != 30 {
+		t.Fatalf("已有非空值不应被覆盖：%+v", rules2.ReferenceAudios)
 	}
 }

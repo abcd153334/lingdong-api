@@ -492,6 +492,43 @@ func TestMetasoHTTPErrorTiers(t *testing.T) {
 	}
 }
 
+// TestMetasoNormalizesRefAudioDurationRejections 参考音频时长的上游英文拒绝必须归一为中文且可透传到 L1。
+func TestMetasoNormalizesRefAudioDurationRejections(t *testing.T) {
+	cases := []struct {
+		name string
+		msg  string
+		want string
+	}{
+		{
+			name: "总时长",
+			msg:  "reference audio total duration must not exceed 15 seconds",
+			want: "参考音频总时长不能超过 15 秒，请减少参考音频数量",
+		},
+		{
+			name: "单段时长",
+			msg:  "content[4].audio_url: media duration must be between 2 and 15 seconds",
+			want: "参考音频单段时长必须在 2–15 秒之间",
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			srv, _, _ := startMetaso(t, func(w http.ResponseWriter, _ *http.Request) {
+				metasoJSON(w, 400, `{"message":`+strconv.Quote(c.msg)+`}`)
+			})
+			_, err := submitMetaso(t, metasoCfg(srv.URL, nil), `{"model":"x","prompt":"p","seconds":5,"resolution":"720p"}`)
+			if err == nil || !errors.Is(err, relay.ErrCallerParam) {
+				t.Fatalf("应归因为 CallerParam：%v", err)
+			}
+			if got := relay.TaskUserMessage(err); got != c.want {
+				t.Fatalf("L1 文案应归一为 %q，实际 %q（raw=%v）", c.want, got, err)
+			}
+			if strings.Contains(err.Error(), "content[") || strings.Contains(err.Error(), "media duration") {
+				t.Fatalf("不应透出上游原文：%v", err)
+			}
+		})
+	}
+}
+
 // TestMetasoOptionsFailClosed：脏配置必须在组装请求前失败（拿默认值跑等于按错价格出网）。
 func TestMetasoOptionsFailClosed(t *testing.T) {
 	srv, _, hits := startMetaso(t, func(w http.ResponseWriter, _ *http.Request) {

@@ -173,7 +173,10 @@ export interface CapabilitiesMusic {
 }
 
 export interface CapabilitiesReferenceAudios {
-    max?: number;
+    max?:             number;
+    maxSeconds?:      number;
+    maxTotalSeconds?: number;
+    minSeconds?:      number;
 }
 
 export interface ReferenceImages {

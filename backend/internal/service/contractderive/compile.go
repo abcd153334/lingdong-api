@@ -214,7 +214,12 @@ func contractCapabilities(capability modelcontract.ModelCapability, rules modelc
 	}
 	if rules.ReferenceAudios != nil {
 		v := rules.ReferenceAudios.Max
-		caps.ReferenceAudios = &modelcontract.CapabilitiesReferenceAudios{Max: &v}
+		caps.ReferenceAudios = &modelcontract.CapabilitiesReferenceAudios{
+			Max:             &v,
+			MinSeconds:      rules.ReferenceAudios.MinSeconds,
+			MaxSeconds:      rules.ReferenceAudios.MaxSeconds,
+			MaxTotalSeconds: rules.ReferenceAudios.MaxTotalSeconds,
+		}
 	}
 	if rules.ReferenceVideos != nil {
 		v := rules.ReferenceVideos.Max

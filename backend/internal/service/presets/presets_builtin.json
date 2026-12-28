@@ -896,7 +896,7 @@
   },
   {
     "marker_key": "builtin_presets.metaso",
-    "version": 3,
+    "version": 4,
     "vendor": {
       "id": "minimax",
       "name": "MiniMax",
@@ -975,6 +975,9 @@
         "capability": {
           "ref_images_max": 9,
           "ref_audios_max": 3,
+          "ref_audios_min_seconds": 2,
+          "ref_audios_max_seconds": 15,
+          "ref_audios_max_total_seconds": 15,
           "ref_videos_max": 1,
           "first_last_frame": true,
           "video_aspects": [
@@ -1036,7 +1039,7 @@
   },
   {
     "marker_key": "builtin_presets.metaso-2",
-    "version": 3,
+    "version": 4,
     "vendor": {
       "id": "minimax",
       "name": "MiniMax",
@@ -1112,7 +1115,11 @@
         "binding_weight": 10,
         "binding_priority": 1,
         "capability": {
-          "ref_images_max": 9
+          "ref_images_max": 9,
+          "ref_audios_max": 3,
+          "ref_audios_min_seconds": 2,
+          "ref_audios_max_seconds": 15,
+          "ref_audios_max_total_seconds": 15
         }
       }
     ]

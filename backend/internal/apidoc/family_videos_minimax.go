@@ -85,8 +85,8 @@ var docsVideosMiniMax = []FamilyEndpoint{
 					"给了 `audio` 就带上配音。组合就是叠加（例如 `image` + `audio` = 多图参考并配音）。",
 				VideoCompatNote(),
 				"素材须公网 http(s) 直链；`data:` 内联会被拒绝——先上传换直链再提交。",
-				"`audio` 支持 wav / mp3，最多 3 段，按条计费；`video` 按秒计费，提交前平台会探测素材时长。" +
-					"参考视频**时长必须 2–15.5 秒**（真机验证：1.6 秒素材被拒绝，返回「media duration must be between 2 and 15.5 seconds」）。",
+				"`audio` 支持 wav / mp3 / m4a，最多 3 段，单段 2–15 秒、总时长 ≤15 秒、单文件 ≤15MB（是否计费以模型价目为准）；" +
+					"`video` 按秒计费，提交前平台会探测素材时长。参考视频**时长必须 2–15.5 秒**（真机验证：1.6 秒素材被拒绝，返回「media duration must be between 2 and 15.5 seconds」）。",
 				"平台不推送回调：本接口没有回调地址字段，请在提交后轮询查询接口，建议 5~10 秒一次，进入终态即停。",
 				"以已有任务或一段视频为底重绘 / 升档，走「异步任务」节点下的视频再生成接口；本篇只讲创建。",
 			},

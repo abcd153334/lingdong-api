@@ -139,7 +139,10 @@ type RefImages struct {
 }
 
 type RefCount struct {
-	Max int64 `json:"max"`
+	Max             int64    `json:"max"`
+	MinSeconds      *float64 `json:"minSeconds,omitempty"`
+	MaxSeconds      *float64 `json:"maxSeconds,omitempty"`
+	MaxTotalSeconds *float64 `json:"maxTotalSeconds,omitempty"`
 }
 
 type ImageRules struct {

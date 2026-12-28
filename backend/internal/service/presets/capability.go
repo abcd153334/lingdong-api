@@ -23,7 +23,12 @@ func applyPresetCapability(rules *modelcap.Rules, cap *presetCapability) {
 		rules.ReferenceImages = &modelcap.RefImages{Max: cap.RefImagesMax}
 	}
 	if cap.RefAudiosMax > 0 {
-		rules.ReferenceAudios = &modelcap.RefCount{Max: cap.RefAudiosMax}
+		rules.ReferenceAudios = &modelcap.RefCount{
+			Max:             cap.RefAudiosMax,
+			MinSeconds:      cap.RefAudiosMinSeconds,
+			MaxSeconds:      cap.RefAudiosMaxSeconds,
+			MaxTotalSeconds: cap.RefAudiosMaxTotalSeconds,
+		}
 	}
 	if cap.RefVideosMax > 0 {
 		rules.ReferenceVideos = &modelcap.RefCount{Max: cap.RefVideosMax}
@@ -117,8 +122,24 @@ func mergePresetCapability(rules *modelcap.Rules, cap *presetCapability) {
 	if cap.RefImagesMax > 0 && (rules.ReferenceImages == nil || rules.ReferenceImages.Max == 0) {
 		rules.ReferenceImages = &modelcap.RefImages{Max: cap.RefImagesMax}
 	}
-	if cap.RefAudiosMax > 0 && (rules.ReferenceAudios == nil || rules.ReferenceAudios.Max == 0) {
-		rules.ReferenceAudios = &modelcap.RefCount{Max: cap.RefAudiosMax}
+	if cap.RefAudiosMax > 0 {
+		if rules.ReferenceAudios == nil || rules.ReferenceAudios.Max == 0 {
+			rules.ReferenceAudios = &modelcap.RefCount{Max: cap.RefAudiosMax}
+		}
+		if rules.ReferenceAudios != nil {
+			if rules.ReferenceAudios.MinSeconds == nil && cap.RefAudiosMinSeconds != nil {
+				v := *cap.RefAudiosMinSeconds
+				rules.ReferenceAudios.MinSeconds = &v
+			}
+			if rules.ReferenceAudios.MaxSeconds == nil && cap.RefAudiosMaxSeconds != nil {
+				v := *cap.RefAudiosMaxSeconds
+				rules.ReferenceAudios.MaxSeconds = &v
+			}
+			if rules.ReferenceAudios.MaxTotalSeconds == nil && cap.RefAudiosMaxTotalSeconds != nil {
+				v := *cap.RefAudiosMaxTotalSeconds
+				rules.ReferenceAudios.MaxTotalSeconds = &v
+			}
+		}
 	}
 	if cap.RefVideosMax > 0 && (rules.ReferenceVideos == nil || rules.ReferenceVideos.Max == 0) {
 		rules.ReferenceVideos = &modelcap.RefCount{Max: cap.RefVideosMax}

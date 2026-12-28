@@ -1171,14 +1171,35 @@ func metasoEnvelopeError(code int, msg string) error {
 	return metasoHTTPError(code, []byte(msg))
 }
 
+// metasoRefAudioTotalDurationRe / metasoRefAudioSegmentDurationRe 匹配上游参考音频时长拒绝文案。
+var (
+	metasoRefAudioTotalDurationRe   = regexp.MustCompile(`(?i)reference audio total duration must not exceed\s+([0-9]+(?:\.[0-9]+)?)\s+seconds`)
+	metasoRefAudioSegmentDurationRe = regexp.MustCompile(`(?i)(?:content\[\d+\]\.)?audio_url:\s*media duration must be between\s+([0-9]+(?:\.[0-9]+)?)\s+and\s+([0-9]+(?:\.[0-9]+)?)\s+seconds`)
+)
+
+// normalizeMetasoDetail 把参考音频时长的英文拒绝文案归一为中文；其余原样返回。
+func normalizeMetasoDetail(detail string) string {
+	if m := metasoRefAudioTotalDurationRe.FindStringSubmatch(detail); len(m) == 2 {
+		return fmt.Sprintf("参考音频总时长不能超过 %s 秒，请减少参考音频数量", m[1])
+	}
+	if m := metasoRefAudioSegmentDurationRe.FindStringSubmatch(detail); len(m) == 3 {
+		return fmt.Sprintf("参考音频单段时长必须在 %s–%s 秒之间", m[1], m[2])
+	}
+	return detail
+}
+
 // metasoHTTPError 按状态码分档归因（与 AutoDL 同口径，另加 402 余额不足）。
 func metasoHTTPError(status int, buf []byte) error {
 	// 优先取信封里的那一句（用户能读懂），原文只在取不到时兜底。
-	detail := upstreamDetail(buf, status)
+	rawDetail := upstreamDetail(buf, status)
+	detail := normalizeMetasoDetail(rawDetail)
 	switch status {
 	case http.StatusBadRequest, http.StatusUnprocessableEntity:
 		if classified := relay.ClassifyUpstreamRejection(detail); classified != nil {
 			return classified
+		}
+		if detail != rawDetail {
+			return &relay.CallerParamError{Msg: detail}
 		}
 		return &relay.CallerParamError{Msg: "Metaso 拒绝了本次参数（HTTP " + strconv.Itoa(status) + "）：" + detail}
 	case http.StatusUnauthorized, http.StatusForbidden:

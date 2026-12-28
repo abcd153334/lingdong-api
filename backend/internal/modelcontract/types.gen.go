@@ -179,7 +179,10 @@ type CapabilitiesMusic struct {
 }
 
 type CapabilitiesReferenceAudios struct {
-	Max *int64 `json:"max,omitempty"`
+	Max             *int64   `json:"max,omitempty"`
+	MaxSeconds      *float64 `json:"maxSeconds,omitempty"`
+	MaxTotalSeconds *float64 `json:"maxTotalSeconds,omitempty"`
+	MinSeconds      *float64 `json:"minSeconds,omitempty"`
 }
 
 type ReferenceImages struct {

@@ -128,6 +128,39 @@ func TestCompileVideoRules(t *testing.T) {
 	}
 }
 
+func TestCompileVideoRefAudioDurationConstraints(t *testing.T) {
+	minSec, maxSec, totalSec := 2.0, 15.0, 15.0
+	rules := modelcap.Rules{
+		Kind:            "video",
+		ReferenceAudios: &modelcap.RefCount{Max: 3, MinSeconds: &minSec, MaxSeconds: &maxSec, MaxTotalSeconds: &totalSec},
+		Video: &modelcap.VideoRules{
+			Aspects:     []modelcap.Option{{Value: "16:9"}},
+			Resolutions: []modelcap.Option{{Value: "720p"}},
+			DurationGroups: []modelcap.DurationGroup{
+				{Durations: []int64{5}, Resolutions: []string{"720p"}},
+			},
+		},
+	}
+	payload, issues := Compile(model.Model{ID: "vid", Modality: "video"}, rules, nil, nil)
+	if len(issues) != 0 {
+		t.Fatalf("不应有 issue: %v", issues)
+	}
+	ra := payload.Capabilities.ReferenceAudios
+	if ra == nil || ra.Max == nil || *ra.Max != 3 ||
+		ra.MinSeconds == nil || *ra.MinSeconds != 2 ||
+		ra.MaxSeconds == nil || *ra.MaxSeconds != 15 ||
+		ra.MaxTotalSeconds == nil || *ra.MaxTotalSeconds != 15 {
+		t.Fatalf("参考音频时长约束未下发：%+v", ra)
+	}
+
+	badMin, badMax := 20.0, 15.0
+	bad := rules
+	bad.ReferenceAudios = &modelcap.RefCount{Max: 3, MinSeconds: &badMin, MaxSeconds: &badMax}
+	if _, badIssues := Compile(model.Model{ID: "vid", Modality: "video"}, bad, nil, nil); len(badIssues) == 0 {
+		t.Fatal("minSeconds > maxSeconds 应产生校验 issue")
+	}
+}
+
 func TestCompileLlmReasoning(t *testing.T) {
 	rules := modelcap.Rules{
 		Kind: "llm",
