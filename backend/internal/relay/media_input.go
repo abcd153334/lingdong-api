@@ -4,8 +4,73 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"strings"
+
+	"lingdong-api/internal/model"
 )
+
+const (
+	AudioWireBase64  = "base64"
+	AudioWireDataURL = "data_url"
+)
+
+var audioDataURLHosts = []string{"aliyuncs.com", "qianwenaiapi.com"}
+
+var audioDataURLIdentityKeywords = []string{
+	"aliyun", "dashscope", "bailian", "qwen", "百炼", "通义", "千问", "阿里",
+}
+
+// EffectiveMediaInput 解析渠道音频输入方言：显式 adapter_config.media_input.audio 优先，
+// 否则按渠道端点/身份事实推导（阿里百炼/DashScope 端点必须 Data URL）。
+// 客户端直连的 packages/shared/src/llm-chat/audio-dialect.ts 使用同一谓词集。
+func EffectiveMediaInput(decl AdapterConfig, ch *model.Channel) MediaInputConfig {
+	if decl.MediaInput != nil {
+		if audio := strings.TrimSpace(decl.MediaInput.Audio); audio != "" {
+			return MediaInputConfig{Audio: audio}
+		}
+	}
+	if channelNeedsAudioDataURL(ch) {
+		return MediaInputConfig{Audio: AudioWireDataURL}
+	}
+	return MediaInputConfig{Audio: AudioWireBase64}
+}
+
+func channelNeedsAudioDataURL(ch *model.Channel) bool {
+	if ch == nil {
+		return false
+	}
+	if isAudioDataURLHost(hostOfURL(ch.BaseURL)) {
+		return true
+	}
+	identity := strings.ToLower(strings.TrimSpace(ch.Name + " " + ch.PresetGroup))
+	for _, keyword := range audioDataURLIdentityKeywords {
+		if strings.Contains(identity, keyword) {
+			return true
+		}
+	}
+	return false
+}
+
+func hostOfURL(raw string) string {
+	parsed, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return ""
+	}
+	return strings.ToLower(parsed.Hostname())
+}
+
+func isAudioDataURLHost(host string) bool {
+	if host == "" {
+		return false
+	}
+	for _, domain := range audioDataURLHosts {
+		if host == domain || strings.HasSuffix(host, "."+domain) {
+			return true
+		}
+	}
+	return false
+}
 
 // compileMediaInputBody 把平台规范媒体块按当前候选渠道声明的方言编译成上游可接受形状。
 // 只处理 chat/completions 的 messages[].content[]；没有媒体块时原样返回 body。

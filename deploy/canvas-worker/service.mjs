@@ -13644,6 +13644,58 @@ function clampPayloadMaxTokens(payload, limits) {
   return changed ? next : payload;
 }
 
+// packages/shared/dist/llm-chat/audio-dialect.js
+var DATA_URL_HOSTS = ["aliyuncs.com", "qianwenaiapi.com"];
+var IDENTITY_KEYWORDS = ["aliyun", "dashscope", "bailian", "qwen", "\u767E\u70BC", "\u901A\u4E49", "\u5343\u95EE", "\u963F\u91CC"];
+var MIME_BY_FORMAT = { wav: "audio/wav", mp3: "audio/mpeg" };
+function hostOf(raw2) {
+  const value = raw2.trim();
+  if (!value)
+    return "";
+  try {
+    return new URL(value).hostname.toLowerCase();
+  } catch {
+    return "";
+  }
+}
+function isDataUrlHost(host) {
+  return DATA_URL_HOSTS.some((domain2) => host === domain2 || host.endsWith(`.${domain2}`));
+}
+function audioWireDialectFor(ctx) {
+  if (isDataUrlHost(hostOf(ctx.baseUrl ?? "")))
+    return "data_url";
+  const identity = (ctx.identity ?? "").toLowerCase();
+  if (identity && IDENTITY_KEYWORDS.some((keyword) => identity.includes(keyword)))
+    return "data_url";
+  return "base64";
+}
+function audioDataUrl(data2, format) {
+  const mime = MIME_BY_FORMAT[format.toLowerCase()];
+  return mime ? `data:${mime};base64,${data2}` : null;
+}
+function normalizeAudioPart(part, dialect2) {
+  if (dialect2 !== "data_url" || !part || typeof part !== "object")
+    return part;
+  const candidate = part;
+  if (candidate.type !== "input_audio")
+    return part;
+  const audio = candidate.input_audio;
+  if (!audio || typeof audio !== "object")
+    return part;
+  const { data: data2, format } = audio;
+  if (typeof data2 !== "string" || typeof format !== "string")
+    return part;
+  if (/^(?:data:|https?:\/\/)/i.test(data2))
+    return part;
+  const next = audioDataUrl(data2, format);
+  if (!next)
+    return part;
+  return {
+    ...part,
+    input_audio: { ...audio, data: next }
+  };
+}
+
 // packages/canvas-agent/dist/model.js
 function inputModalities(caps) {
   const inputs = ["text"];
@@ -13702,6 +13754,10 @@ async function createAgentModel(deps, entry, thinkingLevel, target) {
       throw new Error("\u6A21\u578B\u65B9\u8A00\u672A\u58F0\u660E\u6587\u672C\u534F\u8BAE\uFF0C\u65E0\u6CD5\u7528\u4E8E\u753B\u5E03\u52A9\u624B");
     api = protocol;
   }
+  const audioDialect = audioWireDialectFor({
+    baseUrl,
+    identity: vendor ? `${vendor.id} ${vendor.name}` : ""
+  });
   const reasoning = thinkingLevel ? resolveLlmReasoningPlan(entry.capabilities, {
     reasoning_enabled: thinkingLevel !== "off",
     reasoning_effort: thinkingLevel === "off" ? "none" : thinkingLevel
@@ -13752,7 +13808,8 @@ async function createAgentModel(deps, entry, thinkingLevel, target) {
     compaction,
     estimatedContext: false,
     applyPayload: (payload) => {
-      const next = applyPendingParts(applyReasoningPlan(payload, reasoning), pendingParts);
+      const parts = pendingParts.map((part) => normalizeAudioPart(part, audioDialect));
+      const next = applyPendingParts(applyReasoningPlan(payload, reasoning), parts);
       return guardPayload(next);
     },
     guardPayload,
@@ -34497,7 +34554,43 @@ var MODEL_TAG_COLORS = [
 ];
 var MODEL_TAG_DEFAULT_COLOR = MODEL_TAG_COLORS[0];
 
+// packages/shared/dist/cloud/model-contract-schema.gen.js
+var CONTRACT_CAPABILITIES = ["llm", "image", "video", "tts", "asr", "music"];
+var CONTRACT_SHAPE_CAPABILITIES = ["llm", "image", "video", "tts", "asr", "music", "file"];
+var CONTRACT_SHAPE_IDS = ["chat.completions", "image.generate", "image.edit", "image.variation", "video.submit", "audio.speech", "audio.transcriptions", "audio.translations", "audio.voice.design", "audio.voice.clone", "music.generate", "lyrics.generate", "files.upload"];
+var CONTRACT_FEATURES = ["t2i", "i2i", "image_stream", "image_layer", "image_group", "image_web_search", "image_native", "t2v", "i2v", "first_last", "ref_audio", "ref_video", "video_audio", "video_native", "music", "lyrics"];
+var CONTRACT_MODES = ["sync", "submit_poll", "both"];
+var CONTRACT_TRANSPORTS = ["json", "multipart", "sse", "binary"];
+var CONTRACT_RESPONSE_KINDS = ["text_stream", "json", "binary", "urls", "task"];
+var CONTRACT_PARAM_TYPES = ["string", "number", "integer", "boolean", "array", "object", "file"];
+var CONTRACT_TARGET_INS = ["body", "query", "form"];
+var CONTRACT_ALLOWED_KEYS = {
+  envelope: ["schema_version", "contract_hash", "generated_at", "shapes", "models"],
+  shape: ["id", "capability", "method", "path", "mode", "transport", "request", "response", "task"],
+  model: ["model", "capability", "capabilities", "params", "operations", "limits", "billing", "display"],
+  capabilities: ["features", "referenceImages", "referenceAudios", "referenceVideos", "async", "image", "video", "llm", "tts", "asr", "music"],
+  param: ["key", "label", "type", "format", "control", "default", "required", "group", "order", "help", "advanced", "options", "min", "max", "step", "minItems", "maxItems", "minLength", "maxLength", "pattern", "items", "visibleIf", "appliesTo", "target"],
+  operation: ["shape", "task"],
+  target: ["in", "name", "encoding"]
+};
+
 // packages/shared/dist/cloud/model-contract.js
+var CAPABILITIES = new Set(CONTRACT_CAPABILITIES);
+var SHAPE_CAPABILITIES = new Set(CONTRACT_SHAPE_CAPABILITIES);
+var SHAPE_IDS = new Set(CONTRACT_SHAPE_IDS);
+var PARAM_TYPES = new Set(CONTRACT_PARAM_TYPES);
+var TARGET_IN = new Set(CONTRACT_TARGET_INS);
+var MODES = new Set(CONTRACT_MODES);
+var TRANSPORTS = new Set(CONTRACT_TRANSPORTS);
+var RESPONSE_KINDS = new Set(CONTRACT_RESPONSE_KINDS);
+var FEATURES = new Set(CONTRACT_FEATURES);
+var ENVELOPE_KEYS = new Set(CONTRACT_ALLOWED_KEYS.envelope);
+var SHAPE_KEYS = new Set(CONTRACT_ALLOWED_KEYS.shape);
+var MODEL_KEYS = new Set(CONTRACT_ALLOWED_KEYS.model);
+var CAPABILITY_KEYS = new Set(CONTRACT_ALLOWED_KEYS.capabilities);
+var PARAM_KEYS = new Set(CONTRACT_ALLOWED_KEYS.param);
+var OPERATION_KEYS = new Set(CONTRACT_ALLOWED_KEYS.operation);
+var TARGET_KEYS = new Set(CONTRACT_ALLOWED_KEYS.target);
 var MICROS_PER_UNIT = 1e6;
 function yuan(micros) {
   return typeof micros === "number" ? micros / MICROS_PER_UNIT : void 0;
@@ -34586,7 +34679,9 @@ function contractCapabilities(model) {
     caps.referenceVideos = toIpcPlain(model.capabilities.referenceVideos);
   }
   const blocks = model.capabilities;
-  for (const key of ["image", "video", "llm", "tts", "music"]) {
+  for (const key of CONTRACT_ALLOWED_KEYS.capabilities) {
+    if (key === "features" || key === "async" || key.startsWith("reference"))
+      continue;
     const block = blocks[key];
     if (block && typeof block === "object") {
       ;

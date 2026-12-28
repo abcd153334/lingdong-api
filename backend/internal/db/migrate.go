@@ -164,10 +164,6 @@ func RunMigrations(gdb *gorm.DB) error {
 		return err
 	}
 	LogAdapterAdmin(aarep)
-	// 存量 DashScope 兼容渠道需要 Data URL 音频；仅回填缺失配置，请求期不再按厂商名判断。
-	if _, err := MigrateMediaInputDialects(gdb); err != nil {
-		return err
-	}
 	// M33：删 users.token_version 与两个被取代的认证配置键。
 	authrep, err := MigrateAuth(gdb, false)
 	if err != nil {

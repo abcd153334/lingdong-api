@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"lingdong-api/internal/model"
 )
 
 func TestCompileMediaInputAudioDialects(t *testing.T) {
@@ -63,6 +65,80 @@ func TestCompileMediaInputVideoPassThrough(t *testing.T) {
 	badBody := []byte(`{"messages":[{"role":"user","content":[{"type":"video_url","video_url":{}}]}]}`)
 	if _, err := compileMediaInputBody(badBody, "application/json", AdapterConfig{}); err == nil {
 		t.Fatal("缺少 url 的视频块应拒绝")
+	}
+}
+
+func TestEffectiveMediaInput(t *testing.T) {
+	cases := []struct {
+		name string
+		decl AdapterConfig
+		ch   *model.Channel
+		want string
+	}{
+		{"显式 base64 覆盖阿里域名", AdapterConfig{MediaInput: &MediaInputConfig{Audio: "base64"}},
+			&model.Channel{BaseURL: "https://dashscope.aliyuncs.com/compatible-mode/v1"}, AudioWireBase64},
+		{"显式 data_url", AdapterConfig{MediaInput: &MediaInputConfig{Audio: "data_url"}},
+			&model.Channel{BaseURL: "https://api.openai.com/v1"}, AudioWireDataURL},
+		{"dashscope 域名", AdapterConfig{},
+			&model.Channel{BaseURL: "https://dashscope.aliyuncs.com/compatible-mode/v1"}, AudioWireDataURL},
+		{"百炼专属 maas 域名", AdapterConfig{},
+			&model.Channel{BaseURL: "https://llm-abc.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"}, AudioWireDataURL},
+		{"qianwenaiapi 域名", AdapterConfig{},
+			&model.Channel{BaseURL: "https://cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1"}, AudioWireDataURL},
+		{"非阿里域名", AdapterConfig{}, &model.Channel{BaseURL: "https://api.openai.com/v1"}, AudioWireBase64},
+		{"渠道名身份", AdapterConfig{},
+			&model.Channel{BaseURL: "https://proxy.example.com/v1", Name: "阿里千问"}, AudioWireDataURL},
+		{"preset_group 身份", AdapterConfig{},
+			&model.Channel{BaseURL: "https://proxy.example.com/v1", PresetGroup: "builtin.aliyun"}, AudioWireDataURL},
+		{"空渠道", AdapterConfig{}, nil, AudioWireBase64},
+		{"非法 URL", AdapterConfig{}, &model.Channel{BaseURL: "not a url"}, AudioWireBase64},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := EffectiveMediaInput(tc.decl, tc.ch)
+			if got.Audio != tc.want {
+				t.Fatalf("EffectiveMediaInput = %q, want %q", got.Audio, tc.want)
+			}
+		})
+	}
+}
+
+func TestCompileMediaInputAliyunDerived(t *testing.T) {
+	body := []byte(`{"model":"m","messages":[{"role":"user","content":[{"type":"text","text":"听"},{"type":"input_audio","input_audio":{"data":"UklGRg==","format":"wav"}}]}]}`)
+	aliyun := &model.Channel{BaseURL: "https://llm-abc.cn-beijing.maas.aliyuncs.com/compatible-mode/v1", Name: "阿里千问"}
+	decl := AdapterConfig{}
+	media := EffectiveMediaInput(decl, aliyun)
+	decl.MediaInput = &media
+	out, err := compileMediaInputBody(body, "application/json", decl)
+	if err != nil {
+		t.Fatalf("编译失败: %v", err)
+	}
+	if !strings.Contains(string(out), `"data":"data:audio/wav;base64,UklGRg=="`) {
+		t.Fatalf("应生成 Data URL，实际 %s", out)
+	}
+	again, err := compileMediaInputBody(out, "application/json", decl)
+	if err != nil || !bytes.Equal(again, out) {
+		t.Fatalf("二次编译必须幂等: err=%v out=%s", err, again)
+	}
+
+	mp3 := []byte(`{"messages":[{"role":"user","content":[{"type":"input_audio","input_audio":{"data":"SUQz","format":"mp3"}}]}]}`)
+	outMp3, err := compileMediaInputBody(mp3, "application/json", decl)
+	if err != nil || !strings.Contains(string(outMp3), `"data":"data:audio/mpeg;base64,SUQz"`) {
+		t.Fatalf("mp3 应生成 audio/mpeg Data URL: err=%v out=%s", err, outMp3)
+	}
+
+	explicit := AdapterConfig{MediaInput: &MediaInputConfig{Audio: AudioWireBase64}}
+	rawOut, err := compileMediaInputBody(body, "application/json", explicit)
+	if err != nil || !bytes.Equal(rawOut, body) {
+		t.Fatalf("显式 base64 应保持裸 base64: err=%v out=%s", err, rawOut)
+	}
+
+	openaiDecl := AdapterConfig{}
+	openaiMedia := EffectiveMediaInput(openaiDecl, &model.Channel{BaseURL: "https://api.openai.com/v1"})
+	openaiDecl.MediaInput = &openaiMedia
+	plain, err := compileMediaInputBody(body, "application/json", openaiDecl)
+	if err != nil || !bytes.Equal(plain, body) {
+		t.Fatalf("非阿里渠道应保持原 body: err=%v out=%s", err, plain)
 	}
 }
 

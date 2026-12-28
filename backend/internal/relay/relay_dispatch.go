@@ -228,7 +228,10 @@ func dispatch(c *gin.Context, kind endpointKind, sess *billing.Session, candidat
 			ImageSize: imageSizeFor(imageSize, kind), MaskURL: maskURL, MaskField: candidateMaskField}
 		// 渠道媒体方言编译：每次候选尝试都从原始规范 body 重新编译，failover 不二次编码。
 		if ukind == kindChat && cfg.DeclErr == nil {
-			compiled, cerr := compileMediaInputBody(req.Body, req.ContentType, cfg.Decl)
+			eff := cfg.Decl
+			media := EffectiveMediaInput(cfg.Decl, cand.Channel)
+			eff.MediaInput = &media
+			compiled, cerr := compileMediaInputBody(req.Body, req.ContentType, eff)
 			if cerr != nil {
 				var ce *CallerParamError
 				if errors.As(cerr, &ce) {
