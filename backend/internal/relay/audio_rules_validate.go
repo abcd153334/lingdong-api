@@ -35,7 +35,17 @@ import (
 
 const asrProbeHeadBytes = 64 << 10
 
-func loadAudioRules(modelID string) modelcap.Rules {
+// asrProbeFullBytes 是保留完整音频字节的上限：平台预设 ASR 文件上限 10MiB，
+// 16MiB 足够覆盖完整文件以做 VBR 帧扫描/Ogg 尾页探测；超过上限则退回头部探测。
+const asrProbeFullBytes = 16 << 20
+
+// LoadModelRules 读取模型能力规则（model_capabilities.rules 唯一来源）。
+// 规则缺失或解析失败返回零值，由调用方按「规则缺失跳过能力校验」处理。
+func LoadModelRules(modelID string) modelcap.Rules {
+	return loadModelRules(modelID)
+}
+
+func loadModelRules(modelID string) modelcap.Rules {
 	if db.DB == nil {
 		return modelcap.Rules{}
 	}
@@ -169,6 +179,7 @@ type asrValidationInput struct {
 	fileName    string
 	fileBytes   int64
 	head        []byte
+	data        []byte
 	audioRef    string
 	fileFormat  string
 	audioFormat string
@@ -211,7 +222,12 @@ func validateASRRequest(rules modelcap.Rules, body []byte, contentType string, h
 		if r.MaxFileBytes > 0 && in.fileBytes > r.MaxFileBytes {
 			return errs.AudioTooLarge.WithMessage("音频文件超过大小上限"), true
 		}
-		secs := AudioDurationSecsSized(in.head, in.fileBytes)
+		var secs int64
+		if len(in.data) > 0 && int64(len(in.data)) == in.fileBytes {
+			secs = AudioDurationSecs(in.data)
+		} else {
+			secs = AudioDurationSecsSized(in.head, in.fileBytes)
+		}
 		if secs > 0 && h != nil {
 			h.AudioSeconds = secs
 		}
@@ -308,6 +324,8 @@ func parseASRValidationInput(body []byte, contentType string) (*asrValidationInp
 			if name == "file" || name == "audio" {
 				head := make([]byte, 0, asrProbeHeadBytes)
 				buf := make([]byte, asrProbeHeadBytes)
+				var data []byte
+				captureFull := true
 				total := int64(0)
 				for {
 					n, rerr := p.Read(buf)
@@ -319,6 +337,14 @@ func parseASRValidationInput(body []byte, contentType string) (*asrValidationInp
 							}
 							head = append(head, buf[:need]...)
 						}
+						if captureFull {
+							if int64(len(data))+int64(n) <= asrProbeFullBytes {
+								data = append(data, buf[:n]...)
+							} else {
+								captureFull = false
+								data = nil
+							}
+						}
 						total += int64(n)
 					}
 					if rerr == io.EOF {
@@ -328,9 +354,13 @@ func parseASRValidationInput(body []byte, contentType string) (*asrValidationInp
 						return nil, errors.New("读取音频文件失败")
 					}
 				}
+				if int64(len(data)) != total {
+					data = nil
+				}
 				in.fileName = filename
 				in.fileBytes = total
 				in.head = head
+				in.data = data
 				in.fileFormat = strings.ToLower(strings.TrimPrefix(filepath.Ext(filename), "."))
 			} else {
 				_, _ = io.Copy(io.Discard, p)

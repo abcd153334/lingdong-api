@@ -290,6 +290,7 @@ func resolveAgentEntry(
 var (
 	errAgentEntryUnusable = errors.New("所选模型不可用、未开启工具调用或不支持对话，请重新选择")
 	errAgentEntryNoVision = errors.New("所选模型不支持图片输入，请移除参考图或更换模型")
+	errAgentEntryNoAudio  = errors.New("所选模型不支持音频输入，请更换支持音频输入的模型")
 )
 
 // failAgentEntry 把模型解析失败映射成响应：显式选中不可用时带上可执行的下一步。
@@ -298,7 +299,7 @@ func failAgentEntry(c *gin.Context, err error) {
 		response.FailDef(c, errs.CustomModelRetired)
 		return
 	}
-	if errors.Is(err, errAgentEntryUnusable) || errors.Is(err, errAgentEntryNoVision) {
+	if errors.Is(err, errAgentEntryUnusable) || errors.Is(err, errAgentEntryNoVision) || errors.Is(err, errAgentEntryNoAudio) {
 		response.FailDefMsg(c, errs.CanvasAgentModelMissing, err.Error())
 		return
 	}
@@ -331,6 +332,28 @@ func agentEntryVisionCapable(entry usermodel.ModelEntry) bool {
 	element := agentContractModel(entry)
 	return element != nil && element.Capabilities.Llm != nil && element.Capabilities.Llm.Inputs != nil &&
 		element.Capabilities.Llm.Inputs.Image != nil && *element.Capabilities.Llm.Inputs.Image
+}
+
+// agentEntryAudioCapable 判音频输入：只读平台契约 `capabilities.llm.inputs.audio`。
+func agentEntryAudioCapable(entry usermodel.ModelEntry) bool {
+	if db.DB == nil {
+		return false
+	}
+	element := agentContractModel(entry)
+	return element != nil && element.Capabilities.Llm != nil && element.Capabilities.Llm.Inputs != nil &&
+		element.Capabilities.Llm.Inputs.Audio != nil && *element.Capabilities.Llm.Inputs.Audio
+}
+
+// chatEntryUsable 是聊天路径的可用性判据：保留 agentEntryUsable 原语义，再叠加音频输入要求，
+// 避免影响 modelpolicy/previz 等只关心图片输入的调用方。
+func chatEntryUsable(entry usermodel.ModelEntry, requireVision, requireAudio bool) bool {
+	if !agentEntryUsable(entry, requireVision) {
+		return false
+	}
+	if requireAudio && !agentEntryAudioCapable(entry) {
+		return false
+	}
+	return true
 }
 
 func isUniqueViolation(err error) bool {

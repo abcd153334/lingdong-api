@@ -148,6 +148,23 @@ func TestAgentEntryUsable(t *testing.T) {
 	}
 }
 
+// 聊天路径在既有助手可用性上叠加音频输入要求；无契约/DB 时不放行音频能力。
+func TestChatEntryUsableRequireAudio(t *testing.T) {
+	entry := usermodel.ModelEntry{Enabled: true, Capability: "llm"}
+	if !chatEntryUsable(entry, false, false) {
+		t.Fatal("普通 llm 条目应可用于聊天")
+	}
+	if chatEntryUsable(entry, false, true) {
+		t.Fatal("缺少平台契约音频输入能力时不应放行 requireAudio")
+	}
+	if chatEntryUsable(usermodel.ModelEntry{Enabled: false, Capability: "llm"}, false, false) {
+		t.Fatal("未启用条目不可用")
+	}
+	if chatEntryUsable(usermodel.ModelEntry{Enabled: true, Capability: "image"}, false, false) {
+		t.Fatal("非 llm 条目不可用")
+	}
+}
+
 // token TTL 固定为默认 6h（原环境变量覆盖已移除）。
 func TestAgentTokenTTL(t *testing.T) {
 	if got := agentTokenTTL(); got != defaultAgentTokenTTL {

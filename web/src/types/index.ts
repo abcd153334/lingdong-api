@@ -662,6 +662,8 @@ export interface AdminModelItem extends PricingModel {
   contract_version?: number | null;
   /** 是否已进入公开契约目录（/v1/models 与下游应用可见）；缺省按 false */
   in_catalog?: boolean;
+  /** 契约声明支持图片编辑（capabilities.image.edit），供默认模型下拉过滤；缺省按 false */
+  image_edit?: boolean;
   /** 营销标签（**含已过期项**，运营要能续期；过期项带 `expired`）。对外口径是 `ModelTag` */
   tags: AdminModelTag[];
   /** 乐观锁版本号：编辑保存时必须回传，否则并发改价会静默覆盖 */
@@ -2417,7 +2419,7 @@ export interface AdminConfigValues {
   announcements: AnnouncementSettings;
   about_content: string;
   agreement_content: string;
-  modality_defaults: Record<Modality, string>;
+  modality_defaults: Record<Modality, string> & { imageEdit?: string };
 }
 
 /** GET /api/admin/config */

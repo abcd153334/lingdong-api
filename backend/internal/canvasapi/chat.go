@@ -38,6 +38,7 @@ type canvasChatInput struct {
 	RequestID     string                `json:"requestId"`
 	Slot          string                `json:"slot"`
 	RequireVision bool                  `json:"requireVision"`
+	RequireAudio  bool                  `json:"requireAudio"`
 	EntryID       string                `json:"entryId"`
 	ProviderID    string                `json:"providerId"`
 	ModelID       string                `json:"modelId"`
@@ -233,10 +234,15 @@ func chatOperationActive(ctx context.Context, projectID string, actorID uint64, 
 func resolveChatEntry(ctx context.Context, userID uint64, projectID string, input canvasChatInput) (*usermodel.Resolved, error) {
 	entryID := strings.TrimSpace(input.EntryID)
 	requireVision := input.RequireVision
-	accept := func(entry usermodel.ModelEntry) bool { return agentEntryUsable(entry, requireVision) }
+	requireAudio := input.RequireAudio
+	accept := func(entry usermodel.ModelEntry) bool { return chatEntryUsable(entry, requireVision, requireAudio) }
 	rejectUnusable := func(resolved *usermodel.Resolved, err error) error {
-		if resolved != nil && !agentEntryUsable(resolved.Entry, requireVision) {
-			if requireVision && agentEntryUsable(resolved.Entry, false) {
+		if resolved != nil && !chatEntryUsable(resolved.Entry, requireVision, requireAudio) {
+			if requireAudio && agentEntryUsable(resolved.Entry, requireVision) && !agentEntryAudioCapable(resolved.Entry) {
+				return errAgentEntryNoAudio
+			}
+			if requireVision && agentEntryUsable(resolved.Entry, false) &&
+				(!requireAudio || agentEntryAudioCapable(resolved.Entry)) {
 				return errAgentEntryNoVision
 			}
 			return errAgentEntryUnusable
@@ -794,7 +800,7 @@ func chatErrOutcome(err error) (errs.Def, string) {
 		return errs.CustomModelRetired, ""
 	case errors.Is(err, usermodel.ErrModelNotFound), errors.Is(err, usermodel.ErrVendorNotFound):
 		return errs.NotFound, ""
-	case errors.Is(err, errAgentEntryUnusable), errors.Is(err, errAgentEntryNoVision):
+	case errors.Is(err, errAgentEntryUnusable), errors.Is(err, errAgentEntryNoVision), errors.Is(err, errAgentEntryNoAudio):
 		return errs.CanvasAgentModelMissing, err.Error()
 	case errors.Is(err, context.Canceled):
 		return errs.InvalidParam, ""

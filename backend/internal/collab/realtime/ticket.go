@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
+
+	"lingdong-api/internal/db"
 )
 
 // TicketTTL 是一次性实时连接票据的有效期。
@@ -135,12 +137,47 @@ func (s *RedisTicketStore) Consume(ticket string) (*TicketPayload, error) {
 	return &payload, nil
 }
 
-// NewTicketStore 根据 Redis 是否可用选择实现。
-func NewTicketStore(rdb *redis.Client) TicketStore {
-	if rdb != nil {
-		return NewRedisTicketStore(rdb)
+// adaptiveTicketStore 在 Redis 可用时使用 Redis（多实例共享票据），
+// 不可用或单次操作失败时回退进程内存（单实例降级，绝不把基础设施故障抛成 500）。
+type adaptiveTicketStore struct {
+	redis      *RedisTicketStore
+	memory     *MemoryTicketStore
+	redisReady func() bool
+}
+
+func newAdaptiveTicketStore(rdb *redis.Client, redisReady func() bool) TicketStore {
+	if rdb == nil {
+		return NewMemoryTicketStore()
 	}
-	return NewMemoryTicketStore()
+	return &adaptiveTicketStore{
+		redis:      NewRedisTicketStore(rdb),
+		memory:     NewMemoryTicketStore(),
+		redisReady: redisReady,
+	}
+}
+
+func (s *adaptiveTicketStore) Save(ticket string, payload TicketPayload, ttl time.Duration) error {
+	if s.redisReady() {
+		if err := s.redis.Save(ticket, payload, ttl); err == nil {
+			return nil
+		}
+	}
+	return s.memory.Save(ticket, payload, ttl)
+}
+
+func (s *adaptiveTicketStore) Consume(ticket string) (*TicketPayload, error) {
+	if s.redisReady() {
+		if payload, err := s.redis.Consume(ticket); err == nil && payload != nil {
+			return payload, nil
+		}
+	}
+	return s.memory.Consume(ticket)
+}
+
+// NewTicketStore 根据 Redis 是否可用选择实现；Redis 初始化失败时 db.RDB 仍非 nil
+// （供健康探测恢复），不能只按指针判空，否则降级态会误走 Redis 导致票据 500。
+func NewTicketStore(rdb *redis.Client) TicketStore {
+	return newAdaptiveTicketStore(rdb, db.RedisReady)
 }
 
 func generateTicket() (string, error) {

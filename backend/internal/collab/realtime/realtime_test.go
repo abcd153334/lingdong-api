@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/redis/go-redis/v9"
 
 	"lingdong-api/internal/collab/docengine"
 	"lingdong-api/internal/collab/events"
@@ -39,6 +40,25 @@ func TestTicketStoreOneTimeAndExpiry(t *testing.T) {
 	_ = store.Save("tok-exp", TicketPayload{UserID: 5, ExpiresAt: time.Now().Add(-time.Second).Unix()}, time.Second)
 	if p3, _ := store.Consume("tok-exp"); p3 != nil {
 		t.Fatal("过期票据必须拒绝")
+	}
+}
+
+func TestTicketStoreFallsBackToMemoryWhenRedisUnavailable(t *testing.T) {
+	rdb := redis.NewClient(&redis.Options{Addr: "127.0.0.1:1"})
+	t.Cleanup(func() { _ = rdb.Close() })
+
+	for _, ready := range []bool{false, true} {
+		store := newAdaptiveTicketStore(rdb, func() bool { return ready })
+		if err := store.Save("tok-fallback", TicketPayload{UserID: 9, ExpiresAt: time.Now().Add(time.Minute).Unix()}, time.Minute); err != nil {
+			t.Fatalf("ready=%v 保存票据不应失败: %v", ready, err)
+		}
+		p, err := store.Consume("tok-fallback")
+		if err != nil || p == nil || p.UserID != 9 {
+			t.Fatalf("ready=%v 应回退内存消费成功: %+v %v", ready, p, err)
+		}
+		if p2, _ := store.Consume("tok-fallback"); p2 != nil {
+			t.Fatalf("ready=%v 票据必须一次性消费", ready)
+		}
 	}
 }
 

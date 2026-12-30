@@ -28,16 +28,16 @@ const (
 	CodeUpstreamBodyError          = "bad_gateway_response"
 	CodeEmptyResponse              = "empty_response"
 	// ── 语音音色域（/v1/audio/voices* 与 TTS 自定义音色）──
-	CodeVoiceNotFound              = "voice_not_found"
-	CodeVoiceNotReady              = "voice_not_ready"
-	CodeVoiceModelMismatch         = "voice_model_mismatch"
-	CodeVoiceUnavailable           = "voice_unavailable"
-	CodeVoiceOperationUnsupported  = "voice_operation_unsupported"
-	CodeVoiceLimitExceeded         = "voice_limit_exceeded"
-	CodeVoiceCreateFailed          = "voice_create_failed"
-	CodeAudioFormatUnsupported     = "audio_format_unsupported"
-	CodeResponseFormatUnsupported  = "response_format_unsupported"
-	CodeAudioTooLarge              = "audio_too_large"
+	CodeVoiceNotFound             = "voice_not_found"
+	CodeVoiceNotReady             = "voice_not_ready"
+	CodeVoiceModelMismatch        = "voice_model_mismatch"
+	CodeVoiceUnavailable          = "voice_unavailable"
+	CodeVoiceOperationUnsupported = "voice_operation_unsupported"
+	CodeVoiceLimitExceeded        = "voice_limit_exceeded"
+	CodeVoiceCreateFailed         = "voice_create_failed"
+	CodeAudioFormatUnsupported    = "audio_format_unsupported"
+	CodeResponseFormatUnsupported = "response_format_unsupported"
+	CodeAudioTooLarge             = "audio_too_large"
 	// CodeMultipartRequired 表示该端点只接受 multipart/form-data 表单。
 	//
 	// 必须与 CodeInvalidParam 分开：接入方按 OpenAI SDK 的习惯把图片编辑/语音
@@ -199,10 +199,13 @@ const (
 	CodeCanvasAgentBusy         = "canvas_agent_busy"
 	CodeCanvasSessionBusy       = "canvas_session_busy"
 	CodeCanvasAgentModelMissing = "canvas_agent_model_required"
-	CodeCanvasAgentReferenced   = "canvas_agent_referenced"
-	CodeCanvasAgentInvalid      = "canvas_agent_invalid"
-	CodeCanvasAgentNotFound     = "canvas_agent_not_found"
-	CodeCanvasAgentConflict     = "canvas_agent_conflict"
+	// 画布剪辑语音转字幕：默认 ASR 缺失/不可用与不支持带时间戳输出分开给码。
+	CodeCanvasAsrModelMissing     = "canvas_asr_model_missing"
+	CodeCanvasAsrModelUnsupported = "canvas_asr_model_unsupported"
+	CodeCanvasAgentReferenced     = "canvas_agent_referenced"
+	CodeCanvasAgentInvalid        = "canvas_agent_invalid"
+	CodeCanvasAgentNotFound       = "canvas_agent_not_found"
+	CodeCanvasAgentConflict       = "canvas_agent_conflict"
 	// 本地模型域（`/api/canvas/projects/:pid/local-models/**`）。
 	//
 	// 三个「不可执行」的原因必须分开：开关关闭（等发布/排障）、没有在线执行节点（等部署）、
@@ -899,15 +902,17 @@ var (
 	CanvasRoomBusy                 = Def{CodeCanvasRoomBusy, 503, "协作同步稍忙，请稍后重试"}
 	ClientUpdateRequired           = Def{CodeClientUpdateRequired, 426, "客户端版本过旧，请刷新页面后重试"}
 	// 回调回填：410 表示句柄曾经有效但已失效；409 表示运行已结束，回填不再被接受。
-	CanvasCallExpired       = Def{CodeCanvasCallExpired, 410, "回调已过期，请重新发起"}
-	CanvasRunFinished       = Def{CodeCanvasRunFinished, 409, "该运行已结束，回调不再接受"}
-	CanvasAgentBusy         = Def{CodeCanvasAgentBusy, 409, "该对话正在运行，请选择排队或引导"}
-	CanvasSessionBusy       = Def{CodeCanvasSessionBusy, 409, "会话正在被其他操作修改，请稍后重试"}
-	CanvasAgentModelMissing = Def{CodeCanvasAgentModelMissing, 400, "没有可用于画布助手的语言模型"}
-	CanvasAgentReferenced   = Def{CodeCanvasAgentReferenced, 409, "智能体仍被委派引用"}
-	CanvasAgentInvalid      = Def{CodeCanvasAgentInvalid, 400, "助手请求不合法"}
-	CanvasAgentNotFound     = Def{CodeCanvasAgentNotFound, 404, "助手资源不存在"}
-	CanvasAgentConflict     = Def{CodeCanvasAgentConflict, 409, "当前助手状态不允许此操作，请刷新后重试"}
+	CanvasCallExpired         = Def{CodeCanvasCallExpired, 410, "回调已过期，请重新发起"}
+	CanvasRunFinished         = Def{CodeCanvasRunFinished, 409, "该运行已结束，回调不再接受"}
+	CanvasAgentBusy           = Def{CodeCanvasAgentBusy, 409, "该对话正在运行，请选择排队或引导"}
+	CanvasSessionBusy         = Def{CodeCanvasSessionBusy, 409, "会话正在被其他操作修改，请稍后重试"}
+	CanvasAgentModelMissing   = Def{CodeCanvasAgentModelMissing, 400, "没有可用于画布助手的语言模型"}
+	CanvasAsrModelMissing     = Def{CodeCanvasAsrModelMissing, 400, "未配置可用的语音识别模型"}
+	CanvasAsrModelUnsupported = Def{CodeCanvasAsrModelUnsupported, 400, "默认语音识别模型不支持带时间戳的字幕输出"}
+	CanvasAgentReferenced     = Def{CodeCanvasAgentReferenced, 409, "智能体仍被委派引用"}
+	CanvasAgentInvalid        = Def{CodeCanvasAgentInvalid, 400, "助手请求不合法"}
+	CanvasAgentNotFound       = Def{CodeCanvasAgentNotFound, 404, "助手资源不存在"}
+	CanvasAgentConflict       = Def{CodeCanvasAgentConflict, 409, "当前助手状态不允许此操作，请刷新后重试"}
 	// 本地模型域：不可执行的三种原因分开给码；配额超限用 429 + Retry-After。
 	CanvasLocalModelDisabled     = Def{CodeCanvasLocalModelDisabled, 503, "本地模型执行已被关闭"}
 	CanvasLocalModelNoWorker     = Def{CodeCanvasLocalModelNoWorker, 503, "本地模型服务暂不可用，请稍后重试"}
@@ -1040,6 +1045,8 @@ var registry = map[string]Def{
 	CanvasAgentBusy.Code:                CanvasAgentBusy,
 	CanvasSessionBusy.Code:              CanvasSessionBusy,
 	CanvasAgentModelMissing.Code:        CanvasAgentModelMissing,
+	CanvasAsrModelMissing.Code:          CanvasAsrModelMissing,
+	CanvasAsrModelUnsupported.Code:      CanvasAsrModelUnsupported,
 	CanvasAgentReferenced.Code:          CanvasAgentReferenced,
 	CanvasAgentInvalid.Code:             CanvasAgentInvalid,
 	CanvasAgentNotFound.Code:            CanvasAgentNotFound,

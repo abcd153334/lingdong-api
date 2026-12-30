@@ -69,6 +69,24 @@ func TestValidate(t *testing.T) {
 	}
 }
 
+func TestUnsupportedKeysFormatAlias(t *testing.T) {
+	formatModel := modelcontract.ModelElement{
+		Model:  "tts-format",
+		Params: []modelcontract.ParamElement{{Key: "format"}},
+	}
+	values := map[string]any{"format": "wav", "response_format": "wav"}
+	if dropped := UnsupportedKeys(formatModel, modelcontract.AudioSpeech, values); len(dropped) != 0 {
+		t.Fatalf("format/response_format 互为别名不应告警: %+v", dropped)
+	}
+	responseFormatModel := modelcontract.ModelElement{
+		Model:  "tts-response-format",
+		Params: []modelcontract.ParamElement{{Key: "response_format"}},
+	}
+	if dropped := UnsupportedKeys(responseFormatModel, modelcontract.AudioSpeech, values); len(dropped) != 0 {
+		t.Fatalf("format/response_format 互为别名不应告警: %+v", dropped)
+	}
+}
+
 func TestBuildBodyPlacesArraysAndDropsEmpty(t *testing.T) {
 	model := testModel()
 	body, _, err := BuildBody(model, "image.generate", map[string]any{
@@ -139,15 +157,15 @@ func TestBuildBodyRejectsDroppedVideoRefs(t *testing.T) {
 		},
 	}
 	if _, _, err := BuildBody(model, modelcontract.VideoSubmit, map[string]any{
-		"prompt":          "p",
+		"prompt":           "p",
 		"reference_audios": []string{"https://cdn/a.mp3"},
 	}); err == nil {
 		t.Fatal("未声明的非空 reference_audios 应报错，不得静默丢弃")
 	}
 	if _, _, err := BuildBody(model, modelcontract.VideoSubmit, map[string]any{
-		"prompt":          "p",
+		"prompt":           "p",
 		"reference_audios": []string{},
-		"generate_audio":  false,
+		"generate_audio":   false,
 	}); err != nil {
 		t.Fatalf("空参考素材不应误报：%v", err)
 	}

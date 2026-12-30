@@ -11,7 +11,11 @@ function createGuardedFetch(allowNetwork) {
   return () => Promise.reject(new Error(NETWORK_DENIED_MESSAGE));
 }
 async function loadTools(options) {
-  const url = `${pathToFileURL(options.entryPath).href}?v=${Date.now()}`;
+  const fileUrl = pathToFileURL(options.entryPath).href.replace(
+    /(?:%[89A-Fa-f][0-9A-Fa-f])+/g,
+    (seq) => decodeURIComponent(seq)
+  );
+  const url = `${fileUrl}?v=${Date.now()}`;
   const module = await import(url);
   const plugin = module.default ?? module;
   if (typeof plugin.createTools !== "function") throw new Error("\u5DE5\u5177\u63D2\u4EF6\u672A\u5BFC\u51FA createTools");

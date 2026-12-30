@@ -22,6 +22,11 @@
       "displayName": "音频"
     },
     {
+      "id": "builtin-audio-split-node",
+      "nodeName": "audioSplitNode",
+      "displayName": "音频拆解"
+    },
+    {
       "id": "builtin-document-node",
       "nodeName": "documentNode",
       "displayName": "文档"

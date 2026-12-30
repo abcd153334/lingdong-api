@@ -231,8 +231,13 @@ func deriveDefaults(items []ModelItem, configured map[string]string) map[string]
 		if want == "" {
 			continue
 		}
+		matchModality := modality
+		if modality == "imageEdit" {
+			// 图片编辑模型在 models 表中仍是 image 模态，由契约 capabilities.image.edit 区分。
+			matchModality = "image"
+		}
 		for i := range items {
-			if items[i].ID == want && items[i].Modality == modality {
+			if items[i].ID == want && items[i].Modality == matchModality {
 				out[modality] = want
 				break
 			}

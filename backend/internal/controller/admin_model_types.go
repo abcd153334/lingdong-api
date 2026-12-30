@@ -56,6 +56,8 @@ type adminModelItem struct {
 	// 与 contract_version 的区别：保存了契约但模型未上架/无可用线路/编译失败时，
 	// contract_version > 0 而 InCatalog = false。
 	InCatalog bool `json:"in_catalog"`
+	// ImageEdit 表示契约声明支持图片编辑（capabilities.image.edit），供管理台默认模型下拉过滤。
+	ImageEdit bool `json:"image_edit"`
 	// Bindings 是**可路由**的绑定数（启用绑定 ∩ 启用渠道）；BindingsTotal 是绑定行数。
 	// 两个数并存的原因：认领渠道上仍可能有停用的绑定、渠道也可能停用/熔断；
 	// 只看 Usable 时"没绑过"与"绑了但线路不可用"都是 0，运营无从判断下一步。

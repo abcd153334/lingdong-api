@@ -103,7 +103,7 @@ func TestQwenAudioForwardTTS(t *testing.T) {
 		"speed":           1.2,
 		"pitch":           0.9,
 		"volume":          80,
-		"sample_rate":     24000,
+		"sample_rate":     "16000",
 		"instruction":     "温柔",
 		"language":        "zh",
 		"ssml":            true,
@@ -132,6 +132,9 @@ func TestQwenAudioForwardTTS(t *testing.T) {
 	}
 	if gotInput["rate"] != 1.2 || gotInput["pitch"] != 0.9 || gotInput["volume"] != float64(80) {
 		t.Fatalf("参数映射错误：%+v", gotInput)
+	}
+	if gotInput["sample_rate"] != float64(16000) {
+		t.Fatalf("字符串 sample_rate 应归一为数值：%+v", gotInput)
 	}
 	if hints, _ := gotInput["language_hints"].([]any); len(hints) != 1 || hints[0] != "zh" {
 		t.Fatalf("language_hints = %+v", gotInput["language_hints"])
@@ -419,6 +422,183 @@ func TestQwenAudioVoiceLifecycle(t *testing.T) {
 	want := []string{"create_voice", "create_voice", "query_voice", "update_voice", "delete_voice"}
 	if fmt.Sprint(actions) != fmt.Sprint(want) {
 		t.Fatalf("actions = %v, want %v", actions, want)
+	}
+}
+
+func TestQwenAudioForwardTTSPassthroughWhitelist(t *testing.T) {
+	t.Setenv("LD_UPSTREAM_ALLOW_PRIVATE", "1")
+	audio := wavBytes(1)
+	var gotInput map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case qwenAudioTTSPath:
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			gotInput, _ = body["input"].(map[string]any)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"output": map[string]any{"audio": map[string]any{"url": "http://" + r.Host + "/a.wav"}},
+			})
+		case "/a.wav":
+			_, _ = w.Write(audio)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	body, _ := json.Marshal(map[string]any{
+		"model":   "qwen-audio-3.1-tts-flash",
+		"input":   "你好",
+		"voice":   "longanhuan_v3.1",
+		"stream":  true,
+		"seed":    7,
+		"unknown": "x",
+		"format":  "wav",
+	})
+	_, err := (QwenAudio{}).Forward(context.Background(), qwenTestConfig(srv.URL),
+		&relay.RelayRequest{Model: "qwen-audio-3.1-tts-flash", Body: body, ContentType: "application/json"}, relay.PathAudioSpeech)
+	if err != nil {
+		t.Fatalf("Forward error: %v", err)
+	}
+	if _, ok := gotInput["stream"]; ok {
+		t.Fatalf("stream 不应透传进 input：%+v", gotInput)
+	}
+	if _, ok := gotInput["unknown"]; ok {
+		t.Fatalf("未知键不应透传进 input：%+v", gotInput)
+	}
+	if gotInput["seed"] != float64(7) {
+		t.Fatalf("seed 白名单应透传：%+v", gotInput)
+	}
+	if gotInput["format"] != "wav" {
+		t.Fatalf("format 别名应生效：%+v", gotInput)
+	}
+}
+
+func TestQwenAudioForwardTTSWavHeaderNormalized(t *testing.T) {
+	t.Setenv("LD_UPSTREAM_ALLOW_PRIVATE", "1")
+	// 复刻上游流式 WAV 的 2GB 占位长度头（0x7FFFFFBF / 0x7FFFFF9B）。
+	data := make([]byte, 8000*2) // 1 秒 8kHz 16bit 单声道
+	bad := make([]byte, 0, 44+len(data))
+	bad = append(bad, "RIFF"...)
+	bad = append(bad, 0xBF, 0xFF, 0xFF, 0x7F)
+	bad = append(bad, "WAVEfmt "...)
+	bad = append(bad, 16, 0, 0, 0, 1, 0, 1, 0)
+	bad = append(bad, 0x40, 0x1F, 0, 0) // 8000Hz
+	bad = append(bad, 0x80, 0x3E, 0, 0) // byteRate 16000
+	bad = append(bad, 2, 0, 16, 0)
+	bad = append(bad, "data"...)
+	bad = append(bad, 0x9B, 0xFF, 0xFF, 0x7F)
+	bad = append(bad, data...)
+
+	check := func(t *testing.T, got []byte) {
+		t.Helper()
+		if len(got) != len(bad) {
+			t.Fatalf("长度变化：%d vs %d", len(got), len(bad))
+		}
+		if riff := binaryLittleU32(got[4:8]); riff != uint32(len(bad)-8) {
+			t.Fatalf("RIFF size = %d, want %d", riff, len(bad)-8)
+		}
+		if dataSize := binaryLittleU32(got[40:44]); dataSize != uint32(len(data)) {
+			t.Fatalf("data size = %d, want %d", dataSize, len(data))
+		}
+	}
+
+	audioURLPath := "/bad.wav"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case qwenAudioTTSPath:
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"output": map[string]any{"audio": map[string]any{"url": "http://" + r.Host + audioURLPath}},
+			})
+		case "/bad.wav":
+			w.Header().Set("Content-Type", "audio/wav")
+			w.Header().Set("Content-Length", fmt.Sprintf("%d", len(bad)))
+			_, _ = w.Write(bad)
+		case "/bad-chunk.wav":
+			w.Header().Set("Content-Type", "audio/wav")
+			w.WriteHeader(http.StatusOK)
+			if f, ok := w.(http.Flusher); ok {
+				f.Flush()
+			}
+			_, _ = w.Write(bad)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	body, _ := json.Marshal(map[string]any{
+		"model": "qwen-audio-3.1-tts-flash", "input": "hi", "voice": "longanhuan_v3.1", "response_format": "wav",
+	})
+	resp, err := (QwenAudio{}).Forward(context.Background(), qwenTestConfig(srv.URL),
+		&relay.RelayRequest{Model: "qwen-audio-3.1-tts-flash", Body: body, ContentType: "application/json"}, relay.PathAudioSpeech)
+	if err != nil {
+		t.Fatalf("Forward error: %v", err)
+	}
+	if resp.Stream == nil {
+		t.Fatal("带 Content-Length 的 WAV 应走流式分支")
+	}
+	got, _ := io.ReadAll(resp.Stream)
+	_ = resp.Stream.Close()
+	check(t, got)
+	if resp.DurationSecs != 1 {
+		t.Fatalf("DurationSecs = %d, want 1", resp.DurationSecs)
+	}
+
+	audioURLPath = "/bad-chunk.wav"
+	resp, err = (QwenAudio{}).Forward(context.Background(), qwenTestConfig(srv.URL),
+		&relay.RelayRequest{Model: "qwen-audio-3.1-tts-flash", Body: body, ContentType: "application/json"}, relay.PathAudioSpeech)
+	if err != nil {
+		t.Fatalf("Forward chunked error: %v", err)
+	}
+	if resp.Stream != nil {
+		t.Fatal("chunked WAV 应走全量读取分支")
+	}
+	check(t, resp.Body)
+	if resp.DurationSecs != 1 {
+		t.Fatalf("chunked DurationSecs = %d, want 1", resp.DurationSecs)
+	}
+}
+
+func binaryLittleU32(b []byte) uint32 {
+	return uint32(b[0]) | uint32(b[1])<<8 | uint32(b[2])<<16 | uint32(b[3])<<24
+}
+
+func TestQwenAudioVoicePreviewContentTypeSniff(t *testing.T) {
+	t.Setenv("LD_UPSTREAM_ALLOW_PRIVATE", "1")
+	cases := []struct {
+		name   string
+		data   []byte
+		format string
+		want   string
+	}{
+		{name: "wav 无 format", data: wavBytes(1), want: "audio/wav"},
+		{name: "mp3 无 format", data: []byte("ID3\x03\x00\x00\x00\x00\x00\x00"), want: "audio/mpeg"},
+		{name: "响应 format 优先", data: []byte("ID3\x03\x00\x00\x00\x00\x00\x00"), format: "wav", want: "audio/wav"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				preview := map[string]any{"data": base64.StdEncoding.EncodeToString(tc.data)}
+				if tc.format != "" {
+					preview["response_format"] = tc.format
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"output": map[string]any{
+						"voice_id":      "qwen-audio-3.1-tts-flash-vd-vabc-1",
+						"preview_audio": preview,
+					},
+				})
+			}))
+			defer srv.Close()
+			res, err := (QwenAudio{}).CreateVoice(context.Background(), qwenTestConfig(srv.URL), &relay.VoiceCreateRequest{
+				Kind: "design", UpstreamModel: "qwen-audio-3.1-tts-flash", Prefix: "vabc", Prompt: "沉稳男声",
+			})
+			if err != nil {
+				t.Fatalf("CreateVoice error: %v", err)
+			}
+			if res.PreviewContentType != tc.want {
+				t.Fatalf("PreviewContentType = %q, want %q", res.PreviewContentType, tc.want)
+			}
+		})
 	}
 }
 

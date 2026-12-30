@@ -10,6 +10,13 @@ import { Select } from "@/components/common/Select";
 import { Tag } from "@/components/common/StatusTag";
 import { useModelBindingsQuery, useApplyModelBindingsMutation } from "@/lib/api";
 import { ApiError } from "@/lib/apiClient";
+import {
+  autodlLegacyUpstreamHint,
+  autodlUpstreamError,
+  autodlUpstreamLabel,
+  autodlUpstreamPlaceholder,
+  isAutodlAdapter,
+} from "@/lib/autodlBinding";
 import type { ChannelItem, ModelBindingRow } from "@/types";
 
 /**
@@ -172,6 +179,19 @@ export function BindingsDialog({
     return m;
   }, [channels]);
 
+  /** 行级生效适配器：绑定覆盖 > 默认协议 > 渠道适配器（与渲染同一口径）。 */
+  const effectiveAdapterOf = (ch: number, b: ModelBindingRow): string =>
+    b.adapter_id || fit[String(ch)]?.default_adapter_id || channelById.get(ch)?.adapter_id || "";
+
+  /** 是否存在非法 AutoDL 工作流 ID（阻止保存并就地提示）。 */
+  let hasInvalidUpstream = false;
+  for (const [ch, b] of draftRows) {
+    if (autodlUpstreamError(effectiveAdapterOf(ch, b), b.upstream_model)) {
+      hasInvalidUpstream = true;
+      break;
+    }
+  }
+
   // 端点覆盖（§4.6）：已声明端点逐个检查是否有「勾选 ∧ 启用 ∧ 渠道启用 ∧ fit 覆盖」的行。
   const coverageGap = useMemo(() => {
     if (!model) return [] as string[];
@@ -331,6 +351,13 @@ export function BindingsDialog({
   const save = async () => {
     if (!q.data) return;
     if (!dirty || apply.isPending) return;
+    for (const [ch, b] of draftRows) {
+      const upstreamErr = autodlUpstreamError(effectiveAdapterOf(ch, b), b.upstream_model);
+      if (upstreamErr) {
+        toast.error(upstreamErr);
+        return;
+      }
+    }
     const bindings = [...draftRows.values()];
     if (allUnchecked && inSale) {
       const ok = await confirmDialog({
@@ -446,11 +473,19 @@ export function BindingsDialog({
 
         {bound ? (
           <div className="ms-bind-row__fields">
-            <Field label="上游模型名" hint="留空 = 与本模型同名">
+            <Field
+              label={autodlUpstreamLabel(currentAdapter)}
+              hint={
+                autodlUpstreamError(currentAdapter, b.upstream_model) ||
+                autodlLegacyUpstreamHint(currentAdapter, b.upstream_model) ||
+                (isAutodlAdapter(currentAdapter) ? "留空走渠道四模式映射" : "留空 = 与本模型同名")
+              }
+              hintWarn={!!autodlUpstreamError(currentAdapter, b.upstream_model)}
+            >
               <input
                 type="text"
                 className="mono"
-                placeholder={model?.id ?? ""}
+                placeholder={autodlUpstreamPlaceholder(currentAdapter, model?.id ?? "")}
                 value={b.upstream_model}
                 onChange={(e) => updateField(ch.id, { upstream_model: e.target.value })}
               />
@@ -522,6 +557,7 @@ export function BindingsDialog({
             !q.data ||
             !dirty ||
             !!saveBlocked ||
+            hasInvalidUpstream ||
             apply.isPending ||
             channels.length === 0,
           onClick: () => void save(),

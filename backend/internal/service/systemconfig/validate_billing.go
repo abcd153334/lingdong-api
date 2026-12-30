@@ -8,8 +8,10 @@ import (
 
 	"lingdong-api/internal/conf"
 	"lingdong-api/internal/model"
+	"lingdong-api/internal/modelcontract"
 	"lingdong-api/internal/pkg/errs"
 	"lingdong-api/internal/pkg/sitecfg"
+	"lingdong-api/internal/service/contract"
 )
 
 // repriceKeys 是「改了它们必须重建定价快照」的配置键。
@@ -34,18 +36,10 @@ func anyRepriceKey(keys []string) bool {
 	return false
 }
 
-// modelRow 是 checkDefaultModel 的列投影（只取校验要用的三列）。
-type modelRow struct {
-	ID       string `gorm:"column:id"`
-	Modality string `gorm:"column:modality"`
-	Enabled  bool   `gorm:"column:enabled"`
-}
-
-// checkDefaultModel 校验默认模型存在、已启用且模态匹配（B7 兜底来源）。
+// checkDefaultModel 校验默认模型存在、已启用、模态匹配，并对 asr/imageEdit 校验契约能力。
 func checkDefaultModel(ctx context.Context, gdb *gorm.DB, modality, modelID string) error {
-	var m modelRow
-	err := gdb.WithContext(ctx).Model(&model.Model{}).
-		Select("id, modality, enabled").Where("id = ?", modelID).Take(&m).Error
+	var m model.Model
+	err := gdb.WithContext(ctx).Where("id = ?", modelID).Take(&m).Error
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
 			return errs.InvalidParam.WithMessage("默认模型「" + modality + "」在模型目录中不存在")
@@ -55,8 +49,39 @@ func checkDefaultModel(ctx context.Context, gdb *gorm.DB, modality, modelID stri
 	if !m.Enabled {
 		return errs.InvalidParam.WithMessage("默认模型「" + modality + "」未启用")
 	}
+	if modality == "imageEdit" {
+		if m.Modality != "image" {
+			return errs.InvalidParam.WithMessage("默认模型「图片编辑」与模型模态不符")
+		}
+		element, _, err := contract.RenderContract(gdb.WithContext(ctx), m)
+		if err != nil {
+			return err
+		}
+		if element == nil || element.Capabilities.Image == nil || !element.Capabilities.Image.Edit {
+			return errs.InvalidParam.WithMessage("默认模型「图片编辑」不支持图片编辑能力")
+		}
+		return nil
+	}
 	if m.Modality != modality {
 		return errs.InvalidParam.WithMessage("默认模型「" + modality + "」与模型模态不符")
+	}
+	if modality == "asr" {
+		element, _, err := contract.RenderContract(gdb.WithContext(ctx), m)
+		if err != nil {
+			return err
+		}
+		supported := false
+		if element != nil {
+			for _, op := range element.Operations {
+				if op.Shape == modelcontract.AudioTranscriptions {
+					supported = true
+					break
+				}
+			}
+		}
+		if !supported {
+			return errs.InvalidParam.WithMessage("默认模型「语音识别」不支持语音识别接口")
+		}
 	}
 	return nil
 }

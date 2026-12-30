@@ -277,6 +277,9 @@ func syncVoice(ctx context.Context, rec *model.AudioVoice) {
 	}
 	status := mapUpstreamStatus(res.Status)
 	if res.Status == "" {
+		// 上游暂未返回状态也记录同步时间，保持 syncStaleAfter 节流语义。
+		rec.LastSyncedAt = &now
+		_ = db.DB.WithContext(ctx).Model(rec).Update("last_synced_at", now).Error
 		return
 	}
 	rec.Status = status

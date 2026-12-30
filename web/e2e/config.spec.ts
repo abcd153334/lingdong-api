@@ -1326,8 +1326,8 @@ test.describe("S10 系统配置与通知 · 管理台", () => {
     await page.getByRole("tab", { name: "模型与调用" }).click();
 
     const grid = page.locator(".default-grid .dcard");
-    // 8 类模态（chat/image/video/audio/music/embedding/rerank/moderation）各一张卡
-    await expect(grid).toHaveCount(8);
+    // 10 类模态（chat/image/imageEdit/video/audio/asr/music/embedding/rerank/moderation）各一张卡
+    await expect(grid).toHaveCount(10);
     const chat = page.locator(".dcard", { hasText: "文本对话" });
     // 控件是带图标的 select-only combobox（原生 option 放不了图标）：
     // 收起时只显示**当前值**，全部候选在展开后的 listbox 里。

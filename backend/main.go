@@ -202,6 +202,14 @@ func main() {
 		if err := presets.ReconcileQwenAudioCapabilities(gdb); err != nil {
 			return fmt.Errorf("千问音频能力校正: %w", err)
 		}
+		// 千问音频参数默认值校正（一次性）：模板补齐 pitch/volume 默认值后重建存量契约。
+		if err := presets.ReconcileQwenAudioParamDefaults(gdb); err != nil {
+			return fmt.Errorf("千问音频参数默认值校正: %w", err)
+		}
+		// 千问 ASR 能力校正（一次性）：3.0 不支持分句时间戳，修正存量声明并重编译契约。
+		if err := presets.ReconcileQwenAudioAsrCapabilities(gdb); err != nil {
+			return fmt.Errorf("千问 ASR 能力校正: %w", err)
+		}
 		// 音乐 tags 参数补全（一次性）：云端音乐契约新增风格标签，存量内置模型
 		// 追加 extra_params 后重建；只追加字段，不改管理台保存过的规则。
 		if err := presets.ReconcileBuiltinMusicTagsParam(gdb); err != nil {

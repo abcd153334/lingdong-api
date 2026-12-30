@@ -60,7 +60,7 @@ metadata:
 - **效果与转场**：片段只有有序 `effects` 栈（无旧 `filters` 字段），通用调色为 `colorAdjust`；音频片段不支持特效/滤镜与转场。转场仅用于同轨首尾相接的视觉片段，时长约束与可清除方式以 schema 为准。
 - **关键帧与蒙版**：可动画属性以 `catalog.animatable` 为准，效果参数属性为 `effect.<type>.<param>`，文字颜色为 `text.color`；关键帧时间落在片段时长内。蒙版仅视觉片段，支持矩形/椭圆、归一化坐标、旋转、羽化、反相、强度，多蒙版相乘。
 - **媒体**：`media.register`、`media.refresh`、`media.updateMeta`（名称/标签/收藏）、`media.replaceSource`、`media.remove`。路径必须是工作区相对路径；`replaceSource` 只改来源字段，不会自动重新探测元数据，必要时配合 `media.refresh` 更新元数据或请用户在素材库重定位；被片段引用的素材删除需要 `cascade` 或先删片段，锁定轨会阻止级联删除。
-- **字幕与文本**：`subtitle.import` 批量导入 cues（时间不可重叠，按时间排序）；**不传 `trackId` 时每次都会新建一条文本轨**，追加到已有字幕轨要传 `trackId`；隐藏的文本片段不进入导出字幕与画面。语音转字幕（ASR）是工作台 UI 能力（桌面端本地 Whisper），不是节点函数，不要尝试用 `node:editor*` 调用它。
+- **字幕与文本**：`subtitle.import` 批量导入 cues（时间不可重叠，按时间排序）；**不传 `trackId` 时每次都会新建一条文本轨**，追加到已有字幕轨要传 `trackId`；隐藏的文本片段不进入导出字幕与画面。语音转字幕（ASR）是工作台 UI 能力（桌面端本地 SenseVoice），不是节点函数，不要尝试用 `node:editor*` 调用它。
 - **项目设置**：`project.setSettings` 可改画幅宽高、帧率、背景（纯色或模糊）、封面（时间线帧或图片素材）；宽高、帧率枚举与封面合法性约束以 schema 与命令校验为准。
 - **书签**：`bookmark.add/update/remove` 用于时间线定位与吸附，不参与导出。
 - **预览与导出**：工作台与节点卡使用浏览器实时预览（无需生成预览文件）；导出由 FFmpeg 完成，使用导出开始时的文档快照，期间继续编辑不会影响当前任务。缺失素材只阻断导出，不阻断预览与编辑；节点输出为 `video`/`cover`/`subtitle`（`subtitle` 为 STRING 字幕文本）：`video` 模式回填 `outputs.video/cover`，所有模式只要字幕正文非空即回填 `outputs.subtitle`（关闭字幕/空字幕删除），非视频模式清空旧 `outputs.video/cover`；各模式产物路径仍记录在 `editorMeta.exported` 中。

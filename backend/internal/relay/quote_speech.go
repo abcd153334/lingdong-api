@@ -73,7 +73,7 @@ func QuoteSpeechForUser(modelID string, body []byte, group string, userID uint64
 		platformVoice = ref
 		// 非平台音色按模型规则校验系统音色归属，与同步网关共用同一套判断。
 		if platformVoice == nil {
-			if def, bad := validateTTSVoice(loadAudioRules(modelID), voiceName); bad {
+			if def, bad := validateTTSVoice(loadModelRules(modelID), voiceName); bad {
 				return nil, def
 			}
 		}

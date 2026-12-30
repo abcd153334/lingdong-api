@@ -3,13 +3,35 @@ package adapters
 import (
 	"context"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"lingdong-api/internal/relay"
 )
+
+// qwenTTSDefaultSampleRate 是千问 TTS 不传 sample_rate 时的实测输出采样率（24kHz）。
+// 仅用于 PCM 时长估算；WAV/FLAC/MP3 从音频头读取。
+const qwenTTSDefaultSampleRate = 24000
+
+// qwenTTSInputExtraKeys 是千问 TTS 官方支持、但平台没有具名映射的 input 扩展字段。
+// 只透传白名单，避免 stream 等平台控制字段或未知键被塞进上游 input。
+var qwenTTSInputExtraKeys = map[string]bool{
+	"bit_rate":               true,
+	"word_timestamp_enabled": true,
+	"enable_markdown_filter": true,
+	"seed":                   true,
+	"hot_fix":                true,
+	"language_hints":         true,
+	"enable_llm_tn":          true,
+	"enable_aigc_tag":        true,
+	"aigc_propagator":        true,
+	"aigc_propagate_id":      true,
+}
 
 type qwenTTSResult struct {
 	AudioURL  string
@@ -31,6 +53,9 @@ func (q QwenAudio) forwardTTS(ctx context.Context, cfg *relay.ChannelConfig, r *
 		return nil, &relay.CallerParamError{Msg: "input 不能为空"}
 	}
 	format := strings.ToLower(strings.TrimSpace(strOf(body, "response_format")))
+	if format == "" {
+		format = strings.ToLower(strings.TrimSpace(strOf(body, "format")))
+	}
 	if format == "" {
 		format = "mp3"
 	}
@@ -62,15 +87,15 @@ func (q QwenAudio) forwardTTS(ctx context.Context, cfg *relay.ChannelConfig, r *
 	if v, ok := boolOf(body, "ssml"); ok && v {
 		input["enable_ssml"] = true
 	}
-	// extra_params 声明的扩展字段原样放入 input（平台保留键除外）。
+	// 只透传千问官方 input 扩展字段，避免 stream 等平台控制字段或未知键污染上游 input。
 	for k, v := range body {
-		switch k {
-		case "model", "input", "voice", "response_format", "speed", "pitch", "volume",
-			"sample_rate", "instruction", "language", "ssml", "emotion", "emo_control_method",
-			"reference_audio", "extra_params":
+		if v == nil {
 			continue
 		}
-		if _, exists := input[k]; !exists {
+		if _, exists := input[k]; exists {
+			continue
+		}
+		if qwenTTSInputExtraKeys[k] {
 			input[k] = v
 		}
 	}
@@ -83,7 +108,7 @@ func (q QwenAudio) forwardTTS(ctx context.Context, cfg *relay.ChannelConfig, r *
 	if perr != nil {
 		return nil, perr
 	}
-	sampleRate := 22050
+	sampleRate := qwenTTSDefaultSampleRate
 	if v, ok := numOf(body, "sample_rate"); ok && v > 0 {
 		sampleRate = int(v)
 	}
@@ -194,6 +219,9 @@ func downloadQwenAudio(ctx context.Context, audioURL, format string, sampleRate 
 		if rerr != nil {
 			return nil, fmt.Errorf("读取上游音频失败：%w", rerr)
 		}
+		if format == "wav" {
+			normalizeWavHeaderSizes(body, int64(len(body)))
+		}
 		duration := relay.AudioDurationSecsSized(body, int64(len(body)))
 		if format == "pcm" {
 			duration = pcmDurationSecs(int64(len(body)), sampleRate)
@@ -210,6 +238,9 @@ func downloadQwenAudio(ctx context.Context, audioURL, format string, sampleRate 
 		_ = resp.Body.Close()
 		return nil, fmt.Errorf("读取上游音频头失败：%w", herr)
 	}
+	if format == "wav" {
+		normalizeWavHeaderSizes(head, resp.ContentLength)
+	}
 	duration := relay.AudioDurationSecsSized(head, resp.ContentLength)
 	if format == "pcm" {
 		duration = pcmDurationSecs(resp.ContentLength, sampleRate)
@@ -222,13 +253,49 @@ func downloadQwenAudio(ctx context.Context, audioURL, format string, sampleRate 
 	}, nil
 }
 
+// normalizeWavHeaderSizes 修正上游流式写出的 WAV 占位长度（实测 0x7FFFFFxx）：
+// data 块声明长度超过实际可用字节时按实际长度改写，并同步 RIFF 总长度。
+// 仅改写头部切片，不触碰音频数据。
+func normalizeWavHeaderSizes(head []byte, total int64) {
+	if len(head) < 44 || total < 44 || total > int64(^uint32(0)) {
+		return
+	}
+	if string(head[0:4]) != "RIFF" || string(head[8:12]) != "WAVE" {
+		return
+	}
+	binary.LittleEndian.PutUint32(head[4:8], uint32(total-8))
+	for off := 12; off+8 <= len(head); {
+		id := string(head[off : off+4])
+		size := binary.LittleEndian.Uint32(head[off+4 : off+8])
+		bodyOff := off + 8
+		if id == "data" {
+			avail := total - int64(bodyOff)
+			if avail <= 0 {
+				return
+			}
+			if size == 0 || size == 0xFFFFFFFF || int64(size) > avail || size > 0x7F000000 {
+				binary.LittleEndian.PutUint32(head[off+4:off+8], uint32(avail))
+			}
+			return
+		}
+		if size == 0 || size == 0xFFFFFFFF {
+			return
+		}
+		next := int64(bodyOff) + int64(size) + int64(size&1)
+		if next <= int64(off) || next >= int64(len(head)) {
+			return
+		}
+		off = int(next)
+	}
+}
+
 // pcmDurationSecs 按「16-bit 单声道 PCM 字节数 / (采样率×2)」估算秒数，四舍五入且至少 1 秒。
 func pcmDurationSecs(n int64, sampleRate int) int64 {
 	if n <= 0 {
 		return 0
 	}
 	if sampleRate <= 0 {
-		sampleRate = 22050
+		sampleRate = qwenTTSDefaultSampleRate
 	}
 	secs := float64(n) / float64(sampleRate*2)
 	d := int64(secs + 0.5)
@@ -257,16 +324,29 @@ func strOf(m map[string]any, key string) string {
 
 func numOf(m map[string]any, key string) (float64, bool) {
 	v, ok := m[key]
-	if !ok {
+	if !ok || v == nil {
 		return 0, false
 	}
 	switch n := v.(type) {
 	case float64:
-		return n, true
+		return n, !math.IsNaN(n) && !math.IsInf(n, 0)
+	case float32:
+		f := float64(n)
+		return f, !math.IsNaN(f) && !math.IsInf(f, 0)
 	case int:
 		return float64(n), true
 	case int64:
 		return float64(n), true
+	case json.Number:
+		f, err := n.Float64()
+		return f, err == nil && !math.IsNaN(f) && !math.IsInf(f, 0)
+	case string:
+		s := strings.TrimSpace(n)
+		if s == "" {
+			return 0, false
+		}
+		f, err := strconv.ParseFloat(s, 64)
+		return f, err == nil && !math.IsNaN(f) && !math.IsInf(f, 0)
 	}
 	return 0, false
 }

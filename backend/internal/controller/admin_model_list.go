@@ -255,7 +255,10 @@ func ListAdminModels(c *gin.Context) {
 	// 已保存契约的模型会显示“已配置·未加入”，不会误报为“未配置”。
 	if _, byID, err := contractCatalog(); err == nil {
 		for i := range items {
-			_, items[i].InCatalog = byID[items[i].ID]
+			if element, ok := byID[items[i].ID]; ok {
+				items[i].InCatalog = true
+				items[i].ImageEdit = element.Capabilities.Image != nil && element.Capabilities.Image.Edit
+			}
 		}
 	}
 	resp := gin.H{

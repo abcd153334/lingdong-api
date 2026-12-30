@@ -127,8 +127,13 @@ func pricingDefaultForSlot(slot string) string {
 		return ""
 	}
 	modality := slot
-	if slot == "assistant" {
+	switch slot {
+	case "assistant":
 		modality = "chat"
+	case "tts":
+		modality = "audio"
+	case "imageEdit":
+		modality = "imageEdit"
 	}
 	return strings.TrimSpace(snap.Defaults[modality])
 }
@@ -179,6 +184,7 @@ func projectCreationCanvasDefaults(ctx context.Context, uid uint64) map[string]a
 		ctx,
 		uid,
 		snap.ImageEditModel,
+		pricingDefaultForSlot("imageEdit"),
 		pricingDefaultForSlot("image"),
 	); ok {
 		out["imageEdit"] = map[string]any{"modelEntryId": resolved.Entry.ID}
@@ -215,6 +221,7 @@ func resolveCanvasModelForProject(ctx context.Context, uid uint64, projectID str
 			uid,
 			projectCanvasDefault(ctx, uid, projectID, "imageEdit"),
 			imageEditModel,
+			pricingDefaultForSlot("imageEdit"),
 			pricingDefaultForSlot("image"),
 		); ok {
 			return resolved, nil
@@ -307,6 +314,7 @@ func resolveProjectModelPolicy(ctx context.Context, uid uint64, projectID string
 		uid,
 		imageEditID,
 		snap.ImageEditModel,
+		pricingDefaultForSlot("imageEdit"),
 		pricingDefaultForSlot("image"),
 	); ok {
 		out["imageEdit"] = resolved.Entry.ID

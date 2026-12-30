@@ -219,11 +219,11 @@ func joinQuotaErr(err error) error {
 	return err
 }
 
-// Put 流式计算 sha256 并写入不可变 blob；同 hash 已在存且活跃时刷新 last_used_at 并返回（幂等）。
+// Put 流式计算 sha256 并写入不可变 blob；同 hash 活跃且物理对象可读时才复用（幂等）。
 //
-// 物理对象与内容身份分离：活跃行直接复用；命中墓碑或不存在时写入新代对象
-// （`blobs/<sha>/<ulid>`）并用单条 UPSERT 原子复活/建行。旧墓碑的清理只作用于
-// 旧 storage_key，不会阻塞同内容再次上传，也不会误删新代对象。
+// 物理对象与内容身份分离：活跃行先校验对象存在，缺失或后端不可用时写入新代对象
+// （`blobs/<sha>/<ulid>`）并用 CAS 替换记录定位；命中墓碑或不存在时 UPSERT 复活/建行。
+// 旧墓碑的清理只作用于旧 storage_key，不会阻塞同内容再次上传，也不会误删新代对象。
 func (s *Service) Put(ctx context.Context, ownerID uint64, r io.Reader, size int64, mime, source string) (*model.Blob, error) {
 	if size <= 0 {
 		return nil, errs.InvalidParam.WithMessage("文件内容为空")
@@ -253,11 +253,25 @@ func (s *Service) Put(ctx context.Context, ownerID uint64, r io.Reader, size int
 	}
 	sum := hex.EncodeToString(hasher.Sum(nil))
 
-	// 快路径：已有活跃行直接复用，不写对象。
-	if existing, err := s.touchLiveBlob(ctx, sum); err != nil {
+	// 快路径：已有活跃行且物理对象确实存在才复用；对象丢失/后端不可用时
+	// 不能因为内容寻址命中就返回失效行，否则同内容重复上传永远 404。
+	existing, err := s.findLiveBlob(ctx, sum)
+	if err != nil {
 		return nil, err
-	} else if existing != nil {
-		return existing, nil
+	}
+	if existing != nil {
+		exists, herr := s.blobObjectExists(ctx, existing)
+		if herr != nil {
+			return nil, herr
+		}
+		if exists {
+			now := time.Now()
+			if err := s.touchBlobLastUsed(ctx, sum, now); err != nil {
+				return nil, err
+			}
+			existing.LastUsedAt = now
+			return existing, nil
+		}
 	}
 
 	if _, err := tmp.Seek(0, io.SeekStart); err != nil {
@@ -273,6 +287,40 @@ func (s *Service) Put(ctx context.Context, ownerID uint64, r io.Reader, size int
 		blobMime = "application/octet-stream"
 	}
 	now := time.Now()
+	if existing != nil {
+		// 只有确认旧对象缺失/后端失效后才会走到这里：用当前生效后端写出的新代对象
+		// 原子替换旧定位；路径与归属都按 sha 引用，所有历史路径随此修复恢复可读。
+		res := s.DB.WithContext(ctx).Model(&model.Blob{}).
+			Where("sha256 = ? AND deleting_at IS NULL AND backend = ? AND bucket = ? AND storage_key = ?",
+				sum, existing.Backend, existing.Bucket, existing.StorageKey).
+			Updates(map[string]any{
+				"size":         size,
+				"mime":         blobMime,
+				"backend":      ref.Backend,
+				"bucket":       ref.Bucket,
+				"storage_key":  ref.Key,
+				"owner_id":     ownerID,
+				"source":       source,
+				"last_used_at": now,
+			})
+		if res.Error != nil {
+			return nil, res.Error
+		}
+		if res.RowsAffected == 1 {
+			existing.Size, existing.Mime = size, blobMime
+			existing.Backend, existing.Bucket, existing.StorageKey = ref.Backend, ref.Bucket, ref.Key
+			existing.OwnerID, existing.Source, existing.LastUsedAt = ownerID, source, now
+			return existing, nil
+		}
+		// 并发修复或行被回收：以当前活跃行为准；行已不存在则继续走下方 INSERT。
+		current, err := s.findLiveBlob(ctx, sum)
+		if err != nil {
+			return nil, err
+		}
+		if current != nil {
+			return current, nil
+		}
+	}
 	for attempt := 0; attempt < 2; attempt++ {
 		res := s.DB.WithContext(ctx).Exec(`
 			INSERT INTO blobs (sha256, size, mime, backend, bucket, storage_key, owner_id, source, created_at, last_used_at, deleting_at)
@@ -317,8 +365,8 @@ func blobGenerationKey(sha string) string {
 	return "blobs/" + sha + "/" + ulid.New()
 }
 
-// touchLiveBlob 刷新活跃 blob 的 last_used_at；行不存在或已进墓碑时返回 nil。
-func (s *Service) touchLiveBlob(ctx context.Context, sha string) (*model.Blob, error) {
+// findLiveBlob 读取未进墓碑的 blob 行；不存在或已进墓碑返回 nil。
+func (s *Service) findLiveBlob(ctx context.Context, sha string) (*model.Blob, error) {
 	var existing model.Blob
 	err := s.DB.WithContext(ctx).Where("sha256 = ? AND deleting_at IS NULL", sha).First(&existing).Error
 	if err != nil {
@@ -327,18 +375,31 @@ func (s *Service) touchLiveBlob(ctx context.Context, sha string) (*model.Blob, e
 		}
 		return nil, err
 	}
-	now := time.Now()
-	res := s.DB.WithContext(ctx).Model(&model.Blob{}).
-		Where("sha256 = ? AND deleting_at IS NULL", sha).
-		Update("last_used_at", now)
-	if res.Error != nil {
-		return nil, res.Error
-	}
-	if res.RowsAffected == 0 {
-		return nil, nil
-	}
-	existing.LastUsedAt = now
 	return &existing, nil
+}
+
+// blobObjectExists 校验行记录的物理对象是否可读（只取元信息，不下载内容）。
+// 对象丢失或后端不可用/配置缺失一律视为不可复用，交由 Put 写新代对象修复；
+// 只有调用方上下文取消失败才向上抛出。
+func (s *Service) blobObjectExists(ctx context.Context, blob *model.Blob) (bool, error) {
+	_, err := storage.HeadRef(ctx, storage.Ref{
+		Backend: blob.Backend,
+		Bucket:  blob.Bucket,
+		Key:     blob.StorageKey,
+	})
+	if err == nil {
+		return true, nil
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false, err
+	}
+	return false, nil
+}
+
+func (s *Service) touchBlobLastUsed(ctx context.Context, sha string, now time.Time) error {
+	return s.DB.WithContext(ctx).Model(&model.Blob{}).
+		Where("sha256 = ? AND deleting_at IS NULL", sha).
+		Update("last_used_at", now).Error
 }
 
 // Open 打开 blob 内容流。

@@ -240,13 +240,18 @@ func readCanvasDocumentText(pid, rel, mime string) (string, error) {
 }
 
 // readWorkspaceBytesStrict 读取路径索引里的文件内容（DOCX 等）。
+var (
+	errWorkspaceFileTooLarge = errors.New("文件过大")
+	errWorkspaceNotFile      = errors.New("引用不是文件")
+)
+
 func readWorkspaceBytesStrict(projectID, rel string, maxBytes int64) ([]byte, error) {
 	var row model.WorkspacePath
 	if err := db.DB.Where("project_id = ? AND path = ?", projectID, rel).First(&row).Error; err != nil {
 		return nil, err
 	}
 	if row.Kind == "directory" {
-		return nil, errors.New("引用不是文件")
+		return nil, errWorkspaceNotFile
 	}
 	if row.BlobID == "" {
 		return []byte{}, nil
@@ -258,7 +263,7 @@ func readWorkspaceBytesStrict(projectID, rel string, maxBytes int64) ([]byte, er
 	defer rc.Close()
 	_ = blob
 	if maxBytes > 0 && size > maxBytes {
-		return nil, errors.New("文件过大")
+		return nil, errWorkspaceFileTooLarge
 	}
 	return io.ReadAll(io.LimitReader(rc, maxBytes))
 }

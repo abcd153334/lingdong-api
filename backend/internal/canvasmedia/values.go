@@ -118,8 +118,14 @@ func TTSValues(model modelcontract.ModelElement, req TTSRequest) map[string]any 
 		format = req.Format
 	}
 	values := map[string]any{
-		"input": req.Input, "voice": req.Voice, "format": format,
-		"response_format": format, "speed": req.Speed, "emotion": req.Emotion,
+		"input": req.Input, "voice": req.Voice,
+		"speed": req.Speed, "emotion": req.Emotion,
+	}
+	// 只写契约声明的格式键，避免未声明别名触发“契约未声明参数”告警。
+	if HasParam(model, "format") {
+		values["format"] = format
+	} else if HasParam(model, "response_format") {
+		values["response_format"] = format
 	}
 	// 参考音频只在契约声明 `reference_audio` 时写入：否则构体会把它当未声明参数丢弃并告警。
 	if HasParam(model, "reference_audio") {
@@ -253,6 +259,9 @@ func withDefaults(model modelcontract.ModelElement, values map[string]any, extra
 		out[key] = normalizeValue(value)
 	}
 	for key, value := range extra {
+		if isUnset(value) {
+			continue
+		}
 		out[key] = value
 	}
 	return out

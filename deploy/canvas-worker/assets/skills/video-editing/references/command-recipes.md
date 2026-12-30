@@ -58,7 +58,7 @@
 - 字幕样式字段读 `subtitle.import` schema 与 `textStyle` 定义；样式整体替换用 `clip.update { clipId, patch: { style } }`（可含 `letterSpacing` 字间距）。
 - 批量对齐（顺排/等间隔/对齐音频起点）在工作台属性面板文本区执行，底层等价于批量 `clip.move`；Agent 可直接用 `clip.move` 一次提交。
 - 导出字幕可按 `subtitleFormat` 生成 SRT/VTT/ASS 或不导出；隐藏的文本片段不进入字幕与画面。
-- 语音转字幕（ASR）是工作台 UI 能力（桌面端本地 Whisper），不是节点函数；不要尝试用 `node:editor*` 触发。
+- 语音转字幕（ASR）是工作台 UI 能力（桌面端本地 SenseVoice），不是节点函数；不要尝试用 `node:editor*` 触发。
 
 ## 6. 音频
 

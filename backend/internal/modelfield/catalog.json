@@ -785,7 +785,7 @@
         "group": "asr",
         "min": 0,
         "max": 36000,
-        "help": "单位秒；0 = 不限制。"
+        "help": "单位秒；0 = 不按能力规则限制（计费仍受模型计价的最大秒数约束）；请按厂商官方文档配置（千问 ASR 单次最长 300 秒）。"
       },
       "asr.maxFileBytes": {
         "label": "最大文件大小",
@@ -793,7 +793,7 @@
         "group": "asr",
         "min": 0,
         "max": 2147483648,
-        "help": "单位字节；0 = 不限制。"
+        "help": "单位字节；0 = 不按能力规则限制；请按厂商官方文档与平台上传配置（千问文件上传/Data URI 上限 10 MiB）。"
       },
       "asr.responseFormats": {
         "label": "响应格式",
@@ -3009,6 +3009,7 @@
             "in": "body",
             "name": "pitch"
           },
+          "default": 1,
           "min": 0.5,
           "max": 2,
           "step": 0.1,
@@ -3026,6 +3027,7 @@
             "in": "body",
             "name": "volume"
           },
+          "default": 50,
           "min": 0,
           "max": 100,
           "step": 1,

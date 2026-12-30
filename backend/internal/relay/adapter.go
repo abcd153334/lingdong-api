@@ -274,8 +274,13 @@ func GetModelLister(adapterID string) (ModelLister, bool) {
 
 // TaskSubmitRequest 是异步任务提交入参（S7 视频等长任务）：上游模型名 + 原始请求体（model 字段由适配器重写）。
 type TaskSubmitRequest struct {
+	// UpstreamModel 是上游模型名（空绑定由路由回落为对外模型 ID）。
+	// AutoDL 适配器在 UpstreamModelExplicit=true 时把它当作 ComfyUI workflow ID。
 	UpstreamModel string
-	Body          json.RawMessage
+	// UpstreamModelExplicit 表示 UpstreamModel 是绑定里显式填写的值，
+	// 而不是空绑定回落的公开模型 ID（AutoDL 旧四模式必须能区分二者）。
+	UpstreamModelExplicit bool
+	Body                  json.RawMessage
 	// Kind 是任务子类型，空串等价于「生成」。目前只有 "regeneration"（再生成）有语义；
 	// AutoDL 等只看生成路径的适配器可忽略它，因此新增该字段对既有适配器零影响。
 	Kind string

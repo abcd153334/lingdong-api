@@ -189,6 +189,51 @@ func TestRetryRejectsNonRetryable(t *testing.T) {
 	assertQuota(t, gdb, uid, kid, 100000, 0, 0)
 }
 
+// captureExplicitAdapter 记录重试/再生成提交时的请求，验证显式绑定标记透传。
+type captureExplicitAdapter struct {
+	fakeTaskAdapter
+	captured *relay.TaskSubmitRequest
+}
+
+func (captureExplicitAdapter) Name() string { return "fake-explicit" }
+
+func (a captureExplicitAdapter) SubmitTask(_ context.Context, _ *relay.ChannelConfig, req *relay.TaskSubmitRequest) (string, error) {
+	*a.captured = *req
+	return "fake-upstream-explicit", nil
+}
+
+// TestRetryPreservesUpstreamModelExplicit 锁定重试/再生成路径也透传显式绑定标记：
+// 丢了标记，AutoDL 单工作流会退回旧四模式（命中错误的 workflow）。
+func TestRetryPreservesUpstreamModelExplicit(t *testing.T) {
+	gdb := withTestDB(t)
+	ctx := context.Background()
+	uid, kid := seedUserAndKey(t, gdb, 5000)
+	price := int64(1000)
+	ch := seedRoutableChannel(t, gdb, "vid-explicit")
+	if err := gdb.Model(&model.Channel{}).Where("id = ?", ch.ID).Update("adapter_id", "fake-explicit").Error; err != nil {
+		t.Fatalf("改渠道适配器失败: %v", err)
+	}
+	if err := gdb.Model(&model.ModelBinding{}).
+		Where("channel_id = ? AND model_id = ?", ch.ID, "vid-explicit").
+		Update("upstream_model", "my_workflow").Error; err != nil {
+		t.Fatalf("改绑定上游模型失败: %v", err)
+	}
+	captured := &relay.TaskSubmitRequest{}
+	if err := relay.RegisterAdapter(captureExplicitAdapter{captured: captured}); err != nil {
+		t.Fatalf("注册捕获适配器失败: %v", err)
+	}
+	t.Cleanup(func() { relay.UnregisterAdapter("fake-explicit") })
+
+	row := seedFailedTask(t, gdb, uid, kid, "vid-explicit", price)
+	if _, err := Retry(ctx, row.ID, AllScope()); err != nil {
+		t.Fatalf("重试失败: %v", err)
+	}
+	if captured.UpstreamModel != "my_workflow" || !captured.UpstreamModelExplicit {
+		t.Fatalf("重试应透传显式绑定标记，实际 upstream=%q explicit=%v",
+			captured.UpstreamModel, captured.UpstreamModelExplicit)
+	}
+}
+
 // TestRetryReFreezesAndResubmits 断言重试重新 Freeze 并同步重提交上游（新上游 ID），且重复重试幂等拒绝。
 func TestRetryReFreezesAndResubmits(t *testing.T) {
 	gdb := withTestDB(t)

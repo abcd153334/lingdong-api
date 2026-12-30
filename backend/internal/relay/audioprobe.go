@@ -15,9 +15,11 @@ import (
 // 覆盖范围与取舍：
 //   - WAV：读 fmt 块算 byteRate，再除 data 块长度 —— 精确；
 //   - FLAC：读 STREAMINFO 的 sampleRate 与 totalSamples —— 精确；
-//   - MP3：按首帧比特率估算（CBR/ABR 够用；VBR 会低估，仍优于按 0 计）；
-//   - 其它（opus/ogg/aac 裸流）：返回 0，由调用方按最低消费兜底并记 anomaly。
-//     宁可少收一次已知偏差，也不要靠猜把金额算成一个没有出处的数字。
+//   - MP3：优先 Xing/Info 帧数（VBR/CBR 精确）；完整字节且无 Xing/Info 时顺序帧扫描；
+//     仅有头部且无 Xing/Info 时按首帧比特率估算（VBR 可能高估或低估）；
+//   - Ogg Opus：完整字节取末页 granule —— 精确；
+//   - 其它（m4a/webm/aac 裸流）：返回 0，由调用方按字节估算兜底；校验只在探测到超限时
+//     拒绝，不会因为探测不到而误拒。
 
 // AudioDurationSecs 返回**完整**音频字节的时长（秒），识别不了返回 0。
 func AudioDurationSecs(body []byte) int64 {
@@ -150,12 +152,52 @@ var mp3SampleRates = [...]int{44100, 48000, 32000, 0}
 var mp3SampleRatesV2 = [...]int{22050, 24000, 16000, 0}
 var mp3SampleRatesV25 = [...]int{11025, 12000, 8000, 0}
 
-// mp3Duration 按首帧比特率估算时长（CBR/ABR）。
+// mp3FrameHeader 是 MP3 帧头的必要字段（MPEG1/2/2.5 Layer3）。
+type mp3FrameHeader struct {
+	version     int // 3=MPEG1, 2=MPEG2, 0=MPEG2.5
+	sampleRate  int
+	bitrateKbps int
+	padding     int
+	channelMode int // 0=立体声 1=联合立体声 2=双声道 3=单声道
+}
+
+// parseMP3FrameHeader 解析 4 字节帧头；仅支持 Layer3，非法/保留值返回 false。
+func parseMP3FrameHeader(b []byte) (mp3FrameHeader, bool) {
+	var h mp3FrameHeader
+	if len(b) < 4 || b[0] != 0xFF || b[1]&0xE0 != 0xE0 {
+		return h, false
+	}
+	h.version = int((b[1] >> 3) & 0x03)
+	layer := (b[1] >> 1) & 0x03
+	if layer != 1 {
+		return h, false
+	}
+	bitrateIdx := int((b[2] >> 4) & 0x0F)
+	rateIdx := int((b[2] >> 2) & 0x03)
+	h.padding = int((b[2] >> 1) & 0x01)
+	h.channelMode = int((b[3] >> 6) & 0x03)
+	switch h.version {
+	case 3:
+		h.bitrateKbps, h.sampleRate = mp3Bitrates[bitrateIdx], mp3SampleRates[rateIdx]
+	case 2:
+		h.bitrateKbps, h.sampleRate = mp3BitratesV2[bitrateIdx], mp3SampleRatesV2[rateIdx]
+	case 0:
+		h.bitrateKbps, h.sampleRate = mp3BitratesV2[bitrateIdx], mp3SampleRatesV25[rateIdx]
+	default:
+		return h, false
+	}
+	if h.bitrateKbps == 0 || h.sampleRate == 0 {
+		return h, false
+	}
+	return h, true
+}
+
+// mp3Duration 解析 MP3 时长（秒）：Xing/Info 帧数优先（VBR/CBR 精确）；
+// 完整字节且无 Xing/Info 时顺序帧扫描；仅有头部时退回首帧比特率估算。
 //
 // 跳过 ID3v2 头再找同步字：音频前面普遍带一段标签，直接扫会读到标签里的假同步字。
-// total 用产物总字节数而不是头部长度：VBR 会低估（仍优于按 0 计），
-// 但拿头部 4KB 去算会把整段音频算成零点几秒 —— 那是把"不确定"变成"确定错"。
-// 支持 MPEG1 / MPEG2 / MPEG2.5 的 Layer3（千问 TTS 输出常见 MPEG2 24kHz）。
+// VBR 文件首帧常是低码率帧（如 32kbps），只按首帧码率 × 总字节会把 4 分钟音频
+// 算成 20 分钟；因此必须优先读 Xing/Info 或扫描完整帧序列。
 func mp3Duration(b []byte, total int64) int64 {
 	off := 0
 	if len(b) > 10 && string(b[0:3]) == "ID3" {
@@ -165,35 +207,105 @@ func mp3Duration(b []byte, total int64) int64 {
 	if off < 0 || off+4 > len(b) {
 		return 0
 	}
-	if b[off] != 0xFF || b[off+1]&0xE0 != 0xE0 {
+	h, ok := parseMP3FrameHeader(b[off:])
+	if !ok {
 		return 0
 	}
-	version := (b[off+1] >> 3) & 0x03 // 3=MPEG1, 2=MPEG2, 0=MPEG2.5
-	layer := (b[off+1] >> 1) & 0x03   // 1=Layer3
-	if layer != 1 {
-		return 0
+	if d := mp3XingDuration(b, off, h); d > 0 {
+		return d
 	}
-	bitrateIdx := (b[off+2] >> 4) & 0x0F
-	rateIdx := (b[off+2] >> 2) & 0x03
-	var bitrateKbps, sampleRate int
-	switch version {
-	case 3:
-		bitrateKbps, sampleRate = mp3Bitrates[bitrateIdx], mp3SampleRates[rateIdx]
-	case 2:
-		bitrateKbps, sampleRate = mp3BitratesV2[bitrateIdx], mp3SampleRatesV2[rateIdx]
-	case 0:
-		bitrateKbps, sampleRate = mp3BitratesV2[bitrateIdx], mp3SampleRatesV25[rateIdx]
-	default:
-		return 0
-	}
-	if bitrateKbps == 0 || sampleRate == 0 {
-		return 0
+	if total == int64(len(b)) {
+		if d := mp3FrameScanDuration(b, off); d > 0 {
+			return d
+		}
 	}
 	bytes := total - int64(off)
 	if bytes <= 0 {
 		return 0
 	}
-	return roundSecs(float64(bytes*8) / float64(bitrateKbps*1000))
+	return roundSecs(float64(bytes*8) / float64(h.bitrateKbps*1000))
+}
+
+// mp3XingDuration 读取 LAME Xing/Info 头里的帧数（VBR 与 CBR 的精确时长来源）。
+//
+// 偏移：首帧头(4) + 可选 CRC(2，protection bit=0 时存在) + sideInfo。
+// sideInfo：MPEG1 立体声族=32/单声道=17；MPEG2/2.5 立体声族=17/单声道=9。
+func mp3XingDuration(b []byte, off int, h mp3FrameHeader) int64 {
+	crc := 0
+	if b[off+1]&0x01 == 0 {
+		crc = 2
+	}
+	sideInfo := 17
+	if h.version == 3 {
+		sideInfo = 32
+		if h.channelMode == 3 {
+			sideInfo = 17
+		}
+	} else if h.channelMode == 3 {
+		sideInfo = 9
+	}
+	pos := off + 4 + crc + sideInfo
+	if pos+12 > len(b) {
+		return 0
+	}
+	tag := string(b[pos : pos+4])
+	if tag != "Xing" && tag != "Info" {
+		return 0
+	}
+	flags := binary.BigEndian.Uint32(b[pos+4 : pos+8])
+	if flags&0x01 == 0 {
+		return 0
+	}
+	frames := binary.BigEndian.Uint32(b[pos+8 : pos+12])
+	if frames == 0 {
+		return 0
+	}
+	samplesPerFrame := 1152
+	if h.version != 3 {
+		samplesPerFrame = 576
+	}
+	return roundSecs(float64(uint64(frames)*uint64(samplesPerFrame)) / float64(h.sampleRate))
+}
+
+// mp3FrameScanDuration 顺序扫描完整 MP3 帧序列（无 Xing/Info 的 VBR 兜底）。
+//
+// 只有连续帧覆盖到文件尾部（允许 128B ID3v1 尾巴）才返回结果；遇到非法同步/截断
+// 返回 0，由调用方回退首帧比特率估算，避免把"帧头 + 垃圾"误当成完整音频。
+func mp3FrameScanDuration(b []byte, start int) int64 {
+	off := start
+	end := len(b)
+	if end >= 128 && string(b[end-128:end-125]) == "TAG" {
+		end -= 128
+	}
+	frames := 0
+	var first mp3FrameHeader
+	for off < end {
+		h, ok := parseMP3FrameHeader(b[off:])
+		if !ok {
+			return 0
+		}
+		if frames == 0 {
+			first = h
+		}
+		frameLen := 144 * h.bitrateKbps * 1000 / h.sampleRate
+		if h.version != 3 {
+			frameLen = 72 * h.bitrateKbps * 1000 / h.sampleRate
+		}
+		frameLen += h.padding
+		if frameLen <= 0 || off+frameLen > end {
+			return 0
+		}
+		frames++
+		off += frameLen
+	}
+	if frames == 0 {
+		return 0
+	}
+	samplesPerFrame := 1152
+	if first.version != 3 {
+		samplesPerFrame = 576
+	}
+	return roundSecs(float64(frames*samplesPerFrame) / float64(first.sampleRate))
 }
 
 // oggOpusDuration 从 Ogg Opus 最后一页的 granule position 取时长（Opus 固定 48kHz 时钟）。
@@ -211,16 +323,23 @@ func oggOpusDuration(b []byte) int64 {
 	if !bytes.Contains(b[:headLen], []byte("OpusHead")) {
 		return 0
 	}
-	idx := bytes.LastIndex(b, []byte("OggS"))
-	if idx < 0 || idx+14 > len(b) {
-		return 0
+	// 从尾部向前找合法的 Ogg 页头：要求 version=0 且 granule>0，避免音频载荷里的
+	// 假 "OggS" 同步字被误当成末页。
+	for idx := len(b) - 4; idx >= 0; idx-- {
+		if b[idx] != 'O' || b[idx+1] != 'g' || b[idx+2] != 'g' || b[idx+3] != 'S' {
+			continue
+		}
+		if idx+14 > len(b) || b[idx+4] != 0 {
+			continue
+		}
+		granule := int64(b[idx+6]) | int64(b[idx+7])<<8 | int64(b[idx+8])<<16 | int64(b[idx+9])<<24 |
+			int64(b[idx+10])<<32 | int64(b[idx+11])<<40 | int64(b[idx+12])<<48 | int64(b[idx+13])<<56
+		if granule <= 0 {
+			continue
+		}
+		return roundSecs(float64(granule) / 48000.0)
 	}
-	granule := int64(b[idx+6]) | int64(b[idx+7])<<8 | int64(b[idx+8])<<16 | int64(b[idx+9])<<24 |
-		int64(b[idx+10])<<32 | int64(b[idx+11])<<40 | int64(b[idx+12])<<48 | int64(b[idx+13])<<56
-	if granule <= 0 {
-		return 0
-	}
-	return roundSecs(float64(granule) / 48000.0)
+	return 0
 }
 
 // roundSecs 四舍五入到整秒并至少 1 秒。

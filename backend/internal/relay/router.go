@@ -97,7 +97,10 @@ type Candidate struct {
 	// 空值只兼容历史行：回落到渠道 adapter_id。
 	AdapterID     string
 	UpstreamModel string
-	Weight        int
+	// UpstreamModelExplicit 表示 UpstreamModel 来自绑定里显式填写的值，
+	// 而不是空绑定回落的公开模型 ID。AutoDL 据此区分「单工作流」与「旧四模式」。
+	UpstreamModelExplicit bool
+	Weight                int
 	// Priority 是 model_bindings.priority（P3-02）。语义与 channels.priority 一致：**小者优先**。
 	// 此前落库时被硬编码为 1、选路完全不读，运营在界面上填了也不生效。
 	//
@@ -157,13 +160,15 @@ func selectCandidates(modelID, group string, ignoreGroup bool) ([]Candidate, err
 			continue
 		}
 		upstream := b.UpstreamModel
-		if upstream == "" {
+		explicit := upstream != ""
+		if !explicit {
 			upstream = modelID
 		}
 		adapterID := model.EffectiveAdapterID(b.AdapterID, ch.AdapterID)
 		out = append(out, Candidate{
 			Channel: ch, AdapterID: adapterID,
-			UpstreamModel: upstream, Weight: b.Weight, Priority: b.Priority,
+			UpstreamModel: upstream, UpstreamModelExplicit: explicit,
+			Weight: b.Weight, Priority: b.Priority,
 		})
 	}
 

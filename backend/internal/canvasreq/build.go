@@ -172,6 +172,11 @@ func imageMaskFieldOf(model modelcontract.ModelElement) string {
 	return modelcap.DefaultImageMaskField
 }
 
+func hasDeclared(declared map[string]struct{}, key string) bool {
+	_, ok := declared[key]
+	return ok
+}
+
 // UnsupportedKeys 返回调用方给了但契约没声明的键（用于日志，不阻断）。
 func UnsupportedKeys(model modelcontract.ModelElement, shape modelcontract.ShapeID, values map[string]any) []string {
 	declared := make(map[string]struct{}, len(model.Params))
@@ -187,6 +192,13 @@ func UnsupportedKeys(model modelcontract.ModelElement, shape modelcontract.Shape
 			continue
 		}
 		if _, ok := declared[key]; !ok {
+			// 与桌面 buildContractBody 的 warnDroppedValues 同口径：format/response_format 互为别名。
+			if key == "response_format" && hasDeclared(declared, "format") {
+				continue
+			}
+			if key == "format" && hasDeclared(declared, "response_format") {
+				continue
+			}
 			out = append(out, key)
 		}
 	}

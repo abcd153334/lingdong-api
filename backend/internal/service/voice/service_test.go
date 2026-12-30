@@ -23,6 +23,25 @@ func TestUpstreamPrefix(t *testing.T) {
 	}
 }
 
+func TestSniffAudioFormat(t *testing.T) {
+	cases := []struct {
+		name string
+		data []byte
+		want string
+	}{
+		{"wav", []byte("RIFF\x24\x00\x00\x00WAVEfmt "), "wav"},
+		{"mp3-id3", []byte("ID3\x03\x00"), "mp3"},
+		{"mp3-sync", []byte{0xFF, 0xFB, 0x90, 0x00}, "mp3"},
+		{"m4a", []byte{0, 0, 0, 0x18, 'f', 't', 'y', 'p'}, "m4a"},
+		{"unknown", []byte("hello"), ""},
+	}
+	for _, tc := range cases {
+		if got := sniffAudioFormat(tc.data); got != tc.want {
+			t.Fatalf("%s: sniffAudioFormat = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
 func TestMapUpstreamStatus(t *testing.T) {
 	cases := map[string]string{
 		"OK":         StatusReady,

@@ -436,8 +436,9 @@ func submitCanvasTaskAsync(ctx context.Context, v *tasks.TaskView, in canvasMedi
 			submitBody = raw
 		}
 		sreq := &relay.TaskSubmitRequest{
-			UpstreamModel: cand.UpstreamModel,
-			ModelID:       req.Model,
+			UpstreamModel:         cand.UpstreamModel,
+			UpstreamModelExplicit: cand.UpstreamModelExplicit,
+			ModelID:               req.Model,
 			// 必须转发 ParseVideoSubmit/ParseSubmit 归一后的请求体：
 			// 原始 raw 里还是契约别名（如 reference_images），适配器只认折叠后的 input_reference，
 			// 直接传 raw 会让 Muse 等适配器误判「没有参考图」。

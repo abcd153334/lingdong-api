@@ -161,3 +161,109 @@ func TestAudioDurationSizedClampsTotal(t *testing.T) {
 		t.Fatalf("total 小于头部长度时应以头部为准算出 1 秒，实际 %d", got)
 	}
 }
+
+// buildXingMP3 造一段 MPEG1 Layer3 48kHz 立体声 32kbps 首帧 + Xing/Info 头。
+// id3Size 是 ID3v2 负载长度（真实文件 106 字节使首帧从 116 开始）；withCRC 模拟 protection=0。
+func buildXingMP3(id3Size int, withCRC bool, tag string, frames uint32) []byte {
+	var b bytes.Buffer
+	if id3Size > 0 {
+		hdr := make([]byte, 10+id3Size)
+		copy(hdr, "ID3")
+		hdr[3], hdr[4], hdr[5] = 3, 0, 0
+		hdr[6] = byte((id3Size >> 21) & 0x7F)
+		hdr[7] = byte((id3Size >> 14) & 0x7F)
+		hdr[8] = byte((id3Size >> 7) & 0x7F)
+		hdr[9] = byte(id3Size & 0x7F)
+		b.Write(hdr)
+	}
+	off := b.Len()
+	// MPEG1 Layer3，bitrateIdx=1(32kbps)，rateIdx=1(48kHz)，stereo。
+	first := []byte{0xFF, 0xFB, 0x14, 0x00}
+	if withCRC {
+		first[1] = 0xFA // protection bit=0，帧头后跟 2 字节 CRC
+	}
+	b.Write(first)
+	if withCRC {
+		b.Write([]byte{0, 0})
+	}
+	b.Write(make([]byte, 32)) // MPEG1 立体声 sideInfo
+	var xing [16]byte
+	copy(xing[0:4], tag)
+	binary.BigEndian.PutUint32(xing[4:8], 3) // flags: frames + bytes
+	binary.BigEndian.PutUint32(xing[8:12], frames)
+	binary.BigEndian.PutUint32(xing[12:16], 0)
+	b.Write(xing[:])
+	if frameLen := 144 * 32000 / 48000; b.Len()-off < frameLen {
+		b.Write(make([]byte, frameLen-(b.Len()-off)))
+	}
+	b.Write(make([]byte, 5000)) // 模拟后续音频体
+	return b.Bytes()
+}
+
+// TestAudioDurationMP3XingVBR 锁死 VBR MP3 不再被首帧低码率放大：
+// frames=9355 @48kHz → 9355×1152/48000≈224.52s → 225 秒。
+func TestAudioDurationMP3XingVBR(t *testing.T) {
+	plain := buildXingMP3(0, false, "Xing", 9355)
+	head := plain
+	if len(head) > 65536 {
+		head = head[:65536]
+	}
+	if got := AudioDurationSecsSized(head, int64(len(plain))); got != 225 {
+		t.Fatalf("Xing VBR 应算出 225 秒，实际 %d", got)
+	}
+	withID3 := buildXingMP3(106, false, "Xing", 9355)
+	if got := AudioDurationSecs(withID3); got != 225 {
+		t.Fatalf("带 ID3v2 的 Xing VBR 应算出 225 秒，实际 %d", got)
+	}
+	// protection bit=0 时 Xing 偏移前移 2 字节 CRC，仍必须命中。
+	withCRC := buildXingMP3(106, true, "Xing", 9355)
+	if got := AudioDurationSecs(withCRC); got != 225 {
+		t.Fatalf("带 CRC 的 Xing VBR 应算出 225 秒，实际 %d", got)
+	}
+	info := buildXingMP3(0, false, "Info", 1000)
+	if got := AudioDurationSecs(info); got != 24 {
+		t.Fatalf("Info 头应算出 24 秒，实际 %d", got)
+	}
+}
+
+// buildCBRMP3Frames 造 N 个连续的 MPEG1 Layer3 128kbps/44.1kHz 帧（无 Xing）。
+func buildCBRMP3Frames(n int, withID3v1 bool) []byte {
+	frameLen := 144 * 128000 / 44100 // 417
+	var b bytes.Buffer
+	for i := 0; i < n; i++ {
+		b.Write([]byte{0xFF, 0xFB, 0x90, 0x00})
+		b.Write(make([]byte, frameLen-4))
+	}
+	if withID3v1 {
+		tag := make([]byte, 128)
+		copy(tag, "TAG")
+		b.Write(tag)
+	}
+	return b.Bytes()
+}
+
+// TestAudioDurationMP3FullFrameScan 锁死无 Xing 的完整 VBR/ABR 文件按帧扫描计时。
+func TestAudioDurationMP3FullFrameScan(t *testing.T) {
+	full := buildCBRMP3Frames(100, true) // 100×1152/44100≈2.612s → 3 秒
+	if got := AudioDurationSecs(full); got != 3 {
+		t.Fatalf("完整帧扫描应算出 3 秒，实际 %d", got)
+	}
+	// 帧头 + 全零垃圾不是完整帧序列，必须回退首帧码率估算（32004B/16000Bps≈2 秒）。
+	broken := append([]byte{0xFF, 0xFB, 0x90, 0x00}, make([]byte, 32000)...)
+	if got := AudioDurationSecs(broken); got != 2 {
+		t.Fatalf("非连续帧数据应回退码率估算得 2 秒，实际 %d", got)
+	}
+}
+
+// TestAudioDurationOggOpusIgnoresFakeSync 锁死尾部假 OggS（version!=0）不会被当成末页。
+func TestAudioDurationOggOpusIgnoresFakeSync(t *testing.T) {
+	buf := make([]byte, 64)
+	copy(buf[0:], "OggS")
+	copy(buf[20:], "OpusHead")
+	copy(buf[32:], "OggS")
+	binary.LittleEndian.PutUint64(buf[38:46], 96000) // 2 秒
+	buf = append(buf, []byte("OggS\x01\x00\x00\x00\x00\x00\x00\x00\x00")...)
+	if got := AudioDurationSecs(buf); got != 2 {
+		t.Fatalf("假 OggS 应被忽略并算出 2 秒，实际 %d", got)
+	}
+}

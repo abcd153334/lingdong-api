@@ -387,9 +387,8 @@ func contractCapabilities(capability modelcontract.ModelCapability, rules modelc
 				v := rules.ASR.MaxFileBytes
 				asr.MaxFileBytes = &v
 			}
-			if rules.ASR.SpeakerDiarization {
-				asr.SpeakerDiarization = boolPtr(true)
-			}
+			// 显式写出布尔值：契约需自包含区分“明确不支持”与“未声明能力”。
+			asr.SpeakerDiarization = boolPtr(rules.ASR.SpeakerDiarization)
 			if rules.ASR.Vocabulary {
 				asr.Vocabulary = boolPtr(true)
 			}

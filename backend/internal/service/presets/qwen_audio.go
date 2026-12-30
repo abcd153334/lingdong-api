@@ -12,7 +12,7 @@ import (
 
 const (
 	qwenAudioPresetMarkerKey = "builtin_presets.qwen_audio"
-	qwenAudioPresetVersion   = 2
+	qwenAudioPresetVersion   = 3
 
 	qwenAudioAdapterID   = "qwen-audio"
 	qwenAudioChannelName = "阿里千问（语音）"
@@ -50,6 +50,8 @@ func qwenAudioModelSeeds() []presetModel {
 		}
 	}
 	asrSpec := func() model.SpecPrices {
+		// 官方限制单次 ≤5 分钟；与 qwenAsrRules.MaxAudioSeconds 对齐。
+		// 运行时以 rules.asr.maxAudioSeconds（>0 时）为唯一上限来源，spec 仅在规则未声明时兜底。
 		return model.SpecPrices{
 			Kind:           "per_second",
 			PerSecondPrice: ptr(money.MustParse("0.002")),
@@ -156,14 +158,21 @@ func qwenTtsRules(voices []modelcap.VoiceOption) *modelcap.TtsRules {
 	}
 }
 
+// qwenAsrRules 按官方文档声明 ASR 上限：单次 ≤300 秒；平台上传走文件转 Data URI，
+// 适配器上限 10MiB（官方本地文件自动转 Data URI 阈值），与 qwen_audio_asr.go 对齐。
 func qwenAsrRules(languages []string, diarization bool) *modelcap.AsrRules {
+	// 分句时间戳依赖 speaker_diarization；3.0 不支持说话人分离，也不能声明 segment 粒度。
+	var granularities []modelcap.Option
+	if diarization {
+		granularities = optionList([]string{"segment"})
+	}
 	return &modelcap.AsrRules{
 		Languages:              languageOptionList(languages),
 		Formats:                optionList([]string{"mp3", "wav", "m4a", "ogg", "webm", "flac"}),
 		MaxAudioSeconds:        300,
 		MaxFileBytes:           10 << 20,
 		ResponseFormats:        optionList([]string{"json", "text", "verbose_json"}),
-		TimestampGranularities: optionList([]string{"segment"}),
+		TimestampGranularities: granularities,
 		SpeakerDiarization:     diarization,
 		Vocabulary:             true,
 		KeepDialect:            diarization,

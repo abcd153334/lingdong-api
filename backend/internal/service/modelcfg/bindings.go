@@ -10,6 +10,7 @@ import (
 	"lingdong-api/internal/apidoc"
 	"lingdong-api/internal/model"
 	"lingdong-api/internal/relay"
+	"lingdong-api/internal/relay/adapters"
 	specdsl "lingdong-api/internal/relay/spec"
 	"lingdong-api/internal/service/contract"
 	specsvc "lingdong-api/internal/service/spec"
@@ -184,6 +185,14 @@ func normalizeBindings(tx *gorm.DB, modality string, m *model.Model, items []Bin
 			return nil, nil, rerr
 		}
 		b.AdapterID = adapterID
+		// AutoDL 绑定里显式填写的上游模型名就是单工作流 ID（哨兵 autodl-video 除外）。
+		// 非法字符集不落库：否则运行期拼 URL 才报配置错，运营在保存时看不到原因。
+		if adapterID == "autodl" && b.UpstreamModel != "" &&
+			!adapters.AutoDLUpstreamModelIsLegacy(b.UpstreamModel) &&
+			!adapters.ValidAutoDLWorkflowID(b.UpstreamModel) {
+			return nil, nil, fe(fmt.Sprintf("bindings[%d].upstream_model", i),
+				"AutoDL 工作流 ID 只能是 1-64 位字母/数字/下划线/连字符")
+		}
 		out[i] = b
 		if warn != "" {
 			notes = append(notes, BindingNote{

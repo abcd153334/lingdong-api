@@ -565,16 +565,52 @@ func TestPutConcurrentResurrectionKeepsWinner(t *testing.T) {
 func TestPutRefreshesLastUsedAt(t *testing.T) {
 	gdb := blobTestDB(t)
 	ctx := context.Background()
+	stub, srv := newBlobS3Stub(t)
+	withBlobS3Config(t, srv.URL)
 	sum := sha256.Sum256([]byte("hello"))
 	sha := hex.EncodeToString(sum[:])
 	old := time.Now().UTC().Add(-72 * time.Hour)
 	seedBlob(t, gdb, sha, 5, old, nil)
+	stub.objects["blobs/"+sha] = []byte("hello")
 	got, err := NewService(gdb).Put(ctx, 1, strings.NewReader("hello"), 5, "text/plain", "test")
 	if err != nil {
 		t.Fatalf("Put 命中已有行失败: %v", err)
 	}
-	if got.Sha256 != sha || !got.LastUsedAt.After(old) {
-		t.Fatalf("Put 应刷新 last_used_at: %+v", got)
+	if got.Sha256 != sha || !got.LastUsedAt.After(old) || got.StorageKey != "blobs/"+sha {
+		t.Fatalf("Put 应复用可用对象并刷新 last_used_at: %+v", got)
+	}
+}
+
+// TestPutRepairsMissingLiveObject 守内容寻址不能复用物理对象已丢失的活跃行：
+// 重复上传同内容必须写新代对象并重绑记录，否则同 sha 的所有路径永久 404。
+func TestPutRepairsMissingLiveObject(t *testing.T) {
+	gdb := blobTestDB(t)
+	ctx := context.Background()
+	stub, srv := newBlobS3Stub(t)
+	withBlobS3Config(t, srv.URL)
+	payload := "repair-missing-object"
+	sum := sha256.Sum256([]byte(payload))
+	sha := hex.EncodeToString(sum[:])
+	old := time.Now().UTC().Add(-72 * time.Hour)
+	seedBlob(t, gdb, sha, int64(len(payload)), old, nil)
+	// 故意不向 stub 写入旧对象，模拟对象存储丢对象/切换后端后的悬空行。
+
+	got, err := NewService(gdb).Put(ctx, 2, strings.NewReader(payload), int64(len(payload)), "text/plain", "test")
+	if err != nil {
+		t.Fatalf("缺失对象时应重建并成功: %v", err)
+	}
+	if got.StorageKey == "blobs/"+sha || !strings.HasPrefix(got.StorageKey, "blobs/"+sha+"/") {
+		t.Fatalf("应写入新代对象 key: %q", got.StorageKey)
+	}
+	if string(stub.objects[got.StorageKey]) != payload {
+		t.Fatal("新代对象必须写入当前生效存储")
+	}
+	var row model.Blob
+	if err := gdb.Where("sha256 = ?", sha).First(&row).Error; err != nil {
+		t.Fatalf("记录不存在: %v", err)
+	}
+	if row.DeletingAt != nil || row.StorageKey != got.StorageKey || row.Backend != "s3" || row.Bucket != "b" {
+		t.Fatalf("记录未重绑到新代对象: %+v", row)
 	}
 }
 

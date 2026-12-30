@@ -18,6 +18,9 @@ import (
 )
 
 const (
+	// qwenASRDataURIMaxBytes 是平台适配器把上传文件转 Data URI 的上限（10MiB），
+	// 与预设 qwenAsrRules.MaxFileBytes 对齐；官方 API 单文件上限为 2GB、单次时长 300s，
+	// 更大文件需走公网 URL（画布上传不提供该入口）。
 	qwenASRDataURIMaxBytes = 10 << 20
 	qwenASRMaxUploadBytes  = 64 << 20
 	qwenASRTextFieldLimit  = 1 << 20
@@ -50,7 +53,7 @@ func (q QwenAudio) forwardASR(ctx context.Context, cfg *relay.ChannelConfig, r *
 	audioRef := in.AudioRef
 	if len(in.AudioBytes) > 0 {
 		if len(in.AudioBytes) > qwenASRDataURIMaxBytes {
-			return nil, &relay.CallerParamError{Msg: "音频文件超过 10MB，请改用 audio 字段传公网地址"}
+			return nil, &relay.CallerParamError{Msg: "音频文件超过 10MB 上限，请压缩或分段后重试（或使用公网音频地址）"}
 		}
 		mimeType := in.AudioMIME
 		if mimeType == "" {

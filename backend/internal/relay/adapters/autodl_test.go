@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"lingdong-api/internal/modelcap"
 	"lingdong-api/internal/relay"
 )
 
@@ -724,4 +725,377 @@ func TestAutoDLTierOf(t *testing.T) {
 	if got := tierOf("", "854x480"); got != "480p" {
 		t.Fatalf("应回落 size，实际 %q", got)
 	}
+}
+
+// ---------------------------------------------------------------- 单工作流（standalone）
+
+// standaloneCfg 故意带脏的 OptionsErr：单工作流不依赖渠道四模式配置，不应被它阻断。
+func standaloneCfg(base string) *relay.ChannelConfig {
+	cfg := autoDLCfg(base, nil)
+	cfg.OptionsErr = errors.New("adapter_options 非法")
+	return cfg
+}
+
+func submitAutoDLStandalone(t *testing.T, base, upstream, body string, secs int64, omit, auto bool) (string, error) {
+	t.Helper()
+	return AutoDL{}.SubmitTask(context.Background(), standaloneCfg(base), &relay.TaskSubmitRequest{
+		UpstreamModel: upstream, UpstreamModelExplicit: true, ModelID: "test-model",
+		Body: []byte(body), Seconds: secs, OmitDuration: omit, AutoDuration: auto,
+	})
+}
+
+func TestAutoDLStandaloneWorkflowRouting(t *testing.T) {
+	srv, rec, hits := newAutoDLServer(t, replyOK)
+	body := `{"seconds":5,"resolution":"720p","aspect_ratio":"9:16","input_reference":[` +
+		`{"type":"image","image_url":"https://cdn/1.png"},{"type":"audio","audio_url":"https://cdn/a.mp3"}]}`
+	if _, err := submitAutoDLStandalone(t, srv.URL, "my_custom_workflow", body, 5, false, false); err != nil {
+		t.Fatalf("单工作流提交失败：%v", err)
+	}
+	if hits.Load() != 1 {
+		t.Fatalf("应发出 1 次上游请求，实际 %d", hits.Load())
+	}
+	if rec.path != "/api/v1/comfyui/comfyui_workflow/my_custom_workflow" {
+		t.Fatalf("应命中显式 workflow，实际 %s", rec.path)
+	}
+	if rec.body["duration"] != float64(5) {
+		t.Fatalf("duration 不对：%v", rec.body)
+	}
+	// 真实上游工作流不识别 audio_duration（会报“存在未定义的参数”），不得下发。
+	if _, ok := rec.body["audio_duration"]; ok {
+		t.Fatalf("不应写 audio_duration：%v", rec.body)
+	}
+	if rec.body["resolution"] != "768p竖" {
+		t.Fatalf("resolution 不对：%v", rec.body["resolution"])
+	}
+	if rec.body["ref_image_0"] != "https://cdn/1.png" || rec.body["ref_audio_0"] != "https://cdn/a.mp3" {
+		t.Fatalf("参考素材槽位不对：%v", rec.body)
+	}
+	if _, ok := rec.body["prompt"]; ok {
+		t.Fatalf("空 prompt 不应下发 prompt 字段：%v", rec.body)
+	}
+}
+
+func TestAutoDLStandaloneLegacyFallbacks(t *testing.T) {
+	cases := []struct {
+		name     string
+		explicit bool
+		upstream string
+	}{
+		{"未显式标记", false, "minimax-h3-flash"},
+		{"旧哨兵", true, "autodl-video"},
+		{"显式空值", true, ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			srv, rec, _ := newAutoDLServer(t, replyOK)
+			_, err := AutoDL{}.SubmitTask(context.Background(), autoDLCfg(srv.URL, nil), &relay.TaskSubmitRequest{
+				UpstreamModel: c.upstream, UpstreamModelExplicit: c.explicit,
+				Body: []byte(`{"prompt":"p","seconds":5,"resolution":"480p"}`),
+			})
+			if err != nil {
+				t.Fatalf("旧四模式应正常提交：%v", err)
+			}
+			if !strings.HasSuffix(rec.path, "/minimax_h3_lightx2v_no_pic") {
+				t.Fatalf("应走旧四模式默认文生工作流，实际 %s", rec.path)
+			}
+		})
+	}
+	for _, bad := range []string{"bad id", "a/b", strings.Repeat("x", 65)} {
+		srv, _, hits := newAutoDLServer(t, replyOK)
+		_, err := submitAutoDLStandalone(t, srv.URL, bad, `{"prompt":"p","seconds":5,"resolution":"480p"}`, 5, false, false)
+		var cfgErr *relay.ConfigError
+		if !errors.As(err, &cfgErr) {
+			t.Fatalf("%q 应返回 ConfigError，实际 %v", bad, err)
+		}
+		if hits.Load() != 0 {
+			t.Fatalf("%q 不应发出上游请求", bad)
+		}
+	}
+}
+
+func TestAutoDLStandaloneBodyMapping(t *testing.T) {
+	t.Run("多素材顺序与 1080p", func(t *testing.T) {
+		srv, rec, _ := newAutoDLServer(t, replyOK)
+		body := `{"prompt":"p","seconds":5,"resolution":"1080p","aspect_ratio":"16:9","input_reference":[` +
+			`{"type":"image","image_url":"https://cdn/1.png"},{"type":"image","image_url":"https://cdn/2.png"},` +
+			`{"type":"audio","audio_url":"https://cdn/a.mp3"},{"type":"audio","audio_url":"https://cdn/b.mp3"},` +
+			`{"type":"video","video_url":"https://cdn/v.mp4"}]}`
+		if _, err := submitAutoDLStandalone(t, srv.URL, "wf_multi", body, 5, false, false); err != nil {
+			t.Fatalf("提交失败：%v", err)
+		}
+		if rec.body["resolution"] != "1080p横" || rec.body["prompt"] != "p" {
+			t.Fatalf("resolution/prompt 不对：%v", rec.body)
+		}
+		want := map[string]string{
+			"ref_image_0": "https://cdn/1.png", "ref_image_1": "https://cdn/2.png",
+			"ref_audio_0": "https://cdn/a.mp3", "ref_audio_1": "https://cdn/b.mp3",
+			"ref_video_0": "https://cdn/v.mp4",
+		}
+		for k, v := range want {
+			if rec.body[k] != v {
+				t.Fatalf("%s 期望 %s，实际 %v", k, v, rec.body[k])
+			}
+		}
+	})
+
+	t.Run("有音频也不写 audio_duration", func(t *testing.T) {
+		srv, rec, _ := newAutoDLServer(t, replyOK)
+		body := `{"prompt":"p","seconds":5,"resolution":"480p","input_reference":[` +
+			`{"type":"image","image_url":"https://cdn/1.png"},{"type":"audio","audio_url":"https://cdn/a.mp3"}]}`
+		if _, err := submitAutoDLStandalone(t, srv.URL, "wf_img", body, 5, false, false); err != nil {
+			t.Fatalf("提交失败：%v", err)
+		}
+		if rec.body["duration"] != float64(5) {
+			t.Fatalf("应写 duration：%v", rec.body)
+		}
+		if _, ok := rec.body["audio_duration"]; ok {
+			t.Fatalf("不应写 audio_duration：%v", rec.body)
+		}
+	})
+
+	t.Run("首尾帧只写 frames", func(t *testing.T) {
+		srv, rec, _ := newAutoDLServer(t, replyOK)
+		body := `{"prompt":"p","seconds":5,"resolution":"720p","input_reference":[` +
+			`{"type":"first_frame","image_url":"https://cdn/f.png"},{"type":"last_frame","image_url":"https://cdn/l.png"}]}`
+		if _, err := submitAutoDLStandalone(t, srv.URL, "wf_fl", body, 5, false, false); err != nil {
+			t.Fatalf("提交失败：%v", err)
+		}
+		if rec.body["first_frame"] != "https://cdn/f.png" || rec.body["last_frame"] != "https://cdn/l.png" {
+			t.Fatalf("首尾帧字段不对：%v", rec.body)
+		}
+		for _, k := range []string{"ref_image_0", "ref_audio_0", "ref_video_0", "audio_duration"} {
+			if _, ok := rec.body[k]; ok {
+				t.Fatalf("首尾帧模式不应写 %s：%v", k, rec.body)
+			}
+		}
+		if rec.body["resolution"] != "768p竖" {
+			t.Fatalf("缺省朝向应为 portrait：%v", rec.body["resolution"])
+		}
+	})
+
+	t.Run("首尾帧拒绝附加音频/视频/参考图/缺尾帧", func(t *testing.T) {
+		cases := []struct {
+			name string
+			body string
+			want string
+		}{
+			{"附音频", `{"prompt":"p","seconds":5,"resolution":"480p","input_reference":[{"type":"first_frame","image_url":"https://cdn/f.png"},{"type":"last_frame","image_url":"https://cdn/l.png"},{"type":"audio","audio_url":"https://cdn/a.mp3"}]}`, "音频"},
+			{"附视频", `{"prompt":"p","seconds":5,"resolution":"480p","input_reference":[{"type":"first_frame","image_url":"https://cdn/f.png"},{"type":"last_frame","image_url":"https://cdn/l.png"},{"type":"video","video_url":"https://cdn/v.mp4"}]}`, "视频"},
+			{"附参考图", `{"prompt":"p","seconds":5,"resolution":"480p","input_reference":[{"type":"first_frame","image_url":"https://cdn/f.png"},{"type":"last_frame","image_url":"https://cdn/l.png"},{"type":"image","image_url":"https://cdn/x.png"}]}`, "参考图"},
+			{"缺尾帧", `{"prompt":"p","seconds":5,"resolution":"480p","input_reference":[{"type":"first_frame","image_url":"https://cdn/f.png"}]}`, "同时提供"},
+		}
+		for _, c := range cases {
+			t.Run(c.name, func(t *testing.T) {
+				srv, _, hits := newAutoDLServer(t, replyOK)
+				_, err := submitAutoDLStandalone(t, srv.URL, "wf_fl", c.body, 5, false, false)
+				wantCaller(t, err, c.want)
+				if hits.Load() != 0 {
+					t.Fatalf("参数错不应出站")
+				}
+			})
+		}
+	})
+
+	t.Run("时长省略与智能时长", func(t *testing.T) {
+		for _, c := range []struct {
+			name string
+			omit bool
+			auto bool
+		}{{"OmitDuration", true, false}, {"AutoDuration", false, true}} {
+			t.Run(c.name, func(t *testing.T) {
+				srv, rec, _ := newAutoDLServer(t, replyOK)
+				body := `{"prompt":"p","resolution":"480p","input_reference":[{"type":"image","image_url":"https://cdn/1.png"},{"type":"audio","audio_url":"https://cdn/a.mp3"}]}`
+				if _, err := submitAutoDLStandalone(t, srv.URL, "wf_omit", body, 5, c.omit, c.auto); err != nil {
+					t.Fatalf("提交失败：%v", err)
+				}
+				for _, k := range []string{"duration", "audio_duration"} {
+					if _, ok := rec.body[k]; ok {
+						t.Fatalf("%s 不应写 %s：%v", c.name, k, rec.body)
+					}
+				}
+				if rec.body["ref_image_0"] == nil || rec.body["ref_audio_0"] == nil {
+					t.Fatalf("参考素材应保留：%v", rec.body)
+				}
+			})
+		}
+	})
+
+	t.Run("adaptive 画幅走缺省朝向", func(t *testing.T) {
+		srv, rec, _ := newAutoDLServer(t, replyOK)
+		if _, err := submitAutoDLStandalone(t, srv.URL, "wf_adaptive",
+			`{"prompt":"p","seconds":5,"resolution":"720p","aspect_ratio":"adaptive"}`, 5, false, false); err != nil {
+			t.Fatalf("提交失败：%v", err)
+		}
+		if rec.body["resolution"] != "768p竖" {
+			t.Fatalf("adaptive 应走缺省 portrait：%v", rec.body["resolution"])
+		}
+	})
+
+	t.Run("seed 与 metadata 闸门", func(t *testing.T) {
+		srv, rec, _ := newAutoDLServer(t, replyOK)
+		if _, err := submitAutoDLStandalone(t, srv.URL, "wf_seed",
+			`{"prompt":"p","seconds":5,"resolution":"480p","seed":7,"metadata":{"orientation":"landscape"}}`, 5, false, false); err != nil {
+			t.Fatalf("提交失败：%v", err)
+		}
+		if rec.body["seed"] != float64(7) || rec.body["resolution"] != "480p横" {
+			t.Fatalf("seed/orientation 不对：%v", rec.body)
+		}
+		srv2, _, hits := newAutoDLServer(t, replyOK)
+		_, err := submitAutoDLStandalone(t, srv2.URL, "wf_seed",
+			`{"prompt":"p","seconds":5,"resolution":"480p","metadata":{"duration":10}}`, 5, false, false)
+		wantCaller(t, err, "metadata 只支持")
+		if hits.Load() != 0 {
+			t.Fatalf("非法 metadata 不应出站")
+		}
+		_, err = submitAutoDLStandalone(t, srv2.URL, "wf_seed",
+			`{"prompt":"p","seconds":5,"resolution":"480p","first_frame":"https://cdn/f.png"}`, 5, false, false)
+		wantCaller(t, err, "不支持的参数")
+	})
+}
+
+func TestAutoDLStandaloneResolutionAndUnknownParams(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+		want string
+	}{
+		{"480p 缺省竖", `{"prompt":"p","seconds":5,"resolution":"480p"}`, "480p竖"},
+		{"720p 16:9", `{"prompt":"p","seconds":5,"resolution":"720p","aspect_ratio":"16:9"}`, "768p横"},
+		{"1080p 1:1", `{"prompt":"p","seconds":5,"resolution":"1080p","aspect_ratio":"1:1"}`, "1080p(1:1)"},
+		{"768p 吸附 720p", `{"prompt":"p","seconds":5,"resolution":"768p"}`, "768p竖"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			srv, rec, _ := newAutoDLServer(t, replyOK)
+			if _, err := submitAutoDLStandalone(t, srv.URL, "wf_res", c.body, 5, false, false); err != nil {
+				t.Fatalf("提交失败：%v", err)
+			}
+			if rec.body["resolution"] != c.want {
+				t.Fatalf("resolution 期望 %q，实际 %v", c.want, rec.body["resolution"])
+			}
+		})
+	}
+	srv, _, hits := newAutoDLServer(t, replyOK)
+	_, err := submitAutoDLStandalone(t, srv.URL, "wf_res", `{"prompt":"p","seconds":5,"resolution":"4k"}`, 5, false, false)
+	wantCaller(t, err, "不支持的分辨率")
+	if hits.Load() != 0 {
+		t.Fatalf("非法分辨率不应出站")
+	}
+}
+
+func autodlBoolPtr(v bool) *bool { return &v }
+
+func TestAutoDLStandaloneRuleValidation(t *testing.T) {
+	minOne := int64(1)
+	baseRules := func() modelcap.Rules {
+		return modelcap.Rules{
+			Kind:            "video",
+			ReferenceImages: &modelcap.RefImages{Max: 2, Min: &minOne, Required: autodlBoolPtr(true)},
+			ReferenceAudios: &modelcap.RefCount{Max: 2},
+			ReferenceVideos: &modelcap.RefCount{Max: 1},
+			Video: &modelcap.VideoRules{
+				Aspects:     []modelcap.Option{{Value: "16:9"}, {Value: "9:16"}, {Value: "adaptive"}},
+				Resolutions: []modelcap.Option{{Value: "480p"}, {Value: "720p"}, {Value: "1080p"}},
+				DurationGroups: []modelcap.DurationGroup{
+					{Durations: []int64{5, 10}, Resolutions: []string{"480p", "720p"}, Aspects: []string{"16:9", "9:16"}},
+					{Durations: []int64{10}, Resolutions: []string{"1080p"}},
+				},
+				FirstLastFrame: true,
+				TextToVideo:    autodlBoolPtr(true),
+				ReferencePolicy: &modelcap.VideoReferencePolicy{
+					FirstLastFrame:  &modelcap.VideoRefExclusion{ExcludesReferenceAudios: true, ExcludesReferenceVideos: true},
+					ReferenceAudios: &modelcap.VideoRefRequirement{RequiresImages: true},
+				},
+			},
+		}
+	}
+	img := []string{"https://cdn/1.png"}
+
+	if err := autodlCheckStandaloneRules(modelcap.Rules{}, &autodlRefs{}, "480p", "", 5, true); err != nil {
+		t.Fatalf("规则缺失应跳过能力校验：%v", err)
+	}
+	// 正常：1 图 + 1 音，5 秒，720p，16:9
+	if err := autodlCheckStandaloneRules(baseRules(), &autodlRefs{
+		images: img, audios: []string{"https://cdn/a.mp3"},
+	}, "720p", "16:9", 5, true); err != nil {
+		t.Fatalf("合法请求被误拒：%v", err)
+	}
+	// 10 秒 + 1080p 命中第二组
+	if err := autodlCheckStandaloneRules(baseRules(), &autodlRefs{images: img}, "1080p", "16:9", 10, true); err != nil {
+		t.Fatalf("第二组时长/分辨率应通过：%v", err)
+	}
+
+	bad := []struct {
+		name    string
+		rules   modelcap.Rules
+		refs    *autodlRefs
+		tier    string
+		aspect  string
+		secs    int64
+		hasDur  bool
+		contain string
+	}{
+		{"参考图过多", baseRules(), &autodlRefs{images: []string{"a", "b", "c"}}, "720p", "16:9", 5, true, "参考图过多"},
+		{"参考图不足", func() modelcap.Rules {
+			r := baseRules()
+			r.ReferenceImages.Required = nil
+			return r
+		}(), &autodlRefs{}, "720p", "16:9", 5, true, "参考图不足"},
+		{"必填参考图缺失", func() modelcap.Rules {
+			r := baseRules()
+			r.ReferenceImages.Min = nil
+			return r
+		}(), &autodlRefs{}, "720p", "16:9", 5, true, "至少需要 1 张参考图"},
+		{"参考音频过多", baseRules(), &autodlRefs{images: img, audios: []string{"a", "b", "c"}}, "720p", "16:9", 5, true, "参考音频过多"},
+		{"参考视频过多", baseRules(), &autodlRefs{images: img, videos: []string{"v1", "v2"}}, "720p", "16:9", 5, true, "参考视频过多"},
+		{"音频缺参考图依赖", func() modelcap.Rules {
+			r := baseRules()
+			r.ReferenceImages.Min = nil
+			r.ReferenceImages.Required = nil
+			return r
+		}(), &autodlRefs{audios: []string{"a"}}, "720p", "16:9", 5, true, "参考音频必须与参考图"},
+		{"时长不在任何组", baseRules(), &autodlRefs{images: img}, "720p", "16:9", 8, true, "时长 8 秒不被该模型支持"},
+		{"时长与分辨率组不匹配", baseRules(), &autodlRefs{images: img}, "1080p", "16:9", 5, true, "组合不被该模型支持"},
+		{"分辨率不允许", baseRules(), &autodlRefs{images: img}, "4k", "16:9", 5, true, "不支持 4k 分辨率"},
+		{"画幅不允许", baseRules(), &autodlRefs{images: img}, "720p", "1:1", 5, true, "不支持画幅 1:1"},
+	}
+	for _, c := range bad {
+		t.Run(c.name, func(t *testing.T) {
+			err := autodlCheckStandaloneRules(c.rules, c.refs, c.tier, c.aspect, c.secs, c.hasDur)
+			wantCaller(t, err, c.contain)
+		})
+	}
+
+	t.Run("首尾帧规则", func(t *testing.T) {
+		frames := &autodlRefs{firstFrame: "https://cdn/f.png", lastFrame: "https://cdn/l.png"}
+		if err := autodlCheckStandaloneRules(baseRules(), frames, "720p", "16:9", 5, true); err != nil {
+			t.Fatalf("首尾帧应通过：%v", err)
+		}
+		noFL := baseRules()
+		noFL.Video.FirstLastFrame = false
+		wantCaller(t, autodlCheckStandaloneRules(noFL, frames, "720p", "16:9", 5, true), "不支持首尾帧")
+
+		withAudio := &autodlRefs{firstFrame: "https://cdn/f.png", lastFrame: "https://cdn/l.png", audios: []string{"https://cdn/a.mp3"}}
+		wantCaller(t, autodlCheckStandaloneRules(baseRules(), withAudio, "720p", "16:9", 5, true), "不支持音频参考")
+		withVideo := &autodlRefs{firstFrame: "https://cdn/f.png", lastFrame: "https://cdn/l.png", videos: []string{"https://cdn/v.mp4"}}
+		wantCaller(t, autodlCheckStandaloneRules(baseRules(), withVideo, "720p", "16:9", 5, true), "不支持视频参考")
+	})
+
+	t.Run("纯文字开关", func(t *testing.T) {
+		r := baseRules()
+		r.Video.TextToVideo = autodlBoolPtr(false)
+		r.ReferenceImages = nil
+		r.ReferenceAudios = nil
+		r.ReferenceVideos = nil
+		wantCaller(t, autodlCheckStandaloneRules(r, &autodlRefs{}, "720p", "16:9", 5, true), "不支持纯文字生成视频")
+		if err := autodlCheckStandaloneRules(r, &autodlRefs{images: img}, "720p", "16:9", 5, true); err != nil {
+			t.Fatalf("带参考图应通过：%v", err)
+		}
+	})
+
+	t.Run("adaptive 画幅不按固定画幅拒绝", func(t *testing.T) {
+		if err := autodlCheckStandaloneRules(baseRules(), &autodlRefs{images: img}, "720p", "adaptive", 5, true); err != nil {
+			t.Fatalf("adaptive 应通过：%v", err)
+		}
+	})
 }

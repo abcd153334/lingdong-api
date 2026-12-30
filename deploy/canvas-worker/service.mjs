@@ -2465,7 +2465,9 @@ function canvasProjectModelDefault(settings, target) {
 
 // packages/shared/dist/ai-model-usability.js
 function isModelEntryUsable(entry) {
-  return Boolean(entry.modelId?.trim());
+  if (entry.modelId?.trim())
+    return true;
+  return entry.adapterId === "autodl" && entry.capability === "video";
 }
 
 // packages/shared/dist/ai/local-model-policy.js
@@ -7446,6 +7448,103 @@ var AI_SEED_MODELS = [
     }
   },
   {
+    "id": "model_autodl_minimax_h3_audio_video",
+    "vendorId": "autodl",
+    "adapterId": "autodl",
+    "dialect": "autodl-h3",
+    "modelId": "minimax_h3_adl_int8",
+    "displayName": "MiniMax H3 \u56FE\u97F3\u751F\u89C6\u9891",
+    "capability": "video",
+    "iconKey": "minimax",
+    "enabled": true,
+    "capabilities": {
+      "kind": "video",
+      "mode": "submit_poll",
+      "video": {
+        "aspects": [
+          {
+            "value": "9:16"
+          },
+          {
+            "value": "16:9"
+          }
+        ],
+        "resolutions": [
+          {
+            "value": "480p"
+          },
+          {
+            "value": "720p"
+          },
+          {
+            "value": "1080p"
+          }
+        ],
+        "durationGroups": [
+          {
+            "modes": [
+              "image_to_video",
+              "multi_ref",
+              "library_multi_ref"
+            ],
+            "durations": [
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7,
+              8,
+              9,
+              10,
+              11,
+              12,
+              13,
+              14,
+              15
+            ],
+            "resolutions": [
+              "480p",
+              "720p",
+              "1080p"
+            ],
+            "aspects": [
+              "9:16",
+              "16:9"
+            ]
+          }
+        ],
+        "audio": false,
+        "firstLastFrame": false
+      },
+      "referenceImages": {
+        "max": 1
+      },
+      "referenceAudios": {
+        "max": 1
+      }
+    },
+    "params": {
+      "aspect_ratio": "9:16",
+      "duration_sec": 5,
+      "resolution": "720p"
+    },
+    "billing": {
+      "currency": "CNY",
+      "source": "seed",
+      "version": "2026-12-29",
+      "note": "AutoDL \u5355\u5DE5\u4F5C\u6D41\u6E20\u9053\u4EF7\uFF1B\u5143/\u79D2\uFF1B720p \u6863\u5BF9\u5E94\u4E0A\u6E38 768p\uFF1B\u7B2C\u4E8C\u5217\u6298\u6263\u4EF7\u4E0D\u5199\u5165",
+      "video": {
+        "perSecond": {
+          "480p": 0.04,
+          "720p": 0.05,
+          "1080p": 0.1
+        }
+      }
+    }
+  },
+  {
     "id": "model_index_tts_2",
     "vendorId": "indextts",
     "adapterId": "indextts",
@@ -8713,6 +8812,8 @@ var MODALITY_TO_CAPABILITY = {
   video: "video",
   audio: "tts",
   tts: "tts",
+  asr: "asr",
+  imageedit: "imageEdit",
   music: "music"
 };
 function capabilityOfModality(modality) {
@@ -9030,6 +9131,9 @@ function modelEntryAvailability(entry, req) {
     if (req.requireVision && entry.capabilities?.llm?.inputs?.image !== true) {
       return "vision_unsupported";
     }
+    if (req.requireAudio && entry.capabilities?.llm?.inputs?.audio !== true) {
+      return "audio_unsupported";
+    }
   }
   if (req.slot === "music" && req.musicRole) {
     const ok = req.musicRole === "generate" ? musicEntryCanGenerate(entry) : musicEntryCanWriteLyrics(entry);
@@ -9089,6 +9193,8 @@ function explicitErrorMessage(entryId, reason) {
       return `\u6307\u5B9A\u7684\u6A21\u578B\u4E0D\u652F\u6301\u5DE5\u5177\u8C03\u7528\uFF1A${entryId}`;
     case "vision_unsupported":
       return `\u6307\u5B9A\u7684\u6A21\u578B\u4E0D\u652F\u6301\u56FE\u7247\u8F93\u5165\uFF1A${entryId}`;
+    case "audio_unsupported":
+      return `\u6307\u5B9A\u7684\u6A21\u578B\u4E0D\u652F\u6301\u97F3\u9891\u8F93\u5165\uFF1A${entryId}`;
     case "music_role_unsupported":
       return `\u6307\u5B9A\u7684\u6A21\u578B\u4E0D\u652F\u6301\u8BE5\u97F3\u4E50\u64CD\u4F5C\uFF1A${entryId}`;
     case "image_edit_unsupported":
@@ -9106,6 +9212,7 @@ function resolveModelSelection(input2) {
     requireChat: input2.requireChat,
     requireTools: input2.requireTools,
     requireVision: input2.requireVision,
+    requireAudio: input2.requireAudio,
     requireImageEdit: input2.requireImageEdit,
     musicRole: input2.musicRole,
     localModelsAllowed: input2.localModelsAllowed,
@@ -9120,6 +9227,7 @@ function resolveModelSelection(input2) {
   const projectDefaultEntryId = trimId(input2.projectDefaultEntryId);
   const globalChain = (input2.globalChain ?? []).map((id) => typeof id === "string" ? id.trim() : "").filter(Boolean);
   const serverDefaultEntryId2 = trimId(input2.serverDefaultEntryId);
+  const serverDefaultFallbackEntryId = trimId(input2.serverDefaultFallbackEntryId);
   const base = {
     slot: input2.slot,
     scope: input2.scope,
@@ -9197,8 +9305,13 @@ function resolveModelSelection(input2) {
     if (hit)
       return { ...hit, skipped };
   }
-  if (serverDefaultEntryId2) {
-    const hit = acceptOrSkip(serverDefaultEntryId2, "server", "server");
+  const serverDefaults = [serverDefaultEntryId2, serverDefaultFallbackEntryId];
+  const seenServer = /* @__PURE__ */ new Set();
+  for (const id of serverDefaults) {
+    if (!id || seenServer.has(id))
+      continue;
+    seenServer.add(id);
+    const hit = acceptOrSkip(id, "server", "server");
     if (hit)
       return { ...hit, skipped };
   }
@@ -9232,6 +9345,8 @@ function projectModelDefaultsOf(canvas, legacy) {
     image: canvasId2("image") ?? cleanId(legacy?.storyboard?.modelEntryId),
     video: canvasId2("video") ?? cleanId(legacy?.video?.modelEntryId),
     tts: canvasId2("tts"),
+    /* 语音识别不提供项目级默认设置，只走全局路由/服务端默认/节点显式。 */
+    asr: null,
     music: canvasId2("music"),
     imageEdit: canvasId2("imageEdit")
   };
@@ -10175,7 +10290,7 @@ var model_field_catalog_default = {
         group: "asr",
         min: 0,
         max: 36e3,
-        help: "\u5355\u4F4D\u79D2\uFF1B0 = \u4E0D\u9650\u5236\u3002"
+        help: "\u5355\u4F4D\u79D2\uFF1B0 = \u4E0D\u6309\u80FD\u529B\u89C4\u5219\u9650\u5236\uFF08\u8BA1\u8D39\u4ECD\u53D7\u6A21\u578B\u8BA1\u4EF7\u7684\u6700\u5927\u79D2\u6570\u7EA6\u675F\uFF09\uFF1B\u8BF7\u6309\u5382\u5546\u5B98\u65B9\u6587\u6863\u914D\u7F6E\uFF08\u5343\u95EE ASR \u5355\u6B21\u6700\u957F 300 \u79D2\uFF09\u3002"
       },
       "asr.maxFileBytes": {
         label: "\u6700\u5927\u6587\u4EF6\u5927\u5C0F",
@@ -10183,7 +10298,7 @@ var model_field_catalog_default = {
         group: "asr",
         min: 0,
         max: 2147483648,
-        help: "\u5355\u4F4D\u5B57\u8282\uFF1B0 = \u4E0D\u9650\u5236\u3002"
+        help: "\u5355\u4F4D\u5B57\u8282\uFF1B0 = \u4E0D\u6309\u80FD\u529B\u89C4\u5219\u9650\u5236\uFF1B\u8BF7\u6309\u5382\u5546\u5B98\u65B9\u6587\u6863\u4E0E\u5E73\u53F0\u4E0A\u4F20\u914D\u7F6E\uFF08\u5343\u95EE\u6587\u4EF6\u4E0A\u4F20/Data URI \u4E0A\u9650 10 MiB\uFF09\u3002"
       },
       "asr.responseFormats": {
         label: "\u54CD\u5E94\u683C\u5F0F",
@@ -12399,6 +12514,7 @@ var model_field_catalog_default = {
             in: "body",
             name: "pitch"
           },
+          default: 1,
           min: 0.5,
           max: 2,
           step: 0.1,
@@ -12416,6 +12532,7 @@ var model_field_catalog_default = {
             in: "body",
             name: "volume"
           },
+          default: 50,
           min: 0,
           max: 100,
           step: 1,
@@ -33981,6 +34098,170 @@ var canvasOperations = [
   }
 ];
 
+// packages/shared/dist/canvas/node-values.js
+function isNodeOutput(output2) {
+  if (!output2 || typeof output2 !== "object" || !("dataType" in output2) || !("value" in output2))
+    return false;
+  const { dataType, value } = output2;
+  switch (dataType) {
+    case "STRING":
+      return typeof value === "string";
+    case "BOOLEAN":
+      return typeof value === "boolean";
+    case "INT":
+      return typeof value === "number" && Number.isSafeInteger(value);
+    case "FLOAT":
+      return typeof value === "number" && Number.isFinite(value);
+    case "IMAGE":
+    case "MASK":
+    case "VIDEO":
+    case "AUDIO":
+    case "FILE": {
+      const mediaType = dataType === "MASK" ? "image" : dataType.toLowerCase();
+      return !!value && typeof value === "object" && "url" in value && typeof value.url === "string" && !!value.url.trim() && "mimeType" in value && typeof value.mimeType === "string" && (dataType === "FILE" ? /^[^/\s]+\/[^/\s]+$/.test(value.mimeType) : value.mimeType.startsWith(`${mediaType}/`) && value.mimeType.length > mediaType.length + 1);
+    }
+    default:
+      return false;
+  }
+}
+
+// packages/shared/dist/canvas/handle-types.js
+function getDataTypes(dataType) {
+  const types2 = Array.isArray(dataType) ? dataType : [dataType];
+  return types2.every((type) => typeof type === "string") ? types2.flatMap((type) => type.split(",")).map((type) => type.trim()).filter(Boolean) : [];
+}
+function isTypeCompatible(sourceType, targetType) {
+  const sourceTypes = getDataTypes(sourceType);
+  const targetTypes = getDataTypes(targetType);
+  return sourceTypes.length > 0 && targetTypes.length > 0 && (sourceTypes.includes("*") || targetTypes.includes("*") || sourceTypes.some((type) => targetTypes.includes(type)));
+}
+
+// packages/shared/dist/canvas/effective-outputs.js
+var PASS_THROUGH_NODE_TYPES = {
+  imageNode: "IMAGE",
+  videoNode: "VIDEO",
+  audioNode: "AUDIO"
+};
+function asRecord(value) {
+  return value && typeof value === "object" && !Array.isArray(value) ? value : void 0;
+}
+function normalizeNodeType(nodeType) {
+  return (nodeType ?? "").replace(/^remote-/, "");
+}
+function passThroughConfigOf(nodeType) {
+  const name = normalizeNodeType(nodeType);
+  const dataType = PASS_THROUGH_NODE_TYPES[name];
+  if (!dataType)
+    return void 0;
+  return { dataType, targetHandleId: "in", sourceHandleId: name.replace(/Node$/, "") };
+}
+function readHandles(node2) {
+  const handles = asRecord(node2.data)?.handles;
+  if (!Array.isArray(handles))
+    return [];
+  return handles.flatMap((item) => {
+    const handle = asRecord(item);
+    if (!handle || typeof handle.id !== "string" || handle.type !== "source" && handle.type !== "target")
+      return [];
+    const dataType = handle.dataType;
+    if (typeof dataType !== "string" && !(Array.isArray(dataType) && dataType.every((type) => typeof type === "string")))
+      return [];
+    return [{
+      id: handle.id,
+      type: handle.type,
+      dataType,
+      ...typeof handle.label === "string" ? { label: handle.label } : {}
+    }];
+  });
+}
+function getPassThroughHandles(node2) {
+  const config2 = passThroughConfigOf(node2.type);
+  if (!config2)
+    return void 0;
+  const handles = readHandles(node2);
+  const target = handles.find((handle) => handle.type === "target" && handle.id === config2.targetHandleId) ?? handles.find((handle) => handle.type === "target" && isTypeCompatible(handle.dataType, config2.dataType)) ?? { id: config2.targetHandleId, type: "target", dataType: config2.dataType };
+  const source = handles.find((handle) => handle.type === "source" && handle.id === config2.sourceHandleId) ?? handles.find((handle) => handle.type === "source" && isTypeCompatible(handle.dataType, config2.dataType)) ?? { id: config2.sourceHandleId, type: "source", dataType: config2.dataType };
+  return { target, source };
+}
+function findNode(nodes, id) {
+  if (Array.isArray(nodes))
+    return nodes.find((node2) => node2.id === id);
+  return nodes.get(id);
+}
+function edgesForTarget(targetId, graph) {
+  if (graph.getEdgesForTarget)
+    return graph.getEdgesForTarget(targetId);
+  return (graph.edges ?? []).filter((edge) => edge.target === targetId);
+}
+function readOwnOutput(node2, handle, strict) {
+  const outputs = asRecord(asRecord(node2.data)?.outputs);
+  if (!outputs)
+    return void 0;
+  const output2 = outputs[handle.id];
+  if (output2 === void 0 || !Object.hasOwn(outputs, handle.id))
+    return void 0;
+  if (!isNodeOutput(output2) || !isTypeCompatible(output2.dataType, handle.dataType)) {
+    if (strict)
+      throw new Error(`\u8282\u70B9 ${node2.id} \u7684\u8F93\u51FA\u7AEF\u53E3 ${handle.id} \u503C\u4E0D\u7B26\u5408\u7C7B\u578B\u58F0\u660E`);
+    return void 0;
+  }
+  return output2;
+}
+function sourceHandleOf(node2, sourceHandleId) {
+  if (!sourceHandleId)
+    return void 0;
+  const handle = readHandles(node2).find((item) => item.type === "source" && item.id === sourceHandleId);
+  if (handle)
+    return handle;
+  const passThrough = getPassThroughHandles(node2);
+  return passThrough?.source.id === sourceHandleId ? passThrough.source : void 0;
+}
+function resolveSourceOutput(node2, sourceHandle, graph, options, state) {
+  const key = `${node2.id}:${sourceHandle.id}`;
+  if (state.visited.has(key)) {
+    state.cycle = true;
+    return void 0;
+  }
+  const passThrough = getPassThroughHandles(node2);
+  if (passThrough && passThrough.source.id === sourceHandle.id) {
+    state.visited.add(key);
+    try {
+      for (const edge of edgesForTarget(node2.id, graph)) {
+        if (edge.targetHandle !== passThrough.target.id)
+          continue;
+        const upstream = findNode(graph.nodes, edge.source);
+        if (!upstream)
+          continue;
+        const upstreamHandle = sourceHandleOf(upstream, edge.sourceHandle);
+        if (!upstreamHandle || !isTypeCompatible(upstreamHandle.dataType, passThrough.target.dataType))
+          continue;
+        const incoming = resolveSourceOutput(upstream, upstreamHandle, graph, options, state);
+        if (state.cycle)
+          break;
+        if (incoming && isTypeCompatible(incoming.dataType, sourceHandle.dataType))
+          return incoming;
+      }
+    } finally {
+      state.visited.delete(key);
+    }
+    if (state.cycle)
+      return readOwnOutput(node2, sourceHandle, options.strict ?? false);
+  }
+  return readOwnOutput(node2, sourceHandle, options.strict ?? false);
+}
+function resolveEffectiveSourceOutput(node2, sourceHandle, graph, options = {}, visited = /* @__PURE__ */ new Set()) {
+  return resolveSourceOutput(node2, sourceHandle, graph, options, { visited, cycle: false });
+}
+function getEffectiveOutputs(node2, graph, options = {}) {
+  const raw2 = asRecord(asRecord(node2.data)?.outputs);
+  const passThrough = getPassThroughHandles(node2);
+  if (!passThrough)
+    return raw2 ? raw2 : {};
+  const rawOutputs = raw2 ? { ...raw2 } : {};
+  const effective = resolveEffectiveSourceOutput(node2, passThrough.source, graph, options);
+  return effective ? { ...rawOutputs, [passThrough.source.id]: effective } : rawOutputs;
+}
+
 // packages/shared/dist/documents/formats.js
 var documentFormats = {
   doc: "application/msword",
@@ -34168,9 +34449,9 @@ function mentionNodeName(node2) {
   const label = nodeData(node2).label ?? node2.label;
   return (typeof label === "string" && label.trim() ? label : node2.id).slice(0, 255);
 }
-function mentionOutputValue(node2, outputId) {
+function mentionOutputValue(node2, outputId, graph) {
   const data2 = nodeData(node2);
-  const outputs = mentionRecord(data2.outputs) ? data2.outputs : {};
+  const outputs = graph ? getEffectiveOutputs(node2, graph) : mentionRecord(data2.outputs) ? data2.outputs : {};
   const output2 = outputs[outputId];
   if (mentionRecord(output2)) {
     const { dataType, value } = output2;
@@ -34192,7 +34473,7 @@ function mentionOutputValue(node2, outputId) {
     }
   }
 }
-function mentionNodeOutputs(node2) {
+function mentionNodeOutputs(node2, graph) {
   const data2 = nodeData(node2);
   const handles = Array.isArray(data2.handles) ? data2.handles : [];
   const names = /* @__PURE__ */ new Map();
@@ -34204,11 +34485,12 @@ function mentionNodeOutputs(node2) {
       dataType: String(Array.isArray(handle.dataType) ? handle.dataType[0] : handle.dataType ?? "")
     });
   }
-  if (mentionRecord(data2.outputs)) {
-    for (const id in data2.outputs) {
-      if (!Object.hasOwn(data2.outputs, id) || id === "toJSON" || names.has(id))
+  const outputs = graph ? getEffectiveOutputs(node2, graph) : mentionRecord(data2.outputs) ? data2.outputs : void 0;
+  if (outputs) {
+    for (const id in outputs) {
+      if (!Object.hasOwn(outputs, id) || id === "toJSON" || names.has(id))
         continue;
-      const output2 = data2.outputs[id];
+      const output2 = outputs[id];
       if (mentionRecord(output2))
         names.set(id, { name: id, dataType: String(output2.dataType ?? "") });
     }
@@ -34217,7 +34499,7 @@ function mentionNodeOutputs(node2) {
     names.set("text", { name: "\u6587\u672C\u8F93\u51FA", dataType: "STRING" });
   }
   return [...names].map(([id, item]) => {
-    const output2 = mentionOutputValue(node2, id);
+    const output2 = mentionOutputValue(node2, id, graph);
     const available2 = !!output2 && (output2.textPath !== void 0 || (typeof output2.value === "string" ? !!output2.value.trim() : output2.value !== void 0));
     const preview = output2?.textPath ? "\u6587\u672C\u5185\u5BB9" : mentionRecord(output2?.value) ? String(output2.value.url).slice(-160).split(/[\\/]/).pop() ?? "" : output2?.value === void 0 ? "\u6682\u65E0\u8F93\u51FA" : String(output2.value).slice(0, 160);
     const media = output2?.value;
@@ -34232,7 +34514,7 @@ function mentionNodeOutputs(node2) {
     };
   });
 }
-async function queryMentionNodes(nodes, revision, options = {}) {
+async function queryMentionNodes(nodes, revision, options = {}, graph) {
   const query = options.query?.trim().toLocaleLowerCase() ?? "";
   const limit2 = Math.max(1, Math.min(50, options.limit ?? 20));
   let offset2 = 0;
@@ -34258,7 +34540,7 @@ async function queryMentionNodes(nodes, revision, options = {}) {
     const name = mentionNodeName(node2);
     if (query && !`${node2.id} ${name}`.toLocaleLowerCase().includes(query))
       continue;
-    const outputs = mentionNodeOutputs(node2);
+    const outputs = mentionNodeOutputs(node2, graph);
     const available2 = outputs.find((output2) => output2.available);
     const media = outputs.find((output2) => output2.thumbnail);
     const thumbnail = media?.thumbnail;
@@ -34276,7 +34558,7 @@ async function queryMentionNodes(nodes, revision, options = {}) {
     ...offset2 < nodes.length ? { nextCursor: JSON.stringify([revision, query, offset2]) } : {}
   };
 }
-async function createCanvasMention(node2, canvasId2, outputId, readText) {
+async function createCanvasMention(node2, canvasId2, outputId, readText, graph) {
   const canvasName = canvasId2.replace(/\.json$/i, "").slice(0, 255);
   const nodeName = mentionNodeName(node2);
   const source = { kind: "canvas", canvasId: canvasId2, canvasName, nodeId: node2.id, nodeName };
@@ -34289,8 +34571,8 @@ async function createCanvasMention(node2, canvasId2, outputId, readText) {
   };
   if (outputId === void 0)
     return mention;
-  const output2 = mentionNodeOutputs(node2).find((output3) => output3.id === outputId);
-  const selected = mentionOutputValue(node2, outputId);
+  const output2 = mentionNodeOutputs(node2, graph).find((output3) => output3.id === outputId);
+  const selected = mentionOutputValue(node2, outputId, graph);
   if (!output2?.available || !selected)
     throw new Error("\u8FD9\u4E2A\u8F93\u51FA\u6682\u65E0\u5185\u5BB9\uFF0C\u8BF7\u91CD\u65B0\u9009\u62E9");
   const value = selected.textPath === void 0 ? selected.value : await readText(selected.textPath);
@@ -34450,6 +34732,8 @@ function blankParamsFor(capability) {
       };
     case "tts":
       return { voice: stringDefault(capability, "voice", "") };
+    case "asr":
+      return {};
     case "music":
       return {
         style: stringDefault(capability, "prompt", ""),
@@ -34755,6 +35039,8 @@ function contractParamsForAiEntry(model, capability) {
       take("speed", "speed");
       take("format", "format");
       break;
+    case "asr":
+      break;
     case "music":
       take("prompt", "style");
       take("title", "title");
@@ -34805,7 +35091,7 @@ function contractToAiEntry(model) {
 function contractParamsToDefaults(model) {
   const out = {};
   for (const param of model.params) {
-    if (param.default !== void 0)
+    if (param.default !== void 0 && param.default !== null)
       out[param.key] = param.default;
   }
   return out;
@@ -34930,6 +35216,7 @@ function listCanvasModelCatalog(settings, projectSettings, query, options) {
     image: serverDefaultEntryId("image"),
     video: serverDefaultEntryId("video"),
     tts: serverDefaultEntryId("tts"),
+    asr: serverDefaultEntryId("asr"),
     music: serverDefaultEntryId("music")
   };
   return buildCanvasModelCatalog({
@@ -35028,12 +35315,21 @@ var CONTROL_TYPES = {
   json: "input"
 };
 var CANVAS_MUSIC_HIDDEN_KEYS = /* @__PURE__ */ new Set(["lyrics", "tags", "style"]);
+var NODE_SHAPES = {
+  tts: ["audio.speech"],
+  image: ["image.generate", "image.edit"],
+  video: ["video.submit"],
+  music: ["music.generate", "lyrics.generate"]
+};
 function projectCanvasParamRules(model, capability) {
   const rules = [];
+  const nodeShapes = NODE_SHAPES[capability];
   for (const param of model.params ?? []) {
     if (!param?.key || !param.label)
       continue;
     if (capability === "music" && CANVAS_MUSIC_HIDDEN_KEYS.has(param.key))
+      continue;
+    if (nodeShapes && param.appliesTo?.length && !param.appliesTo.some((shape) => nodeShapes.includes(shape)))
       continue;
     const targetName = param.target?.name || param.key;
     if (STANDARD_KEYS.has(param.key) || STANDARD_KEYS.has(targetName))
@@ -35055,7 +35351,7 @@ function projectCanvasParamRules(model, capability) {
       field: param.key,
       title: param.label,
       type,
-      ...param.default !== void 0 ? { value: param.default } : {},
+      ...param.default !== void 0 && param.default !== null ? { value: param.default } : {},
       ...options?.length ? { options } : {},
       ...Object.keys(props).length ? { props } : {}
     };
@@ -35174,6 +35470,7 @@ function toNodeMediaModel(settings, entry, contractModel) {
   const image = entry.capabilities.image;
   const video = entry.capabilities.video;
   const tts = entry.capabilities.tts;
+  const asr = entry.capabilities.asr;
   const type = entry.capability === "image" ? "image" : entry.capability === "video" ? "video" : "audio";
   const imageRatios = image ? imageAspectValues(entry.capabilities) : void 0;
   const imageSizes = image ? imageTierValues(entry.capabilities) : void 0;
@@ -35183,6 +35480,8 @@ function toNodeMediaModel(settings, entry, contractModel) {
     providerId: entry.id.startsWith("cloud:") ? "cloud" : entry.vendorId,
     providerLabel: providerName(settings, entry),
     modelId: entry.modelId || entry.id,
+    rawModelId: entry.modelId ?? "",
+    adapterId: entry.adapterId,
     label: entry.displayName || entry.modelId || entry.id,
     type,
     capability: entry.capability,
@@ -35190,6 +35489,16 @@ function toNodeMediaModel(settings, entry, contractModel) {
     ...tts?.speedRange ? { speedRange: tts.speedRange } : {},
     ...tts?.emotionModes?.length ? { emotionModes: tts.emotionModes.map((item) => item.value).filter(Boolean) } : {},
     ...entry.capability === "music" ? { music: { customMode: musicCustomMode(entry.capabilities), instrumental: musicInstrumental(entry.capabilities) } } : {},
+    ...asr ? {
+      asr: {
+        ...typeof asr.maxAudioSeconds === "number" ? { maxAudioSeconds: asr.maxAudioSeconds } : {},
+        ...typeof asr.maxFileBytes === "number" ? { maxFileBytes: asr.maxFileBytes } : {},
+        ...asr.formats?.length ? { formats: asr.formats.map((item) => item.value).filter(Boolean) } : {},
+        ...asr.timestampGranularities?.length ? {
+          timestampGranularities: asr.timestampGranularities.map((item) => item.value).filter(Boolean)
+        } : {}
+      }
+    } : {},
     ...typeof entry.params?.speed === "number" ? { defaultSpeed: entry.params.speed } : {},
     rules: contractModel ? projectCanvasParamRules(contractModel, entry.capability) : projectEntryParamRules(entry),
     mode: type === "image" ? (() => {
@@ -35254,9 +35563,12 @@ function toNodeMediaModel(settings, entry, contractModel) {
     ...type === "video" ? { preferMultiRef: prefersMultiRefVideoEntry(entry) } : {}
   };
 }
-function listNodeModels(settings, contractModels, capability) {
+function listNodeModels(settings, contractModels, capability, options) {
   if (capability === "llm") {
-    return listCapabilityCandidates(settings, "llm", { chatOnly: true, requireTools: true }).map((entry) => toNodeAiModel(settings, entry));
+    return listCapabilityCandidates(settings, "llm", {
+      chatOnly: true,
+      requireTools: options?.requireTools !== false
+    }).map((entry) => toNodeAiModel(settings, entry));
   }
   return listMediaEntries(settings, capability).filter(isUsable).map((entry) => toNodeMediaModel(settings, entry, contractModelOf(contractModels, entry)));
 }
@@ -36985,7 +37297,7 @@ async function buildCanvasModelsResult(deps, args) {
   const projectSettings = await deps.getProjectSettings?.();
   const contractModels = deps.getContractModels?.() ?? [];
   const capability = args.capability && args.capability !== "all" ? args.capability : void 0;
-  const queries = capability ? [capability] : ["llm", "image", "video", "audio"];
+  const queries = capability ? [capability] : ["llm", "image", "video", "audio", "asr"];
   const entryId = args.entryId?.trim() || void 0;
   const entryIds = entryId ? [entryId] : void 0;
   const withDetail = entryId ? true : args.detail ?? Boolean(capability);
@@ -37016,8 +37328,8 @@ async function buildCanvasModelsResult(deps, args) {
     cloudEntries: getCloudMediaEntries().length,
     cloudAuthoritative: isCloudRegistryAuthoritative(),
     projectSettings: Boolean(projectSettings && Object.keys(projectSettings).length),
-    routing: Object.fromEntries(["llm", "image", "video", "tts", "music"].map((key) => [key, settings.modelRouting?.[key] ?? []])),
-    serverDefaults: Object.fromEntries(["llm", "image", "video", "tts", "music"].map((key) => [key, serverDefaultEntryId(key)]))
+    routing: Object.fromEntries(["llm", "image", "video", "tts", "asr", "music"].map((key) => [key, settings.modelRouting?.[key] ?? []])),
+    serverDefaults: Object.fromEntries(["llm", "image", "video", "tts", "asr", "music", "imageEdit"].map((key) => [key, serverDefaultEntryId(key)]))
   };
   return result;
 }
@@ -37089,7 +37401,7 @@ function createAgentTools(deps) {
       }, { snippet: operation.description }));
     }
     if (!deps.supportsNativeAudio) {
-      tools.push(definition("transcribeAudio", "\u8BED\u97F3\u8F6C\u5199", "\u628A\u5DE5\u4F5C\u533A\u5185\u7684\u97F3\u9891\u6587\u4EF6\u8F6C\u5199\u4E3A\u6587\u5B57\uFF08\u4F18\u5148\u6D4F\u89C8\u5668\u8BC6\u522B\uFF0C\u684C\u9762\u7AEF\u56DE\u9000\u672C\u5730 Whisper\uFF09\u3002", asrRequestSchema, async (args, signal) => deps.canvas.call({ name: "transcribeAudio", args }, signal)));
+      tools.push(definition("transcribeAudio", "\u8BED\u97F3\u8F6C\u5199", "\u628A\u5DE5\u4F5C\u533A\u5185\u7684\u97F3\u9891\u6587\u4EF6\u8F6C\u5199\u4E3A\u6587\u5B57\uFF08\u4F18\u5148\u6D4F\u89C8\u5668\u8BC6\u522B\uFF0C\u684C\u9762\u7AEF\u56DE\u9000\u672C\u5730\u8BED\u97F3\u8BC6\u522B SenseVoice\uFF09\u3002", asrRequestSchema, async (args, signal) => deps.canvas.call({ name: "transcribeAudio", args }, signal)));
     }
   }
   tools.push(...createWebTools(), ...createFfmpegTools({ projectRoot: deps.projectRoot, cwd: deps.cwd }), definition("memory", "\u5168\u5C40\u8BB0\u5FC6", "\u8BFB\u53D6\u6216\u4FDD\u5B58\u8DE8\u5BF9\u8BDD\u7684\u957F\u671F\u8BB0\u5FC6\uFF08\u552F\u4E00\u4E00\u4EFD\u5168\u5C40 Markdown \u6587\u6863\uFF0C\u5E26 revision \u505A\u5E76\u53D1\u6821\u9A8C\uFF09\u3002", external_exports.strictObject({
@@ -37173,7 +37485,7 @@ function createAgentTools(deps) {
     const path = args.path?.replace(/\\/g, "/") ?? "SKILL.md";
     return { name: args.name, path, content: await deps.readSkill(args.name, path) };
   }), definition("canvasModels", "\u6A21\u578B\u68C0\u89C6", "\u67E5\u8BE2\u6A21\u578B\u76EE\u5F55\u3001\u53EF\u7528\u6027\u3001\u80FD\u529B\u3001\u5F53\u524D\u53C2\u6570\u3001\u53C2\u6570\u89C4\u5219\u4E0E\u9ED8\u8BA4\u94FE\uFF08\u9879\u76EE\u9ED8\u8BA4/\u5168\u5C40\u8DEF\u7531/\u670D\u52A1\u7AEF\u9ED8\u8BA4/\u5F53\u524D\u751F\u6548\uFF09\uFF1B\u89E3\u91CA\u6A21\u578B\u80FD\u505A\u4EC0\u4E48\u6216\u751F\u6210\u524D\u6838\u5BF9\u53C2\u6570\u65F6\u5FC5\u987B\u5148\u8C03\u7528\u3002detail \u7701\u7565\u65F6\uFF1A\u6307\u5B9A\u80FD\u529B\u8FD4\u56DE\u5B8C\u6574\u53C2\u6570\uFF0Call \u8FD4\u56DE\u6458\u8981\uFF08\u4E0D\u542B params/detail\uFF0C\u6BCF\u80FD\u529B\u9ED8\u8BA4 20 \u884C\uFF09\u3002\u53EA\u8BFB\uFF0C\u4E0D\u4FEE\u6539\u8BBE\u7F6E\u3002", external_exports.strictObject({
-    capability: external_exports.enum(["all", "llm", "image", "video", "audio", "tts", "music"]).optional(),
+    capability: external_exports.enum(["all", "llm", "image", "video", "audio", "tts", "asr", "music"]).optional(),
     entryId: external_exports.string().trim().min(1).max(256).optional().describe("\u53EA\u67E5\u5355\u4E2A\u6A21\u578B\uFF08\u6761\u76EE id\uFF09\uFF0C\u8FD4\u56DE\u5B8C\u6574\u80FD\u529B\u4E0E\u53C2\u6570\u89C4\u5219"),
     detail: external_exports.boolean().optional().describe("\u662F\u5426\u8FD4\u56DE\u80FD\u529B/\u53C2\u6570\u89C4\u5219\uFF1B\u6307\u5B9A\u80FD\u529B\u65F6\u9ED8\u8BA4 true\uFF0Call \u9ED8\u8BA4 false"),
     includeUnavailable: external_exports.boolean().optional(),
@@ -37189,7 +37501,7 @@ function createAgentTools(deps) {
 }
 
 // packages/canvas-editor/dist/document/schema.js
-var EDITOR_SCHEMA_VERSION = 3;
+var EDITOR_SCHEMA_VERSION = 4;
 var EDITOR_TRANSITION_MIN_MS = 200;
 var EDITOR_SPEED_MIN = 0.25;
 var EDITOR_SPEED_MAX = 4;
@@ -37209,7 +37521,8 @@ var PARAM_LIMITS = {
   transform: {
     x: [-4, 4],
     y: [-4, 4],
-    scale: [0.05, 8],
+    scaleX: [0.05, 8],
+    scaleY: [0.05, 8],
     rotation: [-360, 360],
     opacity: [0, 1]
   },
@@ -37233,7 +37546,8 @@ var PARAM_LIMITS = {
     backgroundPadding: [0, 80],
     backgroundRadius: [0, 80],
     shadowOffset: [-40, 40],
-    shadowBlur: [0, 40]
+    shadowBlur: [0, 40],
+    textWidth: [40, 1920]
   },
   audio: {
     volume: [0, EDITOR_AUDIO_GAIN_MAX],
@@ -37259,7 +37573,8 @@ var paramsSchema = external_exports.record(external_exports.string().min(1).max(
 var transformFieldSchemas = {
   x: external_exports.number().min(PARAM_LIMITS.transform.x[0]).max(PARAM_LIMITS.transform.x[1]),
   y: external_exports.number().min(PARAM_LIMITS.transform.y[0]).max(PARAM_LIMITS.transform.y[1]),
-  scale: external_exports.number().min(PARAM_LIMITS.transform.scale[0]).max(PARAM_LIMITS.transform.scale[1]),
+  scaleX: external_exports.number().min(PARAM_LIMITS.transform.scaleX[0]).max(PARAM_LIMITS.transform.scaleX[1]),
+  scaleY: external_exports.number().min(PARAM_LIMITS.transform.scaleY[0]).max(PARAM_LIMITS.transform.scaleY[1]),
   rotation: external_exports.number().min(PARAM_LIMITS.transform.rotation[0]).max(PARAM_LIMITS.transform.rotation[1]),
   opacity: external_exports.number().min(PARAM_LIMITS.transform.opacity[0]).max(PARAM_LIMITS.transform.opacity[1]),
   flipX: external_exports.boolean(),
@@ -37270,7 +37585,8 @@ var transformSchema = external_exports.object({
   x: transformFieldSchemas.x.default(0),
   /** 画布高度比例偏移（0 为居中）。 */
   y: transformFieldSchemas.y.default(0),
-  scale: transformFieldSchemas.scale.default(1),
+  scaleX: transformFieldSchemas.scaleX.default(1),
+  scaleY: transformFieldSchemas.scaleY.default(1),
   rotation: transformFieldSchemas.rotation.default(0),
   opacity: transformFieldSchemas.opacity.default(1),
   flipX: transformFieldSchemas.flipX.default(false),
@@ -37279,7 +37595,8 @@ var transformSchema = external_exports.object({
 var transformPatchSchema = external_exports.object({
   x: transformFieldSchemas.x.optional(),
   y: transformFieldSchemas.y.optional(),
-  scale: transformFieldSchemas.scale.optional(),
+  scaleX: transformFieldSchemas.scaleX.optional(),
+  scaleY: transformFieldSchemas.scaleY.optional(),
   rotation: transformFieldSchemas.rotation.optional(),
   opacity: transformFieldSchemas.opacity.optional(),
   flipX: transformFieldSchemas.flipX.optional(),
@@ -37307,6 +37624,7 @@ var shadowBlurSchema = external_exports.number().min(PARAM_LIMITS.textStyle.shad
 var fontSizeSchema = external_exports.number().int().min(PARAM_LIMITS.textStyle.fontSize[0]).max(PARAM_LIMITS.textStyle.fontSize[1]);
 var lineHeightSchema = external_exports.number().min(PARAM_LIMITS.textStyle.lineHeight[0]).max(PARAM_LIMITS.textStyle.lineHeight[1]);
 var letterSpacingSchema = external_exports.number().min(PARAM_LIMITS.textStyle.letterSpacing[0]).max(PARAM_LIMITS.textStyle.letterSpacing[1]);
+var textWidthSchema = external_exports.number().min(PARAM_LIMITS.textStyle.textWidth[0]).max(PARAM_LIMITS.textStyle.textWidth[1]);
 var fontWeightSchema = external_exports.union([external_exports.literal(400), external_exports.literal(500), external_exports.literal(600), external_exports.literal(700), external_exports.literal(800)]);
 var textAlignSchema = external_exports.enum(["left", "center", "right"]);
 var textStrokeSchema = external_exports.object({
@@ -37335,7 +37653,9 @@ var textStyleSchema = external_exports.object({
   letterSpacing: letterSpacingSchema.default(0),
   stroke: textStrokeSchema.optional(),
   background: textBackgroundSchema.optional(),
-  shadow: textShadowSchema.optional()
+  shadow: textShadowSchema.optional(),
+  /** 文本框宽度（1920 设计像素基准 40–1920）；缺省=自动宽度（贴合内容，到画布全宽折行）。 */
+  textWidth: textWidthSchema.optional()
 });
 var textStrokePatchSchema = external_exports.object({
   color: colorSchema.optional(),
@@ -37362,7 +37682,9 @@ var textStylePatchSchema = external_exports.object({
   letterSpacing: letterSpacingSchema.optional(),
   stroke: textStrokePatchSchema.nullable().optional(),
   background: textBackgroundPatchSchema.nullable().optional(),
-  shadow: textShadowPatchSchema.nullable().optional()
+  shadow: textShadowPatchSchema.nullable().optional(),
+  /** 文本宽度：数字=固定宽度（40–1920）；null=恢复自动宽度。 */
+  textWidth: textWidthSchema.nullable().optional()
 });
 var maskValueSchema = {
   cx: external_exports.number().min(PARAM_LIMITS.mask.cx[0]).max(PARAM_LIMITS.mask.cx[1]),
@@ -37570,6 +37892,14 @@ var documentSchema = external_exports.object({
   /** 时间线标记点/书签（不参与导出，仅定位与吸附）。 */
   bookmarks: external_exports.array(bookmarkSchema).max(200).default([])
 });
+
+// packages/canvas-editor/dist/document/factories.js
+var DEFAULT_TEXT_STYLE = textStyleSchema.parse({});
+var TEXT_STYLE_PART_DEFAULTS = {
+  stroke: textStrokeSchema.parse({}),
+  background: textBackgroundSchema.parse({}),
+  shadow: textShadowSchema.parse({})
+};
 
 // packages/canvas-editor/dist/document/aspect-presets.js
 var MIN_SIZE = PARAM_LIMITS.settings.width[0];
@@ -37872,19 +38202,28 @@ var COLOR_ADJUST_PRESETS = [
 var BASE_ANIMATABLE_PROPERTIES = [
   { property: "transform.x", valueKind: "number", label: "\u6C34\u5E73\u4F4D\u79FB", min: PARAM_LIMITS.transform.x[0], max: PARAM_LIMITS.transform.x[1] },
   { property: "transform.y", valueKind: "number", label: "\u5782\u76F4\u4F4D\u79FB", min: PARAM_LIMITS.transform.y[0], max: PARAM_LIMITS.transform.y[1] },
-  { property: "transform.scale", valueKind: "number", label: "\u7F29\u653E", min: PARAM_LIMITS.transform.scale[0], max: PARAM_LIMITS.transform.scale[1] },
+  { property: "transform.scaleX", valueKind: "number", label: "\u6C34\u5E73\u7F29\u653E", min: PARAM_LIMITS.transform.scaleX[0], max: PARAM_LIMITS.transform.scaleX[1] },
+  { property: "transform.scaleY", valueKind: "number", label: "\u5782\u76F4\u7F29\u653E", min: PARAM_LIMITS.transform.scaleY[0], max: PARAM_LIMITS.transform.scaleY[1] },
   { property: "transform.rotation", valueKind: "number", label: "\u65CB\u8F6C", min: PARAM_LIMITS.transform.rotation[0], max: PARAM_LIMITS.transform.rotation[1] },
   { property: "transform.opacity", valueKind: "number", label: "\u900F\u660E\u5EA6", min: PARAM_LIMITS.transform.opacity[0], max: PARAM_LIMITS.transform.opacity[1] },
   { property: "audio.volume", valueKind: "number", label: "\u97F3\u91CF", min: PARAM_LIMITS.audio.volume[0], max: PARAM_LIMITS.audio.volume[1] },
   { property: "text.color", valueKind: "color", label: "\u6587\u5B57\u989C\u8272" }
 ];
 
+// packages/canvas-editor/dist/timeline/subtitle.js
+var SENTENCE_PUNCT = new Set(Array.from("\u3002\uFF01\uFF1F!?\u2026"));
+var CLAUSE_PUNCT = new Set(Array.from("\uFF0C,\u3001\uFF1B;\uFF1A:\u2014"));
+var CLOSING_PUNCT = new Set(Array.from(`\u201D\u2019"'\uFF09)\u3011\u300B\u300D\u300F`));
+var PUNCT_RE = new RegExp("\\p{P}", "u");
+var DIGIT_RE = new RegExp("\\p{Nd}", "u");
+
 // packages/canvas-editor/dist/params/paramSpecs.js
 var number4 = (min, max2, step, extra = {}) => ({ kind: "number", min, max: max2, step, ...extra });
 var NUMBER_PARAM_SPECS = {
   "transform.x": number4(PARAM_LIMITS.transform.x[0], PARAM_LIMITS.transform.x[1], 0.01, { animatable: true }),
   "transform.y": number4(PARAM_LIMITS.transform.y[0], PARAM_LIMITS.transform.y[1], 0.01, { animatable: true }),
-  "transform.scale": number4(PARAM_LIMITS.transform.scale[0], PARAM_LIMITS.transform.scale[1], 0.01, { animatable: true }),
+  "transform.scaleX": number4(PARAM_LIMITS.transform.scaleX[0], PARAM_LIMITS.transform.scaleX[1], 0.01, { animatable: true }),
+  "transform.scaleY": number4(PARAM_LIMITS.transform.scaleY[0], PARAM_LIMITS.transform.scaleY[1], 0.01, { animatable: true }),
   "transform.rotation": number4(PARAM_LIMITS.transform.rotation[0], PARAM_LIMITS.transform.rotation[1], 1, { animatable: true }),
   "transform.opacity": number4(PARAM_LIMITS.transform.opacity[0], PARAM_LIMITS.transform.opacity[1], 0.01, { animatable: true }),
   "crop.left": number4(PARAM_LIMITS.crop.edge[0], PARAM_LIMITS.crop.edge[1], 0.01),
@@ -37900,6 +38239,7 @@ var NUMBER_PARAM_SPECS = {
   "mask.opacity": number4(PARAM_LIMITS.mask.opacity[0], PARAM_LIMITS.mask.opacity[1], 0.01),
   "text.fontSize": number4(PARAM_LIMITS.textStyle.fontSize[0], PARAM_LIMITS.textStyle.fontSize[1], 2, { integer: true }),
   "text.lineHeight": number4(PARAM_LIMITS.textStyle.lineHeight[0], PARAM_LIMITS.textStyle.lineHeight[1], 0.05),
+  "text.width": number4(PARAM_LIMITS.textStyle.textWidth[0], PARAM_LIMITS.textStyle.textWidth[1], 1, { integer: true }),
   "text.letterSpacing": number4(PARAM_LIMITS.textStyle.letterSpacing[0], PARAM_LIMITS.textStyle.letterSpacing[1], 1),
   "text.stroke.width": number4(PARAM_LIMITS.textStyle.strokeWidth[0], PARAM_LIMITS.textStyle.strokeWidth[1], 1),
   "text.background.padding": number4(PARAM_LIMITS.textStyle.backgroundPadding[0], PARAM_LIMITS.textStyle.backgroundPadding[1], 1, { integer: true }),
@@ -38189,6 +38529,7 @@ function buildSharedContextBlock(input2) {
     modelDefaultLine("\u56FE\u7247", "image", settings, projectSettings),
     modelDefaultLine("\u89C6\u9891", "video", settings, projectSettings),
     modelDefaultLine("\u8BED\u97F3", "tts", settings, projectSettings),
+    modelDefaultLine("\u8BED\u97F3\u8BC6\u522B", "asr", settings, projectSettings),
     modelDefaultLine("\u97F3\u4E50", "music", settings, projectSettings),
     ...activeEntry ? [activeModelLine(activeEntry)] : [],
     "\u89E3\u91CA\u6A21\u578B\u80FD\u505A\u4EC0\u4E48\u3001\u652F\u6301\u54EA\u4E9B\u53C2\u6570\u6216\u751F\u6210\u524D\u6838\u5BF9\u53C2\u6570\u65F6\uFF0C\u8C03\u7528 canvasModels\uFF08\u6307\u5B9A capability \u6216 entryId\uFF09\uFF1B\u8282\u70B9\u7EA7\u7CBE\u786E\u53C2\u6570\u4EE5 node:getConfig \u4E3A\u51C6\uFF0C\u4E0D\u5F97\u51ED\u7ECF\u9A8C\u731C\u6D4B\u3002",
@@ -40091,11 +40432,11 @@ var MENTION_TYPES = ["NODE", "STRING", "INT", "FLOAT", "BOOLEAN", ...MEDIA_TYPES
 function nativeMediaPromptHint(kind) {
   return `\uFF08\u5DF2\u4F5C\u4E3A\u539F\u751F${kind}\u8F93\u5165\u968F\u672C\u6761\u6D88\u606F\u76F4\u63A5\u63D0\u4F9B\uFF0C\u53EF\u76F4\u63A5\u7406\u89E3\uFF1B\u8BF7\u76F4\u63A5\u4F9D\u636E${kind}\u5185\u5BB9\u6267\u884C\u7528\u6237\u8BF7\u6C42\uFF0C\u4E0D\u8981\u8C03\u7528\u5DE5\u5177\u8BFB\u53D6\u3001\u67E5\u627E\u6216\u8F6C\u5199\u8BE5\u9644\u4EF6\u3002\uFF09`;
 }
-function asRecord(value) {
+function asRecord2(value) {
   return value && typeof value === "object" && !Array.isArray(value) ? value : void 0;
 }
 function readMediaValue(mention) {
-  const value = asRecord(mention.value);
+  const value = asRecord2(mention.value);
   if (!value || typeof value.url !== "string" || !value.url.trim() || typeof value.mimeType !== "string") {
     throw Object.assign(new Error(`\u5F15\u7528\u300C${mention.label}\u300D\u7F3A\u5C11\u5A92\u4F53\u8DEF\u5F84\u6216\u7C7B\u578B`), { status: 400 });
   }
@@ -40159,19 +40500,20 @@ async function mentionSource(projectRoot, query) {
     throw new Error("\u8BF7\u9009\u62E9\u753B\u5E03");
   const canvas = await readWorkspaceJson(projectRoot, query.canvasId);
   const nodes = canvas.nodes ?? [];
+  const graph = { nodes, edges: canvas.edges ?? [] };
   if (query.operation === "nodes") {
-    const revision = `${query.canvasId}:${nodes.length}`;
+    const revision = `${query.canvasId}:${nodes.length}:${graph.edges.length}`;
     return queryMentionNodes(nodes, revision, {
       ...query.query ? { query: query.query } : {},
       ...query.cursor ? { cursor: query.cursor } : {},
       ...query.limit ? { limit: query.limit } : {}
-    });
+    }, graph);
   }
   if (query.operation === "outputs") {
     if (!query.nodeId)
       throw new Error("\u8BF7\u9009\u62E9\u8282\u70B9");
     const node2 = nodes.find((item) => item.id === query.nodeId);
-    return node2 ? mentionNodeOutputs(node2) : [];
+    return node2 ? mentionNodeOutputs(node2, graph) : [];
   }
   if (query.operation === "selectCanvas") {
     if (!query.nodeId)
@@ -40179,7 +40521,7 @@ async function mentionSource(projectRoot, query) {
     const node2 = nodes.find((item) => item.id === query.nodeId);
     if (!node2)
       throw new Error("\u8282\u70B9\u5DF2\u4E0D\u5B58\u5728");
-    return createCanvasMention(node2, query.canvasId, query.outputId, (path) => readWorkspaceText(projectRoot, path, 400001).then((text2) => text2.slice(0, 1e5)));
+    return createCanvasMention(node2, query.canvasId, query.outputId, (path) => readWorkspaceText(projectRoot, path, 400001).then((text2) => text2.slice(0, 1e5)), graph);
   }
   throw new Error("\u4E0D\u652F\u6301\u7684\u63D0\u53CA\u64CD\u4F5C");
 }
@@ -41909,10 +42251,11 @@ async function openGuardedResponse(rawUrl, options) {
   let current3 = resolved.url;
   let resolvedAddresses = resolved.addresses;
   const startedTrusted = isTrustedMediaUrl(current3);
-  const timeout = AbortSignal.timeout(options?.timeoutMs ?? DOWNLOAD_TIMEOUT_MS);
-  const headersTimeoutMs = Math.max(1e3, options?.headersTimeoutMs ?? Math.min(options?.timeoutMs ?? DOWNLOAD_TIMEOUT_MS, RESPONSE_HEADERS_TIMEOUT_MS));
-  const signal = options?.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
-  for (let hop = 0; hop <= MAX_DOWNLOAD_REDIRECTS; hop++) {
+  const timeout = options?.disableTotalTimeout ? void 0 : AbortSignal.timeout(options?.timeoutMs ?? DOWNLOAD_TIMEOUT_MS);
+  const headersTimeoutMs = Math.max(1e3, options?.headersTimeoutMs ?? Math.min(options?.timeoutMs ?? RESPONSE_HEADERS_TIMEOUT_MS, RESPONSE_HEADERS_TIMEOUT_MS));
+  const signal = options?.signal ? timeout ? AbortSignal.any([options.signal, timeout]) : options.signal : timeout ?? new AbortController().signal;
+  const maxRedirects = Math.max(0, Math.floor(options?.maxRedirects ?? MAX_DOWNLOAD_REDIRECTS));
+  for (let hop = 0; hop <= maxRedirects; hop++) {
     const trustedHeaders = trustedHeaderProvider && isTrustedMediaUrl(current3) ? await trustedHeaderProvider(current3) : {};
     let res;
     const headerAbort = new AbortController();
@@ -41973,6 +42316,9 @@ async function openGuardedResponse(rawUrl, options) {
       const next = new URL(location, current3);
       if (startedTrusted && !isTrustedMediaUrl(next)) {
         throw new DownloadError("\u53D7\u4FE1\u5A92\u4F53\u5730\u5740\u91CD\u5B9A\u5411\u5230\u4E86\u5916\u90E8\u4E3B\u673A\uFF0C\u5DF2\u62D2\u7EDD", { kind: "blocked" });
+      }
+      if (options?.allowRedirect && !options.allowRedirect(current3, next)) {
+        throw new DownloadError("\u91CD\u5B9A\u5411\u5730\u5740\u4E0D\u5728\u5141\u8BB8\u6765\u6E90\u5185\uFF0C\u5DF2\u62D2\u7EDD", { kind: "blocked" });
       }
       try {
         const resolved2 = await resolveDownloadUrlAllowed(next.toString(), { trust });
@@ -50776,17 +51122,17 @@ import { writeFile as writeFile7 } from "node:fs/promises";
 // packages/shared/dist/canvas/local-models/pcm.js
 var sampleBytes = { u8: 1, s16le: 2, s24le: 3, s32le: 4, f32le: 4, s16be: 2, s24be: 3, s32be: 4, f32be: 4 };
 function pcmToWav(buffer, options) {
-  const { sampleRate, channels, format } = options;
+  const { sampleRate: sampleRate2, channels, format } = options;
   const bytesPerSample = sampleBytes[format];
   if (typeof format !== "string" || !Number.isInteger(bytesPerSample))
     throw new RangeError("\u4E0D\u652F\u6301\u7684 PCM \u91C7\u6837\u683C\u5F0F");
-  if (!Number.isInteger(sampleRate) || sampleRate < 1 || sampleRate > 4294967295)
+  if (!Number.isInteger(sampleRate2) || sampleRate2 < 1 || sampleRate2 > 4294967295)
     throw new RangeError("PCM \u91C7\u6837\u7387\u5FC5\u987B\u4E3A\u6B63\u6574\u6570");
   const outputBits = format === "u8" ? 8 : 16;
   const blockAlign = channels * outputBits / 8;
   if (!Number.isInteger(channels) || channels < 1 || blockAlign > 65535)
     throw new RangeError("PCM \u58F0\u9053\u6570\u8D85\u51FA WAV \u8303\u56F4");
-  const byteRate = sampleRate * blockAlign;
+  const byteRate = sampleRate2 * blockAlign;
   if (byteRate > 4294967295)
     throw new RangeError("PCM \u5B57\u8282\u7387\u8D85\u51FA WAV \u8303\u56F4");
   if (!(buffer instanceof ArrayBuffer) || !buffer.byteLength || buffer.byteLength % (channels * bytesPerSample))
@@ -50804,7 +51150,7 @@ function pcmToWav(buffer, options) {
   output2.setUint32(16, 16, true);
   output2.setUint16(20, 1, true);
   output2.setUint16(22, channels, true);
-  output2.setUint32(24, sampleRate, true);
+  output2.setUint32(24, sampleRate2, true);
   output2.setUint32(28, byteRate, true);
   output2.setUint16(32, blockAlign, true);
   output2.setUint16(34, outputBits, true);
@@ -50837,6 +51183,14 @@ function pcmToWav(buffer, options) {
   return new Blob([wave], { type: "audio/wav" });
 }
 
+// packages/shared/dist/canvas/local-models-api.js
+var OFFLINE_ASR_IDS = {
+  model: "senseVoice",
+  tokens: "senseVoiceTokens",
+  /** 对白起止边界的语音活动检测（SenseVoice 必需依赖，见本地模型目录 requires）。 */
+  vad: "sileroVad"
+};
+
 // packages/shared/dist/canvas/local-models/tensor.js
 var localModelTensorBytes = 64 * 1024 * 1024;
 function bytesToBase64(bytes) {
@@ -50865,6 +51219,1189 @@ function packLocalTensor(type, dims, data2) {
 }
 function unpackLocalTensor(tensor) {
   return base64ToBytes(tensor.data, localModelTensorBytes);
+}
+
+// packages/canvas-local-models/dist/audio/vad.js
+var VAD_RATE = 16e3;
+var VAD_BLOCK = 512;
+var VAD_CONTEXT = 64;
+var VAD_BATCH_FRAMES = 512;
+var VAD_FRAME_MS = 32;
+var DEFAULT_RANGE_OPTIONS = {
+  startThreshold: 0.5,
+  endThreshold: 0.35,
+  minSilenceMs: 160,
+  minSpeechMs: 80
+};
+function stateOf(tensor) {
+  if (tensor?.type !== "float32" || tensor.dims.join(",") !== "1,1,128") {
+    throw new Error("\u8BED\u97F3\u68C0\u6D4B\u6A21\u578B\u8FD4\u56DE\u7684\u72B6\u6001\u65E0\u6548");
+  }
+  const bytes = unpackLocalTensor(tensor);
+  if (bytes.byteLength !== 128 * 4)
+    throw new Error("\u8BED\u97F3\u68C0\u6D4B\u6A21\u578B\u8FD4\u56DE\u7684\u72B6\u6001\u65E0\u6548");
+  return new Float32Array(bytes.buffer, bytes.byteOffset, 128);
+}
+async function* streamVadProbabilities(samples, model, signal, onProgress) {
+  const totalFrames = Math.ceil(samples.length / VAD_BLOCK);
+  if (!totalFrames)
+    return;
+  const scale = samples instanceof Int16Array ? 1 / 32768 : 1;
+  let hidden = new Float32Array(128);
+  let cell = new Float32Array(128);
+  const previous = new Float32Array(VAD_CONTEXT);
+  for (let first = 0; first < totalFrames; first += VAD_BATCH_FRAMES) {
+    signal.throwIfAborted();
+    const count = Math.min(VAD_BATCH_FRAMES, totalFrames - first);
+    const block = new Float32Array(count * (VAD_BLOCK + VAD_CONTEXT));
+    for (let index = 0; index < count; index++) {
+      const pos = index * (VAD_BLOCK + VAD_CONTEXT);
+      const from = (first + index) * VAD_BLOCK;
+      block.set(previous, pos);
+      for (let offset2 = 0; offset2 < VAD_BLOCK; offset2++) {
+        const at2 = from + offset2;
+        if (at2 < samples.length)
+          block[pos + VAD_CONTEXT + offset2] = samples[at2] * scale;
+      }
+      previous.set(block.subarray(pos + VAD_BLOCK, pos + VAD_BLOCK + VAD_CONTEXT));
+    }
+    const { outputs } = await model.run({
+      id: OFFLINE_ASR_IDS.vad,
+      inputs: {
+        input: packLocalTensor("float32", [count, VAD_BLOCK + VAD_CONTEXT], block),
+        h: packLocalTensor("float32", [1, 1, 128], hidden),
+        c: packLocalTensor("float32", [1, 1, 128], cell)
+      },
+      outputs: ["speech_probs", "hn", "cn"]
+    }, signal);
+    signal.throwIfAborted();
+    hidden = stateOf(outputs.hn);
+    cell = stateOf(outputs.cn);
+    const probabilities = outputs.speech_probs;
+    if (probabilities?.type !== "float32" || probabilities.dims.reduce((a, b) => a * b, 1) !== count) {
+      throw new Error("\u8BED\u97F3\u68C0\u6D4B\u6A21\u578B\u8FD4\u56DE\u7684\u7247\u6BB5\u6570\u65E0\u6548");
+    }
+    const bytes = unpackLocalTensor(probabilities);
+    if (bytes.byteLength !== count * 4)
+      throw new Error("\u8BED\u97F3\u68C0\u6D4B\u6A21\u578B\u8FD4\u56DE\u7684\u7247\u6BB5\u6570\u65E0\u6548");
+    const values = new Float32Array(bytes.buffer, bytes.byteOffset, count);
+    onProgress?.({ framesDone: first + count, totalFrames });
+    yield values;
+  }
+}
+function buildSpeechRanges(probabilities, durationMs, options = {}) {
+  const startThreshold = options.startThreshold ?? DEFAULT_RANGE_OPTIONS.startThreshold;
+  const endThreshold = options.endThreshold ?? DEFAULT_RANGE_OPTIONS.endThreshold;
+  const minSilenceMs = options.minSilenceMs ?? DEFAULT_RANGE_OPTIONS.minSilenceMs;
+  const minSpeechMs = options.minSpeechMs ?? DEFAULT_RANGE_OPTIONS.minSpeechMs;
+  const minSilenceFrames = Math.max(1, Math.round(minSilenceMs / VAD_FRAME_MS));
+  const minSpeechFrames = Math.max(1, Math.round(minSpeechMs / VAD_FRAME_MS));
+  const limitMs = Number.isFinite(durationMs) ? Math.max(0, Math.round(durationMs)) : Number.POSITIVE_INFINITY;
+  const ranges = [];
+  let activeStart = -1;
+  let lastActive = -1;
+  let quiet = 0;
+  const close = () => {
+    if (activeStart >= 0 && lastActive - activeStart + 1 >= minSpeechFrames) {
+      const startMs = activeStart * VAD_FRAME_MS;
+      const endMs = Math.min(limitMs, (lastActive + 1) * VAD_FRAME_MS);
+      if (endMs > startMs)
+        ranges.push({ startMs, endMs });
+    }
+    activeStart = -1;
+    lastActive = -1;
+    quiet = 0;
+  };
+  for (let frame = 0; frame < probabilities.length; frame++) {
+    const value = probabilities[frame];
+    if (activeStart < 0) {
+      if (value >= startThreshold) {
+        activeStart = frame;
+        lastActive = frame;
+        quiet = 0;
+      }
+      continue;
+    }
+    if (value >= endThreshold) {
+      lastActive = frame;
+      quiet = 0;
+      continue;
+    }
+    quiet += 1;
+    if (quiet >= minSilenceFrames)
+      close();
+  }
+  close();
+  return ranges;
+}
+async function detectSpeechRanges(samples, model, signal, onProgress) {
+  if (!samples.length)
+    return [];
+  const totalFrames = Math.ceil(samples.length / VAD_BLOCK);
+  const probabilities = new Float32Array(totalFrames);
+  let offset2 = 0;
+  for await (const batch of streamVadProbabilities(samples, model, signal, onProgress)) {
+    probabilities.set(batch, offset2);
+    offset2 += batch.length;
+  }
+  return buildSpeechRanges(probabilities, samples.length / VAD_RATE * 1e3);
+}
+async function detectTightenRanges(samples, model, signal, pauseMs, onProgress) {
+  const totalFrames = Math.ceil(samples.length / VAD_BLOCK);
+  const probabilities = new Float32Array(totalFrames);
+  let offset2 = 0;
+  for await (const batch of streamVadProbabilities(samples, model, signal, onProgress)) {
+    probabilities.set(batch, offset2);
+    offset2 += batch.length;
+  }
+  return buildTightenRanges(probabilities, pauseMs);
+}
+function buildTightenRanges(probabilities, pauseMs) {
+  const frames = probabilities.length;
+  const ranges = [];
+  let start = -1;
+  let quiet = -1;
+  const closeSpeech = (end) => {
+    if (end - start >= 5)
+      ranges.push([Math.max(0, start - 3), Math.min(frames, end + 3)]);
+    start = quiet = -1;
+  };
+  for (let pos = 0; pos < frames; pos++) {
+    const value = probabilities[pos];
+    if (value >= 0.5) {
+      if (start < 0)
+        start = pos;
+      quiet = -1;
+    } else if (start >= 0 && value < 0.35) {
+      if (quiet < 0)
+        quiet = pos;
+      if ((pos - quiet + 1) * VAD_FRAME_MS >= pauseMs)
+        closeSpeech(quiet);
+    }
+  }
+  if (start >= 0)
+    closeSpeech(quiet < 0 ? frames : quiet);
+  return ranges;
+}
+
+// node_modules/.pnpm/demucs-web@1.0.2_onnxruntime-web@1.31.1/node_modules/demucs-web/src/constants.js
+var CONSTANTS = {
+  SAMPLE_RATE: 44100,
+  FFT_SIZE: 4096,
+  HOP_SIZE: 1024,
+  TRAINING_SAMPLES: 343980,
+  MODEL_SPEC_BINS: 2048,
+  MODEL_SPEC_FRAMES: 336,
+  SEGMENT_OVERLAP: 0.25,
+  TRACKS: ["drums", "bass", "other", "vocals"],
+  // Default model URL (Hugging Face Hub)
+  DEFAULT_MODEL_URL: "https://huggingface.co/timcsy/demucs-web-onnx/resolve/main/htdemucs_embedded.onnx"
+};
+
+// node_modules/.pnpm/demucs-web@1.0.2_onnxruntime-web@1.31.1/node_modules/demucs-web/src/fft.js
+var fftTwiddles = /* @__PURE__ */ new Map();
+var ifftTwiddles = /* @__PURE__ */ new Map();
+var hannWindows = /* @__PURE__ */ new Map();
+function getFFTTwiddles(n) {
+  if (fftTwiddles.has(n)) return fftTwiddles.get(n);
+  const real = new Float32Array(n / 2);
+  const imag = new Float32Array(n / 2);
+  for (let k = 0; k < n / 2; k++) {
+    const angle = -2 * Math.PI * k / n;
+    real[k] = Math.cos(angle);
+    imag[k] = Math.sin(angle);
+  }
+  const twiddles = { real, imag };
+  fftTwiddles.set(n, twiddles);
+  return twiddles;
+}
+function getIFFTTwiddles(n) {
+  if (ifftTwiddles.has(n)) return ifftTwiddles.get(n);
+  const real = new Float32Array(n / 2);
+  const imag = new Float32Array(n / 2);
+  for (let k = 0; k < n / 2; k++) {
+    const angle = 2 * Math.PI * k / n;
+    real[k] = Math.cos(angle);
+    imag[k] = Math.sin(angle);
+  }
+  const twiddles = { real, imag };
+  ifftTwiddles.set(n, twiddles);
+  return twiddles;
+}
+function getHannWindow(size) {
+  if (hannWindows.has(size)) return hannWindows.get(size);
+  const window = new Float32Array(size);
+  for (let i = 0; i < size; i++) {
+    window[i] = 0.5 * (1 - Math.cos(2 * Math.PI * i / size));
+  }
+  hannWindows.set(size, window);
+  return window;
+}
+function bitReverse(n, bits2) {
+  let result = 0;
+  for (let i = 0; i < bits2; i++) {
+    result = result << 1 | n & 1;
+    n >>= 1;
+  }
+  return result;
+}
+function fft(realOut, imagOut, realIn, n) {
+  const bits2 = Math.log2(n) | 0;
+  const twiddles = getFFTTwiddles(n);
+  for (let i = 0; i < n; i++) {
+    const j = bitReverse(i, bits2);
+    realOut[i] = realIn[j];
+    imagOut[i] = 0;
+  }
+  for (let size = 2; size <= n; size *= 2) {
+    const halfSize = size / 2;
+    const step = n / size;
+    for (let i = 0; i < n; i += size) {
+      for (let j = 0; j < halfSize; j++) {
+        const k = j * step;
+        const tReal = twiddles.real[k];
+        const tImag = twiddles.imag[k];
+        const idx1 = i + j;
+        const idx2 = i + j + halfSize;
+        const eReal = realOut[idx1];
+        const eImag = imagOut[idx1];
+        const oReal = realOut[idx2] * tReal - imagOut[idx2] * tImag;
+        const oImag = realOut[idx2] * tImag + imagOut[idx2] * tReal;
+        realOut[idx1] = eReal + oReal;
+        imagOut[idx1] = eImag + oImag;
+        realOut[idx2] = eReal - oReal;
+        imagOut[idx2] = eImag - oImag;
+      }
+    }
+  }
+}
+function ifft(realOut, imagOut, realIn, imagIn, n) {
+  const bits2 = Math.log2(n) | 0;
+  const twiddles = getIFFTTwiddles(n);
+  for (let i = 0; i < n; i++) {
+    const j = bitReverse(i, bits2);
+    realOut[i] = realIn[j];
+    imagOut[i] = imagIn[j];
+  }
+  for (let size = 2; size <= n; size *= 2) {
+    const halfSize = size / 2;
+    const step = n / size;
+    for (let i = 0; i < n; i += size) {
+      for (let j = 0; j < halfSize; j++) {
+        const k = j * step;
+        const tReal = twiddles.real[k];
+        const tImag = twiddles.imag[k];
+        const idx1 = i + j;
+        const idx2 = i + j + halfSize;
+        const eReal = realOut[idx1];
+        const eImag = imagOut[idx1];
+        const oReal = realOut[idx2] * tReal - imagOut[idx2] * tImag;
+        const oImag = realOut[idx2] * tImag + imagOut[idx2] * tReal;
+        realOut[idx1] = eReal + oReal;
+        imagOut[idx1] = eImag + oImag;
+        realOut[idx2] = eReal - oReal;
+        imagOut[idx2] = eImag - oImag;
+      }
+    }
+  }
+  for (let i = 0; i < n; i++) {
+    realOut[i] /= n;
+    imagOut[i] /= n;
+  }
+}
+function stft(signal, fftSize, hopSize) {
+  const numFrames = Math.floor((signal.length - fftSize) / hopSize) + 1;
+  const numBins = fftSize / 2 + 1;
+  const window = getHannWindow(fftSize);
+  const scale = 1 / Math.sqrt(fftSize);
+  const specReal = new Float32Array(numFrames * numBins);
+  const specImag = new Float32Array(numFrames * numBins);
+  const frameReal = new Float32Array(fftSize);
+  const frameImag = new Float32Array(fftSize);
+  const windowedFrame = new Float32Array(fftSize);
+  for (let frame = 0; frame < numFrames; frame++) {
+    const start = frame * hopSize;
+    for (let i = 0; i < fftSize; i++) {
+      windowedFrame[i] = signal[start + i] * window[i];
+    }
+    fft(frameReal, frameImag, windowedFrame, fftSize);
+    const outOffset = frame * numBins;
+    for (let k = 0; k < numBins; k++) {
+      specReal[outOffset + k] = frameReal[k] * scale;
+      specImag[outOffset + k] = frameImag[k] * scale;
+    }
+  }
+  return { real: specReal, imag: specImag, numFrames, numBins };
+}
+function istft(specReal, specImag, numFrames, numBins, fftSize, hopSize, length) {
+  const outputLength = length || (numFrames - 1) * hopSize + fftSize;
+  const output2 = new Float32Array(outputLength);
+  const windowSum = new Float32Array(outputLength);
+  const window = getHannWindow(fftSize);
+  const scale = Math.sqrt(fftSize);
+  const fullReal = new Float32Array(fftSize);
+  const fullImag = new Float32Array(fftSize);
+  const outReal = new Float32Array(fftSize);
+  const outImag = new Float32Array(fftSize);
+  for (let frame = 0; frame < numFrames; frame++) {
+    fullReal.fill(0);
+    fullImag.fill(0);
+    for (let k = 0; k < numBins; k++) {
+      fullReal[k] = specReal[frame * numBins + k];
+      fullImag[k] = specImag[frame * numBins + k];
+    }
+    for (let k = 1; k < numBins - 1; k++) {
+      fullReal[fftSize - k] = fullReal[k];
+      fullImag[fftSize - k] = -fullImag[k];
+    }
+    ifft(outReal, outImag, fullReal, fullImag, fftSize);
+    const start = frame * hopSize;
+    for (let i = 0; i < fftSize && start + i < outputLength; i++) {
+      output2[start + i] += outReal[i] * window[i] * scale;
+      windowSum[start + i] += window[i] * window[i];
+    }
+  }
+  for (let i = 0; i < outputLength; i++) {
+    if (windowSum[i] > 1e-8) {
+      output2[i] /= windowSum[i];
+    }
+  }
+  return output2;
+}
+function reflectPad(signal, padLeft, padRight) {
+  const length = signal.length;
+  const output2 = new Float32Array(padLeft + length + padRight);
+  for (let i = 0; i < padLeft; i++) {
+    const srcIdx = Math.min(padLeft - i, length - 1);
+    output2[i] = signal[srcIdx];
+  }
+  output2.set(signal, padLeft);
+  for (let i = 0; i < padRight; i++) {
+    const srcIdx = Math.max(0, length - 2 - i);
+    output2[padLeft + length + i] = signal[srcIdx];
+  }
+  return output2;
+}
+
+// node_modules/.pnpm/demucs-web@1.0.2_onnxruntime-web@1.31.1/node_modules/demucs-web/src/processor.js
+var { SAMPLE_RATE, FFT_SIZE, HOP_SIZE, TRAINING_SAMPLES, MODEL_SPEC_BINS, MODEL_SPEC_FRAMES, SEGMENT_OVERLAP, TRACKS } = CONSTANTS;
+function standaloneIspec(trackSpec, targetLength) {
+  const numBins = MODEL_SPEC_BINS;
+  const numFrames = MODEL_SPEC_FRAMES;
+  const hopLength = HOP_SIZE;
+  const paddedBins = numBins + 1;
+  const paddedFrames = numFrames + 4;
+  const padChannel = (real, imag) => {
+    const paddedReal = new Float32Array(paddedFrames * paddedBins);
+    const paddedImag = new Float32Array(paddedFrames * paddedBins);
+    for (let f = 0; f < numFrames; f++) {
+      for (let b = 0; b < numBins; b++) {
+        const srcIdx = b * numFrames + f;
+        const dstFrame = f + 2;
+        const dstIdx = dstFrame * paddedBins + b;
+        paddedReal[dstIdx] = real[srcIdx];
+        paddedImag[dstIdx] = imag[srcIdx];
+      }
+    }
+    return { real: paddedReal, imag: paddedImag };
+  };
+  const leftPadded = padChannel(trackSpec.leftReal, trackSpec.leftImag);
+  const rightPadded = padChannel(trackSpec.rightReal, trackSpec.rightImag);
+  const centerPad = FFT_SIZE / 2;
+  const pad = Math.floor(hopLength / 2) * 3;
+  const istftLength = (paddedFrames - 1) * hopLength + FFT_SIZE;
+  const leftOut = istft(leftPadded.real, leftPadded.imag, paddedFrames, paddedBins, FFT_SIZE, hopLength, istftLength);
+  const rightOut = istft(rightPadded.real, rightPadded.imag, paddedFrames, paddedBins, FFT_SIZE, hopLength, istftLength);
+  const totalOffset = centerPad + pad;
+  const left = leftOut.subarray(totalOffset, totalOffset + targetLength);
+  const right = rightOut.subarray(totalOffset, totalOffset + targetLength);
+  return { left: new Float32Array(left), right: new Float32Array(right) };
+}
+function prepareModelInput(leftChannel, rightChannel) {
+  const inputLength = TRAINING_SAMPLES;
+  const paddedLeft = new Float32Array(inputLength);
+  const paddedRight = new Float32Array(inputLength);
+  const copyLen = Math.min(leftChannel.length, inputLength);
+  paddedLeft.set(leftChannel.subarray(0, copyLen));
+  paddedRight.set(rightChannel.subarray(0, copyLen));
+  const le = Math.ceil(inputLength / HOP_SIZE);
+  const pad = Math.floor(HOP_SIZE / 2) * 3;
+  const padRight = pad + le * HOP_SIZE - inputLength;
+  const stftInputLeft = reflectPad(paddedLeft, pad, padRight);
+  const stftInputRight = reflectPad(paddedRight, pad, padRight);
+  const centerPad = FFT_SIZE / 2;
+  const centeredLeft = reflectPad(stftInputLeft, centerPad, centerPad);
+  const centeredRight = reflectPad(stftInputRight, centerPad, centerPad);
+  const stftLeft = stft(centeredLeft, FFT_SIZE, HOP_SIZE);
+  const stftRight = stft(centeredRight, FFT_SIZE, HOP_SIZE);
+  const numBins = MODEL_SPEC_BINS;
+  const numFrames = MODEL_SPEC_FRAMES;
+  const frameOffset = 2;
+  const magSpec = new Float32Array(4 * numBins * numFrames);
+  for (let f = 0; f < numFrames; f++) {
+    const srcFrame = f + frameOffset;
+    for (let b = 0; b < numBins; b++) {
+      const srcIdx = srcFrame * stftLeft.numBins + b;
+      magSpec[0 * numBins * numFrames + b * numFrames + f] = stftLeft.real[srcIdx];
+      magSpec[1 * numBins * numFrames + b * numFrames + f] = stftLeft.imag[srcIdx];
+      magSpec[2 * numBins * numFrames + b * numFrames + f] = stftRight.real[srcIdx];
+      magSpec[3 * numBins * numFrames + b * numFrames + f] = stftRight.imag[srcIdx];
+    }
+  }
+  const waveform = new Float32Array(2 * inputLength);
+  waveform.set(paddedLeft, 0);
+  waveform.set(paddedRight, inputLength);
+  return { waveform, magSpec, numBins, numFrames, originalLength: leftChannel.length };
+}
+
+// packages/canvas-local-models/dist/audio/vocalChunks.js
+var sampleRate = 44100;
+var windowSamples = 343980;
+var stride = windowSamples * 3 / 4;
+function outputSamples(tensor, shape) {
+  if (tensor?.type !== "float32" || tensor.dims.join(",") !== shape.join(","))
+    throw new Error("\u4EBA\u58F0\u5206\u79BB\u6A21\u578B\u8FD4\u56DE\u7684\u97F3\u8F68\u5C3A\u5BF8\u65E0\u6548");
+  const bytes = unpackLocalTensor(tensor);
+  if (bytes.byteLength !== shape.reduce((n, dim) => n * dim, 4))
+    throw new Error("\u4EBA\u58F0\u5206\u79BB\u6A21\u578B\u8FD4\u56DE\u7684\u97F3\u8F68\u5C3A\u5BF8\u65E0\u6548");
+  return new Float32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 4);
+}
+async function predictVocals(run2, signal, current3, next) {
+  const source = new Float32Array(windowSamples * 2);
+  source.set(current3);
+  source.set(next.subarray(0, source.length - current3.length), current3.length);
+  const left = new Float32Array(windowSamples), right = new Float32Array(windowSamples);
+  for (let frame = 0; frame < windowSamples; frame++) {
+    left[frame] = source[frame * 2];
+    right[frame] = source[frame * 2 + 1];
+  }
+  const { waveform, magSpec, numBins, numFrames } = prepareModelInput(left, right);
+  const { outputs } = await run2({ id: "demucs", inputs: {
+    input: packLocalTensor("float32", [1, 2, windowSamples], waveform),
+    x: packLocalTensor("float32", [1, 4, numBins, numFrames], magSpec)
+  } }, signal);
+  signal.throwIfAborted();
+  const tensors = Object.values(outputs);
+  const time3 = outputSamples(tensors.find((t) => t.dims.length === 4), [1, 4, 2, windowSamples]);
+  const spectrum = outputSamples(tensors.find((t) => t.dims.length === 5), [1, 4, 4, numBins, numFrames]);
+  const plane = numBins * numFrames;
+  const channel = (index) => spectrum.subarray((12 + index) * plane, (13 + index) * plane);
+  const voice = standaloneIspec({ leftReal: channel(0), leftImag: channel(1), rightReal: channel(2), rightImag: channel(3) }, windowSamples);
+  const vocals = new Float32Array(Math.min(source.length, current3.length + next.length));
+  for (let i = 0; i < vocals.length / 2; i++) {
+    vocals[i * 2] = voice.left[i] + time3[6 * windowSamples + i];
+    vocals[i * 2 + 1] = voice.right[i] + time3[7 * windowSamples + i];
+  }
+  return vocals;
+}
+async function* separateVocalSampleChunks(count, readChunk, run2, signal) {
+  let current3 = await readChunk(0);
+  let tail = new Float32Array();
+  for (let index = 0; index < count; index++) {
+    const next = index + 1 < count ? await readChunk(index + 1) : new Float32Array();
+    signal.throwIfAborted();
+    const vocals = !next.length && tail.length === current3.length ? tail : await predictVocals(run2, signal, current3, next);
+    if (vocals !== tail) {
+      const frames = Math.min(current3.length, tail.length) / 2;
+      for (let i = 0; i < frames * 2; i++) {
+        const blend = (Math.floor(i / 2) + 1) / (frames + 1);
+        vocals[i] = tail[i] * (1 - blend) + vocals[i] * blend;
+      }
+    }
+    tail = vocals.slice(current3.length);
+    const accompaniment = new Float32Array(current3.length);
+    for (let i = 0; i < current3.length; i++)
+      accompaniment[i] = current3[i] - vocals[i];
+    signal.throwIfAborted();
+    yield {
+      voice: vocals.slice(0, current3.length),
+      music: accompaniment
+    };
+    current3 = next;
+  }
+}
+
+// packages/canvas-local-models/dist/audio/split/features.js
+var FEATURE_SAMPLE_RATE = 16e3;
+var FEATURE_FRAME_SIZE = 512;
+var FEATURE_HOP = 320;
+var FEATURE_FRAME_MS = 20;
+var FEATURE_VECTOR_MS = 500;
+var BAND_EDGES_HZ = [40, 100, 200, 400, 800, 1600, 3200, 5e3, 8e3];
+var BAND_COUNT = BAND_EDGES_HZ.length - 1;
+var FRAMES_PER_VECTOR = Math.round(FEATURE_VECTOR_MS / FEATURE_FRAME_MS);
+var FFT_BINS = FEATURE_FRAME_SIZE / 2;
+function buildHann(size) {
+  const window = new Float64Array(size);
+  for (let i = 0; i < size; i++)
+    window[i] = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / (size - 1));
+  return window;
+}
+function fft2(re, im) {
+  const n = re.length;
+  let j = 0;
+  for (let i = 1; i < n; i++) {
+    let bit = n >> 1;
+    for (; j & bit; bit >>= 1)
+      j ^= bit;
+    j ^= bit;
+    if (i < j) {
+      const reSwap = re[i];
+      re[i] = re[j];
+      re[j] = reSwap;
+      const imSwap = im[i];
+      im[i] = im[j];
+      im[j] = imSwap;
+    }
+  }
+  for (let length = 2; length <= n; length <<= 1) {
+    const angle = -2 * Math.PI / length;
+    const wlenRe = Math.cos(angle);
+    const wlenIm = Math.sin(angle);
+    for (let i = 0; i < n; i += length) {
+      let wRe = 1;
+      let wIm = 0;
+      for (let k = 0; k < length / 2; k++) {
+        const uRe = re[i + k];
+        const uIm = im[i + k];
+        const vRe = re[i + k + length / 2] * wRe - im[i + k + length / 2] * wIm;
+        const vIm = re[i + k + length / 2] * wIm + im[i + k + length / 2] * wRe;
+        re[i + k] = uRe + vRe;
+        im[i + k] = uIm + vIm;
+        re[i + k + length / 2] = uRe - vRe;
+        im[i + k + length / 2] = uIm - vIm;
+        const nextWRe = wRe * wlenRe - wIm * wlenIm;
+        wIm = wRe * wlenIm + wIm * wlenRe;
+        wRe = nextWRe;
+      }
+    }
+  }
+}
+function bandBins() {
+  const maxBin = FFT_BINS;
+  return BAND_EDGES_HZ.map((hz) => Math.min(maxBin, Math.max(1, Math.round(hz * FEATURE_FRAME_SIZE / FEATURE_SAMPLE_RATE))));
+}
+function yieldToEventLoop() {
+  return new Promise((resolve9) => setTimeout(resolve9, 0));
+}
+async function extractAudioFeatures(samples, options = {}) {
+  const signal = options.signal;
+  const frameCount = samples.length >= FEATURE_FRAME_SIZE ? Math.floor((samples.length - FEATURE_FRAME_SIZE) / FEATURE_HOP) + 1 : 0;
+  const energyDb = new Float32Array(frameCount);
+  const flux = new Float32Array(frameCount);
+  const vectorCount = frameCount ? Math.ceil(frameCount / FRAMES_PER_VECTOR) : 0;
+  const bandSums = new Float64Array(vectorCount * BAND_COUNT);
+  const bandFrames = new Int32Array(vectorCount);
+  if (!frameCount) {
+    return { frameMs: FEATURE_FRAME_MS, frameCount: 0, energyDb, flux, vectorMs: FEATURE_VECTOR_MS, vectorCount: 0, bandVectors: [] };
+  }
+  const window = buildHann(FEATURE_FRAME_SIZE);
+  const bins = bandBins();
+  const re = new Float64Array(FEATURE_FRAME_SIZE);
+  const im = new Float64Array(FEATURE_FRAME_SIZE);
+  const magnitudes = new Float32Array(FFT_BINS);
+  const previous = new Float32Array(FFT_BINS);
+  options.onProgress?.(0, frameCount);
+  for (let frame = 0; frame < frameCount; frame++) {
+    if ((frame & 511) === 0) {
+      signal?.throwIfAborted();
+      if (frame > 0)
+        await yieldToEventLoop();
+    }
+    const offset2 = frame * FEATURE_HOP;
+    let energy = 0;
+    for (let i = 0; i < FEATURE_FRAME_SIZE; i++) {
+      const sample = samples[offset2 + i] ?? 0;
+      energy += sample * sample;
+      re[i] = sample * window[i];
+      im[i] = 0;
+    }
+    energyDb[frame] = 10 * Math.log10(energy / FEATURE_FRAME_SIZE + 1e-12);
+    fft2(re, im);
+    let fluxSum = 0;
+    for (let bin = 1; bin < FFT_BINS; bin++) {
+      const real = re[bin];
+      const imag = im[bin];
+      const magnitude = Math.sqrt(real * real + imag * imag);
+      magnitudes[bin] = magnitude;
+      const delta = magnitude - previous[bin];
+      if (delta > 0)
+        fluxSum += delta;
+    }
+    magnitudes[0] = 0;
+    flux[frame] = fluxSum / FFT_BINS;
+    previous.set(magnitudes);
+    const vectorIndex = Math.floor(frame / FRAMES_PER_VECTOR);
+    bandFrames[vectorIndex] = bandFrames[vectorIndex] + 1;
+    for (let band = 0; band < BAND_COUNT; band++) {
+      let value = 0;
+      for (let bin = bins[band]; bin < bins[band + 1]; bin++)
+        value += magnitudes[bin];
+      bandSums[vectorIndex * BAND_COUNT + band] = bandSums[vectorIndex * BAND_COUNT + band] + value * value;
+    }
+    if ((frame & 63) === 0)
+      options.onProgress?.(frame, frameCount);
+  }
+  options.onProgress?.(frameCount, frameCount);
+  const bandVectors = [];
+  for (let vector = 0; vector < vectorCount; vector++) {
+    const values = new Float32Array(BAND_COUNT);
+    const count = Math.max(1, bandFrames[vector]);
+    for (let band = 0; band < BAND_COUNT; band++) {
+      const power = bandSums[vector * BAND_COUNT + band] / count;
+      values[band] = 10 * Math.log10(power + 1e-9);
+    }
+    bandVectors.push(values);
+  }
+  return { frameMs: FEATURE_FRAME_MS, frameCount, energyDb, flux, vectorMs: FEATURE_VECTOR_MS, vectorCount, bandVectors };
+}
+
+// packages/canvas-local-models/dist/audio/split/plan.js
+var QUANTUM_MS = 10;
+var MIN_VOCAL_PAUSE_MS = 240;
+var VOICE_GUARD_MS = 120;
+var MAX_SPLIT_SEGMENTS = 64;
+var MAX_PREDECESSOR_SCAN = 256;
+function quantizeMs(value) {
+  return Math.round(value / QUANTUM_MS) * QUANTUM_MS;
+}
+function clamp(value, min, max2) {
+  return Math.min(max2, Math.max(min, value));
+}
+function kindPriority(kind) {
+  if (kind === "vocalPause")
+    return 3;
+  if (kind === "musicBoundary")
+    return 2;
+  return 1;
+}
+function buildVocalPauseCandidates(ranges, durationMs) {
+  const candidates = [];
+  for (let index = 1; index < ranges.length; index++) {
+    const previous = ranges[index - 1];
+    const next = ranges[index];
+    const gapStart = previous.endMs;
+    const gapEnd = next.startMs;
+    const gapMs = gapEnd - gapStart;
+    if (gapMs < MIN_VOCAL_PAUSE_MS)
+      continue;
+    const safeStart = gapStart + VOICE_GUARD_MS;
+    const safeEnd = gapEnd - VOICE_GUARD_MS;
+    if (safeEnd <= safeStart)
+      continue;
+    const timeMs = quantizeMs((safeStart + safeEnd) / 2);
+    if (timeMs <= 0 || timeMs >= durationMs)
+      continue;
+    candidates.push({
+      timeMs,
+      kind: "vocalPause",
+      strength: clamp((gapMs - MIN_VOCAL_PAUSE_MS) / 600, 0.3, 1)
+    });
+  }
+  return candidates;
+}
+function normalizeCandidates(candidates, vocalRanges, durationMs) {
+  const inVocal = (timeMs) => vocalRanges.some((range) => timeMs > range.startMs && timeMs < range.endMs);
+  const margin = Math.min(100, durationMs / 4);
+  const map2 = /* @__PURE__ */ new Map();
+  for (const candidate of candidates) {
+    const timeMs = quantizeMs(candidate.timeMs);
+    if (!Number.isFinite(timeMs) || timeMs <= margin || timeMs >= durationMs - margin)
+      continue;
+    const conflict3 = candidate.kind !== "vocalPause" && inVocal(timeMs);
+    const normalized = {
+      timeMs,
+      kind: candidate.kind,
+      strength: clamp(candidate.strength, 0, 1),
+      conflict: conflict3
+    };
+    const existing = map2.get(timeMs);
+    if (!existing) {
+      map2.set(timeMs, normalized);
+      continue;
+    }
+    const existingScore = kindPriority(existing.kind) + existing.strength - (existing.conflict ? 2 : 0);
+    const nextScore = kindPriority(normalized.kind) + normalized.strength - (normalized.conflict ? 2 : 0);
+    if (nextScore > existingScore)
+      map2.set(timeMs, normalized);
+  }
+  return [...map2.values()].sort((left, right) => left.timeMs - right.timeMs);
+}
+function rewardOf(candidate) {
+  if (candidate.kind === "vocalPause")
+    return 5 + 2 * candidate.strength;
+  if (candidate.kind === "musicBoundary")
+    return candidate.conflict ? 0.6 + 0.5 * candidate.strength : 2 + 1.5 * candidate.strength;
+  return candidate.conflict ? 0.05 : 0.4 + 0.4 * candidate.strength;
+}
+function durationCost(durationMs, settings) {
+  const minMs = settings.minSeconds * 1e3;
+  const maxMs = settings.maxSeconds * 1e3;
+  const targetMs = settings.targetSeconds * 1e3;
+  if (durationMs < minMs)
+    return 12 + 12 * (minMs - durationMs) / Math.max(1, minMs);
+  if (durationMs > maxMs)
+    return 4 * (durationMs - maxMs) / Math.max(1, maxMs);
+  return 1.2 * Math.abs(durationMs - targetMs) / Math.max(1, targetMs);
+}
+function validateSettings(settings) {
+  const { minSeconds, targetSeconds, maxSeconds } = settings;
+  if (![minSeconds, targetSeconds, maxSeconds].every((value) => typeof value === "number" && Number.isFinite(value) && value > 0)) {
+    throw new Error("\u97F3\u9891\u62C6\u89E3\u65F6\u957F\u53C2\u6570\u65E0\u6548");
+  }
+  if (minSeconds > targetSeconds || targetSeconds > maxSeconds)
+    throw new Error("\u76EE\u6807\u65F6\u957F\u987B\u6EE1\u8DB3 \u6700\u77ED \u2264 \u76EE\u6807 \u2264 \u6700\u957F");
+}
+function planSplitBoundaries(input2) {
+  const { durationMs, settings } = input2;
+  validateSettings(settings);
+  if (!Number.isFinite(durationMs) || durationMs <= 0)
+    throw new Error("\u97F3\u9891\u65F6\u957F\u65E0\u6548");
+  const vocalRanges = input2.vocalRanges ?? [];
+  const minMs = settings.minSeconds * 1e3;
+  const maxMs = settings.maxSeconds * 1e3;
+  if (Math.ceil(durationMs / Math.max(1, maxMs)) > MAX_SPLIT_SEGMENTS) {
+    throw new Error(`\u97F3\u9891\u8FC7\u957F\uFF0C\u6309\u5F53\u524D\u6700\u957F\u65F6\u957F\u9700\u8981\u8D85\u8FC7 ${MAX_SPLIT_SEGMENTS} \u6BB5\uFF0C\u8BF7\u589E\u5927\u6700\u957F\u65F6\u957F`);
+  }
+  const candidates = normalizeCandidates(input2.candidates, vocalRanges, durationMs);
+  const times = [0, ...candidates.map((candidate) => candidate.timeMs), durationMs];
+  const kinds = ["start", ...candidates.map((candidate) => candidate.kind), "end"];
+  const rewards = [0, ...candidates.map(rewardOf), 0];
+  const nodeCount = times.length;
+  const endIndex = nodeCount - 1;
+  const lookbackMs = maxMs * 1.5 + 1e3;
+  const maxK = MAX_SPLIT_SEGMENTS;
+  const dp = Array.from({ length: maxK + 1 }, () => new Float64Array(nodeCount).fill(Number.POSITIVE_INFINITY));
+  const parent = Array.from({ length: maxK + 1 }, () => new Int32Array(nodeCount).fill(-1));
+  dp[0][0] = 0;
+  for (let k = 1; k <= maxK; k++) {
+    const current3 = dp[k];
+    const previousRow = dp[k - 1];
+    const currentParent = parent[k];
+    for (let j = 1; j < nodeCount; j++) {
+      const isEnd = j === endIndex;
+      let bestCost = Number.POSITIVE_INFINITY;
+      let bestPrev = -1;
+      let scanned = 0;
+      for (let i = j - 1; i >= 0; i--) {
+        const segmentMs = times[j] - times[i];
+        if (segmentMs <= 0)
+          continue;
+        if (!isEnd) {
+          if (segmentMs > lookbackMs)
+            break;
+          if (++scanned > MAX_PREDECESSOR_SCAN)
+            break;
+        }
+        const previousCost = previousRow[i];
+        if (!Number.isFinite(previousCost))
+          continue;
+        const cost = previousCost + durationCost(segmentMs, settings) - (isEnd ? 0 : rewards[j]);
+        if (cost < bestCost) {
+          bestCost = cost;
+          bestPrev = i;
+        }
+      }
+      current3[j] = bestCost;
+      currentParent[j] = bestPrev;
+    }
+  }
+  let bestK = -1;
+  let bestTotal = Number.POSITIVE_INFINITY;
+  for (let k = 1; k <= maxK; k++) {
+    const cost = dp[k][endIndex];
+    if (cost < bestTotal) {
+      bestTotal = cost;
+      bestK = k;
+    }
+  }
+  if (bestK < 0 || !Number.isFinite(bestTotal))
+    throw new Error("\u672A\u627E\u5230\u53EF\u7528\u7684\u97F3\u9891\u5206\u6BB5\uFF0C\u8BF7\u8C03\u6574\u65F6\u957F\u53C2\u6570\u6216\u91CD\u8BD5");
+  const indices = [];
+  let cursor2 = endIndex;
+  for (let k = bestK; k >= 1; k--) {
+    indices.push(cursor2);
+    cursor2 = parent[k][cursor2];
+    if (cursor2 < 0)
+      throw new Error("\u97F3\u9891\u5206\u6BB5\u7ED3\u679C\u65E0\u6548\uFF0C\u8BF7\u91CD\u8BD5");
+  }
+  indices.push(0);
+  indices.reverse();
+  const boundaries = [];
+  const usedKinds = /* @__PURE__ */ new Set();
+  for (let i = 1; i < indices.length; i++) {
+    const from = indices[i - 1];
+    const to = indices[i];
+    const endKind = kinds[to];
+    const startKind = kinds[from];
+    const kind = endKind !== "end" && endKind !== "start" ? endKind : startKind !== "start" && startKind !== "end" ? startKind : "lowChange";
+    if (to !== endIndex)
+      usedKinds.add(kind);
+    boundaries.push({ startMs: times[from], endMs: times[to], kind });
+  }
+  const warnings = [];
+  for (const [index, boundary] of boundaries.entries()) {
+    const durationMsSegment = boundary.endMs - boundary.startMs;
+    if (durationMsSegment > maxMs) {
+      warnings.push(`\u7B2C ${index + 1} \u6BB5\u8D85\u8FC7\u6700\u957F\u65F6\u957F\uFF0C\u5DF2\u4FDD\u7559\u5B8C\u6574\u5185\u5BB9`);
+      break;
+    }
+  }
+  for (const [index, boundary] of boundaries.entries()) {
+    const durationMsSegment = boundary.endMs - boundary.startMs;
+    if (durationMsSegment < minMs) {
+      warnings.push(`\u7B2C ${index + 1} \u6BB5\u77ED\u4E8E\u6700\u77ED\u65F6\u957F`);
+      break;
+    }
+  }
+  if (usedKinds.has("lowChange"))
+    warnings.push("\u672A\u68C0\u6D4B\u5230\u660E\u663E\u4EBA\u58F0\u505C\u987F\u6216\u97F3\u4E50\u8FB9\u754C\uFF0C\u5DF2\u6309\u4F4E\u53D8\u5316\u4F4D\u7F6E\u5207\u5206");
+  if (vocalRanges.length > 0 && !usedKinds.has("vocalPause")) {
+    warnings.push("\u672A\u68C0\u6D4B\u5230\u53EF\u7528\u4EBA\u58F0\u505C\u987F\uFF0C\u5DF2\u6309\u97F3\u4E50\u7ED3\u6784\u6216\u4F4E\u53D8\u5316\u4F4D\u7F6E\u5207\u5206");
+  }
+  return { boundaries, warnings };
+}
+
+// packages/canvas-local-models/dist/audio/split/structure.js
+var QUANTUM_MS2 = 10;
+var MIN_BPM = 60;
+var MAX_BPM = 180;
+var NOVELTY_VECTOR_RADIUS = 4;
+var NOVELTY_MIN_GAP_VECTORS = 4;
+function quantizeMs2(value) {
+  return Math.round(value / QUANTUM_MS2) * QUANTUM_MS2;
+}
+function smooth(values, radius) {
+  const output2 = new Float32Array(values.length);
+  for (let i = 0; i < values.length; i++) {
+    let sum = 0;
+    let count = 0;
+    for (let j = Math.max(0, i - radius); j <= Math.min(values.length - 1, i + radius); j++) {
+      sum += values[j];
+      count += 1;
+    }
+    output2[i] = sum / Math.max(1, count);
+  }
+  return output2;
+}
+function percentile(values, ratio) {
+  if (!values.length)
+    return 0;
+  const sorted = Float32Array.from(values).sort();
+  const index = Math.min(sorted.length - 1, Math.max(0, Math.floor((sorted.length - 1) * ratio)));
+  return sorted[index];
+}
+function normalizeCosine(values) {
+  let norm = 0;
+  for (let i = 0; i < values.length; i++)
+    norm += values[i] * values[i];
+  norm = Math.sqrt(norm);
+  const output2 = new Float32Array(values.length);
+  if (norm <= 1e-9)
+    return output2;
+  for (let i = 0; i < values.length; i++)
+    output2[i] = values[i] / norm;
+  return output2;
+}
+function cosine(a, b) {
+  let sum = 0;
+  for (let i = 0; i < Math.min(a.length, b.length); i++)
+    sum += a[i] * b[i];
+  return sum;
+}
+function buildBeatCandidates(features, fluxSmooth, normalizedFlux) {
+  const { frameCount, frameMs: frameMs2 } = features;
+  if (frameCount < 32)
+    return [];
+  const p95 = percentile(fluxSmooth, 0.95);
+  if (p95 <= 1e-6)
+    return [];
+  const normalized = normalizedFlux;
+  let energy = 0;
+  for (let i = 0; i < frameCount; i++)
+    energy += normalized[i] * normalized[i];
+  energy /= frameCount;
+  if (energy <= 1e-8)
+    return [];
+  const minLag = Math.max(1, Math.round(6e4 / (MAX_BPM * frameMs2)));
+  const maxLag = Math.max(minLag, Math.round(6e4 / (MIN_BPM * frameMs2)));
+  let bestLag = 0;
+  let bestConfidence = 0;
+  for (let lag = minLag; lag <= maxLag; lag++) {
+    let sum = 0;
+    for (let i = lag; i < frameCount; i++)
+      sum += normalized[i] * normalized[i - lag];
+    const confidence = sum / (frameCount - lag) / energy;
+    if (confidence > bestConfidence) {
+      bestConfidence = confidence;
+      bestLag = lag;
+    }
+  }
+  const candidates = [];
+  const tempoReliable = bestLag > 0 && bestConfidence >= 0.12;
+  if (tempoReliable) {
+    let bestPhase = 0;
+    let bestPhaseScore = -1;
+    for (let phase = 0; phase < bestLag; phase++) {
+      let score = 0;
+      for (let frame = phase; frame < frameCount; frame += bestLag)
+        score += normalized[frame];
+      if (score > bestPhaseScore) {
+        bestPhaseScore = score;
+        bestPhase = phase;
+      }
+    }
+    const beatFrames = [];
+    for (let frame = bestPhase; frame < frameCount; frame += bestLag)
+      beatFrames.push(frame);
+    let barPhase = 0;
+    let barScore = -1;
+    for (let phase = 0; phase < 4; phase++) {
+      let score = 0;
+      for (let i = phase; i < beatFrames.length; i += 4)
+        score += normalized[beatFrames[i]];
+      if (score > barScore) {
+        barScore = score;
+        barPhase = phase;
+      }
+    }
+    for (let index = 0; index < beatFrames.length; index++) {
+      const beatFrame = beatFrames[index];
+      let lowFrame = beatFrame;
+      let lowValue = normalized[beatFrame];
+      for (let frame = Math.max(1, beatFrame - 6); frame <= beatFrame; frame++) {
+        if (normalized[frame] < lowValue) {
+          lowValue = normalized[frame];
+          lowFrame = frame;
+        }
+      }
+      const accent = index % 4 === barPhase ? 1 : 0.55;
+      const strength = Math.min(1, Math.max(0.25, 0.4 + 0.35 * normalized[beatFrame] + 0.25 * accent));
+      candidates.push({ timeMs: quantizeMs2(lowFrame * frameMs2), kind: "musicBoundary", strength });
+    }
+  }
+  return candidates;
+}
+function buildNoveltyCandidates(features) {
+  const { vectorCount, vectorMs, bandVectors } = features;
+  if (vectorCount < 4)
+    return [];
+  const vectors = bandVectors.map(normalizeCosine);
+  const novelty = new Float32Array(vectorCount);
+  for (let i = 1; i < vectorCount; i++) {
+    const past = [];
+    const future = [];
+    for (let j = Math.max(0, i - NOVELTY_VECTOR_RADIUS); j < i; j++)
+      past.push(vectors[j]);
+    for (let j = i; j < Math.min(vectorCount, i + NOVELTY_VECTOR_RADIUS); j++)
+      future.push(vectors[j]);
+    if (!past.length || !future.length)
+      continue;
+    const mean = (list2) => {
+      const result = new Float32Array(list2[0].length);
+      for (const item of list2)
+        for (let k = 0; k < result.length; k++)
+          result[k] = result[k] + item[k] / list2.length;
+      return normalizeCosine(result);
+    };
+    const similarity = cosine(mean(past), mean(future));
+    novelty[i] = Math.max(0, Math.min(1, 1 - similarity));
+  }
+  const candidates = [];
+  let lastPeak = -NOVELTY_MIN_GAP_VECTORS;
+  for (let i = 1; i < vectorCount - 1; i++) {
+    const value = novelty[i];
+    if (value < 0.1)
+      continue;
+    if (value < novelty[i - 1] || value < novelty[i + 1])
+      continue;
+    if (i - lastPeak < NOVELTY_MIN_GAP_VECTORS)
+      continue;
+    lastPeak = i;
+    candidates.push({
+      timeMs: quantizeMs2(i * vectorMs),
+      kind: "musicBoundary",
+      strength: Math.min(1, Math.max(0.3, 0.35 + value * 0.8))
+    });
+  }
+  return candidates;
+}
+function buildLowChangeCandidates(features, durationMs, fluxSmooth) {
+  const { frameCount, frameMs: frameMs2, energyDb, flux } = features;
+  if (!frameCount)
+    return [];
+  const fluxPeak = Math.max(1e-6, percentile(fluxSmooth, 0.95));
+  let energyMin = Number.POSITIVE_INFINITY;
+  let energyMax = Number.NEGATIVE_INFINITY;
+  for (let i = 0; i < energyDb.length; i++) {
+    const value = energyDb[i];
+    if (value < energyMin)
+      energyMin = value;
+    if (value > energyMax)
+      energyMax = value;
+  }
+  const energyRange = Math.max(1, energyMax - energyMin);
+  const candidates = [];
+  const bucketMs = 1e3;
+  for (let startMs = 0; startMs < durationMs; startMs += bucketMs) {
+    const endMs = Math.min(durationMs, startMs + bucketMs);
+    const fromFrame = Math.max(0, Math.floor(startMs / frameMs2));
+    const toFrame = Math.min(frameCount - 1, Math.floor(endMs / frameMs2));
+    if (toFrame < fromFrame)
+      continue;
+    let bestFrame = fromFrame;
+    let bestScore = Number.POSITIVE_INFINITY;
+    for (let frame = fromFrame; frame <= toFrame; frame++) {
+      const score = fluxSmooth[frame] / fluxPeak + 0.2 * ((energyDb[frame] - energyMin) / energyRange);
+      if (score < bestScore) {
+        bestScore = score;
+        bestFrame = frame;
+      }
+    }
+    candidates.push({
+      timeMs: quantizeMs2(bestFrame * frameMs2),
+      kind: "lowChange",
+      strength: Math.max(0.2, Math.min(0.5, 0.55 - bestScore * 0.25))
+    });
+  }
+  return candidates;
+}
+function mergeCandidates(candidates) {
+  const kindWeight = { vocalPause: 3, musicBoundary: 2, lowChange: 1 };
+  const map2 = /* @__PURE__ */ new Map();
+  for (const candidate of candidates) {
+    const timeMs = quantizeMs2(candidate.timeMs);
+    if (!Number.isFinite(timeMs) || timeMs <= 0)
+      continue;
+    const existing = map2.get(timeMs);
+    if (!existing) {
+      map2.set(timeMs, { ...candidate, timeMs });
+      continue;
+    }
+    const existingScore = kindWeight[existing.kind] + existing.strength;
+    const nextScore = kindWeight[candidate.kind] + candidate.strength;
+    if (nextScore > existingScore)
+      map2.set(timeMs, { ...candidate, timeMs });
+  }
+  return [...map2.values()].sort((left, right) => left.timeMs - right.timeMs);
+}
+function buildStructureCandidates(features, durationMs) {
+  if (!features.frameCount)
+    return [];
+  const fluxSmooth = smooth(features.flux, 1);
+  const peak = percentile(fluxSmooth, 0.95);
+  const normalizedFlux = new Float32Array(features.frameCount);
+  const scale = peak > 1e-6 ? peak : 1;
+  for (let i = 0; i < features.frameCount; i++)
+    normalizedFlux[i] = fluxSmooth[i] / scale;
+  const candidates = [
+    ...buildBeatCandidates(features, fluxSmooth, normalizedFlux),
+    ...buildNoveltyCandidates(features),
+    ...buildLowChangeCandidates(features, durationMs, fluxSmooth)
+  ];
+  return mergeCandidates(candidates);
+}
+
+// packages/canvas-local-models/dist/audio/split/analyze.js
+var TARGET_RATE = 16e3;
+function downmixResampleTo16kMono(samples, frames) {
+  const outputLength = Math.max(0, Math.round(frames * TARGET_RATE / sampleRate));
+  const output2 = new Float32Array(outputLength);
+  if (!outputLength || !frames)
+    return output2;
+  const step = sampleRate / TARGET_RATE;
+  for (let i = 0; i < outputLength; i++) {
+    const position2 = i * step;
+    const index = Math.min(frames - 1, Math.floor(position2));
+    const nextIndex2 = Math.min(frames - 1, index + 1);
+    const fraction = position2 - index;
+    const current3 = ((samples[index * 2] ?? 0) + (samples[index * 2 + 1] ?? 0)) * 0.5;
+    const next = ((samples[nextIndex2 * 2] ?? 0) + (samples[nextIndex2 * 2 + 1] ?? 0)) * 0.5;
+    output2[i] = current3 * (1 - fraction) + next * fraction;
+  }
+  return output2;
+}
+function concatSamples(parts) {
+  const total = parts.reduce((sum, part) => sum + part.length, 0);
+  const output2 = new Float32Array(total);
+  let offset2 = 0;
+  for (const part of parts) {
+    output2.set(part, offset2);
+    offset2 += part.length;
+  }
+  return output2;
+}
+function sceneOf(vocalRanges, durationMs) {
+  if (!vocalRanges.length)
+    return "instrumental";
+  const vocalMs = vocalRanges.reduce((sum, range) => sum + (range.endMs - range.startMs), 0);
+  return vocalMs / Math.max(1, durationMs) >= 0.4 ? "vocal" : "mixed";
+}
+async function analyzeSplitAudio(input2, dependencies = {}) {
+  const { pcm44100Stereo, model, settings, signal } = input2;
+  const report = (completed) => input2.onProgress?.(Math.max(0, Math.min(100, Math.round(completed))), 100);
+  const yieldToEventLoop2 = () => new Promise((resolve9) => setTimeout(resolve9, 0));
+  signal.throwIfAborted();
+  if (!pcm44100Stereo.length || pcm44100Stereo.length % 2 !== 0)
+    throw new Error("\u672A\u80FD\u8BFB\u53D6\u6709\u6548\u7684\u97F3\u9891\u91C7\u6837");
+  const frames = pcm44100Stereo.length / 2;
+  const durationMs = Math.round(frames * 1e3 / sampleRate);
+  if (!Number.isFinite(durationMs) || durationMs <= 0)
+    throw new Error("\u65E0\u6CD5\u8BFB\u53D6\u97F3\u9891\u65F6\u957F");
+  const sourceDuration = Number((durationMs / 1e3).toFixed(3));
+  const chunkSamples = stride * 2;
+  const count = Math.ceil(pcm44100Stereo.length / chunkSamples);
+  const separate = dependencies.separate ?? separateVocalSampleChunks;
+  const vocalParts = [];
+  const musicParts = [];
+  let chunkIndex = 0;
+  report(0);
+  for await (const chunk of separate(count, async (index) => {
+    signal.throwIfAborted();
+    return pcm44100Stereo.slice(index * chunkSamples, (index + 1) * chunkSamples);
+  }, model.run, signal)) {
+    signal.throwIfAborted();
+    const chunkFrames = chunk.voice.length / 2;
+    if (chunkFrames > 0) {
+      vocalParts.push(downmixResampleTo16kMono(chunk.voice, chunkFrames));
+      musicParts.push(downmixResampleTo16kMono(chunk.music, chunkFrames));
+    }
+    chunkIndex += 1;
+    report(chunkIndex / Math.max(1, count) * 70);
+    if ((chunkIndex & 7) === 0)
+      await yieldToEventLoop2();
+  }
+  const vocal16k = concatSamples(vocalParts);
+  const music16k = concatSamples(musicParts);
+  if (!vocal16k.length || !music16k.length)
+    throw new Error("\u672A\u80FD\u5206\u79BB\u51FA\u53EF\u5206\u6790\u7684\u4EBA\u58F0\u4E0E\u4F34\u594F");
+  report(70);
+  const detectSpeech = dependencies.detectSpeech ?? detectSpeechRanges;
+  const vocalRanges = await detectSpeech(vocal16k, model, signal, (progress) => {
+    report(70 + progress.framesDone / Math.max(1, progress.totalFrames) * 10);
+  });
+  signal.throwIfAborted();
+  report(80);
+  const features = await extractAudioFeatures(music16k, {
+    signal,
+    onProgress: (completed, total) => report(80 + completed / Math.max(1, total) * 15)
+  });
+  signal.throwIfAborted();
+  report(95);
+  const structureCandidates = buildStructureCandidates(features, durationMs);
+  const vocalCandidates = buildVocalPauseCandidates(vocalRanges, durationMs);
+  const candidates = [...vocalCandidates, ...structureCandidates];
+  const planned = planSplitBoundaries({ candidates, vocalRanges, durationMs, settings });
+  report(100);
+  return {
+    version: 1,
+    sourceDuration,
+    durationMs,
+    scene: sceneOf(vocalRanges, durationMs),
+    separatedVocals: true,
+    boundaries: planned.boundaries,
+    warnings: planned.warnings
+  };
 }
 
 // apps/canvas-worker/src/jobs/localModel/ffmpeg.ts
@@ -50934,77 +52471,15 @@ async function encodeImage(path, rgba, width, height, signal) {
 
 // apps/canvas-worker/src/jobs/localModel/audio.ts
 var vadRate = 16e3;
-var vadBlock = 512;
-var vadContext = 64;
-async function writeWav(path, wav) {
-  await writeFile7(path, new Uint8Array(await wav.arrayBuffer()));
-}
-function stateOf(tensor) {
-  if (tensor?.type !== "float32" || tensor.dims.join(",") !== "1,1,128") throw new Error("\u8BED\u97F3\u68C0\u6D4B\u6A21\u578B\u8FD4\u56DE\u7684\u72B6\u6001\u65E0\u6548");
-  return tensor;
-}
 async function tightenSpeech(input2, io) {
   const stereo = await decodeAudio(input2.source, 48e3, 2, io.signal);
   const voice = await decodeAudio(input2.source, vadRate, 1, io.signal);
-  const frames = Math.ceil(voice.length / vadBlock);
+  const frames = Math.ceil(voice.length / 512);
   if (!frames) throw new Error("\u672A\u80FD\u8BFB\u53D6\u6709\u6548\u7684\u97F3\u9891\u91C7\u6837");
   const pauseMs = Number(input2.options.pauseMs ?? 600);
-  const ranges = [];
-  let previous = new Float32Array(vadContext);
-  let hidden = packLocalTensor("float32", [1, 1, 128], new Float32Array(128));
-  let cell = hidden;
-  let start = -1;
-  let quiet = -1;
-  const closeSpeech = (end) => {
-    if (end - start >= 5) ranges.push([Math.max(0, start - 3), Math.min(frames, end + 3)]);
-    start = quiet = -1;
-  };
-  for (let first = 0; first < frames; first += vadBlock) {
-    io.signal.throwIfAborted();
-    const count = Math.min(vadBlock, frames - first);
-    const offset2 = first * vadBlock;
-    const block = new Float32Array(count * (vadBlock + vadContext));
-    for (let index = 0; index < count; index++) {
-      const pos = index * (vadBlock + vadContext);
-      const from = offset2 + index * vadBlock;
-      block.set(previous, pos);
-      block.set(voice.subarray(from, Math.min(voice.length, from + vadBlock)), pos + vadContext);
-      previous = block.slice(pos + vadBlock, pos + vadBlock + vadContext);
-    }
-    const { outputs } = await io.run(
-      {
-        id: "sileroVad",
-        inputs: {
-          input: packLocalTensor("float32", [count, vadBlock + vadContext], block),
-          h: hidden,
-          c: cell
-        },
-        outputs: ["speech_probs", "hn", "cn"]
-      },
-      io.signal
-    );
-    io.signal.throwIfAborted();
-    hidden = stateOf(outputs.hn);
-    cell = stateOf(outputs.cn);
-    const probabilities = outputs.speech_probs;
-    if (probabilities?.type !== "float32" || probabilities.dims.reduce((a, b) => a * b, 1) !== count) {
-      throw new Error("\u8BED\u97F3\u68C0\u6D4B\u6A21\u578B\u8FD4\u56DE\u7684\u7247\u6BB5\u6570\u65E0\u6548");
-    }
-    const values = new Float32Array(unpackLocalTensor(probabilities).buffer);
-    for (let index = 0; index < count; index++) {
-      const pos = first + index;
-      const value = values[index];
-      if (value >= 0.5) {
-        if (start < 0) start = pos;
-        quiet = -1;
-      } else if (start >= 0 && value < 0.35) {
-        if (quiet < 0) quiet = pos;
-        if ((pos - quiet + 1) * 32 >= pauseMs) closeSpeech(quiet);
-      }
-    }
-    io.progress(first + count, frames);
-  }
-  if (start >= 0) closeSpeech(quiet < 0 ? frames : quiet);
+  const ranges = await detectTightenRanges(voice, { run: io.run }, io.signal, pauseMs, (progress) => {
+    io.progress(progress.framesDone, progress.totalFrames);
+  });
   if (!ranges.length) throw new Error("\u672A\u68C0\u6D4B\u5230\u53EF\u4FDD\u7559\u7684\u5BF9\u767D");
   const parts = [];
   let total = 0;
@@ -51019,12 +52494,32 @@ async function tightenSpeech(input2, io) {
     output2.set(part, cursor2);
     cursor2 += part.length;
   }
-  await writeWav(input2.output, pcmToWav(output2.buffer, { sampleRate: 48e3, channels: 2, format: "f32le" }));
+  await writeFile7(input2.output, new Uint8Array(await pcmToWav(output2.buffer, { sampleRate: 48e3, channels: 2, format: "f32le" }).arrayBuffer()));
+}
+async function analyzeSplit(input2, io) {
+  const pcm44100Stereo = await decodeAudio(input2.source, 44100, 2, io.signal);
+  const settings = {
+    minSeconds: Number(input2.options.minSeconds ?? 3),
+    targetSeconds: Number(input2.options.targetSeconds ?? 8),
+    maxSeconds: Number(input2.options.maxSeconds ?? 15)
+  };
+  const analysis = await analyzeSplitAudio({
+    pcm44100Stereo,
+    model: { run: io.run },
+    settings,
+    signal: io.signal,
+    onProgress: (completed, total) => io.progress(completed, total)
+  });
+  await writeFile7(input2.output, JSON.stringify(analysis));
 }
 async function runAudioJob(input2, io) {
   const operation = String(input2.options.operation ?? "");
   if (operation === "tightenSpeech") {
     await tightenSpeech(input2, io);
+    return [];
+  }
+  if (operation === "analyzeSplit") {
+    await analyzeSplit(input2, io);
     return [];
   }
   throw new Error("\u672A\u77E5\u7684\u97F3\u9891\u5904\u7406\u64CD\u4F5C");
@@ -51328,17 +52823,6 @@ var deepFilterAssets = Object.entries(DEEP_FILTER_BUILDS).map(([platform, [targe
     platform
   };
 });
-var whisperRuntime = {
-  id: "whisperRuntime",
-  name: "whisper.cpp",
-  displayName: "\u79BB\u7EBF\u5B57\u5E55\u8FD0\u884C\u5E93",
-  version: "1.8.2",
-  fileName: "whisper-bin-x64.zip",
-  size: 3832432,
-  sha256: "b1514ebc099765e39fa37eb780b92a140a94c86bb0b3b3d98226b38825979732",
-  sources: githubSources("ggml-org/whisper.cpp", "v1.8.2", "whisper-bin-x64.zip"),
-  platform: WINDOWS_X64
-};
 var sherpaAsrAssets = [
   {
     id: SHERPA_ASR_IDS.encoder,
@@ -51390,23 +52874,34 @@ var sherpaAsrAssets = [
 ];
 var localModelAssets = [
   ...sherpaAsrAssets,
-  whisperRuntime,
   ...deepFilterAssets,
   {
-    id: "whisper",
-    name: "Whisper",
+    id: OFFLINE_ASR_IDS.model,
+    name: "SenseVoiceSmall",
     displayName: "\u79BB\u7EBF\u8BED\u97F3\u8F6C\u5B57\u5E55",
-    version: "Base Q5_1",
-    fileName: "ggml-base-q5_1.bin",
-    size: 59707625,
-    sha256: "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898",
-    sources: huggingFaceSources("ggerganov/whisper.cpp", "5359861c739e955e79d9a303bcbc70fb988958b1", "ggml-base-q5_1.bin", [
-      "cjc1887415157/whisper.cpp",
-      "ac12dbec310c2fd6e67398e808c40d80210ce4d0"
-    ])
+    version: "int8 2024-07-17",
+    fileName: "sherpa-sense-voice-zh-en-ja-ko-yue.int8.onnx",
+    size: 239233841,
+    sha256: "c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51",
+    sources: huggingFaceSources("csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17", "main", "model.int8.onnx"),
+    runtime: "sherpa-offline",
+    requires: [OFFLINE_ASR_IDS.tokens, OFFLINE_ASR_IDS.vad],
+    platform: WINDOWS_X64
   },
   {
-    id: "sileroVad",
+    id: OFFLINE_ASR_IDS.tokens,
+    name: "SenseVoiceSmallTokens",
+    displayName: "\u79BB\u7EBF\u8BED\u97F3\u8F6C\u5B57\u5E55 \xB7 \u8BCD\u8868",
+    version: "2024-07-17",
+    fileName: "sherpa-sense-voice-zh-en-ja-ko-yue-tokens.txt",
+    size: 315894,
+    sha256: "f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc",
+    sources: huggingFaceSources("csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17", "main", "tokens.txt"),
+    internal: true,
+    platform: WINDOWS_X64
+  },
+  {
+    id: OFFLINE_ASR_IDS.vad,
     name: "Silero VAD",
     displayName: "\u5BF9\u767D\u4E0E\u505C\u987F\u68C0\u6D4B",
     version: "6.2.2",
@@ -51590,7 +53085,6 @@ var localModelAssets = [
 ];
 var LEGACY_REQUIRES = {
   [SHERPA_ASR_IDS.encoder]: [SHERPA_ASR_IDS.decoder, SHERPA_ASR_IDS.joiner, SHERPA_ASR_IDS.tokens],
-  whisper: ["whisperRuntime"],
   handPose: ["palmDetection"],
   ppOcrV5Rec: ["ppOcrV5Det"]
 };
@@ -51600,8 +53094,6 @@ function requiresOf(asset) {
 function runtimeOf(asset) {
   if (asset.runtime)
     return asset.runtime;
-  if (asset.id === "whisper")
-    return "whisper";
   if (asset.id === "deepFilterNet")
     return "deepfilter";
   return asset.fileName.toLowerCase().endsWith(".onnx") ? "onnx" : null;

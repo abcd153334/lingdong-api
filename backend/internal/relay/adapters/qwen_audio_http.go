@@ -65,7 +65,9 @@ func qwenDoJSON(ctx context.Context, cfg *relay.ChannelConfig, path string, payl
 		return nil, fmt.Errorf("上游请求失败：%w", err)
 	}
 	defer resp.Body.Close()
-	buf, rerr := relay.ReadUpstreamBody(resp.Body, relay.MaxUpstreamBodyBytes)
+	// 千问音色设计会返回 base64 预览音频（200 字 48kHz WAV 可逼近/超过 8MiB），
+	// 响应上限与二进制音频对齐（32MiB），避免长预览被误判为上游体过大。
+	buf, rerr := relay.ReadUpstreamBody(resp.Body, relay.MaxBinaryBodyBytes)
 	if rerr != nil {
 		return nil, fmt.Errorf("读取上游响应失败：%w", rerr)
 	}

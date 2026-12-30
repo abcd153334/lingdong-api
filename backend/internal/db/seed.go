@@ -422,6 +422,7 @@ func seedSystemConfig(gdb *gorm.DB) error {
 		{Key: "release_manifest_url", Value: model.MustJSON("")},
 		{Key: "modality_defaults", Value: model.MustJSON(map[string]any{
 			"chat": "gpt-4o", "image": "gpt-image-1", "audio": "", "video": "kling-v2-master",
+			"asr": "", "imageEdit": "",
 			"embedding": "text-embedding-3-large", "rerank": "qwen3-reranker", "moderation": "omni-moderation",
 		})},
 	}

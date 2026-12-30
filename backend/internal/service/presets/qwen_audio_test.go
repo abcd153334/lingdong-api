@@ -65,6 +65,16 @@ func TestQwenAudioPresetVoices(t *testing.T) {
 				t.Fatalf("%s 语种 %s 缺少中文标签", model.ID, lang.Value)
 			}
 		}
+		switch model.ID {
+		case "qwen-audio-3.1-asr-flash":
+			if !model.Capability.ASR.SpeakerDiarization || len(model.Capability.ASR.TimestampGranularities) == 0 {
+				t.Fatalf("3.1 应声明说话人分离与分句时间戳: %+v", model.Capability.ASR)
+			}
+		case "qwen-audio-3.0-asr-flash":
+			if model.Capability.ASR.SpeakerDiarization || len(model.Capability.ASR.TimestampGranularities) != 0 {
+				t.Fatalf("3.0 不应声明说话人分离与分句时间戳: %+v", model.Capability.ASR)
+			}
+		}
 	}
 }
 
@@ -105,6 +115,23 @@ func TestQwenAudioContractSize(t *testing.T) {
 		}
 		if got := len(payload.Params[*voiceParam].Options); got != want {
 			t.Fatalf("%s voice 参数选项数 = %d, want %d", preset.ID, got, want)
+		}
+		paramsByKey := map[string]int{}
+		for i := range payload.Params {
+			paramsByKey[payload.Params[i].Key] = i
+		}
+		for key, wantDefault := range map[string]float64{"pitch": 1, "volume": 50} {
+			idx, ok := paramsByKey[key]
+			if !ok {
+				t.Fatalf("%s 契约缺少 %s 参数", preset.ID, key)
+			}
+			got, ok := payload.Params[idx].Default.(float64)
+			if !ok || got != wantDefault {
+				t.Fatalf("%s %s 默认值 = %#v, want %v", preset.ID, key, payload.Params[idx].Default, wantDefault)
+			}
+		}
+		if idx, ok := paramsByKey["sample_rate"]; ok && payload.Params[idx].Default != nil {
+			t.Fatalf("%s sample_rate 不应有默认值，实际 %#v", preset.ID, payload.Params[idx].Default)
 		}
 	}
 }

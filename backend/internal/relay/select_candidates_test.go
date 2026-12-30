@@ -138,6 +138,30 @@ func TestSelectCandidatesNoBinding(t *testing.T) {
 	}
 }
 
+// TestSelectCandidatesUpstreamModelExplicit 锁定「显式绑定 vs 空绑定回落」的区分：
+// AutoDL 单工作流只认显式填写的 upstream_model，空绑定回落的公开模型 ID 必须标 false。
+func TestSelectCandidatesUpstreamModelExplicit(t *testing.T) {
+	gdb := withSelectDB(t)
+	ch := mkChannel(t, gdb, "autodl", 1, 1, 1)
+	mkBinding(t, gdb, "auto-empty", ch.ID, 1, true, "")
+	mkBinding(t, gdb, "auto-explicit", ch.ID, 1, true, "my_workflow")
+
+	empty, err := SelectCandidates("auto-empty", "default")
+	if err != nil || len(empty) != 1 {
+		t.Fatalf("空绑定选路异常：%v %+v", err, empty)
+	}
+	if empty[0].UpstreamModel != "auto-empty" || empty[0].UpstreamModelExplicit {
+		t.Fatalf("空绑定应回落公开模型 ID 且 Explicit=false，实际 %+v", empty[0])
+	}
+	explicit, err := SelectCandidates("auto-explicit", "default")
+	if err != nil || len(explicit) != 1 {
+		t.Fatalf("显式绑定选路异常：%v %+v", err, explicit)
+	}
+	if explicit[0].UpstreamModel != "my_workflow" || !explicit[0].UpstreamModelExplicit {
+		t.Fatalf("显式绑定应保留值且 Explicit=true，实际 %+v", explicit[0])
+	}
+}
+
 // TestSelectCandidatesExcludesSoftDeletedChannel 锁定软删渠道不参与选路。
 func TestSelectCandidatesExcludesSoftDeletedChannel(t *testing.T) {
 	gdb := withSelectDB(t)

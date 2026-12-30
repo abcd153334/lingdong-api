@@ -21,6 +21,32 @@ func imageModel() modelcontract.ModelElement {
 	}
 }
 
+func TestTTSValuesFormatKeyFollowsContract(t *testing.T) {
+	formatModel := modelcontract.ModelElement{
+		Model:  "tts-format",
+		Params: []modelcontract.ParamElement{{Key: "input"}, {Key: "voice"}, {Key: "format"}, {Key: "speed"}},
+	}
+	values := TTSValues(formatModel, TTSRequest{Input: "hi", Voice: "v", Format: "wav"})
+	if values["format"] != "wav" {
+		t.Fatalf("format 应落位到 format 键: %+v", values)
+	}
+	if _, ok := values["response_format"]; ok {
+		t.Fatalf("契约只声明 format 时不应写入 response_format: %+v", values)
+	}
+
+	responseFormatModel := modelcontract.ModelElement{
+		Model:  "tts-response-format",
+		Params: []modelcontract.ParamElement{{Key: "input"}, {Key: "voice"}, {Key: "response_format"}, {Key: "speed"}},
+	}
+	values = TTSValues(responseFormatModel, TTSRequest{Input: "hi", Voice: "v", ResponseFormat: "mp3"})
+	if values["response_format"] != "mp3" {
+		t.Fatalf("format 应落位到 response_format 键: %+v", values)
+	}
+	if _, ok := values["format"]; ok {
+		t.Fatalf("契约只声明 response_format 时不应写入 format: %+v", values)
+	}
+}
+
 func TestImageValuesTranslatesTierToPixels(t *testing.T) {
 	values, err := ImageValues(imageModel(), ImageRequest{Prompt: "p", Size: "1K", AspectRatio: "16:9"})
 	if err != nil {
@@ -108,13 +134,6 @@ func TestVideoValuesProjectsWire(t *testing.T) {
 	}
 	if _, ok := values["image"]; !ok {
 		t.Fatalf("i2v 应写 image: %+v", values)
-	}
-}
-
-func TestTTSValuesWritesBothFormatKeys(t *testing.T) {
-	values := TTSValues(modelcontract.ModelElement{Model: "tts-1"}, TTSRequest{Input: "hi", Format: "mp3"})
-	if values["format"] != "mp3" || values["response_format"] != "mp3" {
-		t.Fatalf("format keys wrong: %+v", values)
 	}
 }
 

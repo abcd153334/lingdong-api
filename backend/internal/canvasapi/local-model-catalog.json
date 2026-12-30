@@ -150,37 +150,6 @@
       "serverRunnable": false
     },
     {
-      "id": "whisperRuntime",
-      "name": "whisper.cpp",
-      "displayName": "离线字幕运行库",
-      "version": "1.8.2",
-      "fileName": "whisper-bin-x64.zip",
-      "size": 3832432,
-      "sha256": "b1514ebc099765e39fa37eb780b92a140a94c86bb0b3b3d98226b38825979732",
-      "sources": [
-        {
-          "id": "ghfast",
-          "label": "GHFast",
-          "url": "https://ghfast.top/https://github.com/ggml-org/whisper.cpp/releases/download/v1.8.2/whisper-bin-x64.zip"
-        },
-        {
-          "id": "ghproxy",
-          "label": "GHProxy",
-          "url": "https://ghproxy.net/https://github.com/ggml-org/whisper.cpp/releases/download/v1.8.2/whisper-bin-x64.zip"
-        },
-        {
-          "id": "github",
-          "label": "GitHub",
-          "url": "https://github.com/ggml-org/whisper.cpp/releases/download/v1.8.2/whisper-bin-x64.zip"
-        }
-      ],
-      "internal": false,
-      "runtime": "",
-      "requires": [],
-      "platform": "win32-x64",
-      "serverRunnable": false
-    },
-    {
       "id": "deepFilterNet",
       "name": "DeepFilterNet3",
       "displayName": "对白降噪",
@@ -367,41 +336,77 @@
       "serverRunnable": false
     },
     {
-      "id": "whisper",
-      "name": "Whisper",
+      "id": "senseVoice",
+      "name": "SenseVoiceSmall",
       "displayName": "离线语音转字幕",
-      "version": "Base Q5_1",
-      "fileName": "ggml-base-q5_1.bin",
-      "size": 59707625,
-      "sha256": "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898",
+      "version": "int8 2024-07-17",
+      "fileName": "sherpa-sense-voice-zh-en-ja-ko-yue.int8.onnx",
+      "size": 239233841,
+      "sha256": "c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51",
       "sources": [
         {
-          "id": "modelScope",
-          "label": "魔搭社区",
-          "url": "https://modelscope.cn/models/cjc1887415157/whisper.cpp/resolve/ac12dbec310c2fd6e67398e808c40d80210ce4d0/ggml-base-q5_1.bin"
+          "id": "hfMirrorNet",
+          "label": "HF-Mirror.net",
+          "url": "https://hf-mirror.net/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/main/model.int8.onnx"
         },
         {
           "id": "hfMirror",
           "label": "HF Mirror",
-          "url": "https://hf-mirror.com/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base-q5_1.bin"
+          "url": "https://hf-mirror.com/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/main/model.int8.onnx"
         },
         {
           "id": "sufy",
           "label": "Sufy CDN",
-          "url": "https://hf-cdn.sufy.com/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base-q5_1.bin"
+          "url": "https://hf-cdn.sufy.com/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/main/model.int8.onnx"
         },
         {
           "id": "huggingface",
           "label": "Hugging Face",
-          "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base-q5_1.bin"
+          "url": "https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/main/model.int8.onnx"
         }
       ],
       "internal": false,
-      "runtime": "whisper",
+      "runtime": "sherpa-offline",
       "requires": [
-        "whisperRuntime"
+        "senseVoiceTokens"
       ],
-      "platform": "",
+      "platform": "win32-x64",
+      "serverRunnable": false
+    },
+    {
+      "id": "senseVoiceTokens",
+      "name": "SenseVoiceSmallTokens",
+      "displayName": "离线语音转字幕 · 词表",
+      "version": "2024-07-17",
+      "fileName": "sherpa-sense-voice-zh-en-ja-ko-yue-tokens.txt",
+      "size": 315894,
+      "sha256": "f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc",
+      "sources": [
+        {
+          "id": "hfMirrorNet",
+          "label": "HF-Mirror.net",
+          "url": "https://hf-mirror.net/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/main/tokens.txt"
+        },
+        {
+          "id": "hfMirror",
+          "label": "HF Mirror",
+          "url": "https://hf-mirror.com/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/main/tokens.txt"
+        },
+        {
+          "id": "sufy",
+          "label": "Sufy CDN",
+          "url": "https://hf-cdn.sufy.com/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/main/tokens.txt"
+        },
+        {
+          "id": "huggingface",
+          "label": "Hugging Face",
+          "url": "https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/main/tokens.txt"
+        }
+      ],
+      "internal": true,
+      "runtime": "",
+      "requires": [],
+      "platform": "win32-x64",
       "serverRunnable": false
     },
     {

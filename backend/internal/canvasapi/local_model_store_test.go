@@ -52,7 +52,7 @@ func TestLocalModelCatalogFiltersPlatform(t *testing.T) {
 	if got := linux["deepFilterNet"].FileName; got != "deep-filter-0.5.6-x86_64-unknown-linux-musl" {
 		t.Fatalf("linux 应取 linux 构建的降噪运行库，得到 %q", got)
 	}
-	for _, id := range []string{"whisperRuntime", "sherpaAsr", "sherpaAsrDecoder", "sherpaAsrJoiner", "sherpaAsrTokens"} {
+	for _, id := range []string{"senseVoice", "senseVoiceTokens", "sherpaAsr", "sherpaAsrDecoder", "sherpaAsrJoiner", "sherpaAsrTokens"} {
 		if _, ok := linux[id]; ok {
 			t.Fatalf("%s 只有 Windows 构建，不应出现在 linux-x64", id)
 		}
@@ -68,17 +68,20 @@ func TestLocalModelCatalogFiltersPlatform(t *testing.T) {
 	if got := windows["deepFilterNet"].FileName; got != "deep-filter-0.5.6-x86_64-pc-windows-msvc.exe" {
 		t.Fatalf("win32 应取 Windows 构建的降噪运行库，得到 %q", got)
 	}
-	if _, ok := windows["whisperRuntime"]; !ok {
-		t.Fatal("whisper 运行库应出现在 win32-x64")
+	if _, ok := windows["senseVoice"]; !ok {
+		t.Fatal("SenseVoice 模型应出现在 win32-x64")
+	}
+	if _, ok := windows["senseVoiceTokens"]; !ok {
+		t.Fatal("SenseVoice 词表应出现在 win32-x64")
 	}
 }
 
 // 三种情况都不可安装：依赖在当前平台缺构建、服务端执行器不调用、目录里没有。
 func TestFindInstallableAsset(t *testing.T) {
 	for _, tc := range []struct{ platform, id, why string }{
-		{"linux-x64", "whisper", "linux 缺运行库"},
+		{"linux-x64", "senseVoice", "只有 Windows 构建"},
 		{"linux-x64", "sherpaAsr", "只有 Windows 构建"},
-		{"win32-x64", "whisper", "服务端执行器不提供离线转写"},
+		{"win32-x64", "senseVoice", "服务端执行器不提供离线转写"},
 		{"win32-x64", "sherpaAsr", "服务端执行器不提供流式语音输入"},
 		{"linux-x64", "xfeat", "服务端执行器没有对齐操作"},
 		{"linux-x64", "depthAnything", "服务端执行器没有深度操作"},
@@ -106,7 +109,7 @@ func TestInstallableLocalModelAssets(t *testing.T) {
 			t.Fatalf("linux 清单应包含服务端可执行资产 %s", id)
 		}
 	}
-	for _, id := range []string{"whisper", "whisperRuntime", "sherpaAsr", "xfeat", "depthAnything", "realEsrgan", "ppOcrV5Rec", "ppOcrV5Det"} {
+	for _, id := range []string{"senseVoice", "senseVoiceTokens", "sherpaAsr", "xfeat", "depthAnything", "realEsrgan", "ppOcrV5Rec", "ppOcrV5Det"} {
 		if linux[id] {
 			t.Fatalf("linux 清单不应包含服务端执行器不调用的 %s", id)
 		}

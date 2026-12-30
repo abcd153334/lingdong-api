@@ -106,6 +106,7 @@ func Register(g *gin.RouterGroup) {
 	// LLM 对话：只走平台云端 relay；事件经 WS `user:{uid}:stream` 增量。
 	g.POST("/projects/:pid/chat", chat)
 	g.POST("/projects/:pid/chat/:requestId/cancel", cancelChat)
+	g.POST("/projects/:pid/editor/transcriptions", editorTranscriptions)
 	g.POST("/projects/:pid/ffmpeg/execute", ffmpegExecute)
 	g.GET("/projects/:pid/ffmpeg/:requestId", ffmpegStatus)
 	g.POST("/projects/:pid/ffmpeg/:requestId/cancel", ffmpegCancel)

@@ -136,11 +136,15 @@ type ChannelScheme = {
 
 /** 云存储渠道 schema 由后端下发（AdminConfigResult.storage_schemes），前端不再维护副本 */
 
-const MODALITY_CARDS: { key: Modality; label: string }[] = [
+type DefaultModelKey = Modality | "imageEdit";
+
+const MODALITY_CARDS: { key: DefaultModelKey; label: string }[] = [
   { key: "chat", label: "文本对话" },
   { key: "image", label: "图像生成" },
+  { key: "imageEdit", label: "图片编辑" },
   { key: "video", label: "视频生成" },
-  { key: "audio", label: "音频" },
+  { key: "audio", label: "语音合成" },
+  { key: "asr", label: "语音识别" },
   // 音乐是与音频并列的第 8 类模态：后端 modality_defaults 里一直有这个键，
   // 前端少了这张卡 → 管理员无法为音乐配默认模型（保存时靠整包回写才没丢数据）。
   { key: "music", label: "音乐生成" },
@@ -303,12 +307,18 @@ export function AdminConfigPage() {
     const items = modelsQuery.data?.items ?? [];
     // 带图标：默认模型是"用户没指定时用的那个"，选错一行就要等线上报错才发现，
     // 而这一屏 5 个下拉里名字常常只差一个后缀（如 -mini / -pro）。
-    const byModality = new Map<Modality, { id: string; label: string; iconUrl: string }[]>();
+    const byModality = new Map<DefaultModelKey, { id: string; label: string; iconUrl: string }[]>();
     for (const m of items) {
       if (!m.enabled) continue;
+      const option = { id: m.id, label: m.display_name || m.id, iconUrl: m.icon_url };
       const list = byModality.get(m.modality) ?? [];
-      list.push({ id: m.id, label: m.display_name || m.id, iconUrl: m.icon_url });
+      list.push(option);
       byModality.set(m.modality, list);
+      if (m.modality === "image" && m.image_edit) {
+        const editList = byModality.get("imageEdit") ?? [];
+        editList.push(option);
+        byModality.set("imageEdit", editList);
+      }
     }
     return byModality;
   }, [modelsQuery.data]);

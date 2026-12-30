@@ -16,17 +16,21 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"lingdong-api/internal/modelcap"
 	"lingdong-api/internal/pkg/taskstate"
 	"lingdong-api/internal/relay"
 )
 
-// AutoDL 适配器：把一个对外模型 ID 映射到 4 个 ComfyUI 工作流（多模态 / 图生 / 文生 / 首尾帧）。
+// AutoDL 适配器：支持两种模型形态。
+//   - 旧四模式（workflow-map）：把一个对外模型 ID 映射到 4 个 ComfyUI 工作流
+//     （多模态 / 图生 / 文生 / 首尾帧），工作流来自渠道配置 channels.adapter_options；
+//   - 单工作流（standalone）：绑定里显式填写的 UpstreamModel 就是 workflow ID
+//     （管理台「工作流 ID」），不读渠道四模式配置，能力约束只来自 model_capabilities.rules。
 //
 // 设计要点（改动前先读）：
-//  1. 上游协议里没有 "model" 概念，**上游模型 = workflow_id**，只能来自渠道配置
-//     （channels.adapter_options）。因此 TaskSubmitRequest.UpstreamModel 一律忽略——
-//     选路会把模型绑定里的 upstream_model 回填进来（空则回落到对外模型名），
-//     拿它当 workflow 用就是把「autodl-video」拼进 URL。
+//  1. 上游协议里没有 "model" 概念，**上游模型 = workflow_id**。旧四模式下
+//     TaskSubmitRequest.UpstreamModel 是空绑定回落的公开模型 ID，必须忽略；
+//     只有 UpstreamModelExplicit=true 且值非空、非旧哨兵 autodl-video 时才是单工作流。
 //  2. 上游画质只有 480p/768p（分竖/横/方），平台计费档是 480p/720p/1080p。
 //     口径：768p 计入平台 720p 档；未映射的档位一律拒绝，**绝不静默降档**
 //     （降档会让冻结的额度与真实产能不符）。
@@ -83,6 +87,18 @@ var autodlDefaultResolution = map[string]string{
 	"1080p": "",     // 上游最高 768p：未映射即不支持（禁止静默降档）
 }
 
+// autodlStandaloneResolution 是单工作流形态的 平台档位 → 上游画质基名。
+// 单工作流不继承旧四模式的 resolution_map（那是渠道级配置），按通用档位直出。
+var autodlStandaloneResolution = map[string]string{
+	"480p":  "480p",
+	"720p":  "768p",
+	"1080p": "1080p",
+}
+
+// autodlLegacyUpstreamModel 是旧四模式的哨兵上游模型名（出厂预设模型绑定使用）。
+// 显式填写该值时仍走旧四模式；单工作流不允许等于该值。
+const autodlLegacyUpstreamModel = "autodl-video"
+
 // autodlWorkflowPattern 限定 workflow_id 的字符集：既挡住拼错的配置，也让 URL 拼接无需转义。
 var autodlWorkflowPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
@@ -98,6 +114,16 @@ var autodlKnownNonAudioWorkflowIDs = map[string]bool{
 }
 
 var errAutoDLNoEndpoint = errors.New("适配器 autodl：不支持该端点（仅提供异步视频任务）")
+
+// ValidAutoDLWorkflowID 校验显式填写的工作流 ID（管理台保存期与运行期共用同一份字符集）。
+func ValidAutoDLWorkflowID(v string) bool {
+	return autodlWorkflowPattern.MatchString(strings.TrimSpace(v))
+}
+
+// AutoDLUpstreamModelIsLegacy 判断 upstream_model 是否是旧四模式哨兵（不是工作流 ID）。
+func AutoDLUpstreamModelIsLegacy(v string) bool {
+	return strings.TrimSpace(v) == autodlLegacyUpstreamModel
+}
 
 func init() {
 	// 注册失败只可能是命名冲突（编码错误），与 openai 适配器保持同样处理。
@@ -263,9 +289,9 @@ type autodlBody struct {
 type autodlRefs struct {
 	images     []string
 	audios     []string
+	videos     []string
 	firstFrame string
 	lastFrame  string
-	hasVideo   bool
 }
 
 // autodlPlan 是一次提交的最终产物。
@@ -316,7 +342,7 @@ func classifyRefs(body *autodlBody) (*autodlRefs, error) {
 		kind, ok := refTypeAlias[typ]
 		if !ok {
 			return nil, &relay.CallerParamError{
-				Msg: fmt.Sprintf("不支持的素材类型「%s」：本模型只接受 image/audio/first_frame/last_frame", r.Type),
+				Msg: fmt.Sprintf("不支持的素材类型「%s」：本模型只接受 image/audio/video/first_frame/last_frame", r.Type),
 			}
 		}
 		switch kind {
@@ -334,7 +360,7 @@ func classifyRefs(body *autodlBody) (*autodlRefs, error) {
 			if video == "" {
 				return nil, &relay.CallerParamError{Msg: fmt.Sprintf("第 %d 个视频素材缺少 video_url", i+1)}
 			}
-			out.hasVideo = true
+			out.videos = append(out.videos, video)
 		case "first_frame":
 			if image == "" {
 				return nil, &relay.CallerParamError{Msg: "首帧素材缺少 image_url"}
@@ -395,7 +421,7 @@ func planAutoDLRequest(opts *autodlOptions, body *autodlBody) (*autodlPlan, erro
 	if err != nil {
 		return nil, err
 	}
-	if refs.hasVideo {
+	if len(refs.videos) > 0 {
 		return nil, &relay.CallerParamError{Msg: "本模型不支持视频参考素材（只支持图片/音频/首尾帧）"}
 	}
 
@@ -424,7 +450,7 @@ func planAutoDLRequest(opts *autodlOptions, body *autodlBody) (*autodlPlan, erro
 			Msg: fmt.Sprintf("本模型不支持 %s 档（最高支持 720p）", tier),
 		}
 	}
-	orient, err := orientationOf(body)
+	orient, err := orientationOf(body, "landscape")
 	if err != nil {
 		return nil, err
 	}
@@ -516,12 +542,264 @@ func planAutoDLRequest(opts *autodlOptions, body *autodlBody) (*autodlPlan, erro
 	// 请求体里的任何一个键都可能是该 workflow 的参数名（模型名、步数、guidance…），
 	// 也就是说调用方可以靠 metadata 直接改上游的产出与成本，而平台对此毫无感知。
 	// 文档给定的输入字段只有 seed/prompt/duration/resolution/ref_image_*/ref_audio_*/
-	// first_frame/last_frame，其中除 seed 外全部由适配器自己写（见 autodlReservedKeys）。
+	// first_frame/last_frame，其中除 seed 外全部由适配器自己写（闸门见 autodlMetadataAllow）。
 	if err := autodlCheckMetadata(body.Metadata); err != nil {
 		return nil, err
 	}
 
 	return &autodlPlan{mode: mode, workflow: opts.workflows[mode], body: out}, nil
+}
+
+// ---------------------------------------------------------------- 单工作流（standalone）
+
+// autodlStandaloneWorkflow 判定本次提交是否走单工作流路径。
+//
+// 只有「绑定里显式填写了上游模型名」才算单工作流：空绑定回落的公开模型 ID、
+// 旧哨兵 autodl-video 都保持旧四模式（行为零变更）。
+func autodlStandaloneWorkflow(req *relay.TaskSubmitRequest) (string, bool, error) {
+	if req == nil || !req.UpstreamModelExplicit {
+		return "", false, nil
+	}
+	wf := strings.TrimSpace(req.UpstreamModel)
+	if wf == "" || wf == autodlLegacyUpstreamModel {
+		return "", false, nil
+	}
+	if !autodlWorkflowPattern.MatchString(wf) {
+		return "", false, autodlCfgErr("upstream_model", "工作流 ID 只能是 1-64 位字母/数字/下划线/连字符")
+	}
+	return wf, true, nil
+}
+
+// planAutoDLStandalone 组装单工作流请求体。
+//
+// 能力约束只来自 model_capabilities.rules（缺失则跳过，只做结构校验）；
+// 不读取渠道四模式配置，也不写死数量/时长/分辨率表。
+func planAutoDLStandalone(workflow string, body *autodlBody, req *relay.TaskSubmitRequest) (*autodlPlan, error) {
+	refs, err := classifyRefs(body)
+	if err != nil {
+		return nil, err
+	}
+	prompt := body.Prompt
+	if strings.TrimSpace(prompt) != "" {
+		if n := utf8.RuneCountInString(prompt); n > autodlMaxPromptRunes {
+			return nil, &relay.CallerParamError{Msg: fmt.Sprintf("prompt 过长（%d 字，上限 %d 字）", n, autodlMaxPromptRunes)}
+		}
+	}
+
+	// 时长以平台归一值为准：OmitDuration/AutoDuration 时不下发任何时长字段，
+	// 避免把 validateVideoModality 填的计费预算秒数当成真实时长发给上游。
+	hasDuration := !req.OmitDuration && !req.AutoDuration && req.Seconds > 0
+	var durationSecs int64
+	if hasDuration {
+		durationSecs = req.Seconds
+	}
+
+	tier := tierOf(body.Resolution, body.Size)
+	aspect := strings.TrimSpace(body.Aspect)
+	// adaptive 表示跟随首个素材画幅：不按固定画幅校验，也不参与朝向推导（走缺省朝向）。
+	if strings.EqualFold(aspect, "adaptive") {
+		aspect = ""
+		body.Aspect = ""
+	}
+
+	rules := relay.LoadModelRules(req.ModelID)
+	if err := autodlCheckStandaloneRules(rules, refs, tier, aspect, durationSecs, hasDuration); err != nil {
+		return nil, err
+	}
+
+	resolution := ""
+	if tier != "" {
+		base, ok := autodlStandaloneResolution[tier]
+		if !ok {
+			return nil, &relay.CallerParamError{
+				Msg: fmt.Sprintf("不支持的分辨率「%s」：请传 480p / 720p / 1080p", firstNonEmptyStr(body.Resolution, body.Size)),
+			}
+		}
+		orient, err := orientationOf(body, "portrait")
+		if err != nil {
+			return nil, err
+		}
+		resolution = base + autodlOrientationSuffix(orient)
+	}
+
+	out := map[string]any{}
+	if strings.TrimSpace(prompt) != "" {
+		out["prompt"] = prompt
+	}
+	if hasDuration {
+		out["duration"] = durationSecs
+	}
+	if resolution != "" {
+		out["resolution"] = resolution
+	}
+	if refs.firstFrame != "" || refs.lastFrame != "" {
+		out["first_frame"] = refs.firstFrame
+		out["last_frame"] = refs.lastFrame
+	} else {
+		for i, u := range refs.images {
+			out["ref_image_"+strconv.Itoa(i)] = u
+		}
+		for i, u := range refs.audios {
+			out["ref_audio_"+strconv.Itoa(i)] = u
+		}
+		for i, u := range refs.videos {
+			out["ref_video_"+strconv.Itoa(i)] = u
+		}
+	}
+	if seed, ok, err := autodlSeed(body.Seed, body.Metadata); err != nil {
+		return nil, err
+	} else if ok {
+		out["seed"] = seed
+	}
+	if err := autodlCheckMetadata(body.Metadata); err != nil {
+		return nil, err
+	}
+	return &autodlPlan{workflow: workflow, body: out}, nil
+}
+
+// autodlCheckStandaloneRules 按 model_capabilities.rules 校验单工作流请求。
+// 规则缺失（无视频规则且无参考素材规则）时跳过全部能力校验。
+func autodlCheckStandaloneRules(rules modelcap.Rules, refs *autodlRefs, tier, aspect string, durationSecs int64, hasDuration bool) error {
+	// adaptive 跟随首个素材画幅，不按固定画幅校验。
+	if strings.EqualFold(strings.TrimSpace(aspect), "adaptive") {
+		aspect = ""
+	}
+	// 结构校验与规则无关，规则缺失也要做（否则首尾帧残缺/混装素材会被静默丢弃）。
+	hasFrames := refs.firstFrame != "" || refs.lastFrame != ""
+	if hasFrames {
+		if rules.Video != nil && !rules.Video.FirstLastFrame {
+			return &relay.CallerParamError{Msg: "该模型不支持首尾帧（first_frame / last_frame）"}
+		}
+		if refs.firstFrame == "" || refs.lastFrame == "" {
+			return &relay.CallerParamError{Msg: "首尾帧模式必须同时提供 first_frame 与 last_frame"}
+		}
+		if len(refs.images) > 0 {
+			return &relay.CallerParamError{Msg: "首尾帧模式不能再附加参考图"}
+		}
+		if len(refs.audios) > 0 || len(refs.videos) > 0 {
+			if rules.Video != nil && rules.Video.ReferencePolicy != nil && rules.Video.ReferencePolicy.FirstLastFrame != nil {
+				ex := rules.Video.ReferencePolicy.FirstLastFrame
+				if ex.ExcludesReferenceAudios && len(refs.audios) > 0 {
+					return &relay.CallerParamError{Msg: "首尾帧模式不支持音频参考"}
+				}
+				if ex.ExcludesReferenceVideos && len(refs.videos) > 0 {
+					return &relay.CallerParamError{Msg: "首尾帧模式不支持视频参考"}
+				}
+			}
+			return &relay.CallerParamError{Msg: "首尾帧模式不能同时附加音频/视频参考"}
+		}
+	}
+
+	// 规则缺失（自定义模型未配置能力）跳过能力校验，只保留结构校验。
+	if rules.Video == nil && rules.ReferenceImages == nil && rules.ReferenceAudios == nil && rules.ReferenceVideos == nil {
+		return nil
+	}
+	// 首尾帧模式不使用 reference_images 槽位，参考图的数量/必填约束不适用于该模式。
+	if r := rules.ReferenceImages; r != nil && !hasFrames {
+		n := int64(len(refs.images))
+		if r.Max > 0 && n > r.Max {
+			return &relay.CallerParamError{Msg: fmt.Sprintf("参考图过多（%d 张，上限 %d 张）", n, r.Max)}
+		}
+		if r.Min != nil && n < *r.Min {
+			return &relay.CallerParamError{Msg: fmt.Sprintf("参考图不足（%d 张，至少 %d 张）", n, *r.Min)}
+		}
+		if r.Required != nil && *r.Required && n == 0 {
+			return &relay.CallerParamError{Msg: "该模型至少需要 1 张参考图"}
+		}
+	}
+	if r := rules.ReferenceAudios; r != nil && r.Max > 0 && int64(len(refs.audios)) > r.Max {
+		return &relay.CallerParamError{Msg: fmt.Sprintf("参考音频过多（%d 个，上限 %d 个）", len(refs.audios), r.Max)}
+	}
+	if r := rules.ReferenceVideos; r != nil && r.Max > 0 && int64(len(refs.videos)) > r.Max {
+		return &relay.CallerParamError{Msg: fmt.Sprintf("参考视频过多（%d 个，上限 %d 个）", len(refs.videos), r.Max)}
+	}
+	if rules.Video != nil && rules.Video.ReferencePolicy != nil {
+		p := rules.Video.ReferencePolicy
+		if p.ReferenceAudios != nil && p.ReferenceAudios.RequiresImages && len(refs.audios) > 0 && len(refs.images) == 0 {
+			return &relay.CallerParamError{Msg: "参考音频必须与参考图同时提供"}
+		}
+		if p.ReferenceVideos != nil && p.ReferenceVideos.RequiresImages && len(refs.videos) > 0 && len(refs.images) == 0 {
+			return &relay.CallerParamError{Msg: "参考视频必须与参考图同时提供"}
+		}
+	}
+	if rules.Video != nil && rules.Video.TextToVideo != nil && !*rules.Video.TextToVideo {
+		if len(refs.images) == 0 && len(refs.audios) == 0 && len(refs.videos) == 0 && !hasFrames {
+			return &relay.CallerParamError{Msg: "该模型不支持纯文字生成视频，请提供参考素材"}
+		}
+	}
+	if rules.Video != nil {
+		if tier != "" {
+			if allowed := modelcap.Values(rules.Video.Resolutions); len(allowed) > 0 && !autodlContainsFold(allowed, tier) {
+				return &relay.CallerParamError{Msg: fmt.Sprintf("该模型不支持 %s 分辨率（可选：%s）", tier, strings.Join(allowed, " / "))}
+			}
+		}
+		if aspect != "" {
+			if allowed := modelcap.Values(rules.Video.Aspects); len(allowed) > 0 && !autodlContainsFold(allowed, aspect) {
+				return &relay.CallerParamError{Msg: fmt.Sprintf("该模型不支持画幅 %s（可选：%s）", aspect, strings.Join(allowed, " / "))}
+			}
+		}
+		if hasDuration && len(rules.Video.DurationGroups) > 0 {
+			if err := autodlCheckDurationGroups(rules.Video.DurationGroups, durationSecs, tier, aspect); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// autodlCheckDurationGroups 按时长组校验：时长必须属于某一组，且该组声明的分辨率/画幅与请求匹配
+// （未声明维度不约束）。不得只取所有组的并集。
+func autodlCheckDurationGroups(groups []modelcap.DurationGroup, secs int64, tier, aspect string) error {
+	allowed := make([]int64, 0)
+	seen := map[int64]bool{}
+	matchedDuration := false
+	for _, g := range groups {
+		for _, d := range g.Durations {
+			if !seen[d] {
+				seen[d] = true
+				allowed = append(allowed, d)
+			}
+		}
+		if !autodlContainsInt64(g.Durations, secs) {
+			continue
+		}
+		matchedDuration = true
+		if tier != "" && len(g.Resolutions) > 0 && !autodlContainsFold(g.Resolutions, tier) {
+			continue
+		}
+		if aspect != "" && len(g.Aspects) > 0 && !autodlContainsFold(g.Aspects, aspect) {
+			continue
+		}
+		return nil
+	}
+	if !matchedDuration {
+		sort.Slice(allowed, func(i, j int) bool { return allowed[i] < allowed[j] })
+		parts := make([]string, len(allowed))
+		for i, d := range allowed {
+			parts[i] = strconv.FormatInt(d, 10)
+		}
+		return &relay.CallerParamError{Msg: fmt.Sprintf("时长 %d 秒不被该模型支持（可选：%s 秒）", secs, strings.Join(parts, " / "))}
+	}
+	return &relay.CallerParamError{Msg: fmt.Sprintf("时长 %d 秒与当前分辨率/画幅组合不被该模型支持", secs)}
+}
+
+func autodlContainsFold(list []string, val string) bool {
+	v := strings.TrimSpace(val)
+	for _, item := range list {
+		if strings.EqualFold(strings.TrimSpace(item), v) {
+			return true
+		}
+	}
+	return false
+}
+
+func autodlContainsInt64(list []int64, val int64) bool {
+	for _, item := range list {
+		if item == val {
+			return true
+		}
+	}
+	return false
 }
 
 // autodlMetadataAllow 是 metadata 允许出现的全部键。
@@ -560,24 +838,6 @@ func autodlCheckMetadata(md map[string]any) error {
 	return &relay.CallerParamError{Msg: fmt.Sprintf(
 		"metadata 只支持 seed / orientation（不支持 %s）；其余参数请用标准字段（prompt / seconds / resolution / input_reference）",
 		strings.Join(bad, " / "))}
-}
-
-// autodlReservedKeys 是「由适配器自己写、绝不允许 metadata 注入」的键。
-//
-// 不加这道闸，metadata.first_frame 就能塞一个没做过 SSRF 校验、也没计入素材费的链接，
-// 等于绕开平台的素材管控。
-var autodlReservedKeys = map[string]bool{
-	"model": true, "prompt": true, "duration": true, "seconds": true,
-	"resolution": true, "size": true, "seed": true, "metadata": true,
-	"input_reference": true, "first_frame": true, "last_frame": true,
-	"aspect_ratio": true, "orientation": true,
-}
-
-func autodlReservedKey(k string) bool {
-	if autodlReservedKeys[k] {
-		return true
-	}
-	return strings.HasPrefix(k, "ref_image_") || strings.HasPrefix(k, "ref_audio_")
 }
 
 // autodlSeconds 解析并校验时长（1–15 整数；越界即拒，绝不 clamp）。
@@ -704,9 +964,10 @@ func whOf(s string) (int, int, bool) {
 
 // orientationOf 判定画幅朝向。
 //
-// 优先级：显式宽高 > metadata.orientation > aspect_ratio > 默认竖。
+// 优先级：显式宽高 > metadata.orientation > aspect_ratio > fallback（调用方给的缺省朝向）。
 // 显式数字排在最前：`720x1280` 比一个手填的 orientation 更具体，让它生效才不会自相矛盾。
-func orientationOf(body *autodlBody) (string, error) {
+// 缺省朝向按路径不同：旧四模式为 landscape（对外文档承诺 16:9），单工作流为 portrait。
+func orientationOf(body *autodlBody, fallback string) (string, error) {
 	if w, h, ok := whOf(body.Resolution); ok {
 		return orientationByWH(w, h), nil
 	}
@@ -733,11 +994,10 @@ func orientationOf(body *autodlBody) (string, error) {
 			aspect = fmt.Sprint(v)
 		}
 	}
-	// 缺省横向：文档对外承诺「不传 aspect_ratio 就是 16:9」，而这里原来默认 portrait，
-	// 于是同一个请求体在秘塔上出横屏、在 AutoDL 上出竖屏（真机 D1 实测 480x864）。
-	// 两通道的缺省必须一致，否则「文档说 16:9」在 flash 上是假的。
+	// 缺省朝向由调用方给：旧四模式缺省横向（文档对外承诺「不传 aspect_ratio 就是 16:9」，
+	// 与秘塔等通道一致）；单工作流缺省竖向。
 	if strings.TrimSpace(aspect) == "" {
-		return "landscape", nil
+		return fallback, nil
 	}
 	i := strings.Index(aspect, ":")
 	if i <= 0 || i >= len(aspect)-1 {
@@ -835,13 +1095,21 @@ func (AutoDL) SubmitTask(ctx context.Context, cfg *relay.ChannelConfig, req *rel
 	if cfg == nil {
 		return "", &relay.ConfigError{Field: "channel", Msg: "渠道配置为空"}
 	}
-	// 配置错必须在发请求前返回：静默用默认 workflow 会让「改了配置却没生效」无从察觉。
-	if cfg.OptionsErr != nil {
-		return "", cfg.OptionsErr
-	}
-	opts, err := parseAutoDLOptions(cfg.Options)
+	// 单工作流在旧 options 校验之前判定：它不依赖渠道四模式配置（OptionsErr/parseAutoDLOptions）。
+	workflow, standalone, err := autodlStandaloneWorkflow(req)
 	if err != nil {
 		return "", err
+	}
+	var opts *autodlOptions
+	if !standalone {
+		// 配置错必须在发请求前返回：静默用默认 workflow 会让「改了配置却没生效」无从察觉。
+		if cfg.OptionsErr != nil {
+			return "", cfg.OptionsErr
+		}
+		opts, err = parseAutoDLOptions(cfg.Options)
+		if err != nil {
+			return "", err
+		}
 	}
 	token := strings.TrimSpace(cfg.APIKey)
 	if token == "" {
@@ -867,8 +1135,12 @@ func (AutoDL) SubmitTask(ctx context.Context, cfg *relay.ChannelConfig, req *rel
 	if err := autodlRejectUnknownKeys(req.Body); err != nil {
 		return "", err
 	}
-	// req.UpstreamModel 故意不用：它是模型绑定里的别名，本适配器的"上游模型"是 workflow_id。
-	plan, err := planAutoDLRequest(opts, &body)
+	var plan *autodlPlan
+	if standalone {
+		plan, err = planAutoDLStandalone(workflow, &body, req)
+	} else {
+		plan, err = planAutoDLRequest(opts, &body)
+	}
 	if err != nil {
 		return "", err
 	}

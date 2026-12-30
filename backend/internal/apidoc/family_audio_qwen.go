@@ -70,11 +70,12 @@ var docsAudioQwen = []FamilyEndpoint{
 					withLim("max", 2, "0.5 ~ 2"),
 				plat("pitch", TypeNumber, ReqOptional, "1", "音高倍率。").
 					withLim("min", 0.5, "0.5 ~ 2").
-					withLim("max", 2, "0.5 ~ 2"),
+					withLim("max", 2, "0.5 ~ 2").
+					withNote("千问会同时改变时长（实测时长≈基准/pitch²，0.5 约为 4 倍慢放），建议保持 1。"),
 				plat("volume", TypeNumber, ReqOptional, "50", "音量。").
 					withLim("min", 0, "0 ~ 100").
 					withLim("max", 100, "0 ~ 100"),
-				plat("sample_rate", TypeInteger, ReqOptional, "22050", "输出采样率（Hz）。").
+				plat("sample_rate", TypeInteger, ReqOptional, "模型默认（千问 24000）", "输出采样率（Hz）。").
 					withNote("可选 8000 / 12000 / 16000 / 22050 / 24000 / 44100 / 48000；opus 仅支持 8000 / 12000 / 16000 / 24000 / 48000。"),
 				plat("instruction", TypeString, ReqOptional, "—", "用一句自然语言描述想要的语气、情绪或角色，如「温柔的女声，语速稍慢」。").
 					withNote("最多 500 字。"),

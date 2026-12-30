@@ -16,6 +16,7 @@ import (
 	"lingdong-api/internal/gateway"
 	"lingdong-api/internal/middleware"
 	"lingdong-api/internal/model"
+	"lingdong-api/internal/modelcap"
 	"lingdong-api/internal/pkg/errs"
 	"lingdong-api/internal/pkg/logger"
 	"lingdong-api/internal/pkg/netguard"
@@ -36,6 +37,21 @@ const relayPreloadedBodyKey = "relay_preloaded_body"
 // 避免 64MiB 对话请求被二次 ReadAll 拷贝；仍按端点上限校验长度。
 func SetPreloadedBody(c *gin.Context, body []byte) {
 	c.Set(relayPreloadedBodyKey, body)
+}
+
+// applyASRRuleMaxSeconds 用 ASR 能力规则覆盖计费快照的时长上限。
+//
+// rules.asr.maxAudioSeconds > 0 时它是模型上限的唯一真相；规则未声明/0 时保留
+// spec.max_seconds 作为计费最坏上限（与字段帮助口径一致）。
+func applyASRRuleMaxSeconds(snap *billing.Snapshot, rules modelcap.Rules) {
+	if snap == nil || rules.ASR == nil || rules.ASR.MaxAudioSeconds <= 0 {
+		return
+	}
+	if snap.SpecPrice.Kind != billing.SpecKindPerSecond {
+		return
+	}
+	max := rules.ASR.MaxAudioSeconds
+	snap.SpecPrice.MaxSeconds = &max
 }
 
 // relayBodyLimitFor 是 relay 读体的唯一上限选择：对话补全与执行节点网关同用 MaxChatBodyBytes。
@@ -263,8 +279,9 @@ func relayRequestFlow(c *gin.Context, kind endpointKind, codec ingressCodec, noB
 	}
 	// 音频能力预检：按 model_capabilities.rules 在冻结前拦截参数错误与超限，
 	// 既保证错误码可分流，也避免把必然失败的请求发到上游消耗密钥限流配额。
+	var audioRules modelcap.Rules
 	if kind == kindAudioSpeech || kind == kindAudioTranscriptions || kind == kindAudioTranslations {
-		audioRules := loadAudioRules(head.Model)
+		audioRules = loadModelRules(head.Model)
 		if kind == kindAudioSpeech && audioIn != nil {
 			if def, bad := validateTTSSpeechRequest(audioRules, audioIn.fields); bad {
 				gateway.FailDef(c, def)
@@ -297,6 +314,11 @@ func relayRequestFlow(c *gin.Context, kind endpointKind, codec ingressCodec, noB
 
 	group := effectiveGroup(k, u)
 	snap := buildSnapshot(item, groupDiscount(cat, group))
+	// ASR 时长上限唯一来源是 rules.asr.maxAudioSeconds：规则 >0 时覆盖计费快照，
+	// 保证冻结/结算/ChargeCeiling 与模型能力配置一致（规则未声明时保留 spec 兜底）。
+	if kind == kindAudioTranscriptions || kind == kindAudioTranslations {
+		applyASRRuleMaxSeconds(&snap, audioRules)
+	}
 	promptEst, completionEst := estimateTokens(head, kind, item.MaxOutputTokens)
 	// 图片尺寸解析 + 档位归一（唯一入口，见 image_size.go）。
 	//

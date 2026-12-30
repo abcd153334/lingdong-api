@@ -175,7 +175,7 @@ func parseQwenVoiceResponse(raw []byte, isDesign bool) (*relay.VoiceResult, erro
 			res.PreviewAudio = data
 			ct := audioContentType(previewFormat)
 			if previewFormat == "" {
-				ct = "audio/wav"
+				ct = sniffAudioContentType(data)
 			}
 			res.PreviewContentType = ct
 		}
@@ -191,4 +191,23 @@ func parseQwenVoiceResponse(raw []byte, isDesign bool) (*relay.VoiceResult, erro
 		res.ErrorCode = "voice_create_failed"
 	}
 	return res, nil
+}
+
+// sniffAudioContentType 按字节魔数识别音频 MIME；上游未回传格式时避免臆造 audio/wav。
+func sniffAudioContentType(data []byte) string {
+	switch {
+	case len(data) >= 12 && string(data[0:4]) == "RIFF" && string(data[8:12]) == "WAVE":
+		return "audio/wav"
+	case len(data) >= 3 && string(data[0:3]) == "ID3":
+		return "audio/mpeg"
+	case len(data) >= 2 && data[0] == 0xFF && data[1]&0xE0 == 0xE0:
+		return "audio/mpeg"
+	case len(data) >= 4 && string(data[0:4]) == "OggS":
+		return "audio/ogg"
+	case len(data) >= 4 && string(data[0:4]) == "fLaC":
+		return "audio/flac"
+	case len(data) >= 8 && string(data[4:8]) == "ftyp":
+		return "audio/mp4"
+	}
+	return ""
 }

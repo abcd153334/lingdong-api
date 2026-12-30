@@ -200,10 +200,14 @@ func CreateClone(ctx context.Context, in CreateCloneInput) (*View, error) {
 			return nil, errs.AudioTooLarge
 		}
 		audioFormat = strings.ToLower(strings.TrimPrefix(path.Ext(in.AudioFilename), "."))
-		if audioFormat != "" {
-			if formats := optionValues(clone.AudioFormats); len(formats) > 0 && !containsString(formats, audioFormat) {
-				return nil, errs.AudioFormatUnsupported
+		if audioFormat == "" {
+			audioFormat = sniffAudioFormat(in.AudioBytes)
+			if audioFormat == "" {
+				return nil, errs.InvalidParam.WithMessage("无法判断参考音频格式，请使用 wav/mp3/m4a 文件")
 			}
+		}
+		if formats := optionValues(clone.AudioFormats); len(formats) > 0 && !containsString(formats, audioFormat) {
+			return nil, errs.AudioFormatUnsupported
 		}
 	} else {
 		u, perr := url.Parse(audioURL)
@@ -315,6 +319,22 @@ func defaultVoiceName(kind, id string) string {
 		return "设计音色-" + short
 	}
 	return "复刻音色-" + short
+}
+
+// sniffAudioFormat 按字节魔数识别复刻参考音频格式（仅支持 wav/mp3/m4a）；
+// 文件名缺扩展名时用它避免拼出 application/octet-stream 的 Data URI。
+func sniffAudioFormat(data []byte) string {
+	switch {
+	case len(data) >= 12 && string(data[0:4]) == "RIFF" && string(data[8:12]) == "WAVE":
+		return "wav"
+	case len(data) >= 3 && string(data[0:3]) == "ID3":
+		return "mp3"
+	case len(data) >= 2 && data[0] == 0xFF && data[1]&0xE0 == 0xE0:
+		return "mp3"
+	case len(data) >= 8 && string(data[4:8]) == "ftyp":
+		return "m4a"
+	}
+	return ""
 }
 
 func itoa(n int) string {

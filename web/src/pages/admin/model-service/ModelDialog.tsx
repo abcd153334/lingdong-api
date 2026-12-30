@@ -17,6 +17,13 @@ import {
 } from "@/lib/api";
 import { toastApiError } from "@/lib/apiToast";
 import { MODALITY_LABELS } from "@/lib/format";
+import {
+  autodlLegacyUpstreamHint,
+  autodlUpstreamError,
+  autodlUpstreamLabel,
+  autodlUpstreamPlaceholder,
+  autodlUpstreamTip,
+} from "@/lib/autodlBinding";
 import { currentSymbol, microOf, microToInput } from "@/lib/money";
 import { MAX_IMAGE_N } from "@/lib/quantity";
 import { FALLBACK_IMAGE_TIERS, FALLBACK_VIDEO_TIERS } from "@/lib/specTiers";
@@ -75,7 +82,7 @@ export function ModelDialog({
   /** null = 新建 */
   model: AdminModelItem | null;
   /** 当前选中的渠道（新建时自动绑它；编辑时只用于文案） */
-  channel: { id: number; name: string } | null;
+  channel: { id: number; name: string; adapter_id?: string } | null;
   vendors: VendorItem[];
   /** 营销标签色板（随模型列表一起下发） */
   tagPalette: TagColorOption[];
@@ -341,6 +348,11 @@ export function ModelDialog({
       //
       // 权重不兜底：`Number(x) || 1` 会把 0 / 空输入静默改成 1 —— 运营填 0 想"不分流"，
       // 保存出来却是 1，而且提示里什么都没有。与 `BindDialog` 同一口径：≥ 1 的整数。
+      const upstreamErr = autodlUpstreamError(channel.adapter_id, binding.upstream);
+      if (upstreamErr) {
+        toast.error(upstreamErr);
+        return;
+      }
       const weight = Number(binding.weight.trim());
       if (!Number.isInteger(weight) || weight < 1) {
         toast.error("权重需为 ≥ 1 的整数");
@@ -1063,15 +1075,20 @@ export function ModelDialog({
             <div className="blk-title">在「{channel.name}」上创建并绑定</div>
             <div className="form-grid">
               <Field
-                label="上游模型名"
+                label={autodlUpstreamLabel(channel.adapter_id)}
                 htmlFor="mf-upstream"
-                tip="留空 = 与本模型同名；上游叫法不同才需要填"
+                tip={autodlUpstreamTip(channel.adapter_id, "留空 = 与本模型同名；上游叫法不同才需要填")}
+                hint={
+                  autodlUpstreamError(channel.adapter_id, binding.upstream) ||
+                  autodlLegacyUpstreamHint(channel.adapter_id, binding.upstream)
+                }
+                hintWarn={!!autodlUpstreamError(channel.adapter_id, binding.upstream)}
               >
                 <input
                   id="mf-upstream"
                   type="text"
                   className="mono"
-                  placeholder={form.id || "与模型 ID 相同"}
+                  placeholder={autodlUpstreamPlaceholder(channel.adapter_id, form.id || "与模型 ID 相同")}
                   value={binding.upstream}
                   onChange={(e) => setBinding((b) => ({ ...b, upstream: e.target.value }))}
                 />

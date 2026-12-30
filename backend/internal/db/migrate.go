@@ -478,6 +478,11 @@ func RunMigrations(gdb *gorm.DB) error {
 	if _, err := MigrateBindingAdapter(gdb); err != nil {
 		return err
 	}
+	// M78：清空 AutoDL 绑定上的旧别名（旧适配器从未读取该字段，清空后行为等价）。
+	// 必须在业务启动前完成：否则旧别名会被单工作流当成 ComfyUI workflow ID 拼进请求路径。
+	if _, err := MigrateAutoDLBindingClear(gdb); err != nil {
+		return err
+	}
 	// 用户数据总量配额：缺键时写入默认值（幂等，已存在不覆盖）。
 	// 必须在 LoadSystemConfig 之前 —— 配额是写路径的 fail-closed 闸门。
 	if _, err := MigrateUserDataConfig(gdb); err != nil {

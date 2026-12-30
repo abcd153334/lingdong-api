@@ -6,6 +6,7 @@ import (
 	"mime/multipart"
 	"testing"
 
+	"lingdong-api/internal/model"
 	"lingdong-api/internal/modelcap"
 	"lingdong-api/internal/pkg/errs"
 	"lingdong-api/internal/service/billing"
@@ -181,5 +182,58 @@ func TestValidateASRRequest(t *testing.T) {
 		if !bad || def.Code != c.code {
 			t.Fatalf("%s：应返回 %s，实际 bad=%v code=%q", c.name, c.code, bad, def.Code)
 		}
+	}
+}
+
+// TestValidateASRVBRMP3 锁死 VBR MP3 按 Xing 帧数判定时长，不再被首帧低码率误拒。
+func TestValidateASRVBRMP3(t *testing.T) {
+	rules := testASRRules()
+	rules.ASR.MaxFileBytes = 10 << 20
+	rules.ASR.MaxAudioSeconds = 300
+
+	// frames=10000 @48kHz → 10000×1152/48000=240s，应通过。
+	vbr := buildXingMP3(106, false, "Xing", 10000)
+	body, ct := buildASRForm(t, map[string]string{"model": "m", "response_format": "json"}, vbr, "vbr.mp3")
+	head := relayHead{}
+	if def, bad := validateASRRequest(rules, body, ct, &head); bad {
+		t.Fatalf("4 分钟 VBR MP3 被误拒：%+v", def)
+	}
+	if head.AudioSeconds != 240 {
+		t.Fatalf("应探测出 240 秒，实际 %d", head.AudioSeconds)
+	}
+	if u := specUsageOf(kindAudioTranscriptions, head, billing.ImageSize{}, 0, imageCaps{}); u.AudioDurationSecs != 240 {
+		t.Fatalf("冻结估算应为 240 秒，实际 %d", u.AudioDurationSecs)
+	}
+
+	// frames=15000 → 360s，超过 300s 必须拒绝。
+	long := buildXingMP3(106, false, "Xing", 15000)
+	bodyLong, ctLong := buildASRForm(t, map[string]string{"model": "m", "response_format": "json"}, long, "long.mp3")
+	if def, bad := validateASRRequest(rules, bodyLong, ctLong, &relayHead{}); !bad || def.Code != errs.CodeAudioTooLarge {
+		t.Fatalf("6 分钟 VBR MP3 应返回 %s，实际 bad=%v code=%q", errs.CodeAudioTooLarge, bad, def.Code)
+	}
+}
+
+// TestApplyASRRuleMaxSeconds 锁死 ASR 计费上限以 rules.asr.maxAudioSeconds 为唯一来源。
+func TestApplyASRRuleMaxSeconds(t *testing.T) {
+	specMax := int64(300)
+	snap := billing.Snapshot{SpecPrice: model.SpecPrices{Kind: billing.SpecKindPerSecond, MaxSeconds: &specMax}}
+	applyASRRuleMaxSeconds(&snap, modelcap.Rules{ASR: &modelcap.AsrRules{MaxAudioSeconds: 600}})
+	if snap.SpecPrice.MaxSeconds == nil || *snap.SpecPrice.MaxSeconds != 600 {
+		t.Fatalf("规则 600 应覆盖快照上限为 600，实际 %v", snap.SpecPrice.MaxSeconds)
+	}
+	if specMax != 300 {
+		t.Fatalf("不得修改原价目指针，实际 %d", specMax)
+	}
+
+	zero := billing.Snapshot{SpecPrice: model.SpecPrices{Kind: billing.SpecKindPerSecond, MaxSeconds: &specMax}}
+	applyASRRuleMaxSeconds(&zero, modelcap.Rules{ASR: &modelcap.AsrRules{}})
+	if zero.SpecPrice.MaxSeconds == nil || *zero.SpecPrice.MaxSeconds != 300 {
+		t.Fatalf("规则未声明时应保留 spec 上限 300，实际 %v", zero.SpecPrice.MaxSeconds)
+	}
+
+	perTask := billing.Snapshot{SpecPrice: model.SpecPrices{Kind: billing.SpecKindPerTask, MaxSeconds: &specMax}}
+	applyASRRuleMaxSeconds(&perTask, modelcap.Rules{ASR: &modelcap.AsrRules{MaxAudioSeconds: 600}})
+	if perTask.SpecPrice.MaxSeconds == nil || *perTask.SpecPrice.MaxSeconds != 300 {
+		t.Fatalf("非 per_second 不应被覆盖，实际 %v", perTask.SpecPrice.MaxSeconds)
 	}
 }

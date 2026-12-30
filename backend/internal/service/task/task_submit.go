@@ -224,7 +224,7 @@ func Submit(ctx context.Context, in SubmitInput) (*model.Task, error) {
 		}
 		allowsAuto := billing.AllowsAutoDuration(snap.SpecPrice)
 		submitReq := &relay.TaskSubmitRequest{
-			UpstreamModel: cand.UpstreamModel, ModelID: in.Req.Model,
+			UpstreamModel: cand.UpstreamModel, UpstreamModelExplicit: cand.UpstreamModelExplicit, ModelID: in.Req.Model,
 			Body: maskBody, Kind: in.Req.Params.Kind,
 			MaskURL: in.Req.MaskURL, MaskField: modelcap.NormalizeImageMaskField(explicitMaskField),
 			// 时长由平台显式告知适配器（不让它从 body 猜：body 里可能同时有
