@@ -228,7 +228,8 @@ export function chargeConclusion(d: PortalCallDetail): string {
       return `按字符计费 · ${formatNum(d.audio_chars!)} 字符${unit > 0 ? ` × ${formatMoney(unit)}` : ""}`;
     }
     if ((d.audio_duration_secs ?? 0) > 0) {
-      return `按时长计费 · ${d.audio_duration_secs}s${unit > 0 ? ` × ${formatMoney(unit)}` : ""}`;
+      const label = d.modality === "audioCaption" ? "按音频标注时长计费" : "按时长计费";
+      return `${label} · ${d.audio_duration_secs}s${unit > 0 ? ` × ${formatMoney(unit)}` : ""}`;
     }
     return unit > 0 ? `按规格计费 · ${unitText}` : "按规格计费";
   }

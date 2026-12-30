@@ -79,6 +79,7 @@ const (
 	KindAudioSpeech         Kind = "audio/speech"
 	KindAudioTranscriptions Kind = "audio/transcriptions"
 	KindAudioTranslations   Kind = "audio/translations"
+	KindAudioCaptions       Kind = "audio/captions"
 	KindAudioMusic          Kind = "audio/music"
 	KindAudioLyrics         Kind = "audio/lyrics"
 
@@ -414,6 +415,11 @@ var endpointTable = []endpointEntry{
 		Path: "/v1/audio/translations", Method: "POST", EndpointKey: "audio/translations",
 		Multipart: true, Modality: "audio", Phase: PhaseSync, Group: "audio",
 		Desc: "语音翻译成英文文字",
+	}},
+	{KindAudioCaptions, Transport{
+		Path: "/v1/audio/captions", Method: "POST", EndpointKey: "audio/captions",
+		Modality: "audioCaption", Phase: PhaseSubmit, Group: "audio",
+		Desc: "结构化音频标注，提交后轮询", CapabilityChecked: true,
 	}},
 	{KindAudioVoiceDesign, Transport{
 		Path: "/v1/audio/voices/design", Method: "POST",
@@ -911,15 +917,16 @@ func TaskEndpointKeys() []string {
 // 为什么用端点而不是「模态 → 适配器能力键」：Caps 枚举里没有 audio/music 这类模态键，
 // 按模态硬映射必然写出查不到的键。
 var modalityDefaults = map[string][]string{
-	"chat":       {"chat/completions", "responses"},
-	"embedding":  {"embeddings"},
-	"rerank":     {"rerank"},
-	"moderation": {"moderations"},
-	"image":      {"images/generations", "images/edits"},
-	"audio":      {"audio/speech", "audio/transcriptions"},
-	"asr":        {"audio/transcriptions"},
-	"video":      {"video/generations"},
-	"music":      {"audio/music/generations"},
+	"chat":         {"chat/completions", "responses"},
+	"embedding":    {"embeddings"},
+	"rerank":       {"rerank"},
+	"moderation":   {"moderations"},
+	"image":        {"images/generations", "images/edits"},
+	"audio":        {"audio/speech", "audio/transcriptions"},
+	"asr":          {"audio/transcriptions"},
+	"audioCaption": {"audio/captions"},
+	"video":        {"video/generations"},
+	"music":        {"audio/music/generations"},
 }
 
 // EndpointAllowsModelModality 判断端点是否允许某模型模态调用（细分映射的唯一真相）。
@@ -933,6 +940,8 @@ func EndpointAllowsModelModality(key, modelModality string) bool {
 		return modelModality == "audio" || modelModality == "asr"
 	case "audio/speech":
 		return modelModality == "audio" || modelModality == "tts"
+	case "audio/captions":
+		return modelModality == "audioCaption"
 	}
 	return false
 }
@@ -970,15 +979,16 @@ func DefaultEndpoints(modality string) []string {
 // 图生图需要渠道真实支持改图，把它预选进文档会让只支持文生图的模型
 // 在 /v1/models 里虚报一个端点，用户照文档调用就 400。
 var recommendedEndpoints = map[string][]string{
-	"chat":       {"chat/completions", "responses"},
-	"embedding":  {"embeddings"},
-	"rerank":     {"rerank"},
-	"moderation": {"moderations"},
-	"image":      {"images/generations"},
-	"video":      {"video/generations"},
-	"audio":      {"audio/speech"},
-	"asr":        {"audio/transcriptions"},
-	"music":      {"audio/music/generations"},
+	"chat":         {"chat/completions", "responses"},
+	"embedding":    {"embeddings"},
+	"rerank":       {"rerank"},
+	"moderation":   {"moderations"},
+	"image":        {"images/generations"},
+	"video":        {"video/generations"},
+	"audio":        {"audio/speech"},
+	"asr":          {"audio/transcriptions"},
+	"audioCaption": {"audio/captions"},
+	"music":        {"audio/music/generations"},
 }
 
 // recommendedSet 是 EndpointKey → 是否预选 的集合索引（由 recommendedEndpoints 单源构建）。

@@ -54,6 +54,18 @@ func applyASRRuleMaxSeconds(snap *billing.Snapshot, rules modelcap.Rules) {
 	snap.SpecPrice.MaxSeconds = &max
 }
 
+// applyAudioCaptionRuleMaxSeconds 用 audioCaption 能力规则覆盖计费快照的时长上限。
+func applyAudioCaptionRuleMaxSeconds(snap *billing.Snapshot, rules modelcap.Rules) {
+	if snap == nil || rules.AudioCaption == nil || rules.AudioCaption.MaxAudioSeconds <= 0 {
+		return
+	}
+	if snap.SpecPrice.Kind != billing.SpecKindPerSecond {
+		return
+	}
+	max := rules.AudioCaption.MaxAudioSeconds
+	snap.SpecPrice.MaxSeconds = &max
+}
+
 // relayBodyLimitFor 是 relay 读体的唯一上限选择：对话补全与执行节点网关同用 MaxChatBodyBytes。
 func relayBodyLimitFor(kind endpointKind, contentType string) int64 {
 	if acceptsMultipartInput(kind, contentType) {
@@ -280,7 +292,7 @@ func relayRequestFlow(c *gin.Context, kind endpointKind, codec ingressCodec, noB
 	// 音频能力预检：按 model_capabilities.rules 在冻结前拦截参数错误与超限，
 	// 既保证错误码可分流，也避免把必然失败的请求发到上游消耗密钥限流配额。
 	var audioRules modelcap.Rules
-	if kind == kindAudioSpeech || kind == kindAudioTranscriptions || kind == kindAudioTranslations {
+	if kind == kindAudioSpeech || kind == kindAudioTranscriptions || kind == kindAudioTranslations || kind == kindAudioCaptions {
 		audioRules = loadModelRules(head.Model)
 		if kind == kindAudioSpeech && audioIn != nil {
 			if def, bad := validateTTSSpeechRequest(audioRules, audioIn.fields); bad {
@@ -290,6 +302,12 @@ func relayRequestFlow(c *gin.Context, kind endpointKind, codec ingressCodec, noB
 		}
 		if kind == kindAudioTranscriptions || kind == kindAudioTranslations {
 			if def, bad := validateASRRequest(audioRules, body, contentType, &head); bad {
+				gateway.FailDef(c, def)
+				return
+			}
+		}
+		if kind == kindAudioCaptions {
+			if def, bad := validateAudioCaptionRequest(audioRules, body, contentType, &head); bad {
 				gateway.FailDef(c, def)
 				return
 			}
@@ -318,6 +336,9 @@ func relayRequestFlow(c *gin.Context, kind endpointKind, codec ingressCodec, noB
 	// 保证冻结/结算/ChargeCeiling 与模型能力配置一致（规则未声明时保留 spec 兜底）。
 	if kind == kindAudioTranscriptions || kind == kindAudioTranslations {
 		applyASRRuleMaxSeconds(&snap, audioRules)
+	}
+	if kind == kindAudioCaptions {
+		applyAudioCaptionRuleMaxSeconds(&snap, audioRules)
 	}
 	promptEst, completionEst := estimateTokens(head, kind, item.MaxOutputTokens)
 	// 图片尺寸解析 + 档位归一（唯一入口，见 image_size.go）。
@@ -350,7 +371,7 @@ func relayRequestFlow(c *gin.Context, kind endpointKind, codec ingressCodec, noB
 	specUsage := specUsageOf(kind, head, imageSize, imageMaxN(snap.SpecPrice), imageCapsOf(head.Model))
 	// ASR 按字节折算的时长是「上限」而非真实时长：超过模型 max_seconds 时按上限冻结，
 	// 不能拿上限去撞严格阈值把高码率但时长短的合法录音误拒（真实时长由音频头探测优先给出）。
-	if (kind == kindAudioTranscriptions || kind == kindAudioTranslations) && snap.SpecPrice.MaxSeconds != nil &&
+	if (kind == kindAudioTranscriptions || kind == kindAudioTranslations || kind == kindAudioCaptions) && snap.SpecPrice.MaxSeconds != nil &&
 		*snap.SpecPrice.MaxSeconds > 0 && specUsage.AudioDurationSecs > *snap.SpecPrice.MaxSeconds {
 		specUsage.AudioDurationSecs = *snap.SpecPrice.MaxSeconds
 	}
@@ -621,6 +642,8 @@ func kindLabel(kind endpointKind) string {
 		return "audio/transcriptions"
 	case kindAudioTranslations:
 		return "audio/translations"
+	case kindAudioCaptions:
+		return "audio/captions"
 	case kindModerations:
 		return "moderations"
 	case kindRerank:

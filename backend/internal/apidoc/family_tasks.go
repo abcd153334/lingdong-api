@@ -34,6 +34,8 @@ var familyPollNotes = map[string]string{
 		"2k 档耗时明显更长（常见数分钟），建议 10 秒一次、进入终态即停。",
 	FamilyMusicSuno: "一次任务通常出两首：清单是 `0` 与 `1` 两条音频；" +
 		"歌词任务的产物是纯文本，同样在清单里。",
+	FamilyAudioQwen: "音频标注提交后返回任务号，拿它来查；完成后返回结构化标注结果，" +
+		"建议 5~10 秒轮询一次、进入终态即停。",
 }
 
 // taskReadFaceOf 返回某族节点下的「查询任务状态」那篇（不适用时 ok=false）。

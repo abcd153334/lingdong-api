@@ -208,6 +208,10 @@ var modalityRules = []Modality{
 		SpecKind:      billing.SpecKindPerSecond,
 		SpecCarriable: true,
 		Desc:          "语音识别与翻译；按次或按秒计价（按秒需要真实时长来源）"},
+	{ID: "audioCaption", Label: "音频标注", BillingModes: []string{model.BillingModeCall, model.BillingModeSpec},
+		SpecKind:      billing.SpecKindPerSecond,
+		SpecCarriable: true,
+		Desc:          "结构化音频标注（时间轴/角色/场景/音效）；按次或按秒计价"},
 }
 
 // billingModeLabels 是计费方式的展示文案。
@@ -373,7 +377,8 @@ func specPrices() SpecPricesSchema {
 			"music": billing.SpecKindPerClip,
 			// 音频按秒：与 modalities[audio].spec_kind 必须是同一个值。
 			// 两处不一致时，助手会按"音频没有计价格"的结论放弃 spec 路线。
-			"audio": billing.SpecKindPerSecond,
+			"audio":        billing.SpecKindPerSecond,
+			"audioCaption": billing.SpecKindPerSecond,
 		},
 	}
 }

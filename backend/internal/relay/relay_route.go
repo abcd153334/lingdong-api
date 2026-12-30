@@ -35,6 +35,8 @@ const (
 	kindGeminiGenerate
 	// kindGeminiEmbedContent 是 :embedContent 与遗留的 /v1/engines/{model}/embeddings。
 	kindGeminiEmbedContent
+	// kindAudioCaptions 是结构化音频标注端点（异步提交，走专用 caption 任务服务）。
+	kindAudioCaptions
 )
 
 // endpointSpec 描述端点契约：上游相对路径、是否 multipart、默认模态、响应是否二进制。
@@ -65,6 +67,7 @@ var docKindOf = map[endpointKind]apidoc.Kind{
 	kindAudioSpeech:         apidoc.KindAudioSpeech,
 	kindAudioTranscriptions: apidoc.KindAudioTranscriptions,
 	kindAudioTranslations:   apidoc.KindAudioTranslations,
+	kindAudioCaptions:       apidoc.KindAudioCaptions,
 	kindModerations:         apidoc.KindModerations,
 	kindRerank:              apidoc.KindRerank,
 	kindResponses:           apidoc.KindResponses,
@@ -117,6 +120,10 @@ func AudioTranscriptions(c *gin.Context) { relayRequest(c, kindAudioTranscriptio
 
 // AudioTranslations 处理 POST /v1/audio/translations（multipart）。
 func AudioTranslations(c *gin.Context) { relayRequest(c, kindAudioTranslations) }
+
+// AudioCaptions 处理 POST /v1/audio/captions（异步提交）。
+// 画布客户端统一走 /api/canvas/.../audio-captions 专用任务服务；/v1 面经同一异步任务管线提交。
+func AudioCaptions(c *gin.Context) { relayRequest(c, kindAudioCaptions) }
 
 // Moderations 处理 POST /v1/moderations（JSON）。
 func Moderations(c *gin.Context) { relayRequest(c, kindModerations) }

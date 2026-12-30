@@ -79,6 +79,34 @@ describe("CapabilityDialog · 打开加载态", () => {
     expect(screen.getByText("朗读能力")).toBeInTheDocument();
   });
 
+  it("audioCaption 模型加载结构化音频标注面板，不显示不支持提示", async () => {
+    mocks.getCapability.mockResolvedValue({
+      ...capability("qwen-audio-3.1-captioner"),
+      configured: true,
+      version: 1,
+      rules: {
+        kind: "audioCaption",
+        audioCaption: {
+          formats: [{ value: "mp3" }, { value: "wav" }],
+          maxAudioSeconds: 3600,
+          async: true,
+          audioUrl: true,
+        },
+      },
+      suggestions: { kind: "audioCaption" },
+    });
+    mocks.getFields.mockResolvedValue({ reasoningPresets: [], languages: [] });
+
+    render(<CapabilityDialog open model={model("qwen-audio-3.1-captioner", "Qwen Audio Captioner")} onClose={() => {}} />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(screen.queryByText("该模型的模态不支持能力配置。")).toBeNull();
+    expect(screen.getByText("结构化音频标注能力")).toBeInTheDocument();
+    expect(screen.getByText("音频标注模型")).toBeInTheDocument();
+  });
+
   it("切换模型时先回到加载态，不保留上一条表单", async () => {
     mocks.getCapability.mockResolvedValueOnce(capability("m1"));
     mocks.getFields.mockResolvedValue({ reasoningPresets: [] });

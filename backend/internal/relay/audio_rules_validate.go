@@ -298,6 +298,76 @@ func validateASRRequest(rules modelcap.Rules, body []byte, contentType string, h
 	return errs.Def{}, false
 }
 
+// validateAudioCaptionRequest 校验 /v1/audio/captions 请求参数（能力规则缺失时跳过）。
+func validateAudioCaptionRequest(rules modelcap.Rules, body []byte, contentType string, h *relayHead) (errs.Def, bool) {
+	r := rules.AudioCaption
+	if r == nil {
+		return errs.Def{}, false
+	}
+	var root map[string]any
+	if err := json.Unmarshal(body, &root); err != nil {
+		return errs.InvalidParam.WithMessage("请求体不是合法 JSON"), true
+	}
+	input := map[string]any(nil)
+	if m, ok := root["input"].(map[string]any); ok {
+		input = m
+	}
+	fileURL := ""
+	if s, ok := root["file_url"].(string); ok {
+		fileURL = strings.TrimSpace(s)
+	}
+	if fileURL == "" && input != nil {
+		if s, ok := input["file_url"].(string); ok {
+			fileURL = strings.TrimSpace(s)
+		}
+	}
+	if fileURL == "" {
+		return errs.InvalidParam.WithMessage("缺少音频地址 file_url"), true
+	}
+	if !strings.HasPrefix(fileURL, "http://") && !strings.HasPrefix(fileURL, "https://") {
+		return errs.InvalidParam.WithMessage("file_url 必须是公网 http(s) 地址"), true
+	}
+	params := map[string]any(nil)
+	if m, ok := root["parameters"].(map[string]any); ok {
+		params = m
+	}
+	boolParam := func(key string) bool {
+		if params == nil {
+			return false
+		}
+		switch v := params[key].(type) {
+		case bool:
+			return v
+		case string:
+			return strings.EqualFold(strings.TrimSpace(v), "true") || strings.TrimSpace(v) == "1"
+		}
+		return false
+	}
+	if boolParam("audio_separation_enabled") && !r.AudioSeparation {
+		return errs.InvalidParam.WithMessage("该模型不支持音轨分离"), true
+	}
+	if params != nil {
+		if raw, ok := params["audio_separation_max_spk"]; ok {
+			n := int64(0)
+			switch v := raw.(type) {
+			case float64:
+				n = int64(v)
+			case int:
+				n = int64(v)
+			case json.Number:
+				parsed, _ := v.Int64()
+				n = parsed
+			}
+			if n > 0 && r.MaxSpeakers > 0 && n > int64(r.MaxSpeakers) {
+				return errs.InvalidParam.WithMessage("audio_separation_max_spk 超过模型允许上限"), true
+			}
+		}
+	}
+	_ = contentType
+	_ = h
+	return errs.Def{}, false
+}
+
 func parseBoolValue(raw string) bool {
 	raw = strings.TrimSpace(raw)
 	return strings.EqualFold(raw, "true") || raw == "1"

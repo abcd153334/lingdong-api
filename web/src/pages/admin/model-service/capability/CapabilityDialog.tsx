@@ -17,6 +17,7 @@ import {
 import { ExtraParamsPanel } from './ExtraParamsPanel'
 import { withImagePresetDefaults } from './imagePresets'
 import { AsrRulePanel } from './AsrRulePanel'
+import { AudioCaptionRulePanel } from './AudioCaptionRulePanel'
 import { ImageRulePanel } from './ImageRulePanel'
 import { LlmRulePanel } from './LlmRulePanel'
 import { MusicRulePanel } from './MusicRulePanel'
@@ -30,6 +31,7 @@ const KIND_LABEL: Record<string, string> = {
   video: '视频模型',
   tts: '语音模型',
   asr: '语音识别模型',
+  audioCaption: '音频标注模型',
   music: '音乐模型',
 }
 
@@ -283,6 +285,8 @@ export function CapabilityDialog({
             <TtsRulePanel key={model?.id} rules={rules} languages={languages} onChange={updateRules} disabled={saving} />
           ) : kind === 'asr' ? (
             <AsrRulePanel key={model?.id} rules={rules} languages={languages} onChange={updateRules} disabled={saving} />
+          ) : kind === 'audioCaption' ? (
+            <AudioCaptionRulePanel key={model?.id} rules={rules} languages={languages} onChange={updateRules} disabled={saving} />
           ) : kind === 'music' ? (
             <MusicRulePanel key={model?.id} rules={rules} onChange={updateRules} disabled={saving} />
           ) : (

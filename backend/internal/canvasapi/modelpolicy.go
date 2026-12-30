@@ -174,7 +174,7 @@ func projectCreationCanvasDefaults(ctx context.Context, uid uint64) map[string]a
 	}
 	resolve := func(id string) (*usermodel.Resolved, bool) { return resolveCloudEntryID(ctx, uid, id) }
 	auto := func() []usermodel.ModelEntry { return cloud }
-	for _, slot := range []string{"assistant", "image", "video", "tts", "music"} {
+	for _, slot := range []string{"assistant", "image", "video", "tts", "audioCaption", "music"} {
 		accept := func(entry usermodel.ModelEntry) bool { return slotEntryUsable(entry, slot) }
 		if resolved, ok := selectModelFallback("", snap.Routing[capabilityOfSlot(slot)], pricingDefaultForSlot(slot), resolve, accept, auto); ok {
 			out[slot] = map[string]any{"modelEntryId": resolved.Entry.ID}
@@ -269,6 +269,10 @@ func slotEntryUsable(entry usermodel.ModelEntry, slot string) bool {
 		element := agentContractModel(entry)
 		return element != nil && hasShape(element, modelcontract.MusicGenerate)
 	}
+	if slot == "audioCaption" {
+		element := agentContractModel(entry)
+		return element != nil && hasShape(element, modelcontract.AudioCaptions)
+	}
 	return true
 }
 
@@ -295,7 +299,7 @@ func resolveProjectModelPolicy(ctx context.Context, uid uint64, projectID string
 	}
 	resolve := func(id string) (*usermodel.Resolved, bool) { return resolveCloudEntryID(ctx, uid, id) }
 	auto := func() []usermodel.ModelEntry { return cloud }
-	for _, slot := range []string{"assistant", "image", "video", "tts", "music"} {
+	for _, slot := range []string{"assistant", "image", "video", "tts", "audioCaption", "music"} {
 		accept := func(entry usermodel.ModelEntry) bool { return slotEntryUsable(entry, slot) }
 		if resolved, ok := selectModelFallback(
 			projectCanvasDefault(ctx, uid, projectID, slot),

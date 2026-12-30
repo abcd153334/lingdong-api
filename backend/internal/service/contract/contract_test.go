@@ -56,8 +56,8 @@ func imagePayload() Payload {
 
 func TestShapesCatalogHonoursModeMatrix(t *testing.T) {
 	shapes := Shapes()
-	if len(shapes) != 12 {
-		t.Fatalf("shapes = %d, want 12", len(shapes))
+	if len(shapes) != 13 {
+		t.Fatalf("shapes = %d, want 13", len(shapes))
 	}
 	if issues := ValidateShapes(shapes); len(issues) != 0 {
 		t.Fatalf("shapes 不应有体检问题: %+v", issues)
@@ -70,6 +70,7 @@ func TestShapesCatalogHonoursModeMatrix(t *testing.T) {
 		modelcontract.AudioSpeech:         modelcontract.Sync,
 		modelcontract.AudioTranscriptions: modelcontract.Sync,
 		modelcontract.AudioTranslations:   modelcontract.Sync,
+		modelcontract.AudioCaptions:       modelcontract.SubmitPoll,
 		modelcontract.AudioVoiceDesign:    modelcontract.Sync,
 		modelcontract.AudioVoiceClone:     modelcontract.Sync,
 		modelcontract.MusicGenerate:       modelcontract.SubmitPoll,

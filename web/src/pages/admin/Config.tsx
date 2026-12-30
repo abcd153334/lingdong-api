@@ -145,7 +145,8 @@ const MODALITY_CARDS: { key: DefaultModelKey; label: string }[] = [
   { key: "video", label: "视频生成" },
   { key: "audio", label: "语音合成" },
   { key: "asr", label: "语音识别" },
-  // 音乐是与音频并列的第 8 类模态：后端 modality_defaults 里一直有这个键，
+  { key: "audioCaption", label: "音频标注" },
+  // 音乐是与音频并列的模态：后端 modality_defaults 里一直有这个键，
   // 前端少了这张卡 → 管理员无法为音乐配默认模型（保存时靠整包回写才没丢数据）。
   { key: "music", label: "音乐生成" },
   { key: "embedding", label: "向量嵌入" },

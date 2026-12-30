@@ -332,7 +332,7 @@ func buildAgentSettings(ctx context.Context, userID uint64) (map[string]any, []s
 	// 云端用户全局默认路由：供 worker 提示/canvasModels 与主条目同口径解析，不再让 worker 另算一套。
 	if snap, err := usermodel.Load(ctx, userID); err == nil && snap != nil {
 		routing := map[string][]string{}
-		for _, cap := range []string{"llm", "image", "video", "tts", "asr", "music"} {
+		for _, cap := range []string{"llm", "image", "video", "tts", "asr", "audioCaption", "music"} {
 			chain := snap.Routing[cap]
 			if chain == nil {
 				chain = []string{}

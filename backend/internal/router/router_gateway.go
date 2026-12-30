@@ -39,6 +39,8 @@ func mountGateway(r *gin.Engine) {
 	v1.POST("/audio/speech", relay.AudioSpeech)
 	v1.POST("/audio/transcriptions", relay.AudioTranscriptions)
 	v1.POST("/audio/translations", relay.AudioTranslations)
+	// 结构化音频标注：专用 audio_caption_tasks（结果 JSON 放 result_text）；同步面不承接。
+	v1.POST("/audio/captions", controller.AudioCaptionCreate)
 	// 音色资源（API KEY 面）：设计 / 复刻 / 列表 / 查询 / 更新 / 删除 / 预览。
 	// 静态路径（/design、/clone）必须早于 /:id 注册；写操作单独限流桶。
 	voiceWrite := middleware.RateLimitN(10, "audio_voice_write")

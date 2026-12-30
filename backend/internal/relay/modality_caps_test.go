@@ -15,7 +15,7 @@ func TestModalityCapsKeysAreDeclaredCaps(t *testing.T) {
 	// 平台 Caps 枚举（plugin/manifest.go 的 8 键 + 决策 H 新增的 music）。
 	known := map[string]bool{
 		"text": true, "image": true, "edit_image": true, "video": true,
-		"tts": true, "asr": true, "embedding": true, "passthrough": true,
+		"tts": true, "asr": true, "audioCaption": true, "embedding": true, "passthrough": true,
 		"music": true,
 	}
 	for modality, caps := range modalityCaps {

@@ -31,27 +31,32 @@ func init() {
 type QwenAudio struct{}
 
 var (
-	_ relay.Adapter           = QwenAudio{}
-	_ relay.EndpointSupporter = QwenAudio{}
-	_ relay.OptionsSupporter  = QwenAudio{}
-	_ relay.VoiceAdapter      = QwenAudio{}
+	_ relay.Adapter               = QwenAudio{}
+	_ relay.EndpointSupporter     = QwenAudio{}
+	_ relay.OptionsSupporter      = QwenAudio{}
+	_ relay.VoiceAdapter          = QwenAudio{}
+	_ relay.TaskAdapter           = QwenAudio{}
+	_ relay.AsyncEndpointSupplier = QwenAudio{}
 )
 
 // Name 返回适配器标识。
 func (QwenAudio) Name() string { return "qwen-audio" }
 
 // Caps 返回能力子集。
-func (QwenAudio) Caps() []string { return []string{"tts", "asr", "passthrough"} }
+func (QwenAudio) Caps() []string { return []string{"tts", "asr", "audioCaption", "passthrough"} }
 
 // SupportsEndpoint 声明承接的端点（不支持语音翻译）。
 func (QwenAudio) SupportsEndpoint(kind relay.EndpointKind) bool {
 	switch kind {
-	case relay.KindAudioSpeech, relay.KindAudioTranscriptions:
+	case relay.KindAudioSpeech, relay.KindAudioTranscriptions, relay.KindAudioCaptions:
 		return true
 	default:
 		return false
 	}
 }
+
+// AsyncEndpoints 声明承接的异步任务端点。
+func (QwenAudio) AsyncEndpoints() []string { return []string{"audio/captions"} }
 
 type qwenAudioOptions struct {
 	WorkspaceID string `json:"workspace_id"`
@@ -136,6 +141,8 @@ func (q QwenAudio) Forward(ctx context.Context, cfg *relay.ChannelConfig, r *rel
 		return q.forwardASR(ctx, cfg, r)
 	case relay.PathAudioTranslations:
 		return nil, &relay.CallerParamError{Msg: "该模型不支持语音翻译"}
+	case relay.PathAudioCaptions:
+		return nil, &relay.CallerParamError{Msg: "音频标注为异步任务，请通过画布音频标注接口或异步任务接口提交"}
 	default:
 		return nil, fmt.Errorf("qwen-audio 不支持路径 %s", path)
 	}

@@ -82,6 +82,7 @@ func TestTaskEndpointKeysMatchesCapacityChecks(t *testing.T) {
 		"images/generations":      true,
 		"audio/music/generations": true,
 		"audio/lyrics":            true,
+		"audio/captions":          true,
 	}
 	if len(got) != len(want) {
 		t.Fatalf("任务端点数量 %d，期望 %d：%v", len(got), len(want), got)

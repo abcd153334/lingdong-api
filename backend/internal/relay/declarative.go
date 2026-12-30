@@ -42,6 +42,7 @@ var (
 	PathAudioSpeech         = mustPath(apidoc.KindAudioSpeech)
 	PathAudioTranscriptions = mustPath(apidoc.KindAudioTranscriptions)
 	PathAudioTranslations   = mustPath(apidoc.KindAudioTranslations)
+	PathAudioCaptions       = mustPath(apidoc.KindAudioCaptions)
 	PathModerations         = mustPath(apidoc.KindModerations)
 	PathRerank              = mustPath(apidoc.KindRerank)
 	PathResponses           = mustPath(apidoc.KindResponses)
@@ -60,7 +61,7 @@ func mustPath(k apidoc.Kind) string { return apidoc.MustPath(k) }
 var canonicalPaths = map[string]bool{
 	PathModels: true, PathChatCompletions: true, PathCompletions: true, PathEmbeddings: true,
 	PathImagesGenerations: true, PathImagesEdits: true, PathImagesVariations: true,
-	PathAudioSpeech: true, PathAudioTranscriptions: true, PathAudioTranslations: true,
+	PathAudioSpeech: true, PathAudioTranscriptions: true, PathAudioTranslations: true, PathAudioCaptions: true,
 	PathModerations: true, PathRerank: true, PathResponses: true, PathResponsesCompact: true,
 	PathVideoSubmit: true, PathVideoPoll: true,
 }

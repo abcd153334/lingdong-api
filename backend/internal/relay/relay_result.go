@@ -119,7 +119,7 @@ func writeResponse(c *gin.Context, r *relayResult) (int64, error) {
 func failoverAllowed(kind endpointKind) bool {
 	switch kind {
 	case kindImagesGenerations, kindImagesEdits, kindImagesVariations,
-		kindAudioSpeech, kindAudioTranscriptions, kindAudioTranslations:
+		kindAudioSpeech, kindAudioTranscriptions, kindAudioTranslations, kindAudioCaptions:
 		return false
 	default:
 		return true

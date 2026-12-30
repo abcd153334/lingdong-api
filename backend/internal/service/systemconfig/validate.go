@@ -106,7 +106,7 @@ var annTypes = map[string]bool{
 
 // modalitySet 是允许出现在默认模型配置里的模态。
 var modalitySet = map[string]bool{
-	"chat": true, "image": true, "audio": true, "video": true, "asr": true, "music": true,
+	"chat": true, "image": true, "audio": true, "video": true, "asr": true, "audioCaption": true, "music": true,
 	"imageEdit": true,
 	"embedding": true, "rerank": true, "moderation": true,
 }

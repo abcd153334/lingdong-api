@@ -65,6 +65,24 @@ func checkDefaultModel(ctx context.Context, gdb *gorm.DB, modality, modelID stri
 	if m.Modality != modality {
 		return errs.InvalidParam.WithMessage("默认模型「" + modality + "」与模型模态不符")
 	}
+	if modality == "audioCaption" {
+		element, _, err := contract.RenderContract(gdb.WithContext(ctx), m)
+		if err != nil {
+			return err
+		}
+		supported := false
+		if element != nil {
+			for _, op := range element.Operations {
+				if op.Shape == modelcontract.AudioCaptions {
+					supported = true
+					break
+				}
+			}
+		}
+		if !supported {
+			return errs.InvalidParam.WithMessage("默认模型「音频标注」不支持音频标注接口")
+		}
+	}
 	if modality == "asr" {
 		element, _, err := contract.RenderContract(gdb.WithContext(ctx), m)
 		if err != nil {

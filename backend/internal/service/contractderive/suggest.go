@@ -53,6 +53,8 @@ func SuggestRules(m model.Model, facts []BindingFacts) modelcap.Rules {
 		rules.TTS = suggestTts(facts, template)
 	case "asr":
 		rules.ASR = suggestAsr(facts, template)
+	case "audioCaption":
+		rules.AudioCaption = suggestAudioCaption(template)
 	case "llm":
 		rules.LLM = suggestLlm(m, facts)
 	}
@@ -264,6 +266,18 @@ func suggestAsr(facts []BindingFacts, template modelfield.ModelTemplate) *modelc
 		Languages:       suggestStringOptions(fieldEnum(facts, "language")),
 		Formats:         suggestStringOptions(template.OptionDefaults.Formats),
 		ResponseFormats: suggestStringOptions(formats),
+	}
+}
+
+func suggestAudioCaption(template modelfield.ModelTemplate) *modelcap.AudioCaptionRules {
+	formats := append([]string(nil), template.OptionDefaults.Formats...)
+	if len(formats) == 0 {
+		formats = []string{"mp3", "wav", "m4a", "aac", "ogg", "flac", "webm", "mp4"}
+	}
+	return &modelcap.AudioCaptionRules{
+		Formats:  suggestStringOptions(formats),
+		Async:    true,
+		AudioURL: true,
 	}
 }
 

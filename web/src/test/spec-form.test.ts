@@ -43,6 +43,22 @@ describe("spec 表单往返", () => {
   }
 });
 
+describe("audioCaption 按秒规格往返", () => {
+  it("per_second 价目在 audioCaption 模态下可读可写", () => {
+    const spec: SpecPrices = {
+      kind: "per_second",
+      per_second_price: 2000,
+      min_price: 10000,
+      max_seconds: 3600,
+    };
+    const form = specToForm(spec, "per_second");
+    const r = buildSpecPrices(form, "audioCaption");
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.value).toEqual(spec);
+  });
+});
+
 describe("数量字段绝不做金额换算（×1e6 回归）", () => {
   it("视频：max_seconds / ref_image_free / long_after_seconds 按原值提交", () => {
     const base = specToForm(byName("video_full").spec, "per_video");

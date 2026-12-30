@@ -9,6 +9,7 @@ func TestQwenAudioFamilyDeclaration(t *testing.T) {
 		"qwen-audio-3.1-tts-flash": FamilyAudioQwen,
 		"qwen-audio-3.1-tts-plus":  FamilyAudioQwen,
 		"qwen-audio-3.1-asr-flash": FamilyAudioQwen,
+		"qwen-audio-3.1-captioner": FamilyAudioQwen,
 		"tts-1":                    FamilyAudioIndexTTS,
 		"whisper-1":                FamilyAudioWhisper,
 	}
@@ -38,14 +39,15 @@ func audioFieldNames(doc EndpointDoc) map[string]bool {
 }
 
 // TestQwenAudioFamilyPages 守千问分组页面顺序与关键字段：
-// 9 篇齐全、字段只写千问真实支持的能力、通用族已剔除音色页与扩展字段。
+// 10 篇齐全（含异步查询页）、字段只写千问真实支持的能力、通用族已剔除音色页与扩展字段。
 func TestQwenAudioFamilyPages(t *testing.T) {
 	f, _ := FamilyDocOf(FamilyAudioQwen)
 	eps := FamilyEndpointsOf(f)
 	wantKinds := []Kind{
-		KindAudioSpeech, KindAudioTranscriptions,
+		KindAudioSpeech, KindAudioTranscriptions, KindAudioCaptions,
 		KindAudioVoiceDesign, KindAudioVoiceClone, KindAudioVoiceList,
 		KindAudioVoiceGet, KindAudioVoiceUpdate, KindAudioVoiceDelete, KindAudioVoicePreview,
+		KindTasksGet,
 	}
 	if len(eps) != len(wantKinds) {
 		t.Fatalf("audio-qwen 应有 %d 篇，实际 %d", len(wantKinds), len(eps))

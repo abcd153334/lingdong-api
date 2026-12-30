@@ -19,6 +19,8 @@ func CapabilityOf(modality string) (modelcontract.ModelCapability, bool) {
 		return modelcontract.ModelCapabilityTTS, true
 	case "asr":
 		return modelcontract.ModelCapabilityASR, true
+	case "audioCaption":
+		return modelcontract.ModelCapabilityAudioCaption, true
 	case "music":
 		return modelcontract.ModelCapabilityMusic, true
 	}
@@ -167,9 +169,9 @@ func validateBilling(capability modelcontract.ModelCapability, b modelcontract.B
 		if b.Video == nil {
 			add("billing.video", "billing_missing", "video 模型缺少 billing.video 价格块")
 		}
-	case modelcontract.ModelCapabilityTTS, modelcontract.ModelCapabilityASR:
+	case modelcontract.ModelCapabilityTTS, modelcontract.ModelCapabilityASR, modelcontract.ModelCapabilityAudioCaption:
 		if b.Audio == nil {
-			add("billing.audio", "billing_missing", "tts/asr 模型缺少 billing.audio 价格块")
+			add("billing.audio", "billing_missing", "tts/asr/audioCaption 模型缺少 billing.audio 价格块")
 		}
 	case modelcontract.ModelCapabilityMusic:
 		if b.Music == nil {

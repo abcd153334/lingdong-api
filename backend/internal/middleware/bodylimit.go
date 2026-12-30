@@ -113,6 +113,7 @@ func worksAssetBodyLimit(path string) (int64, bool) {
 //   - 工作区/素材库上传与执行节点产物入库（multipart / 原始流）→ 上传总上限；
 //   - 项目不可变 blob 原始流上传（`POST .../blobs`）→ blobs.MaxBlobBytes（与 handler 上限同源）；
 //   - 白模预演与助手的生成类 JSON（run / tool-result / answer / canvas-result）→ 32 MiB；
+//   - 音频/多模态对话（/chat）→ MaxChatBodyBytes（音频 base64 随音频时长增长，1 MiB 会截断）；
 //   - 执行节点内部通道（文件读写、产物入库）→ 上传总上限（仅内网可达 + 共享密钥）。
 //
 // 只登记这些具体路径：画布其余 JSON 端点仍是 1 MiB，避免把整组端点的防护一起放宽。
@@ -135,6 +136,14 @@ func canvasBodyLimit(path string) (int64, bool) {
 		strings.HasSuffix(path, "/agent/run"),
 		strings.HasSuffix(path, "/agent/canvas-result"),
 		strings.HasSuffix(path, "/local-models/jobs"):
+		return canvasJSONBodyLimit, true
+	case strings.HasSuffix(path, "/chat"):
+		return MaxChatBodyBytes, true
+	case path == "/api/canvas/audio-captions" || path == "/api/canvas-desktop/audio-captions":
+		// 桌面/本地项目音频标注：支持 multipart 音频上传。
+		return UploadBodyCap(), true
+	case strings.HasSuffix(path, "/audio-captions"):
+		// 项目音频标注：仅 JSON（path/options），放宽到画布生成类档位。
 		return canvasJSONBodyLimit, true
 	}
 	return 0, false

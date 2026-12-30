@@ -39,11 +39,13 @@ const MODALITY_MAP: Record<string, [TagTone, string, string]> = {
   chat: ["primary", "对话", "var(--m1)"],
   image: ["purple", "图像", "var(--m2)"],
   audio: ["warning", "音频", "var(--m3)"],
+  asr: ["warning", "语音识别", "var(--m3)"],
+  audioCaption: ["primary", "音频标注", "var(--m1)"],
   video: ["danger", "视频", "var(--m4)"],
   embedding: ["info", "向量", "var(--m5)"],
   rerank: ["gray", "重排", "var(--m6)"],
   moderation: ["gray", "审核", "var(--m7)"],
-  // 第 8 类模态（决策 H）：音乐/歌词。缺这一项会降级成「灰色 + 原文 music」，
+  // 音乐/歌词。缺这一项会降级成「灰色 + 原文 music」，
   // 不是报错而是静默不一致 —— 后台列表里会同时出现「音频」和「music」两种口径。
   music: ["success", "音乐", "var(--m8)"],
 };

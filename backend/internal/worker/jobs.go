@@ -58,5 +58,7 @@ func Jobs() []Job {
 		NewAgentSessionCleanupJob(),
 		// 语音音色状态同步：刷新处理中音色状态并重试 deleting 音色的上游删除。
 		NewAudioVoiceSyncJob(),
+		// 音频标注任务：轮询专用 audio_caption_tasks，后台下载/校验/归一化结果并结算。
+		NewAudioCaptionPollJob(),
 	}
 }

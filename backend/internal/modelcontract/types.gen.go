@@ -107,6 +107,7 @@ type Capabilities struct {
 	ASR *ASR `json:"asr,omitempty"`
 	// 仅图片有意义：是否允许同一 shape 用 async:true 转任务。
 	Async           *bool                        `json:"async,omitempty"`
+	AudioCaption    *AudioCaption                `json:"audioCaption,omitempty"`
 	Features        []Feature                    `json:"features"`
 	Image           *CapabilitiesImage           `json:"image,omitempty"`
 	Llm             *CapabilitiesLlm             `json:"llm,omitempty"`
@@ -138,6 +139,18 @@ type FormatElement struct {
 	Enabled    *bool   `json:"enabled,omitempty"`
 	Label      *string `json:"label,omitempty"`
 	Value      string  `json:"value"`
+}
+
+type AudioCaption struct {
+	Async            *bool           `json:"async,omitempty"`
+	AudioSeparation  *bool           `json:"audioSeparation,omitempty"`
+	AudioURL         *bool           `json:"audioUrl,omitempty"`
+	Formats          []FormatElement `json:"formats,omitempty"`
+	Languages        []FormatElement `json:"languages,omitempty"`
+	MaxAudioSeconds  *int64          `json:"maxAudioSeconds,omitempty"`
+	MaxFileBytes     *int64          `json:"maxFileBytes,omitempty"`
+	MaxLanguageHints *int64          `json:"maxLanguageHints,omitempty"`
+	MaxSpeakers      *int64          `json:"maxSpeakers,omitempty"`
 }
 
 type CapabilitiesImage struct {
@@ -473,17 +486,19 @@ const (
 type ModelCapability string
 
 const (
-	ModelCapabilityASR   ModelCapability = "asr"
-	ModelCapabilityImage ModelCapability = "image"
-	ModelCapabilityLlm   ModelCapability = "llm"
-	ModelCapabilityMusic ModelCapability = "music"
-	ModelCapabilityTTS   ModelCapability = "tts"
-	ModelCapabilityVideo ModelCapability = "video"
+	ModelCapabilityASR          ModelCapability = "asr"
+	ModelCapabilityAudioCaption ModelCapability = "audioCaption"
+	ModelCapabilityImage        ModelCapability = "image"
+	ModelCapabilityLlm          ModelCapability = "llm"
+	ModelCapabilityMusic        ModelCapability = "music"
+	ModelCapabilityTTS          ModelCapability = "tts"
+	ModelCapabilityVideo        ModelCapability = "video"
 )
 
 type ShapeID string
 
 const (
+	AudioCaptions       ShapeID = "audio.captions"
 	AudioSpeech         ShapeID = "audio.speech"
 	AudioTranscriptions ShapeID = "audio.transcriptions"
 	AudioTranslations   ShapeID = "audio.translations"
@@ -585,13 +600,14 @@ const (
 type ShapeCapability string
 
 const (
-	ShapeCapabilityASR   ShapeCapability = "asr"
-	ShapeCapabilityFile  ShapeCapability = "file"
-	ShapeCapabilityImage ShapeCapability = "image"
-	ShapeCapabilityLlm   ShapeCapability = "llm"
-	ShapeCapabilityMusic ShapeCapability = "music"
-	ShapeCapabilityTTS   ShapeCapability = "tts"
-	ShapeCapabilityVideo ShapeCapability = "video"
+	ShapeCapabilityASR          ShapeCapability = "asr"
+	ShapeCapabilityAudioCaption ShapeCapability = "audioCaption"
+	ShapeCapabilityFile         ShapeCapability = "file"
+	ShapeCapabilityImage        ShapeCapability = "image"
+	ShapeCapabilityLlm          ShapeCapability = "llm"
+	ShapeCapabilityMusic        ShapeCapability = "music"
+	ShapeCapabilityTTS          ShapeCapability = "tts"
+	ShapeCapabilityVideo        ShapeCapability = "video"
 )
 
 type Method string

@@ -213,7 +213,7 @@ func SectionOfModel(f ModelFacts) string {
 		return "images"
 	case "video":
 		return "videos"
-	case "audio", "asr":
+	case "audio", "asr", "audioCaption":
 		return "audio"
 	case "music":
 		return "music"

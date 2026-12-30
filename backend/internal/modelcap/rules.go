@@ -306,6 +306,19 @@ type AsrRules struct {
 	AudioURL               bool     `json:"audioUrl,omitempty"`
 }
 
+// AudioCaptionRules 是云端结构化音频标注模型（如 Qwen-Audio-3.1-Captioner）的能力规则。
+type AudioCaptionRules struct {
+	MaxAudioSeconds  int64    `json:"maxAudioSeconds,omitempty"`
+	MaxFileBytes     int64    `json:"maxFileBytes,omitempty"`
+	Formats          []Option `json:"formats,omitempty"`
+	Languages        []Option `json:"languages,omitempty"`
+	Async            bool     `json:"async,omitempty"`
+	AudioSeparation  bool     `json:"audioSeparation,omitempty"`
+	MaxSpeakers      int      `json:"maxSpeakers,omitempty"`
+	MaxLanguageHints int      `json:"maxLanguageHints,omitempty"`
+	AudioURL         bool     `json:"audioUrl,omitempty"`
+}
+
 type MusicRules struct {
 	// Generate 是否支持作曲（music.generate）。nil = 旧行，按 true 解释。
 	Generate *bool `json:"generate,omitempty"`
@@ -343,17 +356,18 @@ func ValidateImageMaskField(value string) error {
 
 // Rules 是一个模型的完整能力规则。
 type Rules struct {
-	Kind            string      `json:"kind"`
-	Mode            string      `json:"mode,omitempty"`
-	ReferenceImages *RefImages  `json:"referenceImages,omitempty"`
-	ReferenceAudios *RefCount   `json:"referenceAudios,omitempty"`
-	ReferenceVideos *RefCount   `json:"referenceVideos,omitempty"`
-	Image           *ImageRules `json:"image,omitempty"`
-	Video           *VideoRules `json:"video,omitempty"`
-	LLM             *LlmRules   `json:"llm,omitempty"`
-	TTS             *TtsRules   `json:"tts,omitempty"`
-	ASR             *AsrRules   `json:"asr,omitempty"`
-	Music           *MusicRules `json:"music,omitempty"`
+	Kind            string             `json:"kind"`
+	Mode            string             `json:"mode,omitempty"`
+	ReferenceImages *RefImages         `json:"referenceImages,omitempty"`
+	ReferenceAudios *RefCount          `json:"referenceAudios,omitempty"`
+	ReferenceVideos *RefCount          `json:"referenceVideos,omitempty"`
+	Image           *ImageRules        `json:"image,omitempty"`
+	Video           *VideoRules        `json:"video,omitempty"`
+	LLM             *LlmRules          `json:"llm,omitempty"`
+	TTS             *TtsRules          `json:"tts,omitempty"`
+	ASR             *AsrRules          `json:"asr,omitempty"`
+	AudioCaption    *AudioCaptionRules `json:"audioCaption,omitempty"`
+	Music           *MusicRules        `json:"music,omitempty"`
 }
 
 // Values 返回启用项的值（保持声明顺序）。

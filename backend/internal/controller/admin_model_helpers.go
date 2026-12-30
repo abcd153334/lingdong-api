@@ -72,6 +72,8 @@ func displayModalityName(m string) string {
 		return "音频"
 	case "asr":
 		return "语音识别"
+	case "audioCaption":
+		return "音频标注"
 	case "music":
 		return "音乐"
 	case "embedding":

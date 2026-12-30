@@ -41,6 +41,7 @@ func allEndpointKinds() []endpointKind {
 		kindResponsesCompact,
 		kindGeminiGenerate,
 		kindGeminiEmbedContent,
+		kindAudioCaptions,
 	}
 }
 

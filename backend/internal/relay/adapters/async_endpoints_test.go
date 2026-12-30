@@ -30,7 +30,7 @@ func TestAsyncEndpointsInVocabulary(t *testing.T) {
 		t.Fatal("平台异步端点词表为空：TaskEndpointKeys 派生条件被改坏了")
 	}
 
-	for _, name := range []string{"openai", "volcengine-ark", "autodl", "metaso", "duomiapi", "grsai"} {
+	for _, name := range []string{"openai", "volcengine-ark", "autodl", "metaso", "duomiapi", "grsai", "qwen-audio"} {
 		a, ok := relay.GetAdapter(name)
 		if !ok {
 			t.Fatalf("适配器 %s 未注册", name)
@@ -54,11 +54,12 @@ func TestAsyncEndpointsInVocabulary(t *testing.T) {
 // TestTaskEndpointMatrix 是能力矩阵本身：改任何一家的声明都会在这里出现 diff。
 func TestTaskEndpointMatrix(t *testing.T) {
 	const (
-		video  = "video/generations"
-		regen  = "video/regenerations"
-		imgA   = "images/generations"
-		music  = "audio/music/generations"
-		lyrics = "audio/lyrics"
+		video    = "video/generations"
+		regen    = "video/regenerations"
+		imgA     = "images/generations"
+		music    = "audio/music/generations"
+		lyrics   = "audio/lyrics"
+		captions = "audio/captions"
 	)
 	cases := []struct {
 		adapter string
@@ -86,6 +87,9 @@ func TestTaskEndpointMatrix(t *testing.T) {
 		{"grsai", music, false, "Grsai 没有音频模型"},
 		{"grsai", lyrics, false, "Grsai 没有歌词端点"},
 		{"grsai", regen, false, "Grsai 没有再生成语义"},
+		{"qwen-audio", captions, true, "Qwen-Audio-3.1-Captioner 异步音频标注"},
+		{"qwen-audio", video, false, ""},
+		{"qwen-audio", music, false, ""},
 	}
 	for _, c := range cases {
 		if got := relay.TaskEndpointSupported(c.adapter, c.key); got != c.want {

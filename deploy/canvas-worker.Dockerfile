@@ -6,11 +6,18 @@
 # 隔离：非 root、无 DB/加密密钥、插件卷只读、网络只接 backend 与 runner。
 FROM node:22-bookworm-slim
 
+# 国内链路镜像源：默认清华 Debian 源（http，镜像内尚无 ca-certificates，https 会校验失败）+ npmmirror。
+ARG DEBIAN_MIRROR=http://mirrors.tuna.tsinghua.edu.cn
+ARG NPM_REGISTRY=https://registry.npmmirror.com
+ENV npm_config_registry=$NPM_REGISTRY
+
 WORKDIR /app
 
 # 系统 ffmpeg：ffmpeg 角色直接使用，避免容器内跑静态二进制。
 # libgomp1：onnxruntime-node 的原生绑定需要 OpenMP 运行库（本地模型推理池用）。
-RUN apt-get update \
+# bookworm 用 deb822 格式，统一替换 sources 里所有 URI 的主机名。
+RUN sed -i -E "s|https?://[^/]+|$DEBIAN_MIRROR|g" /etc/apt/sources.list.d/debian.sources \
+ && apt-get update \
  && apt-get install -y --no-install-recommends ffmpeg ca-certificates tzdata libgomp1 \
  && rm -rf /var/lib/apt/lists/*
 

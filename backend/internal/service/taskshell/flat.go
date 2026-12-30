@@ -10,6 +10,9 @@
 package taskshell
 
 import (
+	"strconv"
+	"strings"
+
 	"lingdong-api/internal/model"
 	"lingdong-api/internal/pkg/taskstate"
 )
@@ -87,6 +90,45 @@ func FlatOf(t *model.Task) TaskFlat {
 		// 会让每次查询的完成时间都在变。
 		ft := t.UpdatedAt.Unix()
 		f.FinishedAt, f.FinishTime = ft, ft
+	}
+	return f
+}
+
+// FlatOfAudioCaption 把专用 audio_caption_tasks 行投影成同一份 /v1 任务结构。
+//
+// 不写 model.Task：结果 JSON 直接放 result_text（不经过 task_settle 的 8192 截断）。
+func FlatOfAudioCaption(t *model.AudioCaptionTask) TaskFlat {
+	f := TaskFlat{
+		ID:         t.ID,
+		TaskID:     t.ID,
+		Platform:   PlatformValue,
+		Model:      t.ModelID,
+		Status:     taskstate.Word(taskstate.DialectNewAPI, t.Status),
+		StatusCode: t.Status,
+		Progress:   taskstate.Percent(t.Status),
+		FailReason: taskstate.PortalError(t.Status),
+		CreatedAt:  t.CreatedAt.Unix(),
+	}
+	if t.Status == model.AudioCaptionStatusFailed || t.Status == model.AudioCaptionStatusCanceled {
+		if msg := strings.TrimSpace(t.ErrorMessage); msg != "" {
+			f.FailReason = msg
+		}
+	}
+	if t.DeadlineAt != nil {
+		f.DeadlineAt = t.DeadlineAt.Unix()
+	}
+	if taskstate.IsTerminal(t.Status) {
+		ft := t.UpdatedAt.Unix()
+		if t.FinishedAt != nil {
+			ft = t.FinishedAt.Unix()
+		}
+		f.FinishedAt, f.FinishTime = ft, ft
+	}
+	if id, err := strconv.ParseUint(strings.TrimSpace(t.BillingRef), 10, 64); err == nil {
+		f.UsageID = id
+	}
+	if t.Status == model.AudioCaptionStatusSucceeded && len(t.ResultJSON) > 0 {
+		f.ResultText = string(t.ResultJSON)
 	}
 	return f
 }

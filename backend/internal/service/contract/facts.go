@@ -106,6 +106,12 @@ func EndpointForShape(shape modelcontract.ShapeID) string {
 		return "video/generations"
 	case modelcontract.AudioSpeech:
 		return "audio/speech"
+	case modelcontract.AudioTranscriptions:
+		return "audio/transcriptions"
+	case modelcontract.AudioTranslations:
+		return "audio/translations"
+	case modelcontract.AudioCaptions:
+		return "audio/captions"
 	case modelcontract.MusicGenerate:
 		return "audio/music/generations"
 	case modelcontract.LyricsGenerate:

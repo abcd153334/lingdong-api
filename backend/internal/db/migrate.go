@@ -568,6 +568,7 @@ func models() []any {
 		&model.DocUpdate{},
 		&model.DocSnapshot{},
 		&model.CanvasTask{},
+		&model.AudioCaptionTask{},
 		&model.CanvasTaskBatch{},
 		&model.NodeGenerationGuard{},
 		&model.TaskOutbox{},

@@ -65,9 +65,9 @@ func TestCatalogEndpointsRecommendedDesc(t *testing.T) {
 			byModality[e.Modality] = append(byModality[e.Modality], e.Key)
 		}
 	}
-	// 8 个模态各有 ≥1 推荐，且 chat/image 的策划集按方案拍板锁定。
-	if len(byModality) != 8 {
-		t.Fatalf("预选集应覆盖 8 个模态，实际 %d：%v", len(byModality), byModality)
+	// 9 个模态各有 ≥1 推荐，且 chat/image 的策划集按方案拍板锁定。
+	if len(byModality) != 9 {
+		t.Fatalf("预选集应覆盖 9 个模态，实际 %d：%v", len(byModality), byModality)
 	}
 	join := func(m string) string {
 		keys := byModality[m]

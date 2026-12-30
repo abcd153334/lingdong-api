@@ -30,6 +30,8 @@ func rulesParams(capability modelcontract.ModelCapability, rules modelcap.Rules,
 		params = ttsParams(params, rules)
 	case modelcontract.ModelCapabilityASR:
 		params = asrParams(params, rules)
+	case modelcontract.ModelCapabilityAudioCaption:
+		params = audioCaptionParams(params, rules)
 	case modelcontract.ModelCapabilityMusic:
 		params = musicParams(params, rules)
 	}
@@ -318,6 +320,54 @@ func asrParams(params []modelcontract.ParamElement, rules modelcap.Rules) []mode
 	return params
 }
 
+// audioCaptionParams 生成结构化音频标注端点参数（平台侧调用方可见字段）。
+func audioCaptionParams(params []modelcontract.ParamElement, rules modelcap.Rules) []modelcontract.ParamElement {
+	if rules.AudioCaption == nil {
+		return params
+	}
+	orderOne := float64(10)
+	channelDefault := []any{float64(0)}
+	params = append(params, modelcontract.ParamElement{
+		Key: "channel_id", Label: "声道列表", Type: modelcontract.Array, Control: modelcontract.ControlJSON,
+		Default: channelDefault,
+		Target:  modelcontract.Target{In: modelcontract.Body, Name: "channel_id"},
+		Order:   &orderOne,
+		Items:   &modelcontract.Items{Type: itemsTypePtr(modelcontract.ItemsTypeInteger)},
+	})
+	orderTwo := float64(20)
+	defaultTrue := true
+	params = append(params, modelcontract.ParamElement{
+		Key: "captioner_enabled", Label: "启用音频标注", Type: modelcontract.ParamTypeBoolean,
+		Control: modelcontract.Switch, Default: defaultTrue,
+		Target: modelcontract.Target{In: modelcontract.Body, Name: "captioner_enabled"},
+		Order:  &orderTwo,
+	})
+	if rules.AudioCaption.AudioSeparation {
+		orderThree := float64(30)
+		defaultFalse := false
+		params = append(params, modelcontract.ParamElement{
+			Key: "audio_separation_enabled", Label: "启用音轨分离", Type: modelcontract.ParamTypeBoolean,
+			Control: modelcontract.Switch, Default: defaultFalse,
+			Target: modelcontract.Target{In: modelcontract.Body, Name: "audio_separation_enabled"},
+			Order:  &orderThree,
+		})
+		if rules.AudioCaption.MaxSpeakers > 0 {
+			orderFour := float64(40)
+			maxSpeakers := float64(rules.AudioCaption.MaxSpeakers)
+			minOne := float64(1)
+			params = append(params, modelcontract.ParamElement{
+				Key: "audio_separation_max_spk", Label: "最大说话人数", Type: modelcontract.ParamTypeInteger,
+				Control: modelcontract.ControlNumber, Min: &minOne, Max: &maxSpeakers,
+				Target: modelcontract.Target{In: modelcontract.Body, Name: "audio_separation_max_spk"},
+				Order:  &orderFour,
+			})
+		}
+	}
+	return params
+}
+
+func itemsTypePtr(v modelcontract.ItemsType) *modelcontract.ItemsType { return &v }
+
 // mergeOptions 合并选项并按 value 去重（保持先出现的顺序）。
 func mergeOptions(base, extra []modelcap.Option) []modelcap.Option {
 	out := make([]modelcap.Option, 0, len(base)+len(extra))
@@ -556,6 +606,23 @@ func validateRules(capability modelcontract.ModelCapability, rules modelcap.Rule
 		}
 		if rules.ASR.MaxAudioSeconds < 0 {
 			add("rules.asr.maxAudioSeconds", "invalid", "最大音频时长不能为负数")
+		}
+	case modelcontract.ModelCapabilityAudioCaption:
+		if rules.AudioCaption == nil {
+			add("rules.audioCaption", "required", "音频标注模型必须配置能力规则")
+			return issues
+		}
+		if rules.AudioCaption.MaxAudioSeconds < 0 {
+			add("rules.audioCaption.maxAudioSeconds", "invalid", "最大音频时长不能为负数")
+		}
+		if rules.AudioCaption.MaxFileBytes < 0 {
+			add("rules.audioCaption.maxFileBytes", "invalid", "最大文件大小不能为负数")
+		}
+		if rules.AudioCaption.MaxSpeakers < 0 {
+			add("rules.audioCaption.maxSpeakers", "invalid", "最大说话人数不能为负数")
+		}
+		if rules.AudioCaption.MaxLanguageHints < 0 {
+			add("rules.audioCaption.maxLanguageHints", "invalid", "语种提示上限不能为负数")
 		}
 	}
 	return issues

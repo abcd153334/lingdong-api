@@ -93,6 +93,7 @@ export interface Capabilities {
      * 仅图片有意义：是否允许同一 shape 用 async:true 转任务。
      */
     async?:           boolean;
+    audioCaption?:    AudioCaption;
     features:         Feature[];
     image?:           CapabilitiesImage;
     llm?:             CapabilitiesLlm;
@@ -124,6 +125,18 @@ export interface FormatElement {
     enabled?:    boolean;
     label?:      string;
     value:       string;
+}
+
+export interface AudioCaption {
+    async?:            boolean;
+    audioSeparation?:  boolean;
+    audioUrl?:         boolean;
+    formats?:          FormatElement[];
+    languages?:        FormatElement[];
+    maxAudioSeconds?:  number;
+    maxFileBytes?:     number;
+    maxLanguageHints?: number;
+    maxSpeakers?:      number;
 }
 
 export type Feature = "t2i" | "i2i" | "image_stream" | "image_layer" | "image_group" | "image_web_search" | "image_native" | "t2v" | "i2v" | "first_last" | "ref_audio" | "ref_video" | "video_audio" | "video_native" | "music" | "lyrics";
@@ -293,7 +306,7 @@ export interface ReferencePolicyReferenceAudios {
     requiresImages?: boolean;
 }
 
-export type ModelCapability = "llm" | "image" | "video" | "tts" | "asr" | "music";
+export type ModelCapability = "llm" | "image" | "video" | "tts" | "asr" | "music" | "audioCaption";
 
 export interface Display {
     description?:  string;
@@ -325,7 +338,7 @@ export interface OperationElement {
     task?: TaskClass | null;
 }
 
-export type ShapeID = "chat.completions" | "image.generate" | "image.edit" | "image.variation" | "video.submit" | "audio.speech" | "audio.transcriptions" | "audio.translations" | "audio.voice.design" | "audio.voice.clone" | "music.generate" | "lyrics.generate" | "files.upload";
+export type ShapeID = "chat.completions" | "image.generate" | "image.edit" | "image.variation" | "video.submit" | "audio.speech" | "audio.transcriptions" | "audio.translations" | "audio.captions" | "audio.voice.design" | "audio.voice.clone" | "music.generate" | "lyrics.generate" | "files.upload";
 
 export interface TaskClass {
     artifacts: boolean;
@@ -430,7 +443,7 @@ export interface ShapeElement {
     transport:  Transport;
 }
 
-export type ShapeCapability = "llm" | "image" | "video" | "tts" | "asr" | "music" | "file";
+export type ShapeCapability = "llm" | "image" | "video" | "tts" | "asr" | "music" | "audioCaption" | "file";
 
 export type Method = "GET" | "POST";
 

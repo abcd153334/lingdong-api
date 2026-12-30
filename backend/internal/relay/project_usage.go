@@ -489,7 +489,7 @@ func projectUsageType(modality string) string {
 		return "image"
 	case "video":
 		return "video"
-	case "audio":
+	case "audio", "asr", "audioCaption":
 		return "tts"
 	case "music":
 		return "music"

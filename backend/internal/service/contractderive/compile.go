@@ -138,6 +138,8 @@ func rulesFeatures(capability modelcontract.ModelCapability, rules modelcap.Rule
 		if rules.Video != nil && rules.Video.Native {
 			out = append(out, modelcontract.VideoNative)
 		}
+	case modelcontract.ModelCapabilityAudioCaption:
+		// 音频标注没有独立 feature：能力由 capabilities.audioCaption 与 operations 表达。
 	case modelcontract.ModelCapabilityMusic:
 		// nil = 旧规则：历史上 music.generate 恒在，按可作曲解释。
 		if rules.Music == nil || musicGenerateEnabled(rules.Music) {
@@ -184,6 +186,8 @@ func rulesOperations(capability modelcontract.ModelCapability, rules modelcap.Ru
 		if rules.ASR != nil && rules.ASR.Translate {
 			shapes = append(shapes, modelcontract.AudioTranslations)
 		}
+	case modelcontract.ModelCapabilityAudioCaption:
+		shapes = []modelcontract.ShapeID{modelcontract.AudioCaptions}
 	case modelcontract.ModelCapabilityMusic:
 		// nil = 旧规则：历史上 music.generate 恒在，按可作曲解释。
 		if rules.Music == nil || musicGenerateEnabled(rules.Music) {
@@ -406,6 +410,33 @@ func contractCapabilities(capability modelcontract.ModelCapability, rules modelc
 				asr.AudioURL = boolPtr(true)
 			}
 			caps.ASR = asr
+		}
+	case modelcontract.ModelCapabilityAudioCaption:
+		if rules.AudioCaption != nil {
+			ac := &modelcontract.AudioCaption{
+				Formats:   optionsOf(rules.AudioCaption.Formats),
+				Languages: optionsOf(rules.AudioCaption.Languages),
+			}
+			if rules.AudioCaption.MaxAudioSeconds > 0 {
+				v := rules.AudioCaption.MaxAudioSeconds
+				ac.MaxAudioSeconds = &v
+			}
+			if rules.AudioCaption.MaxFileBytes > 0 {
+				v := rules.AudioCaption.MaxFileBytes
+				ac.MaxFileBytes = &v
+			}
+			ac.Async = boolPtr(rules.AudioCaption.Async)
+			ac.AudioSeparation = boolPtr(rules.AudioCaption.AudioSeparation)
+			if rules.AudioCaption.MaxSpeakers > 0 {
+				v := int64(rules.AudioCaption.MaxSpeakers)
+				ac.MaxSpeakers = &v
+			}
+			if rules.AudioCaption.MaxLanguageHints > 0 {
+				v := int64(rules.AudioCaption.MaxLanguageHints)
+				ac.MaxLanguageHints = &v
+			}
+			ac.AudioURL = boolPtr(rules.AudioCaption.AudioURL)
+			caps.AudioCaption = ac
 		}
 	case modelcontract.ModelCapabilityMusic:
 		if rules.Music != nil {

@@ -108,8 +108,17 @@ func GatewayTaskList(c *gin.Context) {
 
 // GatewayTaskGet 处理 GET /v1/tasks/{id}：单任务（new-api 扁平结构）。
 func GatewayTaskGet(c *gin.Context) {
-	t, ok := gatewayTaskOf(c)
-	if !ok {
+	k := relay.APIKeyOf(c)
+	if k == nil {
+		gateway.FailDef(c, errs.InvalidAPIKey)
+		return
+	}
+	t, err := findByKeyParam(c, k)
+	if err != nil {
+		if gatewayAudioCaptionFallback(c, k, "get") {
+			return
+		}
+		gateway.FailDef(c, failDefOf(err))
 		return
 	}
 	gateway.OK(c, taskshell.FlatOf(t))
@@ -120,8 +129,17 @@ func GatewayTaskGet(c *gin.Context) {
 // 为什么产物从任务对象里拆出来：new-api 就是这么分的，而且拆开之后
 // 「任务状态」与「产物列表」各有各的刷新节奏（轮询状态不必每次拖回几十条产物）。
 func GatewayTaskArtifacts(c *gin.Context) {
-	t, ok := gatewayTaskOf(c)
-	if !ok {
+	k := relay.APIKeyOf(c)
+	if k == nil {
+		gateway.FailDef(c, errs.InvalidAPIKey)
+		return
+	}
+	t, err := findByKeyParam(c, k)
+	if err != nil {
+		if gatewayAudioCaptionFallback(c, k, "artifacts") {
+			return
+		}
+		gateway.FailDef(c, failDefOf(err))
 		return
 	}
 	arts, err := task.ArtifactsOf(c.Request.Context(), t.ID)
@@ -201,8 +219,12 @@ func GatewayTaskCancel(c *gin.Context) {
 		gateway.FailDef(c, errs.InvalidAPIKey)
 		return
 	}
-	t, ok := gatewayTaskOf(c)
-	if !ok {
+	t, lookupErr := findByKeyParam(c, k)
+	if lookupErr != nil {
+		if gatewayAudioCaptionFallback(c, k, "cancel") {
+			return
+		}
+		gateway.FailDef(c, failDefOf(lookupErr))
 		return
 	}
 	if err := task.Cancel(c.Request.Context(), t.ID, task.Scope{KeyID: k.ID}); err != nil {

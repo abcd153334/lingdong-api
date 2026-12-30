@@ -559,7 +559,7 @@ func (s *Service) checkMemberQuotaWith(gdb *gorm.DB, projectID string, userID ui
 }
 
 // userUsageSince 返回成员在窗口内的生成操作数与实际费用：
-//   - 次数：任务型生成（媒体/助手/预演）按 canvas_tasks 计；文本 /chat 按 usages 中 chat: 操作号去重计；
+//   - 次数：任务型生成（媒体/助手/预演）按 canvas_tasks 计；文本 /chat 按 usages 中 chat: 操作号去重计；音频标注按 audio_caption_tasks 计；
 //   - 金额：统一取 usages 账本（pending 冻结 / settled 实收），覆盖媒体与 LLM/助手/预演实际消耗。
 func (s *Service) userUsageSince(gdb *gorm.DB, projectID string, userID uint64, since time.Time) (count int64, amount int64, err error) {
 	var taskCount int64
@@ -575,12 +575,18 @@ func (s *Service) userUsageSince(gdb *gorm.DB, projectID string, userID uint64, 
 		Distinct("canvas_operation_id").Count(&chatCount).Error; err != nil {
 		return 0, 0, err
 	}
+	var captionCount int64
+	if err = gdb.WithContext(context.Background()).Table("audio_caption_tasks").
+		Where("project_id = ? AND actor_user_id = ? AND created_at >= ?", projectID, userID, since).
+		Count(&captionCount).Error; err != nil {
+		return 0, 0, err
+	}
 	if err = gdb.WithContext(context.Background()).Table("usages").
 		Where("project_id = ? AND actor_user_id = ? AND created_at >= ? AND status IN ?", projectID, userID, since, []string{"pending", "settled"}).
 		Select("COALESCE(SUM(CASE WHEN status = 'settled' THEN charge ELSE frozen END), 0)").Scan(&amount).Error; err != nil {
 		return 0, 0, err
 	}
-	return taskCount + chatCount, amount, nil
+	return taskCount + chatCount + captionCount, amount, nil
 }
 
 // ── Worker 协议 ─────────────────────────────────────────────────────────────

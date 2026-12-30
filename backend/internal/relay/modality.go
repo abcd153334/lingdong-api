@@ -275,13 +275,14 @@ func AdapterSatisfiesProbe(adapterID string, pr EndpointProbe) bool {
 // 只登记能一一对应的模态；rerank / moderation 在 Caps 枚举里没有对应键，
 // 仍走端点探针（embeddings / moderations），不要在这里硬塞。
 var modalityCaps = map[string][]string{
-	"chat":      {"text"},
-	"image":     {"image", "edit_image"},
-	"audio":     {"tts", "asr"},
-	"asr":       {"asr"},
-	"video":     {"video"},
-	"music":     {"music"},
-	"embedding": {"embedding"},
+	"chat":         {"text"},
+	"image":        {"image", "edit_image"},
+	"audio":        {"tts", "asr"},
+	"asr":          {"asr"},
+	"audioCaption": {"audioCaption"},
+	"video":        {"video"},
+	"music":        {"music"},
+	"embedding":    {"embedding"},
 }
 
 // AdapterCaps 返回适配器声明的能力集合（未注册的适配器返回 nil）。

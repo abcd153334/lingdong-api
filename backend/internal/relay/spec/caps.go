@@ -37,6 +37,8 @@ func (s *Spec) Caps() []string {
 			add("tts")
 		case "audio/transcriptions", "audio/translations":
 			add("asr")
+		case "audio/captions":
+			add("audioCaption")
 		case "audio/music/generations":
 			add("music")
 		case "video/generations":

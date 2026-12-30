@@ -38,16 +38,18 @@ import { cn } from "@/lib/utils";
 import { currentSymbol, groupDiscountText, microOf, microToInput, moneyOf } from "@/lib/money";
 import type { ApiKeyItem, KeyPayload, Modality } from "@/types";
 
-/** 模态白名单（冻结 8 类，勾选顺序固定）
+/** 模态白名单（与后端 modality.All 一致，勾选顺序固定）
  *
- * 顺序必须与后端 `controller/api_key.go` 的模态表一致：这里少一类，门户就无法给
- * 该类模型单独授权（key 的模态白名单一旦非空就只放行列出的模态，漏掉 = 直接 403）。
+ * 这里少一类，门户就无法给该类模型单独授权（key 的模态白名单一旦非空就只放行
+ * 列出的模态，漏掉 = 直接 403）。
  */
 const MODALITIES: Modality[] = [
   "chat",
   "image",
   "video",
   "audio",
+  "asr",
+  "audioCaption",
   "music",
   "embedding",
   "rerank",

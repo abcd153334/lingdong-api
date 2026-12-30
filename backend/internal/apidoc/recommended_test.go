@@ -19,8 +19,8 @@ func TestRecommendedEndpoints(t *testing.T) {
 	for _, e := range SpecEndpointTable() {
 		declared[e.Key] = e.Modality
 	}
-	if len(declared) != 14 {
-		t.Fatalf("可声明闭集应恰好 14 个端点（见 v3 方案），实际 %d：%v", len(declared), declared)
+	if len(declared) != 15 {
+		t.Fatalf("可声明闭集应恰好 15 个端点（见 v3 方案 + audio/captions），实际 %d：%v", len(declared), declared)
 	}
 
 	for modality, keys := range recommendedEndpoints {

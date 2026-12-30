@@ -259,7 +259,7 @@ func priceMagnitudeWarnings(sp model.SpecPrices) []string {
 }
 
 func validateSpecPrices(modality string, sp model.SpecPrices) (warnings []string, err error) {
-	switch modality {
+	switch strings.ToLower(strings.TrimSpace(modality)) {
 	case "video":
 		if sp.Kind != SpecKindPerVideo {
 			return nil, errors.New("视频模型的计价格 kind 必须是 per_video")
@@ -423,7 +423,7 @@ func validateSpecPrices(modality string, sp model.SpecPrices) (warnings []string
 			return nil, fmt.Errorf("音乐模型的计价格 kind 必须是 per_clip（按条）或 per_task（存量兼容），当前 %q", sp.Kind)
 		}
 
-	case "audio", "asr":
+	case "audio", "asr", "audiocaption":
 		// 音频按秒：单价 × 产物实际秒数，再抬到最低消费。
 		//
 		// 为什么不再要求"只能按次"：按次的模型遇到长短文本混用时无法定价 ——

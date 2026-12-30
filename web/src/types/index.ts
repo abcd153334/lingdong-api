@@ -247,11 +247,11 @@ export interface AdminUserRow {
 /* ------------------ S3 定价目录 / API KEY / 模型目录 ------------------ */
 
 /**
- * 模态枚举（8 类）。
+ * 模态枚举（与后端 modality.All 对齐）。
  *
- * `music` 是最后加的一类（决策 H）：它是**异步按任务**计费的音乐生成（SUNO 等），
- * 与 `audio`（同步 TTS/ASR，按次或按字符）在计费口径、产物形态、提交端点上全不同，
- * 合并成一类会让「音乐模型」出现在 TTS 的下拉里，提交后必然被上游拒绝。
+ * `music` 是异步按任务计费的音乐生成（SUNO 等），与 `audio`（同步 TTS/ASR）
+ * 在计费口径、产物形态、提交端点上全不同；`audioCaption` 是结构化音频标注
+ * （专用异步任务，按次或按秒），不能并入 audio/asr，否则模型表单与计费会回退到错误口径。
  */
 export type Modality =
   | "chat"
@@ -259,6 +259,7 @@ export type Modality =
   | "video"
   | "audio"
   | "asr"
+  | "audioCaption"
   | "music"
   | "embedding"
   | "rerank"

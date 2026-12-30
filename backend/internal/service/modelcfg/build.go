@@ -119,7 +119,7 @@ func Build(in Input) (*model.Model, error) {
 // 但它不能自己再写一份模态列表 —— 只能调这里。
 func ValidateModality(modality string) error {
 	if !schema.IsModality(modality) {
-		return fe("modality", "未知模态 %q（可选值：chat/image/video/audio/music/embedding/rerank/moderation）", modality)
+		return fe("modality", "未知模态 %q（可选值：chat/image/video/audio/asr/audioCaption/music/embedding/rerank/moderation）", modality)
 	}
 	return nil
 }
@@ -135,7 +135,7 @@ func ValidateBillingMode(modality, mode string) error {
 	}
 	if !schema.AllowsBillingMode(modality, mode) {
 		return fe("billing_mode",
-			"模态 %s 不支持计费方式 %q（图像/视频/音乐只能按规格，音频可按次或按规格/按秒）；可用取值：%s",
+			"模态 %s 不支持计费方式 %q（图像/视频/音乐只能按规格，音频/语音识别/音频标注可按次或按规格/按秒）；可用取值：%s",
 			modality, mode, strings.Join(schema.AllowedBillingModes(modality), " / "))
 	}
 	return nil

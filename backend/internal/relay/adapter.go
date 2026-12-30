@@ -48,7 +48,7 @@ func (c *ChannelConfig) raiseTimeoutFor(kind endpointKind) {
 	switch {
 	case isImageKind(kind):
 		want = ImageEndpointTimeout
-	case kind == kindAudioSpeech || kind == kindAudioTranscriptions || kind == kindAudioTranslations:
+	case kind == kindAudioSpeech || kind == kindAudioTranscriptions || kind == kindAudioTranslations || kind == kindAudioCaptions:
 		want = AudioEndpointTimeout
 	}
 	if want > c.Timeout {
@@ -471,6 +471,7 @@ const (
 	KindModerations         = kindModerations
 	KindRerank              = kindRerank
 	KindResponses           = kindResponses
+	KindAudioCaptions       = kindAudioCaptions
 )
 
 // EndpointKeyOf 把端点枚举转成 models.endpoints 写法；未知枚举（或无对应能力键）返回空串。

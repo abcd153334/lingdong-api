@@ -103,6 +103,7 @@ function fixture(): AdminConfigValues {
       image: "",
       audio: "",
       asr: "",
+      audioCaption: "",
       imageEdit: "",
       video: "",
       music: "",

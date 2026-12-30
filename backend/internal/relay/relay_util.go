@@ -54,6 +54,8 @@ func displayModality(m string) string {
 		return "音频"
 	case "asr":
 		return "语音识别"
+	case "audioCaption":
+		return "音频标注"
 	case "music":
 		return "音乐"
 	case "embedding":
@@ -375,8 +377,8 @@ func specUsageOf(kind endpointKind, h relayHead, size billing.ImageSize, maxN in
 		return billing.Usage{AudioChars: int64(utf8.RuneCountInString(rawString(h.Input)))}
 	case kindRerank:
 		return billing.Usage{RerankDocs: countDocs(h.Documents)}
-	case kindAudioTranscriptions, kindAudioTranslations:
-		// 转写/翻译按秒计价，而**产物在冻结期不存在**：时长只能等上游返回 usage。
+	case kindAudioTranscriptions, kindAudioTranslations, kindAudioCaptions:
+		// 转写/翻译/标注按秒计价，而**产物在冻结期不存在**：时长只能等上游返回 usage。
 		// 什么都不填就是冻结 0，结算期被「零冻结上限」截顶，长音频系统性少收；
 		// 余额低的用户还会再被「余额下限」削一次（等于白送）。
 		//

@@ -5,6 +5,7 @@ import (
 	"context"
 	"strings"
 
+	"lingdong-api/internal/model"
 	"lingdong-api/internal/service/upload"
 )
 
@@ -15,8 +16,14 @@ import (
 //
 // base 由调用方从请求推导（`siteBase`）；keyID 用会话密钥，配额/日限与会话一致。
 func PublishRef(ctx context.Context, userID, keyID uint64, base, filename string, data []byte) (string, error) {
+	_, url, err := PublishRefRecord(ctx, userID, keyID, base, filename, data)
+	return url, err
+}
+
+// PublishRefRecord 与 PublishRef 同源，额外返回上传记录，供调用方在地址不可达时回收孤儿记录。
+func PublishRefRecord(ctx context.Context, userID, keyID uint64, base, filename string, data []byte) (*model.Upload, string, error) {
 	if len(data) == 0 {
-		return "", upload.ErrNotFound
+		return nil, "", upload.ErrNotFound
 	}
 	rec, err := upload.Create(ctx, upload.CreateInput{
 		UserID:   userID,
@@ -26,8 +33,8 @@ func PublishRef(ctx context.Context, userID, keyID uint64, base, filename string
 		Reader:   bytes.NewReader(data),
 	})
 	if err != nil {
-		return "", err
+		return nil, "", err
 	}
 	item := upload.View(rec, "", strings.TrimRight(base, "/"))
-	return item.URL, nil
+	return rec, item.URL, nil
 }

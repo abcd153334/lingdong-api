@@ -156,10 +156,10 @@ export function ModelDialog({
     setForm((f) => {
       const opts = billingModeOptions(mod);
       const valid = opts.some(([v]) => v === f.billing_mode);
-      // 按规格计费的三种模态（图像/视频/音乐）各自有**结构不同**的价目表，
-      // 切模态时必须换成对应结构：把 per_image 的矩阵留给 music，保存时会被
-      // buildSpec 按 per_task 校验而拦住，运营看到的是"明明填了价却报缺价"。
-      const specModality = mod === "image" || mod === "video" || mod === "music";
+      // 按规格计费的模态各自有**结构不同**的价目表：切模态时必须换成对应结构，
+      // 否则把 per_image 矩阵留给按秒/音乐模态，保存时会被 buildSpec 校验拦住。
+      const specModality =
+        mod === "image" || mod === "video" || mod === "music" || mod === "audio" || mod === "asr" || mod === "audioCaption";
       return {
         ...f,
         modality: mod,
@@ -922,7 +922,7 @@ export function ModelDialog({
                   />
                 </Field>
               </div>
-            ) : form.modality === "audio" || form.modality === "asr" ? (
+            ) : form.modality === "audio" || form.modality === "asr" || form.modality === "audioCaption" ? (
               <>
                 <div className="grid-2">
                   <Field
@@ -965,7 +965,7 @@ export function ModelDialog({
                   label="最大计费秒数"
                   req
                   htmlFor="mf-maxsec-audio"
-                  tip="决定单次音频的最坏金额与结算上限；ASR 冻结期拿不到时长，全靠它兜底"
+                  tip="决定单次音频/音频标注的最坏金额与结算上限；冻结期拿不到时长时全靠它兜底"
                 >
                   <input
                     id="mf-maxsec-audio"

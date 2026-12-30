@@ -61,6 +61,12 @@
         "label": "语音识别能力",
         "icon": "microphone",
         "order": 90
+      },
+      {
+        "id": "audioCaption",
+        "label": "音频标注能力",
+        "icon": "waveform",
+        "order": 95
       }
     ],
     "modalities": {
@@ -145,6 +151,17 @@
         "music.modelVersion",
         "music.customMode",
         "music.instrumental"
+      ],
+      "audioCaption": [
+        "audioCaption.formats",
+        "audioCaption.languages",
+        "audioCaption.maxAudioSeconds",
+        "audioCaption.maxFileBytes",
+        "audioCaption.async",
+        "audioCaption.audioSeparation",
+        "audioCaption.maxSpeakers",
+        "audioCaption.maxLanguageHints",
+        "audioCaption.audioUrl"
       ]
     },
     "fields": {
@@ -908,6 +925,102 @@
         "control": "switch",
         "group": "music",
         "help": "开 = 支持只出伴奏。"
+      },
+      "audioCaption.formats": {
+        "label": "音频格式",
+        "control": "chips",
+        "group": "audioCaption",
+        "options": [
+          {
+            "value": "mp3",
+            "label": "mp3"
+          },
+          {
+            "value": "wav",
+            "label": "wav"
+          },
+          {
+            "value": "m4a",
+            "label": "m4a"
+          },
+          {
+            "value": "aac",
+            "label": "aac"
+          },
+          {
+            "value": "ogg",
+            "label": "ogg"
+          },
+          {
+            "value": "webm",
+            "label": "webm"
+          },
+          {
+            "value": "flac",
+            "label": "flac"
+          },
+          {
+            "value": "mp4",
+            "label": "mp4"
+          }
+        ],
+        "help": "允许的音频/视频格式；不勾 = 不声明。"
+      },
+      "audioCaption.languages": {
+        "label": "支持语种",
+        "control": "chips",
+        "group": "audioCaption",
+        "help": "不勾 = 不声明语种选项。"
+      },
+      "audioCaption.maxAudioSeconds": {
+        "label": "最大音频时长",
+        "control": "number",
+        "group": "audioCaption",
+        "min": 0,
+        "max": 36000,
+        "help": "单位秒；0 = 不按能力规则限制（计费仍受模型计价的最大秒数约束）。"
+      },
+      "audioCaption.maxFileBytes": {
+        "label": "最大文件大小",
+        "control": "number",
+        "group": "audioCaption",
+        "min": 0,
+        "max": 2147483648,
+        "help": "单位字节；0 = 不按能力规则限制。"
+      },
+      "audioCaption.async": {
+        "label": "异步任务",
+        "control": "switch",
+        "group": "audioCaption",
+        "help": "开 = 支持异步标注任务（提交后轮询）。"
+      },
+      "audioCaption.audioSeparation": {
+        "label": "音轨分离",
+        "control": "switch",
+        "group": "audioCaption",
+        "help": "开 = 支持分离说话人/歌唱人声与背景音。"
+      },
+      "audioCaption.maxSpeakers": {
+        "label": "最大说话人数",
+        "control": "number",
+        "group": "audioCaption",
+        "min": 0,
+        "max": 20,
+        "help": "音轨分离时可声明的最大说话人数；0 = 不限制。"
+      },
+      "audioCaption.maxLanguageHints": {
+        "label": "语种提示上限",
+        "control": "number",
+        "group": "audioCaption",
+        "min": 0,
+        "max": 20,
+        "help": "一次请求最多可带的语种提示数；0 = 不限制。"
+      },
+      "audioCaption.audioUrl": {
+        "label": "支持音频 URL",
+        "control": "switch",
+        "group": "audioCaption",
+        "help": "开 = 可直接提交公网音频地址。"
       }
     }
   },
@@ -3474,6 +3587,23 @@
           "order": 50
         }
       ]
+    },
+    "audioCaption": {
+      "features": [],
+      "operations": [
+        "audio.captions"
+      ],
+      "mode": "submit_poll",
+      "optionDefaults": {
+        "formats": [
+          "mp3",
+          "wav",
+          "m4a",
+          "ogg",
+          "flac"
+        ]
+      },
+      "params": []
     }
   },
   "languages": [

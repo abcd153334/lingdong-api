@@ -167,6 +167,18 @@ export interface AsrRules {
   audioUrl?: boolean
 }
 
+export interface AudioCaptionRules {
+  formats?: CapOption[]
+  languages?: CapOption[]
+  maxAudioSeconds?: number
+  maxFileBytes?: number
+  async?: boolean
+  audioSeparation?: boolean
+  maxSpeakers?: number
+  maxLanguageHints?: number
+  audioUrl?: boolean
+}
+
 export interface MusicRules {
   /** 是否支持作曲（music.generate）；缺省 = true（旧规则兼容） */
   generate?: boolean
@@ -177,7 +189,7 @@ export interface MusicRules {
 }
 
 export interface CapabilityRules {
-  kind: 'llm' | 'image' | 'video' | 'tts' | 'asr' | 'music' | string
+  kind: 'llm' | 'image' | 'video' | 'tts' | 'asr' | 'audioCaption' | 'music' | string
   mode?: string
   referenceImages?: RefImages
   referenceAudios?: RefCount
@@ -187,6 +199,7 @@ export interface CapabilityRules {
   llm?: LlmRules
   tts?: TtsRules
   asr?: AsrRules
+  audioCaption?: AudioCaptionRules
   music?: MusicRules
 }
 

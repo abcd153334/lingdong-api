@@ -50,10 +50,10 @@ export function billingModeOptions(m: Modality): [BillingMode, string][] {
   if (m === "image") return [["spec", "图片按张"]];
   if (m === "video") return [["spec", "视频按秒"]];
   if (m === "music") return [["spec", "音乐按次"]];
-  if (m === "audio" || m === "asr")
+  if (m === "audio" || m === "asr" || m === "audioCaption")
     return [
       ["call", "按次"],
-      ["spec", "语音按秒"],
+      ["spec", m === "audioCaption" ? "音频标注按秒" : "语音按秒"],
     ];
   return [
     ["tokens", "按用量（Token）"],
@@ -66,7 +66,7 @@ export function modalitySpecKind(m: Modality): SpecKind {
   if (m === "video") return "per_video";
   // 音乐/歌词按实际交付条数计费（per_clip）；per_task 是存量口径，只在旧模型上回显。
   if (m === "music") return "per_clip";
-  if (m === "audio" || m === "asr") return "per_second";
+  if (m === "audio" || m === "asr" || m === "audioCaption") return "per_second";
   return "per_image";
 }
 

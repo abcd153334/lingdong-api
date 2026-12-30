@@ -107,6 +107,11 @@ func Register(g *gin.RouterGroup) {
 	g.POST("/projects/:pid/chat", chat)
 	g.POST("/projects/:pid/chat/:requestId/cancel", cancelChat)
 	g.POST("/projects/:pid/editor/transcriptions", editorTranscriptions)
+	// 云端结构化音频标注（桌面/Web 共用）：项目工作区路径提交、用户级任务查询与取消。
+	g.POST("/projects/:pid/audio-captions", audioCaptionCreateProject)
+	g.POST("/audio-captions", audioCaptionCreateUser)
+	g.GET("/audio-captions/:taskId", audioCaptionGet)
+	g.POST("/audio-captions/:taskId/cancel", audioCaptionCancel)
 	g.POST("/projects/:pid/ffmpeg/execute", ffmpegExecute)
 	g.GET("/projects/:pid/ffmpeg/:requestId", ffmpegStatus)
 	g.POST("/projects/:pid/ffmpeg/:requestId/cancel", ffmpegCancel)

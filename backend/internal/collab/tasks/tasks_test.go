@@ -211,7 +211,7 @@ func taskTestDB(t *testing.T) *gorm.DB {
 	if err := gdb.AutoMigrate(
 		&model.CanvasProject{}, &model.ProjectMember{}, &model.CanvasTask{},
 		&model.CanvasTaskBatch{}, &model.NodeGenerationGuard{}, &model.TaskOutbox{},
-		&model.Usage{},
+		&model.AudioCaptionTask{}, &model.Usage{},
 	); err != nil {
 		t.Fatalf("迁移测试表失败: %v", err)
 	}

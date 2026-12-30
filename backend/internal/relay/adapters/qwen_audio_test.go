@@ -54,8 +54,8 @@ func TestQwenAudioSupportsEndpoints(t *testing.T) {
 	if q.Name() != "qwen-audio" {
 		t.Fatalf("name = %q", q.Name())
 	}
-	if !q.SupportsEndpoint(relay.KindAudioSpeech) || !q.SupportsEndpoint(relay.KindAudioTranscriptions) {
-		t.Fatal("应支持 speech 与 transcriptions")
+	if !q.SupportsEndpoint(relay.KindAudioSpeech) || !q.SupportsEndpoint(relay.KindAudioTranscriptions) || !q.SupportsEndpoint(relay.KindAudioCaptions) {
+		t.Fatal("应支持 speech、transcriptions 与 captions")
 	}
 	if q.SupportsEndpoint(relay.KindAudioTranslations) {
 		t.Fatal("不应声明支持 translations")

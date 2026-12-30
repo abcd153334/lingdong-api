@@ -25,6 +25,7 @@ func TestTaskEndpointPathsAreProbeable(t *testing.T) {
 		"images/generations":      true,
 		"audio/music/generations": true,
 		"audio/lyrics":            true,
+		"audio/captions":          true,
 	}
 	if len(TaskEndpointPaths) != len(want) {
 		t.Fatalf("异步端点数量变了（%d），请同步核对 router.go 的路由与 capabilityOf",

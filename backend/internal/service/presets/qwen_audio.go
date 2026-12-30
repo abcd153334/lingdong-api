@@ -12,7 +12,7 @@ import (
 
 const (
 	qwenAudioPresetMarkerKey = "builtin_presets.qwen_audio"
-	qwenAudioPresetVersion   = 3
+	qwenAudioPresetVersion   = 4
 
 	qwenAudioAdapterID   = "qwen-audio"
 	qwenAudioChannelName = "阿里千问（语音）"
@@ -59,6 +59,16 @@ func qwenAudioModelSeeds() []presetModel {
 			MaxSeconds:     ptr(int64(300)),
 		}
 	}
+	captionSpec := func() model.SpecPrices {
+		// 官方按音频 Token 口径返回 usage，单价待运营按官方价格核定；当前占位与音频按秒口径一致。
+		// 运行时以 rules.audioCaption.maxAudioSeconds（>0 时）为唯一上限来源，spec 仅在规则未声明时兜底。
+		return model.SpecPrices{
+			Kind:           "per_second",
+			PerSecondPrice: ptr(money.MustParse("0.002")),
+			MinPrice:       ptr(money.MustParse("0.01")),
+			MaxSeconds:     ptr(int64(3600)),
+		}
+	}
 	ttsModel := func(id, name string) presetModel {
 		return presetModel{
 			ID: id, DisplayName: name, Vendor: "alibaba",
@@ -84,6 +94,28 @@ func qwenAudioModelSeeds() []presetModel {
 		ttsModel("qwen-audio-3.0-tts-plus", "Qwen Audio TTS 3.0 Plus"),
 		asrModel("qwen-audio-3.1-asr-flash", "Qwen Audio ASR 3.1 Flash", qwenAsr31Languages, true),
 		asrModel("qwen-audio-3.0-asr-flash", "Qwen Audio ASR 3.0 Flash", qwenAsrBaseLanguages, false),
+		{
+			ID: "qwen-audio-3.1-captioner", DisplayName: "Qwen Audio 3.1 Captioner", Vendor: "alibaba",
+			Description: "阿里千问结构化音频标注，输出带精确时间轴的人声/音效/背景分段与角色、场景、情绪信息",
+			Modality:    "audioCaption", BillingMode: model.BillingModeSpec,
+			Spec: captionSpec(), Endpoints: []string{"audio/captions"},
+			Capability: &presetCapability{AudioCaption: qwenAudioCaptionRules()},
+		},
+	}
+}
+
+// qwenAudioCaptionRules 声明 Qwen-Audio-3.1-Captioner 的能力上限与开关。
+func qwenAudioCaptionRules() *modelcap.AudioCaptionRules {
+	return &modelcap.AudioCaptionRules{
+		MaxAudioSeconds:  3600,
+		MaxFileBytes:     100 << 20,
+		Formats:          optionList([]string{"mp3", "wav", "m4a", "aac", "ogg", "flac", "webm", "mp4"}),
+		Languages:        languageOptionList(qwenAsr31Languages),
+		Async:            true,
+		AudioSeparation:  true,
+		MaxSpeakers:      10,
+		MaxLanguageHints: 4,
+		AudioURL:         true,
 	}
 }
 

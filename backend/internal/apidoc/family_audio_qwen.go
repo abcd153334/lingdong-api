@@ -249,6 +249,70 @@ var docsAudioQwen = []FamilyEndpoint{
 		},
 	},
 	{
+		Doc: DocumentKey{Kind: KindAudioCaptions},
+		Spec: EndpointDoc{
+			Name:    "音频标注",
+			Summary: "把音频拆解成结构化文字、声音事件、背景与说话人信息；提交后返回任务号，轮询取结果。",
+			Fields: []Field{
+				plat("model", TypeString, ReqRequired, "—", "用哪个音频标注模型。").withMembers(),
+				plat("file_url", TypeString, ReqRequired, "—", "音频的公网 http(s) 地址。").
+					withNote("支持 mp3 / wav / m4a / aac / ogg / flac / webm / mp4；≤100MB、时长 ≤60 分钟。"),
+				plat("channel_id", TypeArray, ReqOptional, "[0]", "要标注的声道编号数组。").
+					withNote("多声道音频可指定多个声道，如 [0, 1]。"),
+				plat("captioner_enabled", TypeBoolean, ReqOptional, "true", "是否输出详细标注；关闭时仅输出识别文本。"),
+				plat("audio_separation_enabled", TypeBoolean, ReqOptional, "false", "是否先做人声分离再标注。").
+					withNote("仅模型支持音频分离时可用。"),
+				plat("audio_separation_max_spk", TypeInteger, ReqOptional, "4", "人声分离最多保留的说话人数。").
+					withLim("min", 1, "1 ~ 10").
+					withLim("max", 10, "1 ~ 10"),
+			},
+			Returns: TaskFlatFields(),
+			Response: ResponseSpec{
+				Variants: []ResponseVariant{{
+					Status: 200, Label: "已受理",
+					Returns: TaskFlatFields(),
+					Example: TaskExampleFlatAccepted(),
+					Notes: []string{
+						"受理即返回任务号，不代表已完成；用「查询任务状态」轮询，进入终态即停。",
+					},
+				}},
+			},
+			Example: Obj{
+				{K: "model", V: "qwen-audio-3.1-captioner"},
+				{K: "file_url", V: "https://example.com/meeting.mp3"},
+				{K: "channel_id", V: []any{0}},
+				{K: "captioner_enabled", V: true},
+			},
+			Example2: Obj{
+				{K: "model", V: "qwen-audio-3.1-captioner"},
+				{K: "file_url", V: "https://example.com/meeting-stereo.mp3"},
+				{K: "channel_id", V: []any{0, 1}},
+				{K: "audio_separation_enabled", V: true},
+				{K: "audio_separation_max_spk", V: 4},
+			},
+			ExampleTitle2: "多声道与说话人分离",
+			Notes: []string{
+				"音频须公网 http(s) 直链；本地文件先在画布或平台上传换取直链。",
+				"提交后轮询查询接口；建议 5~10 秒一次，进入终态即停。",
+				"计费按音频实际时长 × 秒价，最短按 0.01 元计。",
+			},
+			RunMode: RunJSON,
+		},
+		Presets: []Preset{
+			{
+				Key: "qwen-caption-basic", Label: "音频结构化标注", Summary: "输入音频地址，拆解文字、声音事件与背景。",
+				Body: Obj{
+					{K: "model", V: PresetModelToken},
+					{K: "file_url", V: "https://example.com/meeting.mp3"},
+					{K: "channel_id", V: []any{0}},
+					{K: "captioner_enabled", V: true},
+				},
+				Fields: []string{"model", "file_url", "channel_id", "captioner_enabled"},
+				Note:   "`file_url` 填公网可访问的音频地址；≤100MB、时长 ≤60 分钟。",
+			},
+		},
+	},
+	{
 		Doc: DocumentKey{Kind: KindAudioVoiceDesign},
 		Spec: EndpointDoc{
 			Name:    "音色设计",

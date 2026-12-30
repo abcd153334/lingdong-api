@@ -25,6 +25,8 @@ func ModeAllowed(capability modelcontract.ShapeCapability, mode modelcontract.Mo
 		return mode == modelcontract.Sync
 	case modelcontract.ShapeCapabilityASR:
 		return mode == modelcontract.Sync
+	case modelcontract.ShapeCapabilityAudioCaption:
+		return mode == modelcontract.SubmitPoll
 	case modelcontract.ShapeCapabilityMusic:
 		return mode == modelcontract.SubmitPoll
 	case modelcontract.ShapeCapabilityFile:

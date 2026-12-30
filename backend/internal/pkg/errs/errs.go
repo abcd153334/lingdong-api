@@ -202,10 +202,16 @@ const (
 	// 画布剪辑语音转字幕：默认 ASR 缺失/不可用与不支持带时间戳输出分开给码。
 	CodeCanvasAsrModelMissing     = "canvas_asr_model_missing"
 	CodeCanvasAsrModelUnsupported = "canvas_asr_model_unsupported"
-	CodeCanvasAgentReferenced     = "canvas_agent_referenced"
-	CodeCanvasAgentInvalid        = "canvas_agent_invalid"
-	CodeCanvasAgentNotFound       = "canvas_agent_not_found"
-	CodeCanvasAgentConflict       = "canvas_agent_conflict"
+	// 画布音频标注（Qwen-Audio-3.1-Captioner）：模型缺失/不支持、任务不存在、来源 URL 非法、上游失败分开给码。
+	CodeCanvasAudioCaptionModelMissing     = "canvas_audio_caption_model_missing"
+	CodeCanvasAudioCaptionModelUnsupported = "canvas_audio_caption_model_unsupported"
+	CodeCanvasAudioCaptionTaskNotFound     = "canvas_audio_caption_task_not_found"
+	CodeCanvasAudioCaptionURLInvalid       = "canvas_audio_caption_url_invalid"
+	CodeCanvasAudioCaptionFailed           = "canvas_audio_caption_failed"
+	CodeCanvasAgentReferenced              = "canvas_agent_referenced"
+	CodeCanvasAgentInvalid                 = "canvas_agent_invalid"
+	CodeCanvasAgentNotFound                = "canvas_agent_not_found"
+	CodeCanvasAgentConflict                = "canvas_agent_conflict"
 	// 本地模型域（`/api/canvas/projects/:pid/local-models/**`）。
 	//
 	// 三个「不可执行」的原因必须分开：开关关闭（等发布/排障）、没有在线执行节点（等部署）、
@@ -902,17 +908,22 @@ var (
 	CanvasRoomBusy                 = Def{CodeCanvasRoomBusy, 503, "协作同步稍忙，请稍后重试"}
 	ClientUpdateRequired           = Def{CodeClientUpdateRequired, 426, "客户端版本过旧，请刷新页面后重试"}
 	// 回调回填：410 表示句柄曾经有效但已失效；409 表示运行已结束，回填不再被接受。
-	CanvasCallExpired         = Def{CodeCanvasCallExpired, 410, "回调已过期，请重新发起"}
-	CanvasRunFinished         = Def{CodeCanvasRunFinished, 409, "该运行已结束，回调不再接受"}
-	CanvasAgentBusy           = Def{CodeCanvasAgentBusy, 409, "该对话正在运行，请选择排队或引导"}
-	CanvasSessionBusy         = Def{CodeCanvasSessionBusy, 409, "会话正在被其他操作修改，请稍后重试"}
-	CanvasAgentModelMissing   = Def{CodeCanvasAgentModelMissing, 400, "没有可用于画布助手的语言模型"}
-	CanvasAsrModelMissing     = Def{CodeCanvasAsrModelMissing, 400, "未配置可用的语音识别模型"}
-	CanvasAsrModelUnsupported = Def{CodeCanvasAsrModelUnsupported, 400, "默认语音识别模型不支持带时间戳的字幕输出"}
-	CanvasAgentReferenced     = Def{CodeCanvasAgentReferenced, 409, "智能体仍被委派引用"}
-	CanvasAgentInvalid        = Def{CodeCanvasAgentInvalid, 400, "助手请求不合法"}
-	CanvasAgentNotFound       = Def{CodeCanvasAgentNotFound, 404, "助手资源不存在"}
-	CanvasAgentConflict       = Def{CodeCanvasAgentConflict, 409, "当前助手状态不允许此操作，请刷新后重试"}
+	CanvasCallExpired                  = Def{CodeCanvasCallExpired, 410, "回调已过期，请重新发起"}
+	CanvasRunFinished                  = Def{CodeCanvasRunFinished, 409, "该运行已结束，回调不再接受"}
+	CanvasAgentBusy                    = Def{CodeCanvasAgentBusy, 409, "该对话正在运行，请选择排队或引导"}
+	CanvasSessionBusy                  = Def{CodeCanvasSessionBusy, 409, "会话正在被其他操作修改，请稍后重试"}
+	CanvasAgentModelMissing            = Def{CodeCanvasAgentModelMissing, 400, "没有可用于画布助手的语言模型"}
+	CanvasAsrModelMissing              = Def{CodeCanvasAsrModelMissing, 400, "未配置可用的语音识别模型"}
+	CanvasAsrModelUnsupported          = Def{CodeCanvasAsrModelUnsupported, 400, "默认语音识别模型不支持带时间戳的字幕输出"}
+	CanvasAudioCaptionModelMissing     = Def{CodeCanvasAudioCaptionModelMissing, 400, "未配置可用的音频标注模型"}
+	CanvasAudioCaptionModelUnsupported = Def{CodeCanvasAudioCaptionModelUnsupported, 400, "所选模型不支持音频标注"}
+	CanvasAudioCaptionTaskNotFound     = Def{CodeCanvasAudioCaptionTaskNotFound, 404, "音频标注任务不存在"}
+	CanvasAudioCaptionURLInvalid       = Def{CodeCanvasAudioCaptionURLInvalid, 400, "音频地址不可用，请上传音频或提供平台受控地址"}
+	CanvasAudioCaptionFailed           = Def{CodeCanvasAudioCaptionFailed, 502, "音频标注服务暂时不可用，请稍后重试"}
+	CanvasAgentReferenced              = Def{CodeCanvasAgentReferenced, 409, "智能体仍被委派引用"}
+	CanvasAgentInvalid                 = Def{CodeCanvasAgentInvalid, 400, "助手请求不合法"}
+	CanvasAgentNotFound                = Def{CodeCanvasAgentNotFound, 404, "助手资源不存在"}
+	CanvasAgentConflict                = Def{CodeCanvasAgentConflict, 409, "当前助手状态不允许此操作，请刷新后重试"}
 	// 本地模型域：不可执行的三种原因分开给码；配额超限用 429 + Retry-After。
 	CanvasLocalModelDisabled     = Def{CodeCanvasLocalModelDisabled, 503, "本地模型执行已被关闭"}
 	CanvasLocalModelNoWorker     = Def{CodeCanvasLocalModelNoWorker, 503, "本地模型服务暂不可用，请稍后重试"}
@@ -1042,48 +1053,53 @@ var registry = map[string]Def{
 	CanvasRunFinished.Code:              CanvasRunFinished,
 	// 补登记：助手并发域三条 Def 早已被 handler 使用，但一直没进 registry，
 	// `Get(code)` 对它们返回 false（中转层当陌生命令）。由 TestEveryDefIsRegistered 兜住。
-	CanvasAgentBusy.Code:                CanvasAgentBusy,
-	CanvasSessionBusy.Code:              CanvasSessionBusy,
-	CanvasAgentModelMissing.Code:        CanvasAgentModelMissing,
-	CanvasAsrModelMissing.Code:          CanvasAsrModelMissing,
-	CanvasAsrModelUnsupported.Code:      CanvasAsrModelUnsupported,
-	CanvasAgentReferenced.Code:          CanvasAgentReferenced,
-	CanvasAgentInvalid.Code:             CanvasAgentInvalid,
-	CanvasAgentNotFound.Code:            CanvasAgentNotFound,
-	CanvasAgentConflict.Code:            CanvasAgentConflict,
-	CanvasLocalModelDisabled.Code:       CanvasLocalModelDisabled,
-	CanvasLocalModelNoWorker.Code:       CanvasLocalModelNoWorker,
-	CanvasLocalModelNotInstalled.Code:   CanvasLocalModelNotInstalled,
-	CanvasLocalModelBusy.Code:           CanvasLocalModelBusy,
-	CanvasLocalModelQuota.Code:          CanvasLocalModelQuota,
-	CanvasLocalModelJobNotFound.Code:    CanvasLocalModelJobNotFound,
-	CanvasLocalModelUnknown.Code:        CanvasLocalModelUnknown,
-	CanvasLocalModelDownloadFailed.Code: CanvasLocalModelDownloadFailed,
-	CanvasLocalModelVerifyFailed.Code:   CanvasLocalModelVerifyFailed,
-	CanvasLocalModelInUse.Code:          CanvasLocalModelInUse,
-	CanvasLocalModelInstalling.Code:     CanvasLocalModelInstalling,
-	CustomModelRetired.Code:             CustomModelRetired,
-	UserDataNamespaceInvalid.Code:       UserDataNamespaceInvalid,
-	UserDataKeyInvalid.Code:             UserDataKeyInvalid,
-	UserDataTooLarge.Code:               UserDataTooLarge,
-	UserDataQuotaExceeded.Code:          UserDataQuotaExceeded,
-	CanvasPluginNotFound.Code:           CanvasPluginNotFound,
-	CanvasPluginVersionInvalid.Code:     CanvasPluginVersionInvalid,
-	CanvasPluginPackageInvalid.Code:     CanvasPluginPackageInvalid,
-	CanvasPluginTooLarge.Code:           CanvasPluginTooLarge,
-	CanvasPluginQuotaExceeded.Code:      CanvasPluginQuotaExceeded,
-	CanvasPluginConflict.Code:           CanvasPluginConflict,
-	CanvasPluginConsentRequired.Code:    CanvasPluginConsentRequired,
-	CanvasPluginStagingExpired.Code:     CanvasPluginStagingExpired,
-	CanvasPluginInstallDisabled.Code:    CanvasPluginInstallDisabled,
-	CanvasPluginDependencyMissing.Code:  CanvasPluginDependencyMissing,
-	CanvasPluginReferenced.Code:         CanvasPluginReferenced,
-	AssistantMemoryConflict.Code:        AssistantMemoryConflict,
-	AssistantMemoryUndoUnavailable.Code: AssistantMemoryUndoUnavailable,
-	AssistantMemoryTooLarge.Code:        AssistantMemoryTooLarge,
-	UserAIProviderError.Code:            UserAIProviderError,
-	ModelNotFound.Code:                  ModelNotFound,
-	ChannelNameExists.Code:              ChannelNameExists,
+	CanvasAgentBusy.Code:                    CanvasAgentBusy,
+	CanvasSessionBusy.Code:                  CanvasSessionBusy,
+	CanvasAgentModelMissing.Code:            CanvasAgentModelMissing,
+	CanvasAsrModelMissing.Code:              CanvasAsrModelMissing,
+	CanvasAsrModelUnsupported.Code:          CanvasAsrModelUnsupported,
+	CanvasAudioCaptionModelMissing.Code:     CanvasAudioCaptionModelMissing,
+	CanvasAudioCaptionModelUnsupported.Code: CanvasAudioCaptionModelUnsupported,
+	CanvasAudioCaptionTaskNotFound.Code:     CanvasAudioCaptionTaskNotFound,
+	CanvasAudioCaptionURLInvalid.Code:       CanvasAudioCaptionURLInvalid,
+	CanvasAudioCaptionFailed.Code:           CanvasAudioCaptionFailed,
+	CanvasAgentReferenced.Code:              CanvasAgentReferenced,
+	CanvasAgentInvalid.Code:                 CanvasAgentInvalid,
+	CanvasAgentNotFound.Code:                CanvasAgentNotFound,
+	CanvasAgentConflict.Code:                CanvasAgentConflict,
+	CanvasLocalModelDisabled.Code:           CanvasLocalModelDisabled,
+	CanvasLocalModelNoWorker.Code:           CanvasLocalModelNoWorker,
+	CanvasLocalModelNotInstalled.Code:       CanvasLocalModelNotInstalled,
+	CanvasLocalModelBusy.Code:               CanvasLocalModelBusy,
+	CanvasLocalModelQuota.Code:              CanvasLocalModelQuota,
+	CanvasLocalModelJobNotFound.Code:        CanvasLocalModelJobNotFound,
+	CanvasLocalModelUnknown.Code:            CanvasLocalModelUnknown,
+	CanvasLocalModelDownloadFailed.Code:     CanvasLocalModelDownloadFailed,
+	CanvasLocalModelVerifyFailed.Code:       CanvasLocalModelVerifyFailed,
+	CanvasLocalModelInUse.Code:              CanvasLocalModelInUse,
+	CanvasLocalModelInstalling.Code:         CanvasLocalModelInstalling,
+	CustomModelRetired.Code:                 CustomModelRetired,
+	UserDataNamespaceInvalid.Code:           UserDataNamespaceInvalid,
+	UserDataKeyInvalid.Code:                 UserDataKeyInvalid,
+	UserDataTooLarge.Code:                   UserDataTooLarge,
+	UserDataQuotaExceeded.Code:              UserDataQuotaExceeded,
+	CanvasPluginNotFound.Code:               CanvasPluginNotFound,
+	CanvasPluginVersionInvalid.Code:         CanvasPluginVersionInvalid,
+	CanvasPluginPackageInvalid.Code:         CanvasPluginPackageInvalid,
+	CanvasPluginTooLarge.Code:               CanvasPluginTooLarge,
+	CanvasPluginQuotaExceeded.Code:          CanvasPluginQuotaExceeded,
+	CanvasPluginConflict.Code:               CanvasPluginConflict,
+	CanvasPluginConsentRequired.Code:        CanvasPluginConsentRequired,
+	CanvasPluginStagingExpired.Code:         CanvasPluginStagingExpired,
+	CanvasPluginInstallDisabled.Code:        CanvasPluginInstallDisabled,
+	CanvasPluginDependencyMissing.Code:      CanvasPluginDependencyMissing,
+	CanvasPluginReferenced.Code:             CanvasPluginReferenced,
+	AssistantMemoryConflict.Code:            AssistantMemoryConflict,
+	AssistantMemoryUndoUnavailable.Code:     AssistantMemoryUndoUnavailable,
+	AssistantMemoryTooLarge.Code:            AssistantMemoryTooLarge,
+	UserAIProviderError.Code:                UserAIProviderError,
+	ModelNotFound.Code:                      ModelNotFound,
+	ChannelNameExists.Code:                  ChannelNameExists,
 
 	UsernameTaken.Code: UsernameTaken, EmailTaken.Code: EmailTaken, TargetTaken.Code: TargetTaken,
 	InvalidCredential.Code: InvalidCredential, UserDisabled.Code: UserDisabled,

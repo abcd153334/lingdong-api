@@ -368,7 +368,8 @@
       "internal": false,
       "runtime": "sherpa-offline",
       "requires": [
-        "senseVoiceTokens"
+        "senseVoiceTokens",
+        "sileroVad"
       ],
       "platform": "win32-x64",
       "serverRunnable": false

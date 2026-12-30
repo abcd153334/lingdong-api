@@ -52,6 +52,8 @@ function endpointOf(m: PricingModel): string {
     rerank: "/v1/rerank",
     moderation: "/v1/moderations",
     audio: m.id.startsWith("whisper") ? "/v1/audio/transcriptions" : "/v1/audio/speech",
+    asr: "/v1/audio/transcriptions",
+    audioCaption: "/v1/audio/captions",
   };
   return byModality[m.modality] ?? "/v1/chat/completions";
 }
@@ -82,6 +84,10 @@ function bodyOf(m: PricingModel): string {
         ? `# multipart/form-data 上传音频文件\n{"model":"${m.id}","file":"@audio.mp3"}`
         : `{"model":"${m.id}","input":"要合成的文本","voice":"alloy"}`;
     // 音乐/歌词都是异步任务：提交后拿 task_id 轮询，产物清单走 /artifacts。
+    case "asr":
+      return `# multipart/form-data 上传音频文件\n{"model":"${m.id}","file":"@audio.mp3"}`;
+    case "audioCaption":
+      return `{"model":"${m.id}","file_url":"https://example.com/meeting.mp3","channel_id":[0],"captioner_enabled":true}\n# 提交后轮询：GET /v1/tasks/{task_id}`;
     case "music":
       return `{"model":"${m.id}","prompt":"轻快的民谣，木吉他为主"}\n# 提交后轮询：GET /v1/tasks/{task_id}`;
     default:

@@ -472,8 +472,8 @@ func TestPresetGroupsAreWellFormed(t *testing.T) {
 				t.Fatalf("%s/%s：缺端点声明（文档与路由都靠它）", g.MarkerKey, m.ID)
 			}
 			// 纯对话/嵌入模型可以没有额外能力；媒体模型必须有（决定文档 TAB）。
-			// 音频/识别模型的能力细节在 Capability.TTS / Capability.ASR（apidoc 能力词表不含音频）。
-			hasAudioCap := m.Capability != nil && (m.Capability.TTS != nil || m.Capability.ASR != nil)
+			// 音频/识别/标注模型的能力细节在 Capability.TTS / ASR / AudioCaption（apidoc 能力词表不含音频）。
+			hasAudioCap := m.Capability != nil && (m.Capability.TTS != nil || m.Capability.ASR != nil || m.Capability.AudioCaption != nil)
 			if m.Modality != "chat" && m.Modality != "embedding" && len(m.Caps) == 0 && !hasAudioCap {
 				t.Fatalf("%s/%s：缺能力声明（文档侧栏会少 TAB）", g.MarkerKey, m.ID)
 			}

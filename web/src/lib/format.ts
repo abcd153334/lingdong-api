@@ -121,13 +121,14 @@ export function maskPhone(phone: string): string {
   return `${value.slice(0, 3)}****${value.slice(-4)}`;
 }
 
-/** 模态中文名（8 类） */
+/** 模态中文名（与后端 modality.All 对齐） */
 export const MODALITY_LABELS: Record<Modality, string> = {
   chat: "对话",
   image: "图像",
   video: "视频",
   audio: "音频",
   asr: "语音识别",
+  audioCaption: "音频标注",
   music: "音乐",
   embedding: "向量",
   rerank: "重排",
@@ -168,8 +169,8 @@ export function billingModeLabel(m: Pick<PricingModel, "billing_mode" | "modalit
   if (m.spec_prices?.kind === "per_clip") return "音乐按条";
   // 存量口径：一次调用一个固定价，不随产物条数放大。
   if (m.spec_prices?.kind === "per_task") return "音乐按次";
-  // 音频按**秒**计费：与视频按秒同字面，但单价来自 per_second_price（没有档位）。
-  if (m.spec_prices?.kind === "per_second") return "语音按秒";
+  // 音频/音频标注按**秒**计费：与视频按秒同字面，但单价来自 per_second_price（没有档位）。
+  if (m.spec_prices?.kind === "per_second") return m.modality === "audioCaption" ? "音频标注按秒" : "语音按秒";
   return "图片按张";
 }
 
