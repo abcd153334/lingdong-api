@@ -128,6 +128,7 @@ func quoteCanvasImage(ctx context.Context, element modelcontract.ModelElement, m
 		Size:        mi.Size,
 		AspectRatio: mi.Ratio,
 		MaskURL:     maskURL,
+		EditIntent:  mi.EditIntent,
 		Images:      refURLs(mi.Images),
 		Params:      draft.ParamOverrides,
 	})

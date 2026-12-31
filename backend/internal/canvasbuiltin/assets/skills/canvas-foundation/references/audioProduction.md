@@ -17,7 +17,7 @@
 
 ### 1.1 选模型与基础参数
 
-- 用 `setConfig` 指定 `kind: "tts"` 与 `providerId` + `modelId`（必须同时提供），或只给 `kind` 让节点按默认模型重选；`kind` 与模型能力不一致会被拒绝。
+- 项目设置「生成默认」已配置的语音合成模型直接沿用，不重复询问；只有项目未配置、默认不可用/能力冲突或用户明确要求更换时，才用 `setConfig` 指定 `kind: "tts"` 与 `providerId` + `modelId`（必须同时提供），或只给 `kind` 让节点按默认模型重选；`kind` 与模型能力不一致会被拒绝。
 - `getConfig.selectedModel` 只是摘要（`providerId`/`modelId`/`label`/`capability`/`formats`/`voiceCount`/`voiceGroups`/`voice`/内联 `voices`≤24/`music`），**不含** `rules`、`speedRange`、`emotionModes`。需要完整能力时，到 `getConfig.models` 中按 `providerId` + `modelId` 找到当前模型条目（大音色列表同样按 `voiceCount`/`voiceGroups` 摘要，完整音色用 `searchVoices` 查询），以下能力以该条目为准：
   - `formats`：可用的输出格式，`setConfig.format` 只能从中选；
   - `speedRange`：语速范围，`setConfig.speed` 不能越界；
@@ -96,7 +96,7 @@
 
 ### 2.1 选模型与提示词唯一文本源
 
-- 用 `setConfig` 指定 `kind: "music"` 与音乐模型；音乐模型不接受 `format`、`voice`、`voiceLibraryId`、`speed`，这些参数会被拒绝。
+- 项目设置已配置的音乐模型直接沿用，不重复询问；只有未配置、默认不可用/能力冲突或用户明确要求更换时，才用 `setConfig` 指定 `kind: "music"` 与音乐模型；音乐模型不接受 `format`、`voice`、`voiceLibraryId`、`speed`，这些参数会被拒绝。
 - 画布音乐节点只有**节点提示词**一个文本源，`setPrompt` 的内容随模式变化：
   - **纯音乐**（模型声明纯音乐开关且开启）：提示词是纯音乐风格/氛围描述；
   - **自定义歌词**（模型声明自定义歌词开关且开启，且未开启纯音乐）：提示词是歌词；
@@ -115,7 +115,7 @@
 
 ## 3. 提交与交付
 
-- 生成前调用 `getConfig` 并读取入边，核对：模型、朗读文本/歌词、格式、音色来源（模型音色/本机音色库/参考音频）、语速、`other` 扩展参数。
+- 生成前调用 `getConfig` 并读取入边，核对：模型、朗读文本/歌词、格式、音色来源（模型音色/本机音色库/参考音频）、语速、`other` 扩展参数；项目设置已配置的模型直接沿用，不重复询问。
 - 需要消耗算力时，先向用户展示本次生成的模型、文本/歌词、模式、音色（中文名与理由）或音乐开关、语种/方言、风格指令、语速/格式、数量与费用，得到明确同意后再调用 `generateAudio`。
 - `generateAudio` 返回“已开始”不等于完成；提交后结束本轮，不轮询。用户下一轮开口或需要核对时，再用 `getGenerationStatus` 读取结果。
 - 结果不符合意图时，先定位主要偏差来自音色、文本、表演指令还是语速，默认一次只调一个维度并说明原因；需要同时多改或重试时，重新遵守上面的费用确认红线；不随机换音色、不连续重试、不擅自换模型或降规格。

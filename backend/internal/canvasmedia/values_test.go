@@ -263,3 +263,64 @@ func TestWithDefaultsOmitsUnsetValues(t *testing.T) {
 		t.Fatalf("paramOverrides 应覆盖默认值：%+v", values)
 	}
 }
+
+func TestImageValuesReferenceGenerationKeepsResolutionDefaults(t *testing.T) {
+	model := modelcontract.ModelElement{
+		Model: "img-ref",
+		Capabilities: modelcontract.Capabilities{
+			Image: &modelcontract.CapabilitiesImage{
+				Pixels: map[string]map[string]string{
+					"1K": {"1:1": "1024x1024"},
+					"2K": {"16:9": "2048x1152"},
+				},
+			},
+		},
+		Params: []modelcontract.ParamElement{
+			{Key: "prompt"}, {Key: "size", Default: "1024x1024"}, {Key: "aspect_ratio", Default: "1:1"},
+		},
+	}
+	// 参考图生成为普通生成：不带 editIntent 时保留契约默认尺寸/画幅。
+	values, err := ImageValues(model, ImageRequest{Prompt: "参考生成", Images: []string{"https://cdn/ref.png"}})
+	if err != nil {
+		t.Fatalf("ImageValues: %v", err)
+	}
+	if values["size"] != "1024x1024" || values["aspect_ratio"] != "1:1" {
+		t.Fatalf("参考图生成应保留契约默认尺寸/画幅：%+v", values)
+	}
+	// 显式档位 × 画幅按像素矩阵翻译并保留。
+	values, err = ImageValues(model, ImageRequest{
+		Prompt: "参考生成", Size: "2K", AspectRatio: "16:9", Images: []string{"https://cdn/ref.png"},
+	})
+	if err != nil {
+		t.Fatalf("ImageValues: %v", err)
+	}
+	if values["size"] != "2048x1152" || values["aspect_ratio"] != "16:9" {
+		t.Fatalf("显式档位/画幅应按像素矩阵下发：%+v", values)
+	}
+	// 显式 editIntent：不带 size/画幅时不回填契约默认。
+	values, err = ImageValues(model, ImageRequest{
+		Prompt: "修改类", EditIntent: true, Images: []string{"https://cdn/ref.png"},
+	})
+	if err != nil {
+		t.Fatalf("ImageValues: %v", err)
+	}
+	if _, ok := values["size"]; ok {
+		t.Fatalf("编辑意图不应回填契约默认 size：%+v", values)
+	}
+	if _, ok := values["aspect_ratio"]; ok {
+		t.Fatalf("编辑意图不应回填契约默认 aspect_ratio：%+v", values)
+	}
+	// 编辑意图下显式画幅（全景投影）仍保留。
+	values, err = ImageValues(model, ImageRequest{
+		Prompt: "全景", EditIntent: true, AspectRatio: "2:1", Images: []string{"https://cdn/ref.png"},
+	})
+	if err != nil {
+		t.Fatalf("ImageValues: %v", err)
+	}
+	if values["aspect_ratio"] != "2:1" {
+		t.Fatalf("编辑意图下显式画幅应保留：%+v", values)
+	}
+	if _, ok := values["size"]; ok {
+		t.Fatalf("编辑意图未显式给档位时不应回填 size：%+v", values)
+	}
+}

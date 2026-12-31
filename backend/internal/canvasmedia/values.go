@@ -10,12 +10,14 @@ import (
 
 // ImageRequest 是云端图片生成的语义入参（对应 `CloudImageRequest`）。
 type ImageRequest struct {
-	Prompt         string
-	Size           string
-	AspectRatio    string
-	Quality        string
-	Background     string
-	MaskURL        string
+	Prompt      string
+	Size        string
+	AspectRatio string
+	Quality     string
+	Background  string
+	MaskURL     string
+	// EditIntent 是编辑意图（蒙版或修改类显式标记）：不回填契约默认尺寸/比例；参考图生成为普通生成。
+	EditIntent     bool
 	N              *int
 	Images         []string
 	ResponseFormat string
@@ -77,8 +79,8 @@ func ImageValues(model modelcontract.ModelElement, req ImageRequest) (map[string
 		"quality": req.Quality, "background": req.Background, maskField: req.MaskURL,
 		"n": req.N, "image": req.Images, "response_format": req.ResponseFormat,
 	}, req.Params)
-	/* 与桌面 imageValues 一致：编辑请求（带参考图或蒙版）不得回填契约默认尺寸/比例。 */
-	if req.MaskURL != "" || len(req.Images) > 0 {
+	/* 与桌面 imageValues 一致：仅编辑意图（蒙版或显式 editIntent）不回填契约默认尺寸/比例；参考图生成与文生图同口径。 */
+	if req.EditIntent || req.MaskURL != "" {
 		if strings.TrimSpace(req.Size) == "" {
 			delete(out, "size")
 		}

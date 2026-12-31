@@ -51,6 +51,7 @@ type canvasMediaInput struct {
 	Mode            any               `json:"mode"`
 	Images          []canvasmedia.Ref `json:"images"`
 	Mask            *canvasmedia.Ref  `json:"mask"`
+	EditIntent      bool              `json:"editIntent"`
 	Videos          []canvasmedia.Ref `json:"videos"`
 	Audios          []canvasmedia.Ref `json:"audios"`
 	FirstFrame      *canvasmedia.Ref  `json:"firstFrame"`

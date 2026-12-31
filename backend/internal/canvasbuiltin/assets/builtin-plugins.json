@@ -60,6 +60,11 @@
       "id": "builtin-editor-node",
       "nodeName": "editorNode",
       "displayName": "剪辑工作台2.0"
+    },
+    {
+      "id": "builtin-note-node",
+      "nodeName": "noteNode",
+      "displayName": "便签"
     }
   ],
   "tools": [

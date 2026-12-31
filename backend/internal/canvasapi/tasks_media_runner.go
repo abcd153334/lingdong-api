@@ -281,6 +281,7 @@ func runCanvasTaskImage(ctx context.Context, v *tasks.TaskView, in canvasMediaIn
 		Size:        in.Size,
 		AspectRatio: in.Ratio,
 		MaskURL:     maskURL,
+		EditIntent:  in.EditIntent,
 		Images:      refURLs(in.Images),
 		Params:      prep.draft.ParamOverrides,
 	})
