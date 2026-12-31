@@ -3,6 +3,7 @@ package audiocaption
 import (
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -80,6 +81,30 @@ func TestNormalizeOfficialShape(t *testing.T) {
 	}
 	if len(res.Warnings) != 0 {
 		t.Fatalf("不应有 warning: %v", res.Warnings)
+	}
+}
+
+func TestNormalizeIgnoresGarbageSentences(t *testing.T) {
+	raw := []byte(`{"properties":{"original_duration_in_milliseconds":240600},"transcripts":[{
+		"channel_id":0,
+		"sentences":[
+			{"begin_time":0,"end_time":240600,"text":"{\"sound_segments\": [], \"speech_segments\": [{\"text\":\"原始JSON\"}]}"}
+		],
+		"text":{"speech_segments":[{"start":"00:00.00","end":"00:03.00","text":"","para":{"speaker_index":["SPK_0"]}}]}
+	}]}`)
+	res, err := Normalize(raw, 0, "m")
+	if err != nil {
+		t.Fatalf("Normalize: %v", err)
+	}
+	if len(res.SpeechSegments) != 1 {
+		t.Fatalf("speechSegments = %+v", res.SpeechSegments)
+	}
+	if res.SpeechSegments[0].Text != "" {
+		t.Fatalf("整段 JSON 伪 sentences 不得补全 speech 文本，实际 %q", res.SpeechSegments[0].Text)
+	}
+	encoded, _ := json.Marshal(res)
+	if strings.Contains(string(encoded), "\"sentences\"") {
+		t.Fatalf("归一化结果不应再输出 sentences: %s", encoded)
 	}
 }
 

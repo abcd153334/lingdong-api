@@ -110,7 +110,8 @@ func Normalize(raw []byte, sourceDurationMs int64, modelID string) (*Result, err
 			}
 		}
 
-		sentences := parseSentences(tr["sentences"], offsetMs)
+		// Captioner 的 sentences 可能是整段原始 JSON 回显，只保留通过校验的短句用于空文本/缺 speech 兜底。
+		sentences := usableFallbackSentences(parseSentences(tr["sentences"], offsetMs), duration)
 
 		textObj, textOK := parseTranscriptText(tr["text"])
 		if !textOK {
@@ -868,6 +869,25 @@ func abs64(v int64) int64 {
 		return -v
 	}
 	return v
+}
+
+// usableFallbackSentences 过滤疑似整段原始 JSON/超长/覆盖全音频的伪 sentences，仅保留可用短句兜底。
+func usableFallbackSentences(items []rawSentence, duration int64) []rawSentence {
+	out := make([]rawSentence, 0, len(items))
+	for _, sn := range items {
+		text := strings.TrimSpace(sn.text)
+		if text == "" || len(text) > 500 || strings.HasPrefix(text, "{") || strings.HasPrefix(text, "[") {
+			continue
+		}
+		if strings.Contains(text, "\"speech_segments\"") || strings.Contains(text, "\"sound_segments\"") || strings.Contains(text, "\"background_segments\"") {
+			continue
+		}
+		if duration > 5000 && sn.startMs <= 0 && sn.endMs >= duration {
+			continue
+		}
+		out = append(out, sn)
+	}
+	return out
 }
 
 func dedupeSpeech(items []SpeechSegment) []SpeechSegment {
