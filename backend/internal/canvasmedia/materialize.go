@@ -3,26 +3,17 @@ package canvasmedia
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"errors"
-	"fmt"
 	"io"
-	"net"
 	"net/http"
-	"net/url"
 	"strings"
 	"time"
 
-	"go.uber.org/zap"
 	"gorm.io/gorm"
 
 	"lingdong-api/internal/collab/blobs"
 	"lingdong-api/internal/model"
-	"lingdong-api/internal/pkg/errs"
-	"lingdong-api/internal/pkg/logger"
-	"lingdong-api/internal/pkg/mediaurl"
-	"lingdong-api/internal/pkg/ssrf"
-	"lingdong-api/internal/service/storageusage"
+	"lingdong-api/internal/service/artifactdelivery"
 )
 
 // MaxArtifactBytes 是**传输保护上限**；类型/大小上限以 uploads 配置（uploadcfg）为唯一真相。
@@ -62,44 +53,14 @@ func ensureProjectAlive(ctx context.Context, db *gorm.DB, projectID string) erro
 	return nil
 }
 
-// ArtifactPath 与桌面 `canvas-artifact-materializer.ts:517` 逐字一致：
-// `<outputDir>/<taskId>-<index+1><ext>`（**1 基**，不是 0 基）。
+// ArtifactPath 与桌面 materializer 逐字一致：`<outputDir>/<taskId>-<index+1><ext>`。
 func ArtifactPath(outputDir, taskID string, index int, mime string) string {
-	dir := strings.Trim(strings.ReplaceAll(outputDir, "\\", "/"), "/")
-	if dir == "" {
-		dir = "assets/generated"
-	}
-	return fmt.Sprintf("%s/%s-%d%s", dir, taskID, index+1, ExtensionForMime(mime))
+	return artifactdelivery.ArtifactPath(outputDir, taskID, index, mime)
 }
 
-// ExtensionForMime 是产物后缀的唯一映射（与桌面 `extensionForMime` 同表）。
+// ExtensionForMime 是产物后缀的唯一映射（与桌面 extensionForMime 同表）。
 func ExtensionForMime(mime string) string {
-	switch strings.ToLower(strings.TrimSpace(strings.Split(mime, ";")[0])) {
-	case "image/png":
-		return ".png"
-	case "image/jpeg", "image/jpg":
-		return ".jpg"
-	case "image/webp":
-		return ".webp"
-	case "image/gif":
-		return ".gif"
-	case "video/mp4":
-		return ".mp4"
-	case "video/webm":
-		return ".webm"
-	case "video/quicktime":
-		return ".mov"
-	case "audio/mpeg", "audio/mp3":
-		return ".mp3"
-	case "audio/wav", "audio/x-wav":
-		return ".wav"
-	case "audio/ogg":
-		return ".ogg"
-	case "audio/mp4", "audio/m4a":
-		return ".m4a"
-	default:
-		return ".bin"
-	}
+	return artifactdelivery.ExtensionForMime(mime)
 }
 
 // MediaTypeOf 由 mime 前缀判定（与 `resultMediaType` 一致）。
@@ -166,54 +127,9 @@ func materializeBytesAt(
 	rel := ArtifactPath(outputDir, taskID, index, mime)
 	blob, err := blobs.NewService(db).Put(ctx, userID, bytes.NewReader(data), int64(len(data)), mime, "canvas-task")
 	if err != nil {
-		return Result{}, &artifactStoreError{err: err}
+		return Result{}, artifactdelivery.ClassifyStorageError(err)
 	}
 	return Result{Path: rel, MimeType: mime, MediaType: MediaTypeOf(mime), BlobID: blob.Sha256}, nil
-}
-
-// artifactHTTPError 是产物下载的非 2xx 响应，携带状态码供重试分类。
-type artifactHTTPError struct {
-	status int
-	msg    string
-}
-
-func (e *artifactHTTPError) Error() string { return e.msg }
-
-// artifactStoreError 是产物写入存储的失败（可能是瞬时抖动），与确定性参数错误区分。
-type artifactStoreError struct{ err error }
-
-func (e *artifactStoreError) Error() string { return "写入产物失败: " + e.err.Error() }
-func (e *artifactStoreError) Unwrap() error { return e.err }
-
-// IsTransientArtifactError 判断产物入库错误是否值得短重试：网络抖动、上游 5xx/限流、存储瞬时失败。
-// 安全策略拒绝、长度未知、超上限、项目已删除等确定性错误不重试。
-func IsTransientArtifactError(err error) bool {
-	if err == nil {
-		return false
-	}
-	if errors.Is(err, errProjectGone) || errors.Is(err, ErrTooLarge) {
-		return false
-	}
-	// 配额/未开通与参数类确定性错误不重试（重试不会改变结果）。
-	if errors.Is(err, storageusage.ErrQuotaExceeded) || errors.Is(err, storageusage.ErrStorageDisabled) {
-		return false
-	}
-	if _, ok := errs.AsDef(err); ok {
-		return false
-	}
-	var httpErr *artifactHTTPError
-	if errors.As(err, &httpErr) {
-		return httpErr.status >= 500 || httpErr.status == http.StatusRequestTimeout || httpErr.status == http.StatusTooManyRequests
-	}
-	var storeErr *artifactStoreError
-	if errors.As(err, &storeErr) {
-		return true
-	}
-	var netErr net.Error
-	if errors.As(err, &netErr) {
-		return true
-	}
-	return errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF)
 }
 
 // StoreAt 把一个字节流写到**指定相对路径**（执行节点产出：ffmpeg 导出等）。
@@ -279,138 +195,55 @@ func MaterializeTaskURL(
 	ctx context.Context, db *gorm.DB, userID uint64,
 	projectID, taskID, outputDir string, index int, mime, link string,
 ) (Result, error) {
-	return materializeURLAt(ctx, db, userID, projectID, taskID, outputDir, index, mime, link, func() error {
-		return ensureCanvasTaskAllowed(ctx, db, projectID, taskID)
-	})
+	return MaterializeTaskURLKind(ctx, db, userID, projectID, taskID, outputDir, index, mime, link, "")
 }
 
-// materializeURLAt 是链接产物入库的共用实现；下载前校验一次项目/任务状态。
-func materializeURLAt(
+// MaterializeTaskURLKind 是带期望媒体大类的链接产物入库入口。
+func MaterializeTaskURLKind(
 	ctx context.Context, db *gorm.DB, userID uint64,
-	projectID, taskID, outputDir string, index int, mime, link string, allowed func() error,
+	projectID, taskID, outputDir string, index int, mime, link, kind string,
 ) (Result, error) {
-	link = strings.TrimSpace(link)
-	// 平台能力 URL（`/v1/media/<token>`）在本地/内网部署下指向回环或私网，
-	// 直接下载必然被公网策略拒绝；验签还原成上游直链再下载（mediaurl 是唯一签名/验签点）。
-	if upstream, ok := unwrapPlatformMediaURL(link); ok {
-		link = upstream
-	}
-	// 上游把内联图片塞进 url 字段（data: URL）时没有可下载的地址，直接解码入库。
-	if strings.HasPrefix(strings.ToLower(link), "data:") {
-		if allowed != nil {
-			if err := allowed(); err != nil {
-				return Result{}, err
-			}
-		}
-		data, dataMime, err := decodeDataURL(link)
-		if err != nil {
-			return Result{}, err
-		}
-		if strings.TrimSpace(mime) == "" || mime == "application/octet-stream" {
-			mime = dataMime
-		}
-		if int64(len(data)) > MaxArtifactBytes {
-			return Result{}, ErrTooLarge
-		}
-		return materializeBytesAt(ctx, db, userID, projectID, taskID, outputDir, index, mime, data)
-	}
-	if err := ssrf.ValidatePublicURLResolved(ctx, link); err != nil {
-		// 只记主机与原因：query/路径可能带签名凭据，不能进日志与 lastError。
-		logger.L().Warn("画布产物地址被安全策略拒绝",
-			zap.String("host", hostOf(link)),
-			zap.String("reason", err.Error()),
-			zap.String("task_id", taskID))
-		return Result{}, fmt.Errorf("产物地址被安全策略拒绝（%s）", hostOf(link))
-	}
-	// 下载前校验项目/任务状态：链接校验可能耗时，期间项目可能已被删除。
-	if allowed != nil {
-		if err := allowed(); err != nil {
-			return Result{}, err
-		}
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, link, nil)
+	allowed := func() error { return ensureCanvasTaskAllowed(ctx, db, projectID, taskID) }
+	src, err := artifactdelivery.Download(ctx, artifactdelivery.Options{
+		Source:   link,
+		Kind:     artifactdelivery.Kind(strings.ToLower(strings.TrimSpace(kind))),
+		MimeHint: mime,
+		MaxBytes: MaxArtifactBytes,
+		Timeout:  artifactFetchTimeout,
+		Allowed:  allowed,
+	})
 	if err != nil {
-		return Result{}, err
+		return Result{}, mapDeliveryError(err)
 	}
-	resp, err := ssrf.SafeClientWithRedirects(artifactFetchTimeout, maxArtifactRedirects).Do(req)
+	defer src.Cleanup()
+	meta := artifactdelivery.Meta{
+		UserID: userID, ProjectID: projectID, TaskRef: taskID,
+		OutputDir: outputDir, Index: index,
+	}
+	res, err := (artifactdelivery.ProjectBlobSink{DB: db}).PutFile(ctx, meta, src)
 	if err != nil {
-		return Result{}, err
+		return Result{}, mapDeliveryError(err)
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode/100 != 2 {
-		return Result{}, &artifactHTTPError{status: resp.StatusCode, msg: fmt.Sprintf("下载产物失败：HTTP %d", resp.StatusCode)}
-	}
-	if resp.ContentLength <= 0 {
-		return Result{}, errors.New("产物长度未知，无法入库")
-	}
-	if resp.ContentLength > MaxArtifactBytes {
-		return Result{}, ErrTooLarge
-	}
-	if strings.TrimSpace(mime) == "" || mime == "application/octet-stream" {
-		mime = strings.TrimSpace(strings.Split(resp.Header.Get("Content-Type"), ";")[0])
-	}
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, MaxArtifactBytes))
-	if err != nil {
-		return Result{}, fmt.Errorf("读取产物失败: %w", err)
-	}
-	return materializeBytesAt(ctx, db, userID, projectID, taskID, outputDir, index, mime, raw)
+	return Result{
+		Path: res.Path, MimeType: res.Mime,
+		MediaType: MediaTypeOf(res.Mime), BlobID: res.BlobID,
+	}, nil
 }
 
-// maxArtifactRedirects 与桌面 guarded-fetch 的 MAX_DOWNLOAD_REDIRECTS 一致。
-const maxArtifactRedirects = 3
-
-// unwrapPlatformMediaURL 把平台自己的能力 URL 还原成上游直链；不是能力 URL 或验签失败返回 false。
-func unwrapPlatformMediaURL(link string) (string, bool) {
-	idx := strings.Index(link, mediaurl.PathPrefix)
-	if idx < 0 {
-		return "", false
+func mapDeliveryError(err error) error {
+	if err == nil {
+		return nil
 	}
-	token := link[idx+len(mediaurl.PathPrefix):]
-	if cut := strings.IndexAny(token, "?#"); cut >= 0 {
-		token = token[:cut]
+	switch artifactdelivery.KindOf(err) {
+	case artifactdelivery.ProjectGone:
+		return errProjectGone
+	case artifactdelivery.Cancelled:
+		return context.Canceled
 	}
-	if token == "" {
-		return "", false
+	if artifactdelivery.ReasonOf(err) == "too_large" {
+		return ErrTooLarge
 	}
-	upstream, err := mediaurl.Verify(token)
-	if err != nil {
-		return "", false
-	}
-	return upstream, true
-}
-
-// decodeDataURL 解析 `data:[<mime>][;base64],<payload>`。
-func decodeDataURL(link string) ([]byte, string, error) {
-	rest := link[len("data:"):]
-	meta, payload, found := strings.Cut(rest, ",")
-	if !found {
-		return nil, "", errors.New("canvasmedia: data URL 缺少数据段")
-	}
-	mime := strings.TrimSpace(strings.Split(meta, ";")[0])
-	if strings.Contains(strings.ToLower(meta), ";base64") {
-		raw, err := base64.StdEncoding.DecodeString(payload)
-		if err != nil {
-			// 上游常给无填充 base64：退到 Raw 编码再试一次。
-			raw, err = base64.RawStdEncoding.DecodeString(strings.TrimRight(payload, "="))
-			if err != nil {
-				return nil, "", fmt.Errorf("canvasmedia: data URL base64 解码失败: %w", err)
-			}
-		}
-		return raw, mime, nil
-	}
-	raw, err := url.PathUnescape(payload)
-	if err != nil {
-		return nil, "", fmt.Errorf("canvasmedia: data URL 解码失败: %w", err)
-	}
-	return []byte(raw), mime, nil
-}
-
-// hostOf 只取主机名（用于日志与报错）：不带路径、query 与内嵌凭据。
-func hostOf(link string) string {
-	if parsed, err := url.Parse(link); err == nil && parsed.Hostname() != "" {
-		return parsed.Hostname()
-	}
-	return "未知主机"
+	return err
 }
 
 // SniffMime 在响应头缺失时按内容判定类型（CDN 常把 png/mp4 标成 octet-stream）。

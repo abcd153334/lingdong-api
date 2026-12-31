@@ -31,7 +31,7 @@ sed -e 's|__UPSTREAM__|http://127.0.0.1:8088|g' \
 | `proxy_send_timeout` | 60s | `960s` | 大响应或流式输出被中途掐断 |
 | `proxy_buffering` | on | `off` | 图片和流式输出被缓冲，首字节很慢 |
 | `client_max_body_size` | 1m | `256m` | 超过 1M 的参考图直接 413 |
-| `/api/canvas/realtime` `Upgrade/Connection` | 无升级（SSE 旧口径） | 独立 location 显式透传 `Upgrade` + `Connection "upgrade"` | WebSocket 握手 400，实时协作/任务/聊天/助手事件全断 |
+| `/api/canvas/realtime`、`/api/canvas-desktop/realtime` `Upgrade/Connection` | 只给 `/api/canvas/realtime` 升级，Bearer 面走通用 location `Connection ""` | 独立正则 location 同时覆盖两个路径并显式透传 `Upgrade` + `Connection "upgrade"` | Web/桌面 Bearer 面 WebSocket 握手失败，实时协作/任务/聊天/助手事件全断 |
 
 另外几处不是性能问题，是功能错误：
 

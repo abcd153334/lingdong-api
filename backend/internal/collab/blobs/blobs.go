@@ -252,7 +252,40 @@ func (s *Service) Put(ctx context.Context, ownerID uint64, r io.Reader, size int
 		return nil, errs.InvalidParam.WithMessage("文件长度与声明不一致")
 	}
 	sum := hex.EncodeToString(hasher.Sum(nil))
+	return s.putSpooled(ctx, ownerID, tmp, size, sum, mime, source)
+}
 
+// PutFile 复用调用方已落盘并已计算 sha256 的临时文件写入不可变 blob。
+//
+// 与 Put 的区别：不复制临时文件、不重算 hash；临时文件生命周期仍由调用方负责。
+func (s *Service) PutFile(ctx context.Context, ownerID uint64, tempPath string, size int64, sha, mime, source string) (*model.Blob, error) {
+	if size <= 0 {
+		return nil, errs.InvalidParam.WithMessage("文件内容为空")
+	}
+	if size > MaxBlobBytes {
+		return nil, errs.InvalidParam.WithMessage("文件超过单文件上限")
+	}
+	sum := strings.ToLower(strings.TrimSpace(sha))
+	if len(sum) != 64 || !isHex(sum) {
+		return nil, errs.InvalidParam.WithMessage("文件摘要不合法")
+	}
+	f, err := os.Open(tempPath)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if info.Size() != size {
+		return nil, errs.InvalidParam.WithMessage("文件长度与声明不一致")
+	}
+	return s.putSpooled(ctx, ownerID, f, size, sum, mime, source)
+}
+
+// putSpooled 是 Put/PutFile 的共同写入路径：读取已落盘文件、写对象存储并维护 blob 行。
+func (s *Service) putSpooled(ctx context.Context, ownerID uint64, r io.ReadSeeker, size int64, sum, mime, source string) (*model.Blob, error) {
 	// 快路径：已有活跃行且物理对象确实存在才复用；对象丢失/后端不可用时
 	// 不能因为内容寻址命中就返回失效行，否则同内容重复上传永远 404。
 	existing, err := s.findLiveBlob(ctx, sum)
@@ -274,11 +307,11 @@ func (s *Service) Put(ctx context.Context, ownerID uint64, r io.Reader, size int
 		}
 	}
 
-	if _, err := tmp.Seek(0, io.SeekStart); err != nil {
+	if _, err := r.Seek(0, io.SeekStart); err != nil {
 		return nil, errs.Internal
 	}
 	key := blobGenerationKey(sum)
-	ref, err := storage.PutActive(ctx, key, tmp, size, mime)
+	ref, err := storage.PutActive(ctx, key, r, size, mime)
 	if err != nil {
 		return nil, err
 	}

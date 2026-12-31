@@ -1,15 +1,12 @@
 package task
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
-	"path"
 	"strconv"
 	"strings"
 	"sync"
@@ -21,36 +18,22 @@ import (
 	"lingdong-api/internal/db"
 	"lingdong-api/internal/model"
 	"lingdong-api/internal/pkg/logger"
-	"lingdong-api/internal/pkg/metrics"
 	"lingdong-api/internal/pkg/pgerr"
 	"lingdong-api/internal/pkg/ssrf"
 	"lingdong-api/internal/relay"
+	"lingdong-api/internal/service/artifactdelivery"
 	"lingdong-api/internal/service/storage"
 )
 
-// 产物转存参数：下载超时、单产物上限、files 到期清理天数兜底值。
+// 产物转存参数：下载超时与单产物上限。
 const (
 	artifactFetchTimeout = 10 * time.Minute
 	artifactMaxBytes     = 512 << 20
-	artifactRetentionDef = 7
 )
 
 // artifactURLs 归一产物链接列表：委托 TaskStatus.NormalizedResultURLs（单一实现）。
 func artifactURLs(st *relay.TaskStatus) []string {
 	return st.NormalizedResultURLs()
-}
-
-// artifactKey 返回产物在存储后端的对象 key：**一律** artifacts/{uid}/{tid}/{idx}（含 idx=0）。
-//
-// 为什么不再有「单产物省掉 idx」的分支（P1-09）：那条分支让「先出一个产物、后补一个」
-// 的任务在本地存储后端必然失败——第一个产物写成了 artifacts/{uid}/{tid} 这个**普通文件**，
-// 第二个产物 Put 时 MkdirAll(filepath.Dir(...)) 要把它当目录用，返回 ENOTDIR
-// （S3/MinIO 没有目录概念，所以测试环境测不出来，本地必现）。
-//
-// 存量对象不迁移：读取走 files.storage_path 这个绝对路径，历史 key 继续可读；
-// 只有新写入按新规则。迁移对象反而会在灰度期制造「文件丢失」的假象。
-func artifactKey(t *model.Task, idx int) string {
-	return fmt.Sprintf("artifacts/%d/%d/%d", t.UserID, t.ID, idx)
 }
 
 // artifactExpiry 返回产物到期时间（未开启保留策略时返回 nil）。
@@ -64,120 +47,87 @@ func artifactExpiry() *time.Time {
 }
 
 // artifactTransferConcurrency 是单任务多产物转存的并发度。
-//
-// 取 4：单件上限 512MiB，10 并发最坏 5GiB 在飞，会抢出口带宽与连接池；
-// 而真实任务通常 1–4 件产物（SUNO 两首、多图 2–4 张、多段视频 2 段），4 并发一轮就完。
 const artifactTransferConcurrency = 4
 
-// artifactRetryDelay 是「瞬时失败」后重试一次的间隔。
-//
-// 只重试一次：转存失败本来就有"下一轮补"的兜底，这里只是为了吃掉一次连接抖动，
-// 不是为了在 Succeed 里做长重试（那会把分布式锁持有时间拉长）。
-const artifactRetryDelay = 200 * time.Millisecond
+const (
+	artifactStatePending   = "pending"
+	artifactStatePermanent = "permanent"
+)
 
-// transferArtifactWithRetry 在瞬时失败时重试一次（确定性失败不重试）。
-func transferArtifactWithRetry(ctx context.Context, t *model.Task, url string, idx int) (uint64, bool) {
-	for attempt := 0; attempt < 2; attempt++ {
-		id, ok, transient := transferArtifactAt(ctx, t, url, idx)
-		if ok || !transient {
-			return id, ok
-		}
-		if attempt == 0 {
-			select {
-			case <-ctx.Done():
-				return 0, false
-			case <-time.After(artifactRetryDelay):
-			}
-		}
+// artifactKindOfTask 把任务模态映射为期望的媒体大类。
+func artifactKindOfTask(t *model.Task) artifactdelivery.Kind {
+	if t == nil {
+		return artifactdelivery.KindAny
 	}
-	return 0, false
+	switch strings.ToLower(strings.TrimSpace(t.Modality)) {
+	case "image":
+		return artifactdelivery.KindImage
+	case "video":
+		return artifactdelivery.KindVideo
+	case "audio", "music", "tts":
+		return artifactdelivery.KindAudio
+	case "text", "lyrics":
+		return artifactdelivery.KindText
+	default:
+		return artifactdelivery.KindAny
+	}
 }
 
-// transferArtifactAt 把单个上游产物转存到当前存储后端并落 files 行。
-//
-// 第三项 transient 表示「这次失败值得重试一次」：网络错误 / 上游 5xx / 存储瞬时故障。
-// 4xx、SSRF 拦截、超上限、长度未知都是确定性结论 —— 重试只会再打一次上游。
-//
-// 删除语义（B3）：只有「本次新写入的对象」在 **files 插入失败且不是唯一键冲突** 时才删除。
-// 唯一键冲突意味着另一轮已经转存过同一个 (task_id, artifact_index) ——
-// 那一行很可能正被用户下载，删对象等于让在途下载 500。
-func transferArtifactAt(ctx context.Context, t *model.Task, artifactURL string, idx int) (uint64, bool, bool) {
+// transferArtifact 通过统一下载器与平台 files Sink 交付单个产物。
+func transferArtifact(ctx context.Context, t *model.Task, artifactURL string, idx int) (uint64, error) {
 	link := strings.TrimSpace(artifactURL)
 	if link == "" {
-		return 0, false, false
+		return 0, &artifactdelivery.DeliveryError{
+			Kind: artifactdelivery.SourcePermanent, Op: "download", Reason: "empty_source",
+		}
 	}
-	if ssrf.ValidatePublicURLResolved(ctx, link) != nil {
-		return 0, false, false
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, link, nil)
+	kind := artifactKindOfTask(t)
+	src, err := artifactdelivery.Download(ctx, artifactdelivery.Options{
+		Source:   link,
+		Kind:     kind,
+		MaxBytes: artifactMaxBytes,
+		Timeout:  artifactFetchTimeout,
+	})
 	if err != nil {
-		return 0, false, false
+		return 0, err
 	}
-	resp, err := ssrf.SafeClient(artifactFetchTimeout).Do(req)
+	defer src.Cleanup()
+	meta := artifactdelivery.Meta{
+		TaskID: t.ID, Index: idx, UserID: t.UserID,
+		Link: link, ExpiresAt: artifactExpiry(),
+	}
+	res, err := (artifactdelivery.PlatformFileSink{}).PutFile(ctx, meta, src)
 	if err != nil {
-		return 0, false, true
+		return 0, err
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode/100 != 2 {
-		// 5xx 是瞬时（上游/网关抖），4xx 是确定性（链接过期、权限）。
-		return 0, false, resp.StatusCode >= 500
-	}
-	if resp.ContentLength <= 0 {
-		// 长度未知时不转存（S3 兼容端点要求 Content-Length），交由 /content 实时代理。
-		//
-		// 必须显式计数：这条分支以前完全静默，线上表现是「产物列表永远为空」而
-		// 没有任何信号说明是"上游没给 Content-Length"——回源通路本来能兜住它。
-		metrics.Inc(metrics.NameArtifactStoreFailures, "reason", "no_length")
-		return 0, false, false
-	}
-	if resp.ContentLength > artifactMaxBytes {
-		// 超上限不转存：先拒再传，而不是传完靠计数器发现超限再删——那时已经把
-		// 几百 MB 拖过一遍网络，还留下一个必然要删的对象。
-		return 0, false, false
-	}
-	ct := strings.TrimSpace(strings.Split(resp.Header.Get("Content-Type"), ";")[0])
-	if ct == "" {
-		ct = "application/octet-stream"
-	}
-	// 先嗅探前 512 字节：大量 CDN 把 png/mp4 标成 application/octet-stream，
-	// 而链接又可能没有扩展名；只信响应头会让产物在详情里永远显示成「文件」。
-	prefix := make([]byte, 512)
-	n, _ := io.ReadFull(resp.Body, prefix)
-	if n > 0 {
-		ct = sniffArtifactContentType(ct, prefix[:n])
-	}
-	body := io.MultiReader(bytes.NewReader(prefix[:n]), resp.Body)
-	key := artifactKey(t, idx)
-	// 长度只认 resp.ContentLength：Put 内部按 io.LimitReader(r, size) 读取，
-	// 外面再套一层 LimitReader 只会在「声明长度 > 实际上限」时把读取截断，
-	// 让驱动报出一个长度不符的错误 —— 那会被折叠成「存储不可用」，看不出真因。
-	ref, err := storage.PutActive(ctx, key, body, resp.ContentLength, ct)
-	if err != nil {
-		logStoreFailure(t, idx, err)
-		return 0, false, true
-	}
+	return res.FileID, nil
+}
 
-	row := &model.File{
-		TaskID: t.ID, ArtifactIndex: idx, UserID: t.UserID,
-		Filename: artifactNameWithExt(link, t.ID, ct), SizeBytes: resp.ContentLength,
-		StorageBackend: ref.Backend, StorageBucket: ref.Bucket, StorageKey: ref.Key,
-		ContentType: ct, ExpiresAt: artifactExpiry(),
+// deliverArtifactEntry 交付清单中的单条产物并记录分类状态。
+func deliverArtifactEntry(ctx context.Context, t *model.Task, entry *artifactEntry) bool {
+	var (
+		id  uint64
+		err error
+	)
+	if entry.Text {
+		id, err = saveTextArtifactAt(ctx, t, t.ResultText, entry.Index)
+	} else {
+		id, err = transferArtifact(ctx, t, entry.URL, entry.Index)
 	}
-	if err := db.DB.WithContext(ctx).Create(row).Error; err != nil {
-		// 唯一键冲突 = 另一轮已写成功：复用它，**绝不删对象**（可能正在被下载）。
-		if pgerr.IsUnique(err) {
-			if id, ok := existingArtifactID(ctx, t.ID, idx); ok {
-				return id, true, false
-			}
+	if err != nil {
+		if artifactdelivery.IsPermanent(err) {
+			entry.State = artifactStatePermanent
+		} else {
+			entry.State = artifactStatePending
 		}
-		if _, derr := storage.DeleteRefVerified(ctx, ref); derr != nil {
-			logger.L().Warn("产物补偿删除失败，可能留下孤儿对象",
-				zap.String("backend", ref.Backend), zap.String("bucket", ref.Bucket),
-				zap.String("key", ref.Key), zap.Error(derr))
-		}
-		return 0, false, true
+		entry.Reason = artifactdelivery.ReasonOf(err)
+		logStoreFailure(t, entry.Index, err)
+		return false
 	}
-	return row.ID, true, false
+	entry.FileID = id
+	entry.State = ""
+	entry.Reason = ""
+	return true
 }
 
 // existingArtifactID 在 files 插入撞唯一键后回查既有行。
@@ -215,8 +165,8 @@ var (
 // 所以除了这条日志与计数，没有任何地方会报警 —— 少了它，存储配置事故的表现是
 // 「产物列表永远为空」，而用户只是觉得"有点慢"。
 func logStoreFailure(t *model.Task, idx int, err error) {
-	reason := storeFailureReason(err)
-	metrics.Inc(metrics.NameArtifactStoreFailures, "reason", reason)
+	reason := artifactdelivery.ReasonOf(err)
+	artifactdelivery.RecordFailure("deliver", err)
 
 	now := time.Now()
 	storeFailMu.Lock()
@@ -236,33 +186,14 @@ func logStoreFailure(t *model.Task, idx int, err error) {
 		zap.String("reason", reason), zap.Error(err))
 }
 
-// storeFailureReason 把存储错误折成有限的几个档（指标标签用，不含上游地址）。
-func storeFailureReason(err error) string {
-	switch {
-	case errors.Is(err, storage.ErrNotConfigured):
-		return "not_configured"
-	case errors.Is(err, storage.ErrBackendGone), errors.Is(err, storage.ErrBackendMissing):
-		return "backend_missing"
-	case storage.IsTimeout(err):
-		return "timeout"
-	case errors.Is(err, storage.ErrUnavailable):
-		return "unavailable"
-	}
-	return "error"
-}
-
 // saveTextArtifactAt 把文本产物（歌词）直接落盘为 text/plain 文件。
-//
-// 文本没有可下载的链接，不能用 transferArtifactAt；复用同一个 /content 下载通路
-// （ArtifactAt 只认 storage_path + content_type），因此不需要新表、新列。
-func saveTextArtifactAt(ctx context.Context, t *model.Task, text string, idx int) (uint64, bool) {
+func saveTextArtifactAt(ctx context.Context, t *model.Task, text string, idx int) (uint64, error) {
 	const ct = "text/plain; charset=utf-8"
-	key := artifactKey(t, idx)
+	key := artifactdelivery.PlatformFileKey(t.UserID, t.ID, idx)
 	size := int64(len(text))
 	ref, err := storage.PutActive(ctx, key, strings.NewReader(text), size, ct)
 	if err != nil {
-		logStoreFailure(t, idx, err)
-		return 0, false
+		return 0, artifactdelivery.ClassifyStorageError(err)
 	}
 	row := &model.File{
 		TaskID: t.ID, ArtifactIndex: idx, UserID: t.UserID,
@@ -273,7 +204,7 @@ func saveTextArtifactAt(ctx context.Context, t *model.Task, text string, idx int
 	if err := db.DB.WithContext(ctx).Create(row).Error; err != nil {
 		if pgerr.IsUnique(err) {
 			if id, ok := existingArtifactID(ctx, t.ID, idx); ok {
-				return id, true // 同上：唯一键冲突不删对象
+				return id, nil
 			}
 		}
 		if _, derr := storage.DeleteRefVerified(ctx, ref); derr != nil {
@@ -281,9 +212,9 @@ func saveTextArtifactAt(ctx context.Context, t *model.Task, text string, idx int
 				zap.String("backend", ref.Backend), zap.String("bucket", ref.Bucket),
 				zap.String("key", ref.Key), zap.Error(derr))
 		}
-		return 0, false
+		return 0, artifactdelivery.ClassifyStorageError(err)
 	}
-	return row.ID, true
+	return row.ID, nil
 }
 
 // ArtifactStream 是一次产物读取的结果（可能只覆盖对象的一段区间）。
@@ -661,96 +592,6 @@ func fileRetentionDays() (int64, bool) {
 		return 0, false
 	}
 	return days, true
-}
-
-// artifactName 由产物链接推导文件名（缺省用 task-{id}）。
-func artifactName(link string, taskID uint64) string {
-	if u, err := url.Parse(link); err == nil {
-		if base := path.Base(u.Path); base != "" && base != "/" && base != "." {
-			return truncate(base, 255)
-		}
-	}
-	return fmt.Sprintf("task-%d", taskID)
-}
-
-// artifactNameWithExt 在文件名没有扩展名时按 MIME 补一个常见后缀。
-//
-// 读侧 EffectiveContentType 会用文件名补 MIME；写侧 sniff 出 image/png 但文件名
-// 是 task-123 时，补成 task-123.png 才能让历史读路径和前端类型判定一致。
-func artifactNameWithExt(link string, taskID uint64, ct string) string {
-	name := artifactName(link, taskID)
-	if path.Ext(name) != "" {
-		return name
-	}
-	if ext := artifactExt(ct); ext != "" {
-		return truncate(name+ext, 255)
-	}
-	return name
-}
-
-// artifactExt 返回常见可预览 MIME 的扩展名（只覆盖 mediaExtMIME 的同族）。
-func artifactExt(ct string) string {
-	base := strings.ToLower(strings.TrimSpace(ct))
-	if i := strings.IndexByte(base, ';'); i >= 0 {
-		base = strings.TrimSpace(base[:i])
-	}
-	switch base {
-	case "image/png":
-		return ".png"
-	case "image/jpeg":
-		return ".jpg"
-	case "image/webp":
-		return ".webp"
-	case "image/gif":
-		return ".gif"
-	case "image/avif":
-		return ".avif"
-	case "video/mp4":
-		return ".mp4"
-	case "video/webm":
-		return ".webm"
-	case "video/quicktime":
-		return ".mov"
-	case "audio/mpeg":
-		return ".mp3"
-	case "audio/wav", "audio/x-wav":
-		return ".wav"
-	case "audio/mp4":
-		return ".m4a"
-	case "audio/ogg":
-		return ".ogg"
-	case "audio/flac":
-		return ".flac"
-	case "text/plain":
-		return ".txt"
-	case "application/json":
-		return ".json"
-	}
-	return ""
-}
-
-// sniffArtifactContentType 在声明类型不可用时用前 512 字节嗅探可预览类型。
-func sniffArtifactContentType(declared string, prefix []byte) string {
-	base := strings.ToLower(strings.TrimSpace(declared))
-	if i := strings.IndexByte(base, ';'); i >= 0 {
-		base = strings.TrimSpace(base[:i])
-	}
-	if base != "" && !strings.HasSuffix(base, "octet-stream") {
-		return declared
-	}
-	sniff := strings.ToLower(strings.TrimSpace(http.DetectContentType(prefix)))
-	if i := strings.IndexByte(sniff, ';'); i >= 0 {
-		sniff = strings.TrimSpace(sniff[:i])
-	}
-	switch {
-	case strings.HasPrefix(sniff, "image/"),
-		strings.HasPrefix(sniff, "video/"),
-		strings.HasPrefix(sniff, "audio/"),
-		sniff == "text/plain",
-		sniff == "application/json":
-		return sniff
-	}
-	return declared
 }
 
 // ResultURLAt 实时向上游解析第 idx 个产物链接（未转存/已清理时的降级代理）。

@@ -163,7 +163,7 @@ curl -sS http://127.0.0.1:8088/v1/models -H "Authorization: Bearer <你的KEY>"
 | `proxy_send_timeout` | `960s` | 大响应或流式输出被中途掐断 |
 | `proxy_buffering` | `off` | 图片和流式输出被缓冲，首字节很慢 |
 | `client_max_body_size` | `256m` | 超过 1M 的参考图直接 413 |
-| `/api/canvas/realtime` Upgrade/Connection | 按模板透传升级请求 | WebSocket 握手 400，实时协作/任务/聊天/助手事件全断 |
+| `/api/canvas/realtime`、`/api/canvas-desktop/realtime` Upgrade/Connection | 按模板透传升级请求（两个路径都要覆盖） | WebSocket 握手失败，实时协作/任务/聊天/助手事件全断 |
 
 另外必须传 `X-Forwarded-Host $http_host`，否则登录可能 403、图片直链会指错地址。
 

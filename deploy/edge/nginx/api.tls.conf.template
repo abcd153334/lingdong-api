@@ -8,7 +8,7 @@
 #   - 完整节点（页面 + API 同一个进程）→ http://127.0.0.1:8088
 #   - 只有 API（cluster 的 api profile）→ http://backend:8080（compose 网络内，未发布到宿主）
 
-# 实时协作/任务/聊天/助手事件统一走 WebSocket（/api/canvas/realtime）。
+# 实时协作/任务/聊天/助手事件统一走 WebSocket（/api/canvas/realtime 与 /api/canvas-desktop/realtime）。
 # snippets/proxy-common.conf 引用该变量：普通请求回空 Connection，升级请求透传 upgrade。
 map $http_upgrade $connection_upgrade {
     default upgrade;

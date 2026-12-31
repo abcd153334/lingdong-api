@@ -185,6 +185,8 @@ const (
 	// NameArtifactStoreFailures 是产物转存失败次数（按 reason 分档）。
 	// 转存失败不改任务终态（用户仍能实时回源取到），所以只有这个计数能暴露它。
 	NameArtifactStoreFailures = "storage_artifact_failures_total"
+	// NameArtifactDeliveryFailures 是统一产物交付失败次数（按 stage/kind/reason 分档）。
+	NameArtifactDeliveryFailures = "artifact_delivery_failures_total"
 
 	// NameUploadCompress 是上传图片压缩的判定结果（applied / skipped / failed）。
 	//
@@ -269,6 +271,8 @@ var defs = map[string]Def{
 		"当前生效的存储后端（按 backend 标签，命中的为 1）"},
 	NameArtifactStoreFailures: {TypeCounter,
 		"任务产物转存失败次数（按 reason 分档）"},
+	NameArtifactDeliveryFailures: {TypeCounter,
+		"统一产物交付失败次数（按 stage/kind/reason 分档）"},
 	NameUploadCompress: {TypeCounter,
 		"上传图片压缩判定次数（按 result=applied/skipped/failed）"},
 	// 清理链路的可观测性：没有这三个指标时，「清理没跑」与「没有到期件」

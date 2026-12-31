@@ -500,6 +500,10 @@ func (j *TaskPollingJob) poll(ctx context.Context, t *model.Task, pf *channelPre
 			return
 		}
 		if e := task.Succeed(ctx, t, st); e != nil {
+			if errors.Is(e, task.ErrArtifactsRetryable) {
+				logger.L().Warn("任务产物转存暂不可用（下轮重试）", zap.Uint64("task_id", t.ID), zap.Error(e))
+				return
+			}
 			// 结算失败会保持 running 等下一轮重试，所以这里既是日志也是**告警口径**：
 			// 该计数持续 >0 说明账务侧有系统性故障（钱没扣成），不能只靠翻日志发现。
 			metrics.Inc(metrics.NameTaskSettleFailures, "stage", "poll")

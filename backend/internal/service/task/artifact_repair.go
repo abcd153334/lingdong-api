@@ -75,28 +75,25 @@ func RepairArtifacts(ctx context.Context, t *model.Task) (int, error) {
 	}
 
 	fixed := 0
+	changed := false
 	for i := range man {
-		if man[i].FileID > 0 {
+		if man[i].FileID > 0 || man[i].State == artifactStatePermanent {
 			continue
 		}
 		entry := &man[i]
-		if entry.Text {
-			if id, ok := saveTextArtifactAt(ctx, t, t.ResultText, entry.Index); ok {
-				entry.FileID = id
-				fixed++
-			}
-			continue
-		}
-		if entry.URL == "" {
+		if entry.URL == "" && !entry.Text {
 			// 没有链接的条目补不了（历史脏数据），保持原样。
 			continue
 		}
-		if id, ok := transferArtifactWithRetry(ctx, t, entry.URL, entry.Index); ok {
-			entry.FileID = id
+		before := *entry
+		if deliverArtifactEntry(ctx, t, entry) {
 			fixed++
 		}
+		if *entry != before {
+			changed = true
+		}
 	}
-	if fixed == 0 {
+	if !changed {
 		return 0, nil
 	}
 

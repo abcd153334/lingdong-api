@@ -29,6 +29,7 @@ import (
 	"lingdong-api/internal/pkg/logger"
 	"lingdong-api/internal/pkg/ulid"
 	"lingdong-api/internal/relay"
+	"lingdong-api/internal/service/artifactdelivery"
 	"lingdong-api/internal/service/billing"
 	"lingdong-api/internal/service/sessionkey"
 	tasksvc "lingdong-api/internal/service/task"
@@ -321,19 +322,23 @@ func runCanvasTaskImage(ctx context.Context, v *tasks.TaskView, in canvasMediaIn
 		if strings.TrimSpace(item.B64JSON) != "" {
 			data, decErr := base64.StdEncoding.DecodeString(item.B64JSON)
 			if decErr != nil {
-				canvasTaskFail(v, "generation_save_failed", "生成已完成但素材保存失败，请重新生成", false)
+				canvasTaskFail(v, "generation_save_failed", "生成结果数据损坏，请重新生成", false)
 				return
 			}
-			res, mErr = retryCanvasMaterialize(ctx, func() (canvasmedia.Result, error) {
+			res, mErr = materializeCanvasResultWithRetry(ctx, func() (canvasmedia.Result, error) {
 				return canvasmedia.MaterializeTaskBytes(ctx, db.DB, payerOf(v), v.ProjectID, v.ID, dir, len(results), "image/png", data)
 			})
 		} else {
-			res, mErr = retryCanvasMaterialize(ctx, func() (canvasmedia.Result, error) {
-				return canvasmedia.MaterializeTaskURL(ctx, db.DB, payerOf(v), v.ProjectID, v.ID, dir, len(results), "", item.URL)
+			res, mErr = materializeCanvasResultWithRetry(ctx, func() (canvasmedia.Result, error) {
+				return canvasmedia.MaterializeTaskURLKind(ctx, db.DB, payerOf(v), v.ProjectID, v.ID, dir, len(results), "", item.URL, "image")
 			})
 		}
 		if mErr != nil {
-			canvasTaskFailErr(v, "generation_save_failed", "生成已完成但素材保存失败，请重新生成", false, mErr.Error())
+			message := "生成已完成但素材保存失败，请稍后重试"
+			if !artifactdelivery.IsRetryable(mErr) {
+				message = "生成已完成但素材保存失败，请重新生成"
+			}
+			canvasTaskFailErr(v, "generation_save_failed", message, false, mErr.Error())
 			return
 		}
 		results = append(results, res)
@@ -364,11 +369,15 @@ func runCanvasTaskTTS(ctx context.Context, v *tasks.TaskView, in canvasMediaInpu
 		canvasTaskFail(v, canvasTaskErrCode(err), canvasTaskErrMessage(err), false)
 		return
 	}
-	result, err := retryCanvasMaterialize(ctx, func() (canvasmedia.Result, error) {
+	result, err := materializeCanvasResultWithRetry(ctx, func() (canvasmedia.Result, error) {
 		return canvasmedia.MaterializeTaskBytes(ctx, db.DB, payerOf(v), v.ProjectID, v.ID, draftOutputDir(in), 0, mime, raw)
 	})
 	if err != nil {
-		canvasTaskFailErr(v, "generation_save_failed", "生成已完成但素材保存失败，请重新生成", false, err.Error())
+		message := "生成已完成但素材保存失败，请稍后重试"
+		if !artifactdelivery.IsRetryable(err) {
+			message = "生成已完成但素材保存失败，请重新生成"
+		}
+		canvasTaskFailErr(v, "generation_save_failed", message, false, err.Error())
 		return
 	}
 	canvasTaskComplete(v, []canvasmedia.Result{result})
@@ -553,8 +562,8 @@ func pollCanvasTask(ctx context.Context, v *tasks.TaskView, in canvasMediaInput,
 	}
 }
 
-// retryCanvasMaterialize 对产物入库做短重试：网络抖动/上游 5xx/存储瞬时失败不应让已付费结果直接丢失。
-func retryCanvasMaterialize(ctx context.Context, run func() (canvasmedia.Result, error)) (canvasmedia.Result, error) {
+// materializeCanvasResultWithRetry 对产物入库做短重试；分类统一由 artifactdelivery 决定。
+func materializeCanvasResultWithRetry(ctx context.Context, run func() (canvasmedia.Result, error)) (canvasmedia.Result, error) {
 	var lastErr error
 	for attempt := 0; attempt < 3; attempt++ {
 		if attempt > 0 {
@@ -569,7 +578,7 @@ func retryCanvasMaterialize(ctx context.Context, run func() (canvasmedia.Result,
 			return res, nil
 		}
 		lastErr = err
-		if !canvasmedia.IsTransientArtifactError(err) {
+		if !artifactdelivery.IsRetryable(err) {
 			return canvasmedia.Result{}, err
 		}
 	}
@@ -581,21 +590,21 @@ func materializeCanvasTaskResult(ctx context.Context, v *tasks.TaskView, in canv
 	links := st.NormalizedResultURLs()
 	results := make([]canvasmedia.Result, 0, len(links)+1)
 	for _, link := range links {
-		res, err := retryCanvasMaterialize(ctx, func() (canvasmedia.Result, error) {
-			return canvasmedia.MaterializeTaskURL(ctx, db.DB, payerOf(v), v.ProjectID, v.ID, dir, len(results), "", link)
+		res, err := materializeCanvasResultWithRetry(ctx, func() (canvasmedia.Result, error) {
+			return canvasmedia.MaterializeTaskURLKind(ctx, db.DB, payerOf(v), v.ProjectID, v.ID, dir, len(results), "", link, in.MediaType)
 		})
 		if err != nil {
-			canvasTaskFailErr(v, "generation_save_failed", "生成已完成但素材保存失败，请重新生成", false, err.Error())
+			canvasTaskFailMaterialize(v, err)
 			return
 		}
 		results = append(results, res)
 	}
 	if strings.TrimSpace(st.ResultText) != "" {
-		res, err := retryCanvasMaterialize(ctx, func() (canvasmedia.Result, error) {
+		res, err := materializeCanvasResultWithRetry(ctx, func() (canvasmedia.Result, error) {
 			return canvasmedia.MaterializeTaskBytes(ctx, db.DB, payerOf(v), v.ProjectID, v.ID, dir, len(results), "text/plain", []byte(st.ResultText))
 		})
 		if err != nil {
-			canvasTaskFailErr(v, "generation_save_failed", "生成已完成但素材保存失败，请重新生成", false, err.Error())
+			canvasTaskFailMaterialize(v, err)
 			return
 		}
 		results = append(results, res)
@@ -706,7 +715,7 @@ func canvasTaskComplete(v *tasks.TaskView, results []canvasmedia.Result) {
 	if err := registerCanvasTaskOutputs(v, results); err != nil {
 		logger.L().Warn("画布任务产物投影失败",
 			zap.String("task_id", v.ID), zap.Error(err))
-		canvasTaskFail(v, "generation_save_failed", "生成已完成但素材保存失败，请重新生成", false)
+		canvasTaskFail(v, "generation_save_failed", "生成已完成但素材保存失败，请稍后重试", false)
 		return
 	}
 	raw, err := json.Marshal(results)
@@ -746,6 +755,16 @@ func registerCanvasTaskOutputs(v *tasks.TaskView, results []canvasmedia.Result) 
 
 func canvasTaskFail(v *tasks.TaskView, code, message string, retryable bool) {
 	_, _ = taskService().Fail(context.Background(), v.ID, v.WorkerID, v.FenceToken, code, message, retryable)
+}
+
+// canvasTaskFailMaterialize 按交付错误分类结束/重排异步画布任务。
+// 瞬时/存储/配置故障保持可重试，不诱导用户重新生成；仅上游源永久失败才终态失败。
+func canvasTaskFailMaterialize(v *tasks.TaskView, err error) {
+	if artifactdelivery.IsRetryable(err) {
+		canvasTaskFailErr(v, "generation_save_retry", "生成已完成，素材保存暂时失败，系统将自动重试", true, err.Error())
+		return
+	}
+	canvasTaskFailErr(v, "generation_save_failed", "生成已完成但素材保存失败，请重新生成", false, err.Error())
 }
 
 // canvasTaskFailErr 记录内部原始原因（日志）并以 L1 用户安全文案结束任务。

@@ -473,8 +473,7 @@ func duomiNestedView(raw json.RawMessage) *duomiNestedViewOf {
 // `data:[{audio_url}]`、`data:{ret_a:{text}}`、`data:"http://..."` 三种形状都能命中，
 // 而白名单之外的键（如 SUNO 的封面 image_url）永远不会被当成产物。
 //
-// 只收集 http(s) 链接：上游偶尔把 base64 塞进 b64_json 或写相对路径，
-// 这些都无法转存（平台只按 URL 拉取），静默收集会产生「产物存在但下载必失败」的坏数据。
+// 收集 http(s) 链接、data URL 与 b64_json（归一为 data URL），交给统一交付管线处理。
 func duomiWalkArtifacts(raw json.RawMessage, keys []string, mode duomiArtifactMode,
 	depth int, urls *[]string, texts *[]string) {
 	if depth > 6 || len(raw) == 0 {
@@ -496,7 +495,7 @@ func duomiWalkArtifacts(raw json.RawMessage, keys []string, mode duomiArtifactMo
 		}
 		switch mode {
 		case duomiModeImage, duomiModeAudio:
-			if duomiHTTPURL(str) {
+			if duomiHTTPURL(str) || strings.HasPrefix(strings.ToLower(str), "data:") {
 				*urls = append(*urls, str)
 			}
 		case duomiModeText:
@@ -518,6 +517,17 @@ func duomiWalkArtifacts(raw json.RawMessage, keys []string, mode duomiArtifactMo
 		for _, k := range keys {
 			v, ok := m[k]
 			if !ok {
+				continue
+			}
+			if k == "b64_json" {
+				var b64 string
+				if json.Unmarshal(v, &b64) == nil && strings.TrimSpace(b64) != "" {
+					b64 = strings.TrimSpace(b64)
+					if !strings.HasPrefix(strings.ToLower(b64), "data:") {
+						b64 = "data:image/png;base64," + b64
+					}
+					*urls = append(*urls, b64)
+				}
 				continue
 			}
 			duomiWalkArtifacts(v, keys, mode, depth+1, urls, texts)

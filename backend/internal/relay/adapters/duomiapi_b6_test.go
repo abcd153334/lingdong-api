@@ -270,14 +270,14 @@ func TestDuomiImagePollShapes(t *testing.T) {
 	}
 }
 
-func TestDuomiImagePollIgnoresNonHTTP(t *testing.T) {
-	// base64 / 相对路径无法转存，收集了只会产生「产物存在但下载必失败」的坏数据。
+func TestDuomiImagePollCollectsDataURLAndIgnoresRelative(t *testing.T) {
+	// data URL 由统一交付管线解码入库；相对路径无法下载，仍应忽略。
 	st, err := parseDuomiImageTask([]byte(`{"status":"succeeded","data":{"images":["data:image/png;base64,AAA","/files/1.png"]}}`))
 	if err != nil {
 		t.Fatalf("解析失败：%v", err)
 	}
-	if len(st.ResultURLs) != 0 {
-		t.Fatalf("非 http 链接不应计入产物，实际 %v", st.ResultURLs)
+	if len(st.ResultURLs) != 1 || st.ResultURLs[0] != "data:image/png;base64,AAA" {
+		t.Fatalf("应只收集 data URL，实际 %v", st.ResultURLs)
 	}
 }
 

@@ -61,7 +61,7 @@ nginx -s reload
 | `proxy_send_timeout` | `960s` | 大响应或流式输出被中途掐断 |
 | `proxy_buffering` | `off` | 图片和流式输出被缓冲，首字节很慢 |
 | `client_max_body_size` | `256m` | 超过 1M 的参考图直接 413 |
-| `Upgrade` / `Connection` | 模板 `map $http_upgrade $connection_upgrade` + 片段透传 | `/api/canvas/realtime` WebSocket 握手 400，实时协作/任务/聊天/助手事件全断 |
+| `Upgrade` / `Connection` | 模板 `map $http_upgrade $connection_upgrade` + 片段透传（覆盖 `/api/canvas/realtime` 与 `/api/canvas-desktop/realtime`） | WebSocket 握手失败，实时协作/任务/聊天/助手事件全断 |
 
 模板已内置 `map`、透传与 `proxy_cache off`；不要把 `proxy-common.conf` 里的 `Connection` 改回空字符串（那只适用于纯 HTTP）。若宿主机全局 `proxy.conf` 开启了 `proxy_cache`，API location 必须显式关闭，否则媒体 Range 请求会退化成 200 整文件，视频拖动/断点续传失效。
 

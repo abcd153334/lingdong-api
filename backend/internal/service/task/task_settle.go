@@ -66,15 +66,13 @@ func succeedWith(ctx context.Context, t *model.Task, st *relay.TaskStatus, from 
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, artifactTransferConcurrency)
 	for i := range man {
-		if man[i].FileID > 0 {
+		if man[i].FileID > 0 || man[i].State == artifactStatePermanent {
 			continue
 		}
 		entry := &man[i]
 		// 文本产物（歌词）没有网络下载，直接落盘，不值得占并发槽。
 		if entry.Text {
-			if id, ok := saveTextArtifactAt(ctx, t, txt, entry.Index); ok {
-				entry.FileID = id
-			}
+			deliverArtifactEntry(ctx, t, entry)
 			continue
 		}
 		wg.Add(1)
@@ -82,9 +80,7 @@ func succeedWith(ctx context.Context, t *model.Task, st *relay.TaskStatus, from 
 		go func(e *artifactEntry) {
 			defer wg.Done()
 			defer func() { <-sem }()
-			if id, ok := transferArtifactWithRetry(ctx, t, e.URL, e.Index); ok {
-				e.FileID = id
-			}
+			deliverArtifactEntry(ctx, t, e)
 		}(entry)
 	}
 	wg.Wait()
@@ -140,6 +136,13 @@ func succeedWith(ctx context.Context, t *model.Task, st *relay.TaskStatus, from 
 				zap.Uint64("task_id", t.ID), zap.Int("artifacts", len(man)))
 			return ErrArtifactsLost
 		}
+		retryable := hasRetryableArtifacts(man)
+		if retryable {
+			logger.L().Warn("任务产物转存暂不可用，保持运行等待下一轮重试",
+				zap.Bool("task_artifacts_retryable", true),
+				zap.Uint64("task_id", t.ID), zap.Int("artifacts", len(man)))
+			return ErrArtifactsRetryable
+		}
 		logger.L().Warn("任务产物全部转存失败，按失败处理",
 			zap.Bool("all_artifacts_failed", true),
 			zap.Uint64("task_id", t.ID), zap.Int("artifacts", len(man)))
@@ -148,7 +151,7 @@ func succeedWith(ctx context.Context, t *model.Task, st *relay.TaskStatus, from 
 			// 后者重试也不会更糟，但必须让用户知道这次没扣钱。
 			return Fail(ctx, t, "没有拿到任何可交付的产物，本次不计费")
 		}
-		return Fail(ctx, t, "产物转存失败，请重新生成")
+		return Fail(ctx, t, "上游产物已失效或无法获取，请重新生成")
 	}
 
 	extra := map[string]any{"artifact_count": okCount}

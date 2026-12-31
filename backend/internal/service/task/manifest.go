@@ -33,6 +33,10 @@ type artifactEntry struct {
 	Text bool `json:"t,omitempty"`
 	// FileID 是本地 files.id；0 表示「还没转存成功」，下一轮要重试。
 	FileID uint64 `json:"f"`
+	// State 记录未交付条目的状态：pending（可重试）/ permanent（上游源永久失败）。
+	State string `json:"s,omitempty"`
+	// Reason 是有限失败原因标签（不含上游地址）。
+	Reason string `json:"e,omitempty"`
 }
 
 // parseArtifactManifest 容错解析清单（非法 JSON 按空清单处理）。
@@ -144,6 +148,16 @@ func persistUpstreamUsage(ctx context.Context, taskID uint64, up relay.TaskUsage
 		logger.L().Warn("上游用量原文落库失败（不影响结算）",
 			zap.Uint64("task_id", taskID), zap.Error(err))
 	}
+}
+
+// hasRetryableArtifacts 判断清单里是否还有可重试（非永久失败）的未交付条目。
+func hasRetryableArtifacts(list []artifactEntry) bool {
+	for i := range list {
+		if list[i].FileID == 0 && list[i].State != artifactStatePermanent {
+			return true
+		}
+	}
+	return false
 }
 
 // manifestStats 统计清单里「已成功转存」的主产物与数量。

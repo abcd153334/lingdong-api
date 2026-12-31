@@ -5,7 +5,7 @@
 #   2. 关闭 buffering（图片/流式响应立即透传）
 #   3. 请求体上限 256m（默认 1m 会让参考图在 nginx 就被 413）
 #   4. X-Forwarded-Host 用 $http_host（$host 会砍端口 ⇒ CSRF origin 比对失败）
-#   5. /api/canvas/realtime 必须透传 Upgrade/Connection（否则 WS 400，协作/任务/聊天/助手事件全断）
+#   5. /api/canvas/realtime 与 /api/canvas-desktop/realtime 必须透传 Upgrade/Connection（否则 WS 400，协作/任务/聊天/助手事件全断）
 #
 # 占位符：__UPSTREAM__（默认 http://127.0.0.1:8088）、__DOMAIN__（仅注释用）
 #
@@ -43,10 +43,11 @@ location ^~ /api/icons/
     proxy_buffering off;
 }
 
-# 实时协作/任务/聊天/助手事件统一走单条 WebSocket（/api/canvas/realtime）。
+# 实时协作/任务/聊天/助手事件统一走单条 WebSocket：
+# Web/桌面 Bearer 面实际连接 /api/canvas-desktop/realtime，Cookie 面为 /api/canvas/realtime。
 # 宝塔 vhost 片段位于 server 上下文，不能定义 map $connection_upgrade，
 # 因此把 WS 单独拎出显式升级；其余普通请求继续用空 Connection 复用上游。
-location = /api/canvas/realtime
+location ~ ^/api/canvas(?:-desktop)?/realtime$
 {
     proxy_pass __UPSTREAM__;
     proxy_set_header Host $http_host;

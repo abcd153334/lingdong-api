@@ -112,6 +112,21 @@ func TestManifestStats(t *testing.T) {
 	}
 }
 
+func TestHasRetryableArtifacts(t *testing.T) {
+	if hasRetryableArtifacts(nil) {
+		t.Fatal("空清单不应判可重试")
+	}
+	if !hasRetryableArtifacts([]artifactEntry{{State: artifactStatePending}}) {
+		t.Fatal("pending 应可重试")
+	}
+	if hasRetryableArtifacts([]artifactEntry{{State: artifactStatePermanent}, {FileID: 9}}) {
+		t.Fatal("永久失败/已交付不应判可重试")
+	}
+	if !hasRetryableArtifacts([]artifactEntry{{State: artifactStatePermanent}, {FileID: 0}}) {
+		t.Fatal("混合清单存在未交付条目时应可重试")
+	}
+}
+
 // TestParseArtifactManifest 覆盖脏数据容错（坏 JSON 不能让成功任务永远结算不了）。
 func TestParseArtifactManifest(t *testing.T) {
 	if got := parseArtifactManifest(nil); len(got) != 0 {

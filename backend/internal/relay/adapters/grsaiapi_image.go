@@ -510,11 +510,21 @@ func grsaiParseTask(buf []byte) (*relay.TaskStatus, error) {
 
 	for _, rawURL := range doc.Results {
 		var obj struct {
-			URL string `json:"url"`
+			URL     string `json:"url"`
+			B64JSON string `json:"b64_json"`
 		}
-		if json.Unmarshal(rawURL, &obj) == nil && strings.TrimSpace(obj.URL) != "" {
-			st.ResultURLs = append(st.ResultURLs, strings.TrimSpace(obj.URL))
-			continue
+		if json.Unmarshal(rawURL, &obj) == nil {
+			if u := strings.TrimSpace(obj.URL); u != "" {
+				st.ResultURLs = append(st.ResultURLs, u)
+				continue
+			}
+			if b := strings.TrimSpace(obj.B64JSON); b != "" {
+				if !strings.HasPrefix(strings.ToLower(b), "data:") {
+					b = "data:image/png;base64," + b
+				}
+				st.ResultURLs = append(st.ResultURLs, b)
+				continue
+			}
 		}
 		// 少数任务把 results 写成纯字符串数组：宽容读取，不因此判失败。
 		var s string

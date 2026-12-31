@@ -98,4 +98,6 @@ var (
 	// 迟到复查路径据此「不判成功、不扣款、按退避再试」——
 	// 很多情况下只是上游签名链接暂时不可达，几分钟后就正常了。
 	ErrArtifactsLost = errors.New("task: 上游产物全部转存失败")
+	// ErrArtifactsRetryable 表示产物交付遇到网络/存储瞬时故障，任务保持运行等待下一轮重试。
+	ErrArtifactsRetryable = errors.New("task: 产物转存暂不可用，等待重试")
 )
