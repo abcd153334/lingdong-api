@@ -335,6 +335,13 @@ else
   fail "docker compose v2 不可用"
 fi
 
+# ---------- 7. 基础镜像拉取源（只提示，不阻塞） ----------
+if [ "${SKIP_MIRROR_CHECK:-0}" = "1" ]; then
+  warn "SKIP_MIRROR_CHECK=1：跳过 Docker 镜像源探测"
+elif [ "${LD_MIRROR_PROBED:-0}" != "1" ]; then
+  bash "$SCRIPT_DIR/docker-mirror-probe.sh" || true
+fi
+
 echo
 if [ "$FAILED" -eq 0 ]; then
   log "体检通过（0 项失败）"

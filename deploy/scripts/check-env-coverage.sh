@@ -59,7 +59,8 @@ fi
 ghost="$(comm -13 <(printf '%s\n' "$code_vars") <(printf '%s\n' "$tpl_vars") | while read -r v; do
   [ -n "$v" ] || continue
   # 编排/脚本层变量：compose 与部署脚本读取，Go 不读属正常
-  case "$v" in POSTGRES_PASSWORD|APP_PORT|LD_IMAGE|DEPENDENCY_MODE) continue ;; esac
+  # APK_MIRROR / DEBIAN_MIRROR / NPM_REGISTRY / GOPROXY 是构建期镜像源首选（compose build args）
+  case "$v" in POSTGRES_PASSWORD|APP_PORT|LD_IMAGE|DEPENDENCY_MODE|APK_MIRROR|DEBIAN_MIRROR|NPM_REGISTRY|GOPROXY) continue ;; esac
   echo "$v"
 done)"
 

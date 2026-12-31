@@ -617,6 +617,16 @@ type TaskAdapter interface {
 	PollTask(ctx context.Context, cfg *ChannelConfig, upstreamTaskID string) (*TaskStatus, error)
 }
 
+// SentenceAlignmentTaskAdapter 是**可选**能力接口：音频标注适配器内部配对的
+// 句级/词级对齐上游（如 Qwen-Audio-ASR-Filetrans）提交与轮询。
+//
+// 不改 TaskAdapter 签名：未实现的适配器在 alignment=true 时由服务层明确失败
+// audio_alignment_unsupported，不影响现有任务适配器。
+type SentenceAlignmentTaskAdapter interface {
+	SubmitAlignmentTask(ctx context.Context, cfg *ChannelConfig, req *TaskSubmitRequest) (string, error)
+	PollAlignmentTask(ctx context.Context, cfg *ChannelConfig, taskID string) (*TaskStatus, error)
+}
+
 // GetTaskAdapter 取支持异步任务的适配器（未注册或未实现该能力返回 false）。
 func GetTaskAdapter(name string) (TaskAdapter, bool) {
 	a, ok := GetAdapter(name)

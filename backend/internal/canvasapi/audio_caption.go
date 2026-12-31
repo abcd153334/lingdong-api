@@ -245,6 +245,11 @@ func handleAudioCaptionMultipart(c *gin.Context, actorID, payerID uint64) {
 			input.Options.MaxSpeakers = n
 		}
 	}
+	if v := strings.TrimSpace(firstFormValue(c, "alignmentMaxSeconds", "alignment_max_seconds")); v != "" {
+		if n, err := parseIntText(v); err == nil {
+			input.Options.AlignmentMaxSeconds = n
+		}
+	}
 	if v := strings.TrimSpace(firstFormValue(c, "sourceDurationMs", "source_duration_ms")); v != "" {
 		if n, err := parseIntText(v); err == nil && n > 0 {
 			input.SourceDurationMs = int64(n)
@@ -269,6 +274,12 @@ func submitAudioCaptionTask(c *gin.Context, actorID, payerID uint64, projectID s
 	requestID := strings.TrimSpace(input.RequestID)
 	if !chatRequestIDRE.MatchString(requestID) {
 		requestID = ulid.New()
+	}
+	// 画布智能拆解内部强制按需句级对齐；公开 /v1 不暴露 alignment。
+	input.Options.Alignment = true
+	if input.Options.AlignmentMaxSeconds <= 0 {
+		// 旧版客户端未携带 alignmentMaxSeconds：按画布默认最长时长兜底，避免升级服务端后旧客户端 400。
+		input.Options.AlignmentMaxSeconds = 15
 	}
 	billingDurationMs := durationMs
 	if durationHintMs > billingDurationMs {

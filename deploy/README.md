@@ -75,6 +75,11 @@ sudo systemctl enable --now docker
 
 > 国内网络拉取镜像慢时，可以给 Docker 配置镜像加速（修改 `/etc/docker/daemon.json`
 > 的 `registry-mirrors` 后 `sudo systemctl restart docker`）。
+> 构建期镜像源（apt / apk / npm / Go）默认在构建容器内自动探测官方与国内候选源，
+> 按可用性与耗时排序并失败自动回退；`deploy/.env` 的 `APK_MIRROR` / `DEBIAN_MIRROR` /
+> `NPM_REGISTRY` / `GOPROXY` 仅作首选（留空 = 全自动，填写后失败仍会回退到其余候选）。
+> `bash deploy/ld.sh up` 每次先运行 `deploy/scripts/docker-mirror-probe.sh` 探测 Docker Hub
+> 与 ghcr 可达性并提示（只提示不改 daemon 配置，`SKIP_MIRROR_CHECK=1` 可跳过）。
 > 首次本地构建如果卡在 Alpine 或 npm，优先用预构建镜像：
 > `bash deploy/ld.sh up --pull`。
 

@@ -54,14 +54,14 @@ type SubmitInput struct {
 	ActorUserID uint64
 	PayerUserID uint64
 	// KeyID/Group/IP 用于 /v1 API KEY 面；KeyID=0 时走用户会话密钥（画布入口）。
-	KeyID            uint64
-	Group            string
-	IP               string
-	ProjectID        string
-	RequestID        string
-	ModelEntryID     string
-	ModelID          string
-	FileURL          string
+	KeyID        uint64
+	Group        string
+	IP           string
+	ProjectID    string
+	RequestID    string
+	ModelEntryID string
+	ModelID      string
+	FileURL      string
 	// SourceDurationMs 是服务端可信时长（项目/上传入口从字节探测）；0 时由上游结果 original_duration 归一化。
 	SourceDurationMs int64
 	// DurationHintMs 是客户端探测的预估时长：仅用于冻结估算与上限校验，不参与结果裁剪/结算。
@@ -114,6 +114,13 @@ func (s *Service) Submit(ctx context.Context, in SubmitInput) (*model.AudioCapti
 	if in.Options.AudioSeparation && !in.Rules.AudioSeparation {
 		return nil, false, errs.InvalidParam.WithMessage("该模型不支持音轨分离")
 	}
+	if in.Options.Alignment {
+		if in.Options.AlignmentMaxSeconds < 1 || in.Options.AlignmentMaxSeconds > 300 {
+			return nil, false, errs.InvalidParam.WithMessage("句级对齐最长时长需在 1-300 秒之间")
+		}
+	} else {
+		in.Options.AlignmentMaxSeconds = 0
+	}
 	if len(in.Options.ChannelIDs) > 16 {
 		return nil, false, errs.InvalidParam.WithMessage("声道数量过多")
 	}
@@ -154,17 +161,21 @@ func (s *Service) Submit(ctx context.Context, in SubmitInput) (*model.AudioCapti
 	}
 	taskID := ulid.New()
 	task := &model.AudioCaptionTask{
-		ID:               taskID,
-		UserID:           in.UserID,
-		ActorUserID:      in.ActorUserID,
-		RequestID:        requestID,
-		ModelEntryID:     strings.TrimSpace(in.ModelEntryID),
-		ModelID:          modelID,
-		FileURL:          fileURL,
-		SourceDurationMs: in.SourceDurationMs,
-		Status:           model.AudioCaptionStatusQueued,
-		CreatedAt:        time.Now(),
-		UpdatedAt:        time.Now(),
+		ID:                  taskID,
+		UserID:              in.UserID,
+		ActorUserID:         in.ActorUserID,
+		RequestID:           requestID,
+		ModelEntryID:        strings.TrimSpace(in.ModelEntryID),
+		ModelID:             modelID,
+		FileURL:             fileURL,
+		SourceDurationMs:    in.SourceDurationMs,
+		Status:              model.AudioCaptionStatusQueued,
+		Phase:               model.AudioCaptionPhaseCaptioner,
+		AlignmentRequested:  in.Options.Alignment,
+		AlignmentMaxSeconds: in.Options.AlignmentMaxSeconds,
+		AlignmentStatus:     model.AudioCaptionAlignmentNone,
+		CreatedAt:           time.Now(),
+		UpdatedAt:           time.Now(),
 	}
 	if strings.TrimSpace(in.ProjectID) != "" {
 		pid := strings.TrimSpace(in.ProjectID)
@@ -297,6 +308,9 @@ func (s *Service) submitUpstream(ctx context.Context, task *model.AudioCaptionTa
 		}
 	}
 	var lastErr error
+	alignmentRequested := task.AlignmentRequested
+	sawAlignmentCapable := false
+	alignmentUnsupported := false
 	for _, cand := range candidates {
 		if cand.Channel == nil {
 			continue
@@ -309,6 +323,15 @@ func (s *Service) submitUpstream(ctx context.Context, task *model.AudioCaptionTa
 		if !ok {
 			lastErr = fmt.Errorf("适配器未实现异步任务能力：%s", cand.AdapterID)
 			continue
+		}
+		if alignmentRequested {
+			if _, ok := ta.(relay.SentenceAlignmentTaskAdapter); !ok {
+				// 对齐是 Captioner 适配器内部配对能力：不支持时必须在提交 Captioner 前失败，避免先产生上游费用。
+				lastErr = fmt.Errorf("适配器不支持句级对齐：%s", cand.AdapterID)
+				alignmentUnsupported = true
+				continue
+			}
+			sawAlignmentCapable = true
 		}
 		ref, err := relay.PickKey(cand.Channel, nil)
 		if err != nil {
@@ -398,6 +421,10 @@ func (s *Service) submitUpstream(ctx context.Context, task *model.AudioCaptionTa
 		return nil
 	}
 	logger.L().Warn("音频标注上游提交失败", zap.String("task_id", task.ID), zap.Error(lastErr))
+	if alignmentRequested && !sawAlignmentCapable && alignmentUnsupported {
+		_ = s.failTask(context.WithoutCancel(ctx), task, "当前音频标注模型不支持句级对齐，本次不计费", "audio_alignment_unsupported", 400, "")
+		return errs.CanvasAudioCaptionFailed.WithMessage("当前音频标注模型不支持句级对齐")
+	}
 	_ = s.failTask(context.WithoutCancel(ctx), task, "音频标注服务暂时不可用", errs.CodeCanvasAudioCaptionFailed, 502, "")
 	return errs.CanvasAudioCaptionFailed
 }
@@ -481,17 +508,34 @@ func (s *Service) Cancel(ctx context.Context, userID uint64, taskID string) (*mo
 }
 
 // failTask 标记任务失败并释放计费；errorCode 落库，msg 面向用户（L1）。
-func (s *Service) failTask(ctx context.Context, task *model.AudioCaptionTask, msg, code string, _ int, detail string) error {
+func (s *Service) failTask(ctx context.Context, task *model.AudioCaptionTask, msg, code string, status int, detail string) error {
+	return s.failTaskWith(ctx, task, msg, code, status, detail, nil)
+}
+
+// failAlignmentTask 标记对齐阶段失败并记录对齐错误字段（整任务失败、全额释放计费）。
+func (s *Service) failAlignmentTask(ctx context.Context, task *model.AudioCaptionTask, msg, code, detail string) error {
+	return s.failTaskWith(ctx, task, msg, code, 502, detail, map[string]any{
+		"alignment_status":        model.AudioCaptionAlignmentFailed,
+		"alignment_error_code":    code,
+		"alignment_error_message": msg,
+	})
+}
+
+func (s *Service) failTaskWith(ctx context.Context, task *model.AudioCaptionTask, msg, code string, _ int, detail string, extra map[string]any) error {
 	if task == nil {
 		return nil
 	}
 	now := time.Now()
+	updates := map[string]any{
+		"status": model.AudioCaptionStatusFailed, "error_code": code, "error_message": msg,
+		"finished_at": now, "updated_at": now, "lease_expires_at": nil,
+	}
+	for k, v := range extra {
+		updates[k] = v
+	}
 	res := s.db.WithContext(ctx).Model(&model.AudioCaptionTask{}).
 		Where("id = ? AND status IN ?", task.ID, []string{model.AudioCaptionStatusQueued, model.AudioCaptionStatusRunning}).
-		Updates(map[string]any{
-			"status": model.AudioCaptionStatusFailed, "error_code": code, "error_message": msg,
-			"finished_at": now, "updated_at": now, "lease_expires_at": nil,
-		})
+		Updates(updates)
 	if res.Error != nil {
 		logger.L().Warn("音频标注任务失败状态落库失败", zap.String("task_id", task.ID), zap.Error(res.Error))
 	}

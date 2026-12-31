@@ -50,6 +50,9 @@ case "${1-}" in
     bash "$DIR/scripts/init-env.sh"
     # init 可能补写 DEPENDENCY_MODE；重新选择编排文件（显式 COMPOSE_FILE 不会被覆盖）。
     refresh_dependency_mode
+    # 基础镜像拉取源探测：独立脚本、并发 ≤3s、只提示不阻塞（SKIP_MIRROR_CHECK=1 可跳过）。
+    LD_MIRROR_PROBED=1 bash "$DIR/scripts/docker-mirror-probe.sh" || true
+    export LD_MIRROR_PROBED
     # 外部库占位配置没填时，直接启动只会得到崩溃循环；先体检，失败即停。
     if [ "$DEPENDENCY_MODE" = "external" ]; then
       bash "$DIR/scripts/preflight.sh" || exit 1

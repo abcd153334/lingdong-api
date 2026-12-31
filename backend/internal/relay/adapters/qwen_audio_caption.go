@@ -41,37 +41,7 @@ func (q QwenAudio) SubmitTask(ctx context.Context, cfg *relay.ChannelConfig, req
 	if err != nil {
 		return "", err
 	}
-	var resp struct {
-		Output struct {
-			TaskID     string `json:"task_id"`
-			TaskStatus string `json:"task_status"`
-			Code       string `json:"code"`
-			Message    string `json:"message"`
-		} `json:"output"`
-		Code    string `json:"code"`
-		Message string `json:"message"`
-	}
-	if err := json.Unmarshal(raw, &resp); err != nil {
-		return "", fmt.Errorf("qwen-audio：音频标注提交响应不是合法 JSON")
-	}
-	taskID := strings.TrimSpace(resp.Output.TaskID)
-	if taskID == "" {
-		msg := strings.TrimSpace(resp.Output.Message)
-		if msg == "" {
-			msg = strings.TrimSpace(resp.Message)
-		}
-		if msg == "" {
-			msg = strings.TrimSpace(resp.Output.Code)
-			if msg == "" {
-				msg = strings.TrimSpace(resp.Code)
-			}
-		}
-		if msg == "" {
-			msg = "上游未返回任务号"
-		}
-		return "", fmt.Errorf("音频标注提交失败：%s", msg)
-	}
-	return taskID, nil
+	return parseQwenSubmittedTaskID(raw, "音频标注")
 }
 
 func buildQwenCaptionPayload(req *relay.TaskSubmitRequest) (map[string]any, error) {

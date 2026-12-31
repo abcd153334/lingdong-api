@@ -11,6 +11,32 @@ type Result struct {
 	Speakers           []SpeakerProfile    `json:"speakers"`
 	Global             *Global             `json:"global,omitempty"`
 	Warnings           []string            `json:"warnings,omitempty"`
+	// Alignment / AlignmentStatus 仅画布按需句级对齐任务返回。
+	Alignment       *AudioAlignmentResult `json:"alignment,omitempty"`
+	AlignmentStatus string                `json:"alignmentStatus,omitempty"`
+}
+
+// AudioAlignmentResult 是 Qwen-Audio-ASR-Filetrans 归一化后的句级/词级时间轴。
+type AudioAlignmentResult struct {
+	ModelID   string                   `json:"modelId"`
+	Sentences []AudioAlignmentSentence `json:"sentences"`
+	Language  []string                 `json:"language,omitempty"`
+	Warnings  []string                 `json:"warnings,omitempty"`
+}
+
+type AudioAlignmentSentence struct {
+	StartMs   int64                `json:"startMs"`
+	EndMs     int64                `json:"endMs"`
+	Text      string               `json:"text"`
+	ChannelID *int                 `json:"channelId,omitempty"`
+	Words     []AudioAlignmentWord `json:"words"`
+}
+
+type AudioAlignmentWord struct {
+	StartMs     int64  `json:"startMs"`
+	EndMs       int64  `json:"endMs"`
+	Text        string `json:"text"`
+	Punctuation string `json:"punctuation,omitempty"`
 }
 
 type SpeechSegment struct {
@@ -86,4 +112,7 @@ type Options struct {
 	// ChannelIDs / CaptionerEnabled 仅 /v1 协议面可显式指定；画布缺省走单声道与开启标注。
 	ChannelIDs       []int `json:"channelIds,omitempty"`
 	CaptionerEnabled *bool `json:"captionerEnabled,omitempty"`
+	// Alignment / AlignmentMaxSeconds 仅画布智能拆解内部请求（公开 /v1 不暴露）。
+	Alignment           bool `json:"alignment,omitempty"`
+	AlignmentMaxSeconds int  `json:"alignmentMaxSeconds,omitempty"`
 }

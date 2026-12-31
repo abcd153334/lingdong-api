@@ -23,9 +23,10 @@ services:
       dockerfile: deploy/backend.Dockerfile
       args:
         VERSION: "${TAG:?}"
-        APK_MIRROR: "${APK_MIRROR:-https://mirrors.aliyun.com}"
-        NPM_REGISTRY: "${NPM_REGISTRY:-https://registry.npmmirror.com}"
-        GOPROXY: "${GOPROXY:-https://goproxy.cn,https://goproxy.io,direct}"
+        # 构建源留空 = 构建期自动探测最快可用源；填写仅作首选（失败仍回退）
+        APK_MIRROR: "${APK_MIRROR:-}"
+        NPM_REGISTRY: "${NPM_REGISTRY:-}"
+        GOPROXY: "${GOPROXY:-}"
     restart: unless-stopped
     env_file:
       - ../../.env

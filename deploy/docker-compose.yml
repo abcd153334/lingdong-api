@@ -106,10 +106,10 @@ services:
       args:
         # 版本号注入（-X 只认 var，见 backend.Dockerfile）
         VERSION: "${TAG:-dev}"
-        # 国内链路可覆盖的构建源；不写则用镜像内的阿里云/npmmirror/goproxy.cn 默认值
-        APK_MIRROR: "${APK_MIRROR:-https://mirrors.aliyun.com}"
-        NPM_REGISTRY: "${NPM_REGISTRY:-https://registry.npmmirror.com}"
-        GOPROXY: "${GOPROXY:-https://goproxy.cn,https://goproxy.io,direct}"
+        # 构建源留空 = 构建期自动探测最快可用源；填写仅作首选（失败仍回退）
+        APK_MIRROR: "${APK_MIRROR:-}"
+        NPM_REGISTRY: "${NPM_REGISTRY:-}"
+        GOPROXY: "${GOPROXY:-}"
     container_name: lingdong-backend
     restart: unless-stopped
     # 优雅退出的最坏路径：HTTP 30s + worker drain 30s + calllog 5s ≈ 65s（见 main.go 关闭段）。
@@ -228,6 +228,10 @@ services:
     build:
       context: ..
       dockerfile: deploy/canvas-worker.Dockerfile
+      args:
+        # 构建源留空 = 构建期自动探测最快可用源；填写仅作首选（失败仍回退）
+        DEBIAN_MIRROR: "${DEBIAN_MIRROR:-}"
+        NPM_REGISTRY: "${NPM_REGISTRY:-}"
     image: "${LD_IMAGE:?LD_IMAGE 必须配置为镜像仓库名（不含 tag）}-canvas-worker:${TAG:-latest}"
     container_name: lingdong-canvas-worker-agent
     restart: unless-stopped
@@ -268,6 +272,10 @@ services:
     build:
       context: ..
       dockerfile: deploy/canvas-worker.Dockerfile
+      args:
+        # 构建源留空 = 构建期自动探测最快可用源；填写仅作首选（失败仍回退）
+        DEBIAN_MIRROR: "${DEBIAN_MIRROR:-}"
+        NPM_REGISTRY: "${NPM_REGISTRY:-}"
     image: "${LD_IMAGE:?LD_IMAGE 必须配置为镜像仓库名（不含 tag）}-canvas-worker:${TAG:-latest}"
     container_name: lingdong-canvas-worker-previz
     restart: unless-stopped
@@ -305,6 +313,10 @@ services:
     build:
       context: ..
       dockerfile: deploy/canvas-worker.Dockerfile
+      args:
+        # 构建源留空 = 构建期自动探测最快可用源；填写仅作首选（失败仍回退）
+        DEBIAN_MIRROR: "${DEBIAN_MIRROR:-}"
+        NPM_REGISTRY: "${NPM_REGISTRY:-}"
     image: "${LD_IMAGE:?LD_IMAGE 必须配置为镜像仓库名（不含 tag）}-canvas-worker:${TAG:-latest}"
     container_name: lingdong-canvas-worker-kiln
     restart: unless-stopped
@@ -342,6 +354,10 @@ services:
     build:
       context: ..
       dockerfile: deploy/canvas-worker.Dockerfile
+      args:
+        # 构建源留空 = 构建期自动探测最快可用源；填写仅作首选（失败仍回退）
+        DEBIAN_MIRROR: "${DEBIAN_MIRROR:-}"
+        NPM_REGISTRY: "${NPM_REGISTRY:-}"
     image: "${LD_IMAGE:?LD_IMAGE 必须配置为镜像仓库名（不含 tag）}-canvas-worker:${TAG:-latest}"
     container_name: lingdong-canvas-worker-ffmpeg
     restart: unless-stopped
@@ -378,6 +394,10 @@ services:
     build:
       context: ..
       dockerfile: deploy/canvas-worker.Dockerfile
+      args:
+        # 构建源留空 = 构建期自动探测最快可用源；填写仅作首选（失败仍回退）
+        DEBIAN_MIRROR: "${DEBIAN_MIRROR:-}"
+        NPM_REGISTRY: "${NPM_REGISTRY:-}"
     image: "${LD_IMAGE:?LD_IMAGE 必须配置为镜像仓库名（不含 tag）}-canvas-worker:${TAG:-latest}"
     container_name: lingdong-canvas-worker-models
     restart: unless-stopped

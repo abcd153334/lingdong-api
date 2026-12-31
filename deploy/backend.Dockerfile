@@ -12,25 +12,33 @@
 # ---------- 阶段 1：前端产物 ----------
 FROM node:22-alpine AS web
 
-# 国内 npm 镜像（构建期网络受限环境必需）；可用 build-arg NPM_REGISTRY 覆盖。
+# 构建期镜像源：默认留空 = 自动探测（官方 + 国内候选，并发探测、按耗时排序）。
+# 显式 build-arg / deploy/.env 只是首选，不可用时仍回退到其余候选。
+ARG NPM_REGISTRY=
 # 两个变量都要给：npm 只认 npm_config_registry，pnpm 12 只认 pnpm_config_registry；
 # 只给前者时 pnpm 会静默回落 registry.npmjs.org，国内链路下表现为反复超时重试。
-ARG NPM_REGISTRY=https://registry.npmmirror.com
-ENV COREPACK_NPM_REGISTRY=$NPM_REGISTRY
-ENV npm_config_registry=$NPM_REGISTRY
-ENV pnpm_config_registry=$NPM_REGISTRY
-# npm/pnpm 的下载重试：国内链路抖动时不要一次失败就整次构建失败
-ENV npm_config_fetch_retries=5
-ENV npm_config_fetch_timeout=120000
-ENV npm_config_fetch_retry_maxtimeout=60000
+# npm/pnpm 的下载重试：单源内重试少量次数，失败交给换源循环，避免一次失败就整次构建失败。
+ENV npm_config_fetch_retries=3
+ENV npm_config_fetch_timeout=60000
+ENV npm_config_fetch_retry_maxtimeout=30000
+COPY deploy/scripts/mirror-probe.mjs /tmp/mirror-probe.mjs
+RUN set -e; \
+    node /tmp/mirror-probe.mjs npm "$NPM_REGISTRY" > /tmp/npm-mirrors; \
+    [ -s /tmp/npm-mirrors ] || { echo "所有 npm 镜像均不可达，可用 --build-arg NPM_REGISTRY=<url> 指定" >&2; exit 1; }
 
 # pnpm 必须**锁版本**，不能用 `corepack enable` 放任它自己解析：
 # 没有 packageManager 字段时 corepack 取内置默认大版本，与写出 web/pnpm-lock.yaml 的
 # pnpm 12 不匹配，`--frozen-lockfile` 直接失败。
 # 反过来也**不要**在 web/package.json 里写 packageManager —— pnpm 12 会要求把该字段
 # 记进锁文件（ERR_PNPM_FROZEN_LOCKFILE_WITH_OUTDATED_LOCKFILE），而已发布的锁文件里没有。
-# 结论：版本只在这里定，一处。
-RUN npm install -g pnpm@12.14.0 --fetch-retries=5
+# 结论：版本只在这里定，一处。安装 pnpm 本身也按探测顺序换源。
+RUN set -e; \
+    for m in $(cat /tmp/npm-mirrors); do \
+      echo "[mirror] npm: 安装 pnpm 使用 $m"; \
+      if npm_config_registry="$m" npm install -g pnpm@12.14.0 --fetch-retries=2; then exit 0; fi; \
+      echo "[mirror] npm: $m 安装 pnpm 失败，换下一个" >&2; \
+    done; \
+    echo "所有 npm 镜像安装 pnpm 失败" >&2; exit 1
 
 WORKDIR /web
 
@@ -44,11 +52,15 @@ COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
 # --frozen-lockfile：锁文件与 package.json 不一致时**直接失败**。
 # 不加这个参数，pnpm 会静默改写锁文件并装出"另一套依赖"——
 # 镜像与本地/CI 就不是同一棵依赖树了，而构建仍然"成功"。
-RUN for i in 1 2 3; do \
-      pnpm install --frozen-lockfile && break; \
-      [ "$i" = "3" ] && exit 1; \
-      sleep $((i * 2)); \
-    done
+# 按探测顺序换源重试；失败后清掉半成品 node_modules，保留 pnpm store 缓存供下一个源复用。
+RUN set -e; \
+    for m in $(cat /tmp/npm-mirrors); do \
+      echo "[mirror] npm: pnpm install 使用 $m"; \
+      if npm_config_registry="$m" pnpm_config_registry="$m" timeout 420 pnpm install --frozen-lockfile; then exit 0; fi; \
+      echo "[mirror] npm: $m 安装依赖失败，换下一个" >&2; \
+      rm -rf node_modules; \
+    done; \
+    echo "所有 npm 镜像 pnpm install 失败" >&2; exit 1
 
 COPY web/ ./
 
@@ -69,16 +81,27 @@ ARG VERSION=dev
 
 WORKDIR /src
 
-# 国内 Go module 代理（构建期网络受限环境必需）；可用 build-arg GOPROXY 覆盖。
-# 逗号列表：主代理失败时自动尝试备用，最后才 direct。
-ARG GOPROXY=https://goproxy.cn,https://goproxy.io,direct
-ENV GOPROXY=$GOPROXY
+# Go module 代理：默认留空 = 自动探测（官方 + 国内候选）；显式值只作为首选。
+# Go 用 `|` 分隔回退列表（任意错误都会切下一个；`,` 只在 404/410 时切换）。
+# 兼容旧写法：显式值本身带 `,` 或 `|` 时按完整列表直接使用，不再探测。
+ARG GOPROXY=
 
 # 先取依赖清单以复用缓存；go.sum 缺失时也能构建（后续 go build 会补全）
+COPY deploy/scripts/mirror-probe.sh /tmp/mirror-probe.sh
 COPY backend/go.mod ./
 COPY backend/go.sum* ./
-RUN for i in 1 2 3; do \
-      go mod download && break; \
+RUN set -e; \
+    case "$GOPROXY" in \
+      *[,|]*) goproxy="$(printf '%s' "$GOPROXY" | tr ',' '|')" ;; \
+      *) probes="$(sh /tmp/mirror-probe.sh go "$GOPROXY" || true)"; \
+         goproxy=""; \
+         for m in $probes; do goproxy="${goproxy:+$goproxy|}${m%/}"; done ;; \
+    esac; \
+    case "|$goproxy|" in *"|direct|"*) ;; *) goproxy="${goproxy:+$goproxy|}direct" ;; esac; \
+    printf '%s' "$goproxy" > /tmp/goproxy; \
+    echo "[mirror] go: GOPROXY=$goproxy" >&2; \
+    for i in 1 2 3; do \
+      GOPROXY="$goproxy" go mod download && exit 0; \
       [ "$i" = "3" ] && exit 1; \
       sleep $((i * 2)); \
     done
@@ -103,26 +126,31 @@ COPY --from=web /web/dist ./internal/webui/dist
 # 目标地址仍是 0 → 跳到地址 0 → SIGSEGV（dmesg: ip 0000000000000000）。
 # 打上 nodynamic 后 purego 整个退出编译，webp 改走内嵌 libwebp 的 WASM（wazero）实现，
 # 二进制回到真静态链接（program headers 里不再有 PT_INTERP / PT_DYNAMIC）。
-RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -tags nodynamic \
+RUN GOPROXY="$(cat /tmp/goproxy)" CGO_ENABLED=0 GOOS=linux go build -trimpath -tags nodynamic \
       -ldflags="-s -w -X 'lingdong-api/internal/controller.Version=${VERSION}'" \
       -o /out/server .
 
 # ---------- 阶段 3：运行镜像 ----------
 FROM alpine:3.21
 
-# apk 包源：默认阿里云；首个源失败时自动尝试 USTC / 清华，避免
-# dl-cdn.alpinelinux.org 在国内网络下偶发不可达导致整次构建失败。
-# 可用 build-arg APK_MIRROR 覆盖（必须是 https:// 开头的镜像根）。
-ARG APK_MIRROR=https://mirrors.aliyun.com
+# apk 包源：默认留空 = 自动探测（官方 + 国内候选，按 2s 窗口吞吐排序）；
+# 失败自动换下一个候选，避免 dl-cdn / 国内镜像单点不可达导致整次构建失败。
+# 可用 build-arg APK_MIRROR 指定首选（失败仍回退）。
+ARG APK_MIRROR=
+COPY deploy/scripts/mirror-probe.sh /tmp/mirror-probe.sh
 
 # ca-certificates（出站 HTTPS）、tzdata（TIMESTAMPTZ 展示）、wget（健康检查）
 RUN set -e; \
+    mirrors="$(sh /tmp/mirror-probe.sh apk "$APK_MIRROR" || true)"; \
+    [ -n "$mirrors" ] || { echo "所有 APK 镜像均不可达，可用 --build-arg APK_MIRROR=<https://镜像根> 指定可用源" >&2; exit 1; }; \
     orig="$(cat /etc/apk/repositories)"; \
-    for m in "$APK_MIRROR" "https://mirrors.ustc.edu.cn" "https://mirrors.tuna.tsinghua.edu.cn"; do \
+    for m in $mirrors; do \
+      echo "[mirror] apk: 尝试 $m" >&2; \
       printf '%s\n' "$orig" | sed -E "s|https?://[^/]+|$m|g" > /etc/apk/repositories; \
-      if apk add --no-cache ca-certificates tzdata wget; then exit 0; fi; \
+      if timeout 120 apk add --no-cache ca-certificates tzdata wget; then rm -f /tmp/mirror-probe.sh; exit 0; fi; \
+      echo "[mirror] apk: $m 失败，换下一个" >&2; \
     done; \
-    echo "所有 APK 镜像均不可达，请用 --build-arg APK_MIRROR=<镜像根> 指定可用源" >&2; \
+    echo "所有 APK 镜像均不可达（已尝试：$(echo $mirrors)），可用 --build-arg APK_MIRROR=<https://镜像根> 指定可用源" >&2; \
     exit 1
 
 WORKDIR /app
