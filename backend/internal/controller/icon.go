@@ -11,6 +11,7 @@ import (
 
 	"lingdong-api/internal/assets/brandicon"
 	"lingdong-api/internal/db"
+	"lingdong-api/internal/model"
 	"lingdong-api/internal/pkg/errs"
 	"lingdong-api/internal/pkg/httpx"
 	"lingdong-api/internal/pkg/response"
@@ -19,6 +20,7 @@ import (
 	iconsvc "lingdong-api/internal/service/icon"
 	"lingdong-api/internal/service/iconref"
 	"lingdong-api/internal/service/storage"
+	"lingdong-api/internal/service/upload"
 )
 
 // 约定：本文件的**控制台**接口（/api/admin/icons）成功也走 response.OK 信封。
@@ -95,6 +97,18 @@ func UploadIconAsset(c *gin.Context) {
 			return
 		}
 		c.Status(http.StatusNotFound)
+		return
+	}
+	rawVariant := c.Query("variant")
+	variant, variantPresent, variantValid := upload.ParsePreviewVariant(rawVariant)
+	if !variantValid {
+		response.FailDef(c, errs.InvalidParam)
+		return
+	}
+	/* 带 variant 时跳过对象存储 302：由平台同源派生缩略图（图标 ≤512KB；缓存沿用短 TTL）。 */
+	if variantPresent && c.Query("download") != "1" && rec.Size <= 32<<20 &&
+		strings.HasPrefix(strings.ToLower(rec.MIME), "image/") {
+		serveUploadIconVariant(c, rec, variant)
 		return
 	}
 	// ETag 直接由库里的 sha256 派生（与 writeETag 同格式：前 16 字节 = 32 hex 字符）。
@@ -325,4 +339,45 @@ func iconFailDefOf(err error, purpose string) errs.Def {
 		return errs.FileNotFound
 	}
 	return errs.Internal
+}
+
+// serveUploadIconVariant 运营上传图标的预览变体：公开只读；短 TTL 与图标一致；不跟随 302。
+func serveUploadIconVariant(c *gin.Context, rec *model.Icon, variant string) {
+	etag := upload.PreviewETag(rec.SHA256, variant)
+	upload.WritePreviewHeaders(c.Writer.Header(), variant)
+	c.Header("X-Content-Type-Options", "nosniff")
+	c.Header("Content-Disposition", "inline")
+	c.Header("ETag", etag)
+	c.Header("Cache-Control", "public, max-age="+strconv.Itoa(iconCacheMaxAge))
+	if match := c.GetHeader("If-None-Match"); httpx.ETagMatch(match, etag) {
+		c.Status(http.StatusNotModified)
+		return
+	}
+	body, _, err := iconsvc.OpenRow(c.Request.Context(), rec)
+	if err != nil {
+		c.Status(http.StatusNotFound)
+		return
+	}
+	defer body.Close()
+	raw, readErr := io.ReadAll(io.LimitReader(body, 32<<20))
+	if readErr != nil {
+		response.FailDef(c, errs.Internal)
+		return
+	}
+	out, outMIME, passthrough, _ := upload.RenderPreviewVariant(raw, rec.MIME, variant)
+	if passthrough || len(out) == 0 {
+		c.Header("Content-Type", rec.MIME)
+		c.Header("Content-Length", strconv.Itoa(len(raw)))
+		c.Status(http.StatusOK)
+		if c.Request.Method != http.MethodHead {
+			_, _ = c.Writer.Write(raw)
+		}
+		return
+	}
+	c.Header("Content-Type", outMIME)
+	c.Header("Content-Length", strconv.Itoa(len(out)))
+	c.Status(http.StatusOK)
+	if c.Request.Method != http.MethodHead {
+		_, _ = c.Writer.Write(out)
+	}
 }

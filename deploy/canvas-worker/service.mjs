@@ -2361,6 +2361,7 @@ function recordAgentSelection(manager, agentId) {
 }
 
 // packages/shared/dist/canvas/project-settings.js
+var DEFAULT_CANVAS_PROJECT_PERMISSION_MODE = "ask";
 function cleanString(value) {
   if (typeof value !== "string")
     return void 0;
@@ -2390,13 +2391,20 @@ function mergeAssistant(base, patch) {
   const modelEntryId = pickString(base, patch, "modelEntryId");
   const thinkingLevel = pickString(base, patch, "thinkingLevel");
   const style = pickString(base, patch, "style");
+  const permissionMode = pickPermissionMode(base, patch);
   if (modelEntryId)
     next.modelEntryId = modelEntryId;
   if (thinkingLevel)
     next.thinkingLevel = thinkingLevel;
   if (style)
     next.style = style;
+  if (permissionMode)
+    next.permissionMode = permissionMode;
   return Object.keys(next).length ? next : void 0;
+}
+function pickPermissionMode(base, patch) {
+  const raw2 = hasOwn(patch, "permissionMode") ? patch.permissionMode : base?.permissionMode;
+  return raw2 === "ask" || raw2 === "auto" ? raw2 : void 0;
 }
 function mergeImage(base, patch) {
   if (!base && !patch)
@@ -2458,6 +2466,9 @@ function mergeCanvasProjectSettings(base, patch) {
   if (imageEdit)
     next.imageEdit = imageEdit;
   return next;
+}
+function resolveCanvasProjectPermissionMode(settings) {
+  return settings?.assistant?.permissionMode === "auto" ? "auto" : DEFAULT_CANVAS_PROJECT_PERMISSION_MODE;
 }
 function canvasProjectModelDefault(settings, target) {
   return cleanString(settings?.[target]?.modelEntryId) ?? null;
@@ -10451,6 +10462,10 @@ var model_field_catalog_default = {
             label: "m4a"
           },
           {
+            value: "aac",
+            label: "aac"
+          },
+          {
             value: "ogg",
             label: "ogg"
           },
@@ -14257,6 +14272,9 @@ function assertAttachmentsSupported(inputs, kinds) {
 
 // packages/shared/dist/canvas/tool-types.js
 var PLAN_REVIEW_TITLE = "\u8BA1\u5212\u8BC4\u5BA1";
+var GENERATION_CONFIRM_TITLE = "\u751F\u6210\u786E\u8BA4";
+var GENERATION_CONFIRM_ALLOW = "\u5141\u8BB8";
+var GENERATION_CONFIRM_DENY = "\u62D2\u7EDD";
 
 // packages/canvas-agent/dist/tools/index.js
 import { access, mkdir as mkdir3, readFile as readFile4, writeFile as writeFile2 } from "node:fs/promises";
@@ -33978,6 +33996,133 @@ function date4(params) {
   return _coercedDate(ZodDate, params);
 }
 
+// packages/shared/dist/zod.js
+external_exports.config({ jitless: true });
+
+// packages/shared/dist/canvas/canvas-operations-meta.js
+var canvasOperationsMeta = [
+  {
+    name: "getCanvas",
+    access: "read",
+    label: "\u753B\u5E03\u6982\u89C8",
+    description: "\u8BFB\u53D6\u76EE\u6807\u753B\u5E03\u7684 ID\u3001\u8282\u70B9\u6570\u3001\u8FDE\u7EBF\u6570\u3001\u9009\u4E2D\u6570\u91CF\u548C\u89C6\u53E3\uFF0C\u4E0D\u8FD4\u56DE\u5168\u90E8\u8282\u70B9\u3001\u8FDE\u7EBF\u6216\u51FD\u6570\u3002include \u6309\u9700\u9009\u62E9 canvases\uFF08\u753B\u5E03\u5217\u8868\uFF09\u6216 nodeTypes\uFF08availableNodeTypes\uFF09\uFF0C\u4E8C\u8005\u5171\u7528 cursor/limit \u5206\u9875\u3002\u5DF2\u77E5\u8282\u70B9 ID \u65F6\u53EF\u76F4\u63A5\u8BFB\u53D6\u8282\u70B9\u3002\u6240\u6709\u8BFB\u53D6\u5DE5\u5177\u6BCF\u6B21\u6700\u591A 64 KiB\uFF0C\u8FD4\u56DE hasMore/nextCursor\uFF1B\u7EE7\u7EED\u5206\u9875\u987B\u4FDD\u7559\u539F\u53C2\u6570\uFF0C\u4EC5\u66FF\u6362 cursor\u3002cursor \u5931\u6548\u65F6\u91CD\u65B0\u67E5\u8BE2\u3002canvasId \u53EF\u9009\uFF0C\u6307\u5B9A\u540E\u8BFB\u53D6\u8BE5\u753B\u5E03\u800C\u4E0D\u5207\u6362\u754C\u9762\uFF1B\u7701\u7565\u65F6\u4F7F\u7528\u672C\u8F6E\u7ED1\u5B9A\u7684\u753B\u5E03\u3002\u4E0D\u8981\u76F4\u63A5\u4FEE\u6539\u753B\u5E03 JSON\u3002"
+  },
+  {
+    name: "findCanvasNodes",
+    access: "read",
+    label: "\u67E5\u627E\u753B\u5E03\u8282\u70B9",
+    description: "\u6309 query\uFF08\u8282\u70B9 ID \u6216\u5B8C\u6574\u540D\u79F0\uFF09\u3001types \u548C selectedOnly \u7B5B\u9009\u8282\u70B9\uFF0C\u7701\u7565\u7B5B\u9009\u65F6\u5206\u9875\u5217\u4E3E\uFF1B\u8FD4\u56DE nodes \u7B80\u8981\u4FE1\u606F\uFF0C\u5176\u4E2D\u540D\u79F0\u9884\u89C8\u6700\u591A 512 \u5B57\u7B26\uFF0C\u4E0D\u8FD4\u56DE\u6B63\u6587\u548C\u51FD\u6570\u5B9A\u4E49\u3002limit \u9ED8\u8BA4 30\u3001\u6700\u591A 100\uFF0C\u6BCF\u6B21\u6700\u591A\u626B\u63CF 2000 \u4E2A\u8282\u70B9\u3002totalNodes \u662F\u753B\u5E03\u8282\u70B9\u603B\u6570\u800C\u975E\u547D\u4E2D\u6570\uFF1BselectedOnly \u6309\u5404\u9875\u8BFB\u53D6\u65F6\u7684\u9009\u62E9\u72B6\u6001\u7B5B\u9009\uFF0C\u5E76\u975E\u51BB\u7ED3\u5FEB\u7167\u3002\u5373\u4F7F nodes \u4E3A\u7A7A\uFF0ChasMore \u4E3A true \u4ECD\u987B\u4F7F\u7528 nextCursor \u7EE7\u7EED\u626B\u63CF\u3002\u5904\u7406\u5168\u90E8\u8282\u70B9\u65F6\u9010\u6279\u5B8C\u6210\u5E76\u4FDD\u7559\u6458\u8981\u548C\u6E38\u6807\uFF0C\u907F\u514D\u5C06\u5404\u9875\u8BE6\u60C5\u4E0D\u65AD\u5806\u8FDB\u4E0A\u4E0B\u6587\u3002"
+  },
+  {
+    name: "getCanvasNodes",
+    access: "read",
+    label: "\u8BFB\u53D6\u8282\u70B9\u8BE6\u60C5",
+    description: "\u6309\u5DF2\u77E5\u4E14\u4E0D\u91CD\u590D\u7684 nodeIds \u8BFB\u53D6\u6700\u591A 20 \u4E2A\u8282\u70B9\uFF0Cfields \u9ED8\u8BA4 label/type/position\uFF1B\u6309\u9700\u6307\u5B9A ports\u3001data\u3001outputs\u3002dataKeys \u4EC5\u9009\u62E9 data \u7684\u81EA\u8EAB\u5C5E\u6027\u3002\u6BCF\u4E2A\u8282\u70B9\u8FD8\u4F1A\u8FD4\u56DE references\uFF08\u975E\u7A7A\u65F6\uFF09\uFF1A\u6309\u5B9E\u9645\u5165\u8FB9\u4E0E data.referenceOrder \u6392\u597D\u5E8F\u7684 {{ref N}} \u6620\u5C04\uFF0C\u542B source\u3001sourceHandle\u3001dataType\u3001label\u3001\u5A92\u4F53 url \u4E0E\u6587\u672C empty \u6807\u8BB0\uFF0C\u53EF\u76F4\u63A5\u7528\u4E8E\u6838\u5BF9\u63D0\u793A\u8BCD\u91CC\u7684\u5F15\u7528\u3002path \u53EF\u8BFB\u53D6\u6295\u5F71\u5B57\u6BB5\u4E0B\u7684\u5D4C\u5957\u503C\uFF0C\u5982 ['data','promptModel']\uFF0C\u4EC5\u8BBF\u95EE\u81EA\u8EAB\u5C5E\u6027\uFF0Cports \u5BF9\u5E94 data.handles\u3002path \u8FD4\u56DE value\uFF0C\u6570\u7EC4/\u5BF9\u8C61\u6309 valueOffset/valueLimit \u5206\u9875\uFF08\u9ED8\u8BA4 30\u3001\u6700\u591A 100\uFF09\uFF0C\u5B57\u7B26\u4E32\u6309 textOffset/textLimit \u5206\u6BB5\uFF08\u9ED8\u8BA4 1000\u3001\u6700\u591A 4000 \u5B57\u7B26\uFF09\u3002textOffset \u6216 valueOffset \u5927\u4E8E 0 \u65F6\u5FC5\u987B\u63D0\u4F9B path\u3002\u68C0\u67E5\u6BCF\u8282\u70B9 truncated \u7684\u8DEF\u5F84\u3001total\u3001nextOffset\uFF0C\u6CBF\u8BE5\u8DEF\u5F84\u7EE7\u7EED\u8BFB\u53D6\uFF0C\u4E0D\u80FD\u628A\u622A\u65AD\u5F53\u5B8C\u6574\u3002\u5DF2\u6709\u6587\u672C\u6587\u4EF6\u8DEF\u5F84\u5E94\u4EA4\u7ED9\u6587\u4EF6\u8BFB\u53D6\u5DE5\u5177\u3002\u54CD\u5E94\u53D7 64 KiB \u9650\u5236\uFF0ChasMore \u65F6\u4FDD\u7559\u53C2\u6570\u7528 nextCursor \u7EE7\u7EED\u3002"
+  },
+  {
+    name: "getCanvasEdges",
+    access: "read",
+    label: "\u8BFB\u53D6\u753B\u5E03\u8FDE\u7EBF",
+    description: "\u5206\u9875\u8BFB\u53D6 nodeIds \u76F8\u5173\u7684\u5C40\u90E8\u8FDE\u7EBF\uFF1Bdirection \u4E3A incoming/outgoing/both\uFF0C\u9ED8\u8BA4 both\u3002\u7701\u7565 nodeIds \u65F6\u5206\u9875\u904D\u5386\u5168\u56FE\u8FDE\u7EBF\uFF0Climit \u9ED8\u8BA4 100\u3001\u6700\u591A 200\uFF0C\u6BCF\u6B21\u6700\u591A\u626B\u63CF 2000 \u6761\u8FB9\u3002totalEdges \u662F\u753B\u5E03\u8FDE\u7EBF\u603B\u6570\u800C\u975E\u547D\u4E2D\u6570\u3002\u8FD4\u56DE edges \u4E0E\u5206\u9875\u4FE1\u606F\uFF0C\u7A7A edges \u4F46 hasMore \u4E3A true \u65F6\u7EE7\u7EED nextCursor\u3002\u67E5\u8BE2\u4E0A\u6E38\u65F6\u9010\u5C42\u9650\u5236\u8303\u56F4\uFF0C\u4E0D\u4E00\u6B21\u5C55\u5F00\u6574\u5F20\u56FE\u3002"
+  },
+  {
+    name: "getNodeTools",
+    access: "read",
+    label: "\u67E5\u8BE2\u8282\u70B9\u51FD\u6570",
+    description: "\u6309\u6700\u591A 20 \u4E2A\u4E0D\u91CD\u590D\u7684 nodeIds \u67E5\u8BE2\u5B9E\u9645\u6CE8\u518C\u7684\u51FD\u6570\uFF1B\u9996\u6B21\u67E5\u8BE2\u8BF7\u7701\u7565 names\uFF0C\u6309\u8FD4\u56DE\u7684 nodeTools[].name \u539F\u6837\u7B5B\u9009\u8C03\u7528\u3002names \u53EA\u63A5\u53D7\u5B8C\u6574 node:\u51FD\u6570\u540D\uFF0C\u4F20\u4E86\u4E0D\u5B58\u5728\u7684\u540D\u79F0\u65F6\u4E0D\u4F1A\u9759\u9ED8\u8FD4\u56DE\u7A7A\u5217\u8868\uFF0C\u800C\u662F\u8FD4\u56DE\u8BE5\u8282\u70B9\u5B9E\u9645\u53EF\u7528\u7684\u51FD\u6570\u540D\u3002\u51FD\u6570\u5F88\u591A\u65F6\u5148\u4F20 brief:true \u53EA\u679A\u4E3E\u540D\u79F0\u4E0E\u63CF\u8FF0\uFF0C\u518D\u6309 names \u53D6\u5B8C\u6574\u53C2\u6570\u3002limit \u9ED8\u8BA4 20\u3001\u6700\u591A 50\uFF1B\u6279\u91CF\u67E5\u8BE2\u88AB 64 KiB \u6216 limit \u622A\u65AD\u65F6\u8FD4\u56DE hasMore\u3001totalMatched \u4E0E remainingNodeTools\uFF08\u5269\u4F59\u5B8C\u6574 node:\u51FD\u6570\u540D\uFF09\u548C remainingCount\uFF0C\u4E0D\u8981\u56E0\u4E3A\u4E00\u9875\u6CA1\u770B\u5230\u5C31\u5224\u65AD\u51FD\u6570\u4E0D\u5B58\u5728\uFF0C\u7EE7\u7EED\u5206\u9875\u6216\u7528 names \u7CBE\u786E\u67E5\u8BE2\uFF08names \u6BCF\u6B21\u6700\u591A 20 \u4E2A\uFF0C\u5269\u4F59\u8F83\u591A\u65F6\u5206\u6279\u4F20\uFF09\u3002\u8FD4\u56DE nodeTools\uFF0C\u6BCF\u9879\u542B nodeId/name/description/parameters\uFF1Bbrief \u4E3A true \u65F6\u4E0D\u542B parameters\u3002\u51FD\u6570 schema \u4FDD\u6301\u5B8C\u6574\uFF0C\u5355\u9879\u8FC7\u5927\u65F6\u660E\u786E\u62A5\u9519\u3002\u6839\u636E\u67E5\u8BE2\u5230\u7684 schema \u6784\u9020\u53C2\u6570\u518D\u8C03\u7528 nodeTools\uFF0C\u4E0D\u731C\u6D4B\u51FD\u6570\u540D\u6216\u53C2\u6570\u3002"
+  },
+  {
+    name: "getCanvasTasks",
+    access: "read",
+    label: "\u67E5\u8BE2\u753B\u5E03\u4EFB\u52A1\u72B6\u6001",
+    description: "\u6309\u6700\u591A 20 \u4E2A\u4E0D\u91CD\u590D\u7684 nodeIds \u4E00\u6B21\u6027\u67E5\u8BE2\u8282\u70B9\u4EFB\u52A1\u72B6\u6001\uFF08\u56FE\u7247/\u89C6\u9891/\u97F3\u9891/\u6587\u672C\u751F\u6210\u8282\u70B9\u7684 getGenerationStatus\u3001\u9010\u5E27\u62C9\u7247\u8282\u70B9\u7684 getAnalysisStatus\u3001\u97F3\u9891\u62C6\u89E3\u8282\u70B9\u7684 getStatus\uFF09\u3002\u81EA\u52A8\u63A2\u6D4B\u8282\u70B9\u5B9E\u9645\u6CE8\u518C\u7684\u72B6\u6001\u51FD\u6570\uFF0C\u8FD4\u56DE\u5F52\u4E00\u72B6\u6001 running/succeeded/failed/idle/error/unsupported \u53CA\u5C11\u91CF\u8FDB\u5EA6\u3001\u8FDB\u5EA6\u6587\u6848\u3001\u9519\u8BEF\u4E0E\u767D\u540D\u5355\u6458\u8981\uFF1B\u53EA\u8BFB\uFF0C\u4E0D\u89E6\u53D1\u753B\u5E03\u4FDD\u5B58\u3001\u4E0D\u7B49\u5F85\u3001\u4E0D\u8C03\u7528\u6A21\u578B\u3002\u9700\u8981\u6301\u7EED\u7B49\u5F85\u5B8C\u6210\u8BF7\u4F7F\u7528 waitCanvasTasks\uFF1B\u8282\u70B9\u4E0D\u5B58\u5728\u6216\u672A\u63D0\u4F9B\u72B6\u6001\u51FD\u6570\u65F6\u8FD4\u56DE unsupported \u4E0E\u539F\u56E0\u3002"
+  },
+  {
+    name: "addCanvas",
+    access: "write",
+    label: "\u65B0\u589E\u753B\u5E03",
+    description: "\u5728\u5F53\u524D\u5DE5\u4F5C\u533A\u521B\u5EFA\u7A7A\u767D\u753B\u5E03 JSON \u5E76\u5207\u6362\u5230\u65B0\u753B\u5E03\u3002name \u53EF\u9009\u4E14\u4E0D\u542B .json \u6269\u5C55\u540D\uFF1B\u7701\u7565\u65F6\u81EA\u52A8\u4F7F\u7528\u672A\u5360\u7528\u7684\u753B\u5E03N\uFF0C\u540C\u540D\u6587\u4EF6\u4E0D\u4F1A\u88AB\u8986\u76D6\u3002\u8FD4\u56DE\u65B0\u753B\u5E03\u72B6\u6001\uFF0C\u672C\u8F6E\u540E\u7EED\u8C03\u7528\u53EF\u7EE7\u7EED\u65B0\u589E\u8282\u70B9\u3002"
+  },
+  {
+    name: "switchCanvas",
+    access: "write",
+    label: "\u5207\u6362\u753B\u5E03",
+    description: "\u5148\u4ECE getCanvas({include:['canvases']}) \u5206\u9875\u83B7\u53D6 canvasId\uFF0C\u518D\u5207\u6362\u6FC0\u6D3B\u753B\u5E03\u3002\u7B49\u5F85\u5F53\u524D\u4FEE\u6539\u4FDD\u5B58\uFF0C\u8FD4\u56DE\u65B0\u753B\u5E03\u6982\u89C8\uFF0C\u672C\u8F6E\u540E\u7EED\u64CD\u4F5C\u7EE7\u7EED\u4F5C\u7528\u4E8E\u65B0\u753B\u5E03\u3002"
+  },
+  {
+    name: "renameCanvas",
+    access: "write",
+    label: "\u91CD\u547D\u540D\u753B\u5E03",
+    description: "\u91CD\u547D\u540D\u5F53\u524D\u5DE5\u4F5C\u533A\u753B\u5E03\uFF0C\u540C\u65F6\u4FEE\u6539\u5BF9\u5E94 JSON \u6587\u4EF6\u540D\u3002\u7701\u7565 canvasId \u65F6\u91CD\u547D\u540D\u672C\u8F6E\u7ED1\u5B9A\u7684\u753B\u5E03\uFF1B\u6307\u5B9A\u540E\u91CD\u547D\u540D\u76EE\u6807\u753B\u5E03\u800C\u4E0D\u5207\u6362\u663E\u793A\u3002name \u4E0D\u542B .json \u6269\u5C55\u540D\uFF0C\u4E0D\u4F1A\u8986\u76D6\u5DF2\u6709\u6587\u4EF6\uFF0C\u8FD4\u56DE\u91CD\u547D\u540D\u540E\u7684\u753B\u5E03\u6982\u89C8\u3002"
+  },
+  {
+    name: "setProjectCover",
+    access: "write",
+    label: "\u8BBE\u4E3A\u9879\u76EE\u5C01\u9762",
+    description: "\u628A\u8282\u70B9\u56FE\u7247\u8F93\u51FA\u6216\u6307\u5B9A\u753B\u5E03\u5DE5\u4F5C\u533A\u56FE\u7247\u8BBE\u4E3A\u9879\u76EE\u5C01\u9762\u3002\u4F18\u5148\u53D6\u8282\u70B9\u81EA\u8EAB IMAGE \u8F93\u51FA\uFF0C\u6CA1\u6709\u5219\u53D6\u4E0A\u6E38\u7B2C\u4E00\u5F20\u56FE\u7247\uFF1B\u4E5F\u53EF\u7528 path \u6307\u5B9A assets/...\u3002\u53CC\u7AEF\u53EF\u7528\uFF1B\u56FE\u7247\u4EC5\u652F\u6301 PNG/JPG/WebP/GIF\uFF0C\u8BBE\u7F6E\u4F1A\u8986\u76D6\u5F53\u524D\u9879\u76EE\u5C01\u9762\uFF0C\u4E0D\u4FEE\u6539\u63D0\u793A\u8BCD\u4E0E\u751F\u6210\u7D20\u6750\u3002"
+  },
+  {
+    name: "addNode",
+    access: "write",
+    label: "\u65B0\u589E\u8282\u70B9",
+    description: "\u5728\u76EE\u6807\u753B\u5E03\u7684\u753B\u5E03\u5750\u6807 position \u65B0\u589E\u8282\u70B9\uFF0Ctype \u5FC5\u987B\u6765\u81EA getCanvas({include:['nodeTypes']}) \u7684 availableNodeTypes\u3002\u8FD4\u56DE\u65B0\u589E\u8282\u70B9\u4FE1\u606F\uFF1B\u8282\u70B9\u51FD\u6570\u901A\u8FC7 getNodeTools \u6309\u9700\u67E5\u8BE2\u3002"
+  },
+  {
+    name: "deleteNodes",
+    access: "write",
+    label: "\u5220\u9664\u8282\u70B9",
+    description: "\u4ECE\u76EE\u6807\u753B\u5E03\u6279\u91CF\u5220\u9664\u6307\u5B9A nodeIds \u7684\u8282\u70B9\u53CA\u5176\u8FDE\u63A5\u8FB9\uFF1B\u540C\u4E00\u6279\u6B21\u5185\u7684\u7236\u5B50\u8282\u70B9\u53EF\u4EE5\u4E00\u8D77\u5220\u9664\uFF0C\u4EFB\u4E00\u8282\u70B9\u6821\u9A8C\u5931\u8D25\u5219\u6574\u4F53\u4E0D\u6267\u884C\u3002\u8FD4\u56DE removedEdgeCount\u3001\u6700\u591A 100 \u9879 removedEdgeIds \u53CA truncated\uFF1B\u622A\u65AD\u53EA\u5F71\u54CD\u5220\u9664\u56DE\u6267\uFF0C\u4E0D\u4EE3\u8868\u4EC5\u5220\u9664\u4E86\u90E8\u5206\u8FDE\u7EBF\u3002"
+  },
+  {
+    name: "moveNodes",
+    access: "write",
+    label: "\u79FB\u52A8\u8282\u70B9",
+    description: "\u5C06\u76EE\u6807\u753B\u5E03\u6307\u5B9A\u8282\u70B9\u6279\u91CF\u79FB\u52A8\u5230\u5404\u81EA\u7684\u753B\u5E03\u5750\u6807 position\uFF0C\u4E00\u6B21\u53EF\u4F20\u5165\u591A\u4E2A\u8282\u70B9\uFF0C\u4EFB\u4E00\u9879\u6821\u9A8C\u5931\u8D25\u5219\u6574\u4F53\u4E0D\u6267\u884C\u3002"
+  },
+  {
+    name: "renameNodes",
+    access: "write",
+    label: "\u91CD\u547D\u540D\u8282\u70B9",
+    description: "\u6279\u91CF\u4FEE\u6539\u76EE\u6807\u753B\u5E03\u6307\u5B9A\u8282\u70B9\u7684\u663E\u793A\u540D\u79F0\uFF0C\u4E00\u6B21\u53EF\u4F20\u5165\u591A\u4E2A\u8282\u70B9\uFF0C\u4EFB\u4E00\u9879\u6821\u9A8C\u5931\u8D25\u5219\u6574\u4F53\u4E0D\u6267\u884C\u3002"
+  },
+  {
+    name: "connectNodes",
+    access: "write",
+    label: "\u8FDE\u63A5\u8282\u70B9",
+    description: "\u6279\u91CF\u8FDE\u63A5\u76EE\u6807\u753B\u5E03\u7684\u8F93\u51FA\u7AEF\u53E3 sourceHandle \u548C\u8F93\u5165\u7AEF\u53E3 targetHandle\uFF0C\u4E00\u6B21\u53EF\u4F20\u5165\u591A\u7EC4\u8FDE\u63A5\u3002\u5148\u7528 getCanvasNodes \u7684 ports \u5B57\u6BB5\u786E\u8BA4\u76EE\u6807\u8282\u70B9\u4E0E\u7AEF\u53E3\uFF1B\u6CBF\u7528\u753B\u5E03\u548C\u8282\u70B9\u7684\u8FDE\u63A5\u6821\u9A8C\uFF0C\u4EFB\u4E00\u9879\u6821\u9A8C\u5931\u8D25\u5219\u6574\u4F53\u4E0D\u6267\u884C\u3002"
+  },
+  {
+    name: "deleteEdges",
+    access: "write",
+    label: "\u5220\u9664\u8FDE\u7EBF",
+    description: "\u4ECE\u76EE\u6807\u753B\u5E03\u6279\u91CF\u5220\u9664\u6307\u5B9A edgeIds \u7684\u8FDE\u7EBF\uFF0C\u4EFB\u4E00\u9879\u6821\u9A8C\u5931\u8D25\u5219\u6574\u4F53\u4E0D\u6267\u884C\u3002"
+  },
+  {
+    name: "selectNodes",
+    access: "read",
+    label: "\u9009\u62E9\u8282\u70B9",
+    description: "\u9009\u62E9\u76EE\u6807\u753B\u5E03\u4E2D\u6307\u5B9A nodeIds \u7684\u8282\u70B9\uFF1B\u4F20\u7A7A\u6570\u7EC4\u53D6\u6D88\u8282\u70B9\u9009\u62E9\u3002"
+  },
+  {
+    name: "arrangeCanvas",
+    access: "write",
+    label: "\u6574\u7406\u753B\u5E03",
+    description: "\u6839\u636E\u8282\u70B9\u5B9E\u9645\u5C3A\u5BF8\u548C\u8FDE\u7EBF\uFF0C\u5C06\u76EE\u6807\u753B\u5E03\u7684\u5168\u90E8\u9876\u5C42\u8282\u70B9\u4ECE\u5DE6\u5230\u53F3\u81EA\u52A8\u6392\u5217\uFF0C\u5E76\u9002\u5E94\u89C6\u56FE\u3002\u5B50\u8282\u70B9\u4FDD\u6301\u76F8\u5BF9\u4F4D\u7F6E\uFF0C\u4E0D\u4FEE\u6539\u5185\u5BB9\u3001\u8FDE\u7EBF\u6216\u9009\u62E9\uFF0C\u4E0D\u89E6\u53D1\u751F\u6210\u3002\u8FD4\u56DE arrangedCount\u3001\u6700\u591A 100 \u9879 arrangedNodeIds\u3001truncated \u548C viewport\uFF1Btruncated \u4EC5\u6307 ID \u56DE\u6267\u7F29\u7565\uFF0C\u4E0D\u4EE3\u8868\u4EC5\u6574\u7406\u4E86\u90E8\u5206\u8282\u70B9\u3002\u8282\u70B9\u5C3A\u5BF8\u672A\u5C31\u7EEA\u6216\u5B58\u5728\u4E0D\u53EF\u79FB\u52A8\u8282\u70B9\u65F6\u62D2\u7EDD\u6574\u7406\u3002\u4EC5\u5728\u9700\u8981\u6574\u7406\u6574\u5E45\u753B\u5E03\u65F6\u8C03\u7528\uFF1B\u5C40\u90E8\u8C03\u6574\u4F7F\u7528 moveNodes\uFF0C\u5355\u7EAF\u67E5\u770B\u4F7F\u7528 fitCanvas\u3002"
+  },
+  {
+    name: "fitCanvas",
+    access: "read",
+    label: "\u9002\u5E94\u753B\u5E03",
+    description: "\u8C03\u6574\u76EE\u6807\u753B\u5E03\u89C6\u53E3\u4EE5\u5C55\u793A nodeIds \u6307\u5B9A\u7684\u8282\u70B9\uFF1B\u7701\u7565 nodeIds \u6216\u4F20\u7A7A\u6570\u7EC4\u90FD\u5C55\u793A\u5168\u90E8\u8282\u70B9\u3002\u8FD4\u56DE fitted\u3001viewport\u3001nodeCount\uFF0C\u4F20\u5165\u975E\u7A7A nodeIds \u65F6\u53E6\u8FD4\u56DE\u6700\u591A 100 \u9879 nodeIds \u548C truncated\uFF1B\u622A\u65AD\u53EA\u5F71\u54CD\u56DE\u6267\u3002"
+  },
+  {
+    name: "nodeTools",
+    access: "write",
+    label: "\u8C03\u7528\u8282\u70B9\u51FD\u6570",
+    description: "\u8C03\u7528\u76EE\u6807\u753B\u5E03\u8282\u70B9\u6CE8\u518C\u7684 node:functionName\u3002\u5148\u901A\u8FC7 getNodeTools \u8BFB\u53D6\u8BE5\u8282\u70B9\u5B9E\u9645\u51FD\u6570\u7684\u5B8C\u6574 parameters\uFF0C\u518D\u6309 schema \u586B\u5199 args\u3002\u65B0\u5EFA\u8282\u70B9\u53EF\u5728\u540C\u8F6E\u67E5\u8BE2\u548C\u8C03\u7528\uFF1B\u4E0D\u8981\u901A\u8FC7\u4FEE\u6539\u753B\u5E03 JSON \u4EE3\u66FF\u8282\u70B9\u51FD\u6570\u3002\u8FD4\u56DE\u503C\u7531\u5177\u4F53\u4E1A\u52A1\u51FD\u6570\u51B3\u5B9A\uFF0C\u4E94\u4E2A\u753B\u5E03\u8BFB\u53D6\u5DE5\u5177\u7684 64 KiB \u9650\u5236\u4E0D\u9002\u7528\u4E8E\u6B64\u6267\u884C\u5165\u53E3\u3002"
+  }
+];
+
 // packages/shared/dist/canvas/tool-runtime.js
 var asrRequestSchema = external_exports.strictObject({
   path: external_exports.string().min(1).max(4096).refine((path) => !/^(?:[\\/]|[a-z][a-z\d+.-]*:)/i.test(path) && !path.replaceAll("\\", "/").split("/").includes(".."), "\u97F3\u9891\u8DEF\u5F84\u5FC5\u987B\u4F4D\u4E8E\u5DE5\u4F5C\u533A\u5185"),
@@ -33988,13 +34133,57 @@ var nodeToolPermissionsSchema = external_exports.strictObject({
   allowImage: external_exports.boolean().default(true),
   allowVideo: external_exports.boolean().default(true),
   allowAudio: external_exports.boolean().default(true),
+  allowText: external_exports.boolean().default(true),
   imageToolNames: additionalNodeToolNames,
   videoToolNames: additionalNodeToolNames,
-  audioToolNames: additionalNodeToolNames
+  audioToolNames: additionalNodeToolNames,
+  textToolNames: additionalNodeToolNames
 });
+var NODE_TOOL_CATEGORIES = [
+  { id: "image", builtin: "generateImage", allowKey: "allowImage", namesKey: "imageToolNames" },
+  { id: "video", builtin: "generateVideo", allowKey: "allowVideo", namesKey: "videoToolNames" },
+  { id: "audio", builtin: "generateAudio", allowKey: "allowAudio", namesKey: "audioToolNames" },
+  { id: "text", builtin: "generateText", allowKey: "allowText", namesKey: "textToolNames" }
+];
+function normalizeNodeToolNames(raw2) {
+  if (!Array.isArray(raw2))
+    return [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const value of raw2) {
+    if (typeof value !== "string")
+      continue;
+    const name = value.trim();
+    if (!/^[a-z][a-zA-Z0-9]{0,63}$/.test(name) || seen.has(name))
+      continue;
+    seen.add(name);
+    if (seen.size >= 100)
+      break;
+  }
+  return [...seen];
+}
+function stripNodeToolPrefix(name) {
+  return name.startsWith("node:") ? name.slice(5) : name;
+}
+function nodeToolCategoriesOf(name, permissions) {
+  const toolName = stripNodeToolPrefix(name);
+  return NODE_TOOL_CATEGORIES.filter((category) => toolName === category.builtin || permissions[category.namesKey].includes(toolName)).map((category) => category.id);
+}
 function isNodeToolAllowed(name, permissions) {
-  const toolName = name.startsWith("node:") ? name.slice(5) : name;
-  return (permissions.allowImage || toolName !== "generateImage" && !permissions.imageToolNames.includes(toolName)) && (permissions.allowVideo || toolName !== "generateVideo" && !permissions.videoToolNames.includes(toolName)) && (permissions.allowAudio || toolName !== "generateAudio" && !permissions.audioToolNames.includes(toolName));
+  const toolName = stripNodeToolPrefix(name);
+  return NODE_TOOL_CATEGORIES.every((category) => permissions[category.allowKey] || toolName !== category.builtin && !permissions[category.namesKey].includes(toolName));
+}
+function normalizeNodeToolPermissions(source) {
+  const value = source && typeof source === "object" && !Array.isArray(source) ? source : {};
+  return {
+    allowImage: value.allowImage !== false,
+    allowVideo: value.allowVideo !== false,
+    allowAudio: value.allowAudio !== false,
+    allowText: value.allowText !== false,
+    imageToolNames: normalizeNodeToolNames(value.imageToolNames),
+    videoToolNames: normalizeNodeToolNames(value.videoToolNames),
+    audioToolNames: normalizeNodeToolNames(value.audioToolNames),
+    textToolNames: normalizeNodeToolNames(value.textToolNames)
+  };
 }
 var nodeId = external_exports.string().min(1).max(256);
 var position = external_exports.strictObject({ x: external_exports.number().finite(), y: external_exports.number().finite() });
@@ -34043,6 +34232,10 @@ var canvasSchemas = {
     cursor,
     limit: external_exports.number().int().min(1).max(50).default(20)
   }),
+  getCanvasTasks: external_exports.strictObject({
+    canvasId,
+    nodeIds: nodeIds.refine((value) => new Set(value).size === value.length, "nodeIds \u4E0D\u80FD\u91CD\u590D")
+  }),
   addCanvas: external_exports.strictObject({ name: external_exports.string().trim().min(1).max(120).optional() }),
   switchCanvas: external_exports.strictObject({ canvasId: external_exports.string().min(1).max(256) }),
   renameCanvas: external_exports.strictObject({ canvasId, name: external_exports.string().trim().min(1).max(120) }),
@@ -34090,141 +34283,10 @@ var canvasSchemas = {
     args: external_exports.record(external_exports.string(), external_exports.json())
   })
 };
-var canvasOperations = [
-  {
-    name: "getCanvas",
-    access: "read",
-    label: "\u753B\u5E03\u6982\u89C8",
-    description: "\u8BFB\u53D6\u76EE\u6807\u753B\u5E03\u7684 ID\u3001\u8282\u70B9\u6570\u3001\u8FDE\u7EBF\u6570\u3001\u9009\u4E2D\u6570\u91CF\u548C\u89C6\u53E3\uFF0C\u4E0D\u8FD4\u56DE\u5168\u90E8\u8282\u70B9\u3001\u8FDE\u7EBF\u6216\u51FD\u6570\u3002include \u6309\u9700\u9009\u62E9 canvases\uFF08\u753B\u5E03\u5217\u8868\uFF09\u6216 nodeTypes\uFF08availableNodeTypes\uFF09\uFF0C\u4E8C\u8005\u5171\u7528 cursor/limit \u5206\u9875\u3002\u5DF2\u77E5\u8282\u70B9 ID \u65F6\u53EF\u76F4\u63A5\u8BFB\u53D6\u8282\u70B9\u3002\u6240\u6709\u8BFB\u53D6\u5DE5\u5177\u6BCF\u6B21\u6700\u591A 64 KiB\uFF0C\u8FD4\u56DE hasMore/nextCursor\uFF1B\u7EE7\u7EED\u5206\u9875\u987B\u4FDD\u7559\u539F\u53C2\u6570\uFF0C\u4EC5\u66FF\u6362 cursor\u3002cursor \u5931\u6548\u65F6\u91CD\u65B0\u67E5\u8BE2\u3002canvasId \u53EF\u9009\uFF0C\u6307\u5B9A\u540E\u8BFB\u53D6\u8BE5\u753B\u5E03\u800C\u4E0D\u5207\u6362\u754C\u9762\uFF1B\u7701\u7565\u65F6\u4F7F\u7528\u672C\u8F6E\u7ED1\u5B9A\u7684\u753B\u5E03\u3002\u4E0D\u8981\u76F4\u63A5\u4FEE\u6539\u753B\u5E03 JSON\u3002",
-    parameters: canvasSchemas.getCanvas
-  },
-  {
-    name: "findCanvasNodes",
-    access: "read",
-    label: "\u67E5\u627E\u753B\u5E03\u8282\u70B9",
-    description: "\u6309 query\uFF08\u8282\u70B9 ID \u6216\u5B8C\u6574\u540D\u79F0\uFF09\u3001types \u548C selectedOnly \u7B5B\u9009\u8282\u70B9\uFF0C\u7701\u7565\u7B5B\u9009\u65F6\u5206\u9875\u5217\u4E3E\uFF1B\u8FD4\u56DE nodes \u7B80\u8981\u4FE1\u606F\uFF0C\u5176\u4E2D\u540D\u79F0\u9884\u89C8\u6700\u591A 512 \u5B57\u7B26\uFF0C\u4E0D\u8FD4\u56DE\u6B63\u6587\u548C\u51FD\u6570\u5B9A\u4E49\u3002limit \u9ED8\u8BA4 30\u3001\u6700\u591A 100\uFF0C\u6BCF\u6B21\u6700\u591A\u626B\u63CF 2000 \u4E2A\u8282\u70B9\u3002totalNodes \u662F\u753B\u5E03\u8282\u70B9\u603B\u6570\u800C\u975E\u547D\u4E2D\u6570\uFF1BselectedOnly \u6309\u5404\u9875\u8BFB\u53D6\u65F6\u7684\u9009\u62E9\u72B6\u6001\u7B5B\u9009\uFF0C\u5E76\u975E\u51BB\u7ED3\u5FEB\u7167\u3002\u5373\u4F7F nodes \u4E3A\u7A7A\uFF0ChasMore \u4E3A true \u4ECD\u987B\u4F7F\u7528 nextCursor \u7EE7\u7EED\u626B\u63CF\u3002\u5904\u7406\u5168\u90E8\u8282\u70B9\u65F6\u9010\u6279\u5B8C\u6210\u5E76\u4FDD\u7559\u6458\u8981\u548C\u6E38\u6807\uFF0C\u907F\u514D\u5C06\u5404\u9875\u8BE6\u60C5\u4E0D\u65AD\u5806\u8FDB\u4E0A\u4E0B\u6587\u3002",
-    parameters: canvasSchemas.findCanvasNodes
-  },
-  {
-    name: "getCanvasNodes",
-    access: "read",
-    label: "\u8BFB\u53D6\u8282\u70B9\u8BE6\u60C5",
-    description: "\u6309\u5DF2\u77E5\u4E14\u4E0D\u91CD\u590D\u7684 nodeIds \u8BFB\u53D6\u6700\u591A 20 \u4E2A\u8282\u70B9\uFF0Cfields \u9ED8\u8BA4 label/type/position\uFF1B\u6309\u9700\u6307\u5B9A ports\u3001data\u3001outputs\u3002dataKeys \u4EC5\u9009\u62E9 data \u7684\u81EA\u8EAB\u5C5E\u6027\u3002\u6BCF\u4E2A\u8282\u70B9\u8FD8\u4F1A\u8FD4\u56DE references\uFF08\u975E\u7A7A\u65F6\uFF09\uFF1A\u6309\u5B9E\u9645\u5165\u8FB9\u4E0E data.referenceOrder \u6392\u597D\u5E8F\u7684 {{ref N}} \u6620\u5C04\uFF0C\u542B source\u3001sourceHandle\u3001dataType\u3001label\u3001\u5A92\u4F53 url \u4E0E\u6587\u672C empty \u6807\u8BB0\uFF0C\u53EF\u76F4\u63A5\u7528\u4E8E\u6838\u5BF9\u63D0\u793A\u8BCD\u91CC\u7684\u5F15\u7528\u3002path \u53EF\u8BFB\u53D6\u6295\u5F71\u5B57\u6BB5\u4E0B\u7684\u5D4C\u5957\u503C\uFF0C\u5982 ['data','promptModel']\uFF0C\u4EC5\u8BBF\u95EE\u81EA\u8EAB\u5C5E\u6027\uFF0Cports \u5BF9\u5E94 data.handles\u3002path \u8FD4\u56DE value\uFF0C\u6570\u7EC4/\u5BF9\u8C61\u6309 valueOffset/valueLimit \u5206\u9875\uFF08\u9ED8\u8BA4 30\u3001\u6700\u591A 100\uFF09\uFF0C\u5B57\u7B26\u4E32\u6309 textOffset/textLimit \u5206\u6BB5\uFF08\u9ED8\u8BA4 1000\u3001\u6700\u591A 4000 \u5B57\u7B26\uFF09\u3002textOffset \u6216 valueOffset \u5927\u4E8E 0 \u65F6\u5FC5\u987B\u63D0\u4F9B path\u3002\u68C0\u67E5\u6BCF\u8282\u70B9 truncated \u7684\u8DEF\u5F84\u3001total\u3001nextOffset\uFF0C\u6CBF\u8BE5\u8DEF\u5F84\u7EE7\u7EED\u8BFB\u53D6\uFF0C\u4E0D\u80FD\u628A\u622A\u65AD\u5F53\u5B8C\u6574\u3002\u5DF2\u6709\u6587\u672C\u6587\u4EF6\u8DEF\u5F84\u5E94\u4EA4\u7ED9\u6587\u4EF6\u8BFB\u53D6\u5DE5\u5177\u3002\u54CD\u5E94\u53D7 64 KiB \u9650\u5236\uFF0ChasMore \u65F6\u4FDD\u7559\u53C2\u6570\u7528 nextCursor \u7EE7\u7EED\u3002",
-    parameters: canvasSchemas.getCanvasNodes
-  },
-  {
-    name: "getCanvasEdges",
-    access: "read",
-    label: "\u8BFB\u53D6\u753B\u5E03\u8FDE\u7EBF",
-    description: "\u5206\u9875\u8BFB\u53D6 nodeIds \u76F8\u5173\u7684\u5C40\u90E8\u8FDE\u7EBF\uFF1Bdirection \u4E3A incoming/outgoing/both\uFF0C\u9ED8\u8BA4 both\u3002\u7701\u7565 nodeIds \u65F6\u5206\u9875\u904D\u5386\u5168\u56FE\u8FDE\u7EBF\uFF0Climit \u9ED8\u8BA4 100\u3001\u6700\u591A 200\uFF0C\u6BCF\u6B21\u6700\u591A\u626B\u63CF 2000 \u6761\u8FB9\u3002totalEdges \u662F\u753B\u5E03\u8FDE\u7EBF\u603B\u6570\u800C\u975E\u547D\u4E2D\u6570\u3002\u8FD4\u56DE edges \u4E0E\u5206\u9875\u4FE1\u606F\uFF0C\u7A7A edges \u4F46 hasMore \u4E3A true \u65F6\u7EE7\u7EED nextCursor\u3002\u67E5\u8BE2\u4E0A\u6E38\u65F6\u9010\u5C42\u9650\u5236\u8303\u56F4\uFF0C\u4E0D\u4E00\u6B21\u5C55\u5F00\u6574\u5F20\u56FE\u3002",
-    parameters: canvasSchemas.getCanvasEdges
-  },
-  {
-    name: "getNodeTools",
-    access: "read",
-    label: "\u67E5\u8BE2\u8282\u70B9\u51FD\u6570",
-    description: "\u6309\u6700\u591A 20 \u4E2A\u4E0D\u91CD\u590D\u7684 nodeIds \u67E5\u8BE2\u5B9E\u9645\u6CE8\u518C\u7684\u51FD\u6570\uFF1B\u9996\u6B21\u67E5\u8BE2\u8BF7\u7701\u7565 names\uFF0C\u6309\u8FD4\u56DE\u7684 nodeTools[].name \u539F\u6837\u7B5B\u9009\u8C03\u7528\u3002names \u53EA\u63A5\u53D7\u5B8C\u6574 node:\u51FD\u6570\u540D\uFF0C\u4F20\u4E86\u4E0D\u5B58\u5728\u7684\u540D\u79F0\u65F6\u4E0D\u4F1A\u9759\u9ED8\u8FD4\u56DE\u7A7A\u5217\u8868\uFF0C\u800C\u662F\u8FD4\u56DE\u8BE5\u8282\u70B9\u5B9E\u9645\u53EF\u7528\u7684\u51FD\u6570\u540D\u3002\u51FD\u6570\u5F88\u591A\u65F6\u5148\u4F20 brief:true \u53EA\u679A\u4E3E\u540D\u79F0\u4E0E\u63CF\u8FF0\uFF0C\u518D\u6309 names \u53D6\u5B8C\u6574\u53C2\u6570\u3002limit \u9ED8\u8BA4 20\u3001\u6700\u591A 50\uFF1B\u6279\u91CF\u67E5\u8BE2\u88AB 64 KiB \u6216 limit \u622A\u65AD\u65F6\u8FD4\u56DE hasMore\u3001totalMatched \u4E0E remainingNodeTools\uFF08\u5269\u4F59\u5B8C\u6574 node:\u51FD\u6570\u540D\uFF09\u548C remainingCount\uFF0C\u4E0D\u8981\u56E0\u4E3A\u4E00\u9875\u6CA1\u770B\u5230\u5C31\u5224\u65AD\u51FD\u6570\u4E0D\u5B58\u5728\uFF0C\u7EE7\u7EED\u5206\u9875\u6216\u7528 names \u7CBE\u786E\u67E5\u8BE2\uFF08names \u6BCF\u6B21\u6700\u591A 20 \u4E2A\uFF0C\u5269\u4F59\u8F83\u591A\u65F6\u5206\u6279\u4F20\uFF09\u3002\u8FD4\u56DE nodeTools\uFF0C\u6BCF\u9879\u542B nodeId/name/description/parameters\uFF1Bbrief \u4E3A true \u65F6\u4E0D\u542B parameters\u3002\u51FD\u6570 schema \u4FDD\u6301\u5B8C\u6574\uFF0C\u5355\u9879\u8FC7\u5927\u65F6\u660E\u786E\u62A5\u9519\u3002\u6839\u636E\u67E5\u8BE2\u5230\u7684 schema \u6784\u9020\u53C2\u6570\u518D\u8C03\u7528 nodeTools\uFF0C\u4E0D\u731C\u6D4B\u51FD\u6570\u540D\u6216\u53C2\u6570\u3002",
-    parameters: canvasSchemas.getNodeTools
-  },
-  {
-    name: "addCanvas",
-    access: "write",
-    label: "\u65B0\u589E\u753B\u5E03",
-    description: "\u5728\u5F53\u524D\u5DE5\u4F5C\u533A\u521B\u5EFA\u7A7A\u767D\u753B\u5E03 JSON \u5E76\u5207\u6362\u5230\u65B0\u753B\u5E03\u3002name \u53EF\u9009\u4E14\u4E0D\u542B .json \u6269\u5C55\u540D\uFF1B\u7701\u7565\u65F6\u81EA\u52A8\u4F7F\u7528\u672A\u5360\u7528\u7684\u753B\u5E03N\uFF0C\u540C\u540D\u6587\u4EF6\u4E0D\u4F1A\u88AB\u8986\u76D6\u3002\u8FD4\u56DE\u65B0\u753B\u5E03\u72B6\u6001\uFF0C\u672C\u8F6E\u540E\u7EED\u8C03\u7528\u53EF\u7EE7\u7EED\u65B0\u589E\u8282\u70B9\u3002",
-    parameters: canvasSchemas.addCanvas
-  },
-  {
-    name: "switchCanvas",
-    access: "write",
-    label: "\u5207\u6362\u753B\u5E03",
-    description: "\u5148\u4ECE getCanvas({include:['canvases']}) \u5206\u9875\u83B7\u53D6 canvasId\uFF0C\u518D\u5207\u6362\u6FC0\u6D3B\u753B\u5E03\u3002\u7B49\u5F85\u5F53\u524D\u4FEE\u6539\u4FDD\u5B58\uFF0C\u8FD4\u56DE\u65B0\u753B\u5E03\u6982\u89C8\uFF0C\u672C\u8F6E\u540E\u7EED\u64CD\u4F5C\u7EE7\u7EED\u4F5C\u7528\u4E8E\u65B0\u753B\u5E03\u3002",
-    parameters: canvasSchemas.switchCanvas
-  },
-  {
-    name: "renameCanvas",
-    access: "write",
-    label: "\u91CD\u547D\u540D\u753B\u5E03",
-    description: "\u91CD\u547D\u540D\u5F53\u524D\u5DE5\u4F5C\u533A\u753B\u5E03\uFF0C\u540C\u65F6\u4FEE\u6539\u5BF9\u5E94 JSON \u6587\u4EF6\u540D\u3002\u7701\u7565 canvasId \u65F6\u91CD\u547D\u540D\u672C\u8F6E\u7ED1\u5B9A\u7684\u753B\u5E03\uFF1B\u6307\u5B9A\u540E\u91CD\u547D\u540D\u76EE\u6807\u753B\u5E03\u800C\u4E0D\u5207\u6362\u663E\u793A\u3002name \u4E0D\u542B .json \u6269\u5C55\u540D\uFF0C\u4E0D\u4F1A\u8986\u76D6\u5DF2\u6709\u6587\u4EF6\uFF0C\u8FD4\u56DE\u91CD\u547D\u540D\u540E\u7684\u753B\u5E03\u6982\u89C8\u3002",
-    parameters: canvasSchemas.renameCanvas
-  },
-  {
-    name: "setProjectCover",
-    access: "write",
-    label: "\u8BBE\u4E3A\u9879\u76EE\u5C01\u9762",
-    description: "\u628A\u8282\u70B9\u56FE\u7247\u8F93\u51FA\u6216\u6307\u5B9A\u753B\u5E03\u5DE5\u4F5C\u533A\u56FE\u7247\u8BBE\u4E3A\u9879\u76EE\u5C01\u9762\u3002\u4F18\u5148\u53D6\u8282\u70B9\u81EA\u8EAB IMAGE \u8F93\u51FA\uFF0C\u6CA1\u6709\u5219\u53D6\u4E0A\u6E38\u7B2C\u4E00\u5F20\u56FE\u7247\uFF1B\u4E5F\u53EF\u7528 path \u6307\u5B9A assets/...\u3002\u53CC\u7AEF\u53EF\u7528\uFF1B\u56FE\u7247\u4EC5\u652F\u6301 PNG/JPG/WebP/GIF\uFF0C\u8BBE\u7F6E\u4F1A\u8986\u76D6\u5F53\u524D\u9879\u76EE\u5C01\u9762\uFF0C\u4E0D\u4FEE\u6539\u63D0\u793A\u8BCD\u4E0E\u751F\u6210\u7D20\u6750\u3002",
-    parameters: canvasSchemas.setProjectCover
-  },
-  {
-    name: "addNode",
-    access: "write",
-    label: "\u65B0\u589E\u8282\u70B9",
-    description: "\u5728\u76EE\u6807\u753B\u5E03\u7684\u753B\u5E03\u5750\u6807 position \u65B0\u589E\u8282\u70B9\uFF0Ctype \u5FC5\u987B\u6765\u81EA getCanvas({include:['nodeTypes']}) \u7684 availableNodeTypes\u3002\u8FD4\u56DE\u65B0\u589E\u8282\u70B9\u4FE1\u606F\uFF1B\u8282\u70B9\u51FD\u6570\u901A\u8FC7 getNodeTools \u6309\u9700\u67E5\u8BE2\u3002",
-    parameters: canvasSchemas.addNode
-  },
-  {
-    name: "deleteNodes",
-    access: "write",
-    label: "\u5220\u9664\u8282\u70B9",
-    description: "\u4ECE\u76EE\u6807\u753B\u5E03\u6279\u91CF\u5220\u9664\u6307\u5B9A nodeIds \u7684\u8282\u70B9\u53CA\u5176\u8FDE\u63A5\u8FB9\uFF1B\u540C\u4E00\u6279\u6B21\u5185\u7684\u7236\u5B50\u8282\u70B9\u53EF\u4EE5\u4E00\u8D77\u5220\u9664\uFF0C\u4EFB\u4E00\u8282\u70B9\u6821\u9A8C\u5931\u8D25\u5219\u6574\u4F53\u4E0D\u6267\u884C\u3002\u8FD4\u56DE removedEdgeCount\u3001\u6700\u591A 100 \u9879 removedEdgeIds \u53CA truncated\uFF1B\u622A\u65AD\u53EA\u5F71\u54CD\u5220\u9664\u56DE\u6267\uFF0C\u4E0D\u4EE3\u8868\u4EC5\u5220\u9664\u4E86\u90E8\u5206\u8FDE\u7EBF\u3002",
-    parameters: canvasSchemas.deleteNodes
-  },
-  {
-    name: "moveNodes",
-    access: "write",
-    label: "\u79FB\u52A8\u8282\u70B9",
-    description: "\u5C06\u76EE\u6807\u753B\u5E03\u6307\u5B9A\u8282\u70B9\u6279\u91CF\u79FB\u52A8\u5230\u5404\u81EA\u7684\u753B\u5E03\u5750\u6807 position\uFF0C\u4E00\u6B21\u53EF\u4F20\u5165\u591A\u4E2A\u8282\u70B9\uFF0C\u4EFB\u4E00\u9879\u6821\u9A8C\u5931\u8D25\u5219\u6574\u4F53\u4E0D\u6267\u884C\u3002",
-    parameters: canvasSchemas.moveNodes
-  },
-  {
-    name: "renameNodes",
-    access: "write",
-    label: "\u91CD\u547D\u540D\u8282\u70B9",
-    description: "\u6279\u91CF\u4FEE\u6539\u76EE\u6807\u753B\u5E03\u6307\u5B9A\u8282\u70B9\u7684\u663E\u793A\u540D\u79F0\uFF0C\u4E00\u6B21\u53EF\u4F20\u5165\u591A\u4E2A\u8282\u70B9\uFF0C\u4EFB\u4E00\u9879\u6821\u9A8C\u5931\u8D25\u5219\u6574\u4F53\u4E0D\u6267\u884C\u3002",
-    parameters: canvasSchemas.renameNodes
-  },
-  {
-    name: "connectNodes",
-    access: "write",
-    label: "\u8FDE\u63A5\u8282\u70B9",
-    description: "\u6279\u91CF\u8FDE\u63A5\u76EE\u6807\u753B\u5E03\u7684\u8F93\u51FA\u7AEF\u53E3 sourceHandle \u548C\u8F93\u5165\u7AEF\u53E3 targetHandle\uFF0C\u4E00\u6B21\u53EF\u4F20\u5165\u591A\u7EC4\u8FDE\u63A5\u3002\u5148\u7528 getCanvasNodes \u7684 ports \u5B57\u6BB5\u786E\u8BA4\u76EE\u6807\u8282\u70B9\u4E0E\u7AEF\u53E3\uFF1B\u6CBF\u7528\u753B\u5E03\u548C\u8282\u70B9\u7684\u8FDE\u63A5\u6821\u9A8C\uFF0C\u4EFB\u4E00\u9879\u6821\u9A8C\u5931\u8D25\u5219\u6574\u4F53\u4E0D\u6267\u884C\u3002",
-    parameters: canvasSchemas.connectNodes
-  },
-  {
-    name: "deleteEdges",
-    access: "write",
-    label: "\u5220\u9664\u8FDE\u7EBF",
-    description: "\u4ECE\u76EE\u6807\u753B\u5E03\u6279\u91CF\u5220\u9664\u6307\u5B9A edgeIds \u7684\u8FDE\u7EBF\uFF0C\u4EFB\u4E00\u9879\u6821\u9A8C\u5931\u8D25\u5219\u6574\u4F53\u4E0D\u6267\u884C\u3002",
-    parameters: canvasSchemas.deleteEdges
-  },
-  {
-    name: "selectNodes",
-    access: "read",
-    label: "\u9009\u62E9\u8282\u70B9",
-    description: "\u9009\u62E9\u76EE\u6807\u753B\u5E03\u4E2D\u6307\u5B9A nodeIds \u7684\u8282\u70B9\uFF1B\u4F20\u7A7A\u6570\u7EC4\u53D6\u6D88\u8282\u70B9\u9009\u62E9\u3002",
-    parameters: canvasSchemas.selectNodes
-  },
-  {
-    name: "arrangeCanvas",
-    access: "write",
-    label: "\u6574\u7406\u753B\u5E03",
-    description: "\u6839\u636E\u8282\u70B9\u5B9E\u9645\u5C3A\u5BF8\u548C\u8FDE\u7EBF\uFF0C\u5C06\u76EE\u6807\u753B\u5E03\u7684\u5168\u90E8\u9876\u5C42\u8282\u70B9\u4ECE\u5DE6\u5230\u53F3\u81EA\u52A8\u6392\u5217\uFF0C\u5E76\u9002\u5E94\u89C6\u56FE\u3002\u5B50\u8282\u70B9\u4FDD\u6301\u76F8\u5BF9\u4F4D\u7F6E\uFF0C\u4E0D\u4FEE\u6539\u5185\u5BB9\u3001\u8FDE\u7EBF\u6216\u9009\u62E9\uFF0C\u4E0D\u89E6\u53D1\u751F\u6210\u3002\u8FD4\u56DE arrangedCount\u3001\u6700\u591A 100 \u9879 arrangedNodeIds\u3001truncated \u548C viewport\uFF1Btruncated \u4EC5\u6307 ID \u56DE\u6267\u7F29\u7565\uFF0C\u4E0D\u4EE3\u8868\u4EC5\u6574\u7406\u4E86\u90E8\u5206\u8282\u70B9\u3002\u8282\u70B9\u5C3A\u5BF8\u672A\u5C31\u7EEA\u6216\u5B58\u5728\u4E0D\u53EF\u79FB\u52A8\u8282\u70B9\u65F6\u62D2\u7EDD\u6574\u7406\u3002\u4EC5\u5728\u9700\u8981\u6574\u7406\u6574\u5E45\u753B\u5E03\u65F6\u8C03\u7528\uFF1B\u5C40\u90E8\u8C03\u6574\u4F7F\u7528 moveNodes\uFF0C\u5355\u7EAF\u67E5\u770B\u4F7F\u7528 fitCanvas\u3002",
-    parameters: canvasSchemas.arrangeCanvas
-  },
-  {
-    name: "fitCanvas",
-    access: "read",
-    label: "\u9002\u5E94\u753B\u5E03",
-    description: "\u8C03\u6574\u76EE\u6807\u753B\u5E03\u89C6\u53E3\u4EE5\u5C55\u793A nodeIds \u6307\u5B9A\u7684\u8282\u70B9\uFF1B\u7701\u7565 nodeIds \u6216\u4F20\u7A7A\u6570\u7EC4\u90FD\u5C55\u793A\u5168\u90E8\u8282\u70B9\u3002\u8FD4\u56DE fitted\u3001viewport\u3001nodeCount\uFF0C\u4F20\u5165\u975E\u7A7A nodeIds \u65F6\u53E6\u8FD4\u56DE\u6700\u591A 100 \u9879 nodeIds \u548C truncated\uFF1B\u622A\u65AD\u53EA\u5F71\u54CD\u56DE\u6267\u3002",
-    parameters: canvasSchemas.fitCanvas
-  },
-  {
-    name: "nodeTools",
-    access: "write",
-    label: "\u8C03\u7528\u8282\u70B9\u51FD\u6570",
-    description: "\u8C03\u7528\u76EE\u6807\u753B\u5E03\u8282\u70B9\u6CE8\u518C\u7684 node:functionName\u3002\u5148\u901A\u8FC7 getNodeTools \u8BFB\u53D6\u8BE5\u8282\u70B9\u5B9E\u9645\u51FD\u6570\u7684\u5B8C\u6574 parameters\uFF0C\u518D\u6309 schema \u586B\u5199 args\u3002\u65B0\u5EFA\u8282\u70B9\u53EF\u5728\u540C\u8F6E\u67E5\u8BE2\u548C\u8C03\u7528\uFF1B\u4E0D\u8981\u901A\u8FC7\u4FEE\u6539\u753B\u5E03 JSON \u4EE3\u66FF\u8282\u70B9\u51FD\u6570\u3002\u8FD4\u56DE\u503C\u7531\u5177\u4F53\u4E1A\u52A1\u51FD\u6570\u51B3\u5B9A\uFF0C\u4E94\u4E2A\u753B\u5E03\u8BFB\u53D6\u5DE5\u5177\u7684 64 KiB \u9650\u5236\u4E0D\u9002\u7528\u4E8E\u6B64\u6267\u884C\u5165\u53E3\u3002",
-    parameters: canvasSchemas.nodeTools
-  }
-];
+var canvasOperations = canvasOperationsMeta.map((meta3) => ({
+  ...meta3,
+  parameters: canvasSchemas[meta3.name]
+}));
 
 // packages/shared/dist/canvas/node-values.js
 function isNodeOutput(output2) {
@@ -35799,6 +35861,294 @@ function scoreTextMatch(prompt, target) {
     if (right.has(token))
       hit += 1;
   return Math.min(1, hit / Math.min(left.size, right.size));
+}
+
+// packages/canvas-agent/dist/tools/canvas-wait.js
+var WAIT_HEARTBEAT_MS = 6e4;
+var WAIT_LOG_MAX_BYTES = 16 * 1024;
+var waitCanvasTasksSchema = external_exports.strictObject({
+  nodeIds: external_exports.array(external_exports.string().min(1).max(256)).min(1).max(20).refine((value) => new Set(value).size === value.length, "nodeIds \u4E0D\u80FD\u91CD\u590D").describe("\u9700\u8981\u7B49\u5F85\u7684\u8282\u70B9 ID\uFF08\u521A\u542F\u52A8\u7684\u56FE\u7247/\u89C6\u9891/\u97F3\u9891/\u6587\u672C\u751F\u6210\u8282\u70B9\u3001\u9010\u5E27\u62C9\u7247\u8282\u70B9\u6216\u97F3\u9891\u62C6\u89E3\u8282\u70B9\uFF1B\u6700\u591A 20 \u4E2A\u4E14\u4E0D\u80FD\u91CD\u590D\uFF09"),
+  intervalSec: external_exports.number().finite().min(1).describe("\u8F6E\u8BE2\u95F4\u9694\u79D2\u6570\uFF08\u5FC5\u586B\uFF0C\u7531\u52A9\u624B\u6309\u4EFB\u52A1\u9884\u8BA1\u8017\u65F6\u8BBE\u7F6E\uFF1A\u56FE\u7247/\u6587\u672C\u7EA6 2\u20133 \u79D2\uFF0C\u89C6\u9891/\u97F3\u9891\u7EA6 5\u201310 \u79D2\uFF0C\u957F\u89C6\u9891\u6216\u961F\u5217\u62E5\u5835\u7EA6 10\u201320 \u79D2\uFF1B\u4E0D\u5F97\u4F4E\u4E8E 1 \u79D2\uFF1B\u65E0\u9ED8\u8BA4\u503C\uFF09"),
+  timeoutSec: external_exports.number().finite().min(1).describe("\u672C\u6B21\u7B49\u5F85\u4E0A\u9650\u79D2\u6570\uFF08\u5FC5\u586B\uFF0C\u7531\u52A9\u624B\u6309\u4EFB\u52A1\u9884\u8BA1\u8017\u65F6\u8BBE\u7F6E\uFF1A\u7565\u5927\u4E8E\u9884\u8BA1\u8017\u65F6\uFF0C\u957F\u89C6\u9891\u53EF\u8BBE 300\u2013900\uFF1B\u65E0\u9ED8\u8BA4\u503C\u3001\u65E0\u56FA\u5B9A\u4E0A\u9650\uFF1B\u5230\u70B9\u8FD4\u56DE timeout \u5FEB\u7167\u4E0E pendingNodeIds\uFF0C\u53EF\u518D\u6B21\u8C03\u7528\u7EE7\u7EED\u7B49\u5F85\uFF0C\u4E0D\u8981\u91CD\u65B0\u751F\u6210\uFF09")
+});
+var KNOWN_STATUSES = /* @__PURE__ */ new Set(["running", "succeeded", "failed", "idle", "error", "unsupported"]);
+function recordOf(value) {
+  return value && typeof value === "object" && !Array.isArray(value) ? value : void 0;
+}
+function abortError(signal) {
+  if (signal?.reason instanceof Error)
+    return signal.reason;
+  return new Error("\u7B49\u5F85\u753B\u5E03\u4EFB\u52A1\u5DF2\u4E2D\u6B62");
+}
+function defaultSleep(ms, signal) {
+  return new Promise((resolve9, reject) => {
+    if (signal?.aborted) {
+      reject(abortError(signal));
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve9();
+    }, ms);
+    function onAbort() {
+      clearTimeout(timer);
+      reject(abortError(signal));
+    }
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+function normalizeWaitTasks(raw2, nodeIds2) {
+  const response = recordOf(raw2);
+  const list2 = response?.tasks;
+  if (!Array.isArray(list2))
+    throw new Error("getCanvasTasks \u8FD4\u56DE\u683C\u5F0F\u5F02\u5E38\uFF1A\u7F3A\u5C11 tasks \u6570\u7EC4");
+  const byId = /* @__PURE__ */ new Map();
+  for (const item of list2) {
+    const task = recordOf(item);
+    if (!task || typeof task.nodeId !== "string" || !task.nodeId)
+      continue;
+    const rawStatus = typeof task.status === "string" ? task.status : "error";
+    const status = KNOWN_STATUSES.has(rawStatus) ? rawStatus : "error";
+    const snapshot3 = {
+      ...task,
+      nodeId: task.nodeId,
+      label: typeof task.label === "string" && task.label.trim() ? task.label.trim() : task.nodeId,
+      type: typeof task.type === "string" ? task.type : "",
+      probe: typeof task.probe === "string" ? task.probe : null,
+      status,
+      ...status === "error" && typeof task.error !== "string" ? { error: "\u4EFB\u52A1\u72B6\u6001\u65E0\u6CD5\u8BC6\u522B" } : {}
+    };
+    byId.set(snapshot3.nodeId, snapshot3);
+  }
+  return nodeIds2.map((nodeId2) => {
+    const found = byId.get(nodeId2);
+    if (found)
+      return found;
+    return {
+      nodeId: nodeId2,
+      label: nodeId2,
+      type: "",
+      probe: null,
+      status: "error",
+      error: "\u672A\u8FD4\u56DE\u8BE5\u8282\u70B9\u7684\u72B6\u6001"
+    };
+  });
+}
+function assertWaitable(tasks) {
+  const unsupported2 = tasks.filter((task) => task.status === "unsupported");
+  if (!unsupported2.length)
+    return;
+  const detail = unsupported2.map((task) => `${task.label || task.nodeId}${task.error ? `\uFF08${task.error}\uFF09` : ""}`).join("\uFF1B");
+  throw new Error(`\u4EE5\u4E0B\u8282\u70B9\u65E0\u6CD5\u7B49\u5F85\u4EFB\u52A1\uFF1A${detail}\u3002\u8BF7\u786E\u8BA4\u8282\u70B9\u5DF2\u542F\u52A8\u751F\u6210/\u5206\u6790/\u62C6\u89E3\u4EFB\u52A1\uFF0C\u6216\u6539\u7528\u5BF9\u5E94\u8282\u70B9\u51FD\u6570\u67E5\u8BE2\u3002`);
+}
+function isPending(task) {
+  return task.status === "running" || task.status === "error";
+}
+function formatElapsed(ms) {
+  const seconds = Math.max(0, Math.floor(ms / 1e3));
+  const minutes = Math.floor(seconds / 60);
+  return `${String(minutes).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
+}
+function progressSuffix(task) {
+  const label = task.progressLabel?.trim();
+  const percent = typeof task.progress === "number" && Number.isFinite(task.progress) ? `${Math.round(Math.max(0, Math.min(1, task.progress)) * 100)}%` : "";
+  if (label && percent && !label.includes("%"))
+    return `\uFF08${label} ${percent}\uFF09`;
+  if (label)
+    return `\uFF08${label}\uFF09`;
+  if (percent)
+    return `\uFF08${percent}\uFF09`;
+  return "";
+}
+function formatWaitProgressLine(polls, elapsedMs, tasks) {
+  const succeeded = tasks.filter((task) => task.status === "succeeded").length;
+  const failed = tasks.filter((task) => task.status === "failed").length;
+  const running = tasks.filter((task) => task.status === "running").length;
+  const errored = tasks.filter((task) => task.status === "error").length;
+  const idle = tasks.filter((task) => task.status === "idle").length;
+  const parts = [];
+  if (failed)
+    parts.push(`\u5931\u8D25 ${failed}`);
+  if (succeeded)
+    parts.push(`\u6210\u529F ${succeeded}`);
+  if (running)
+    parts.push(`\u8FDB\u884C\u4E2D ${running}`);
+  if (errored)
+    parts.push(`\u67E5\u8BE2\u5F02\u5E38 ${errored}`);
+  if (idle)
+    parts.push(`\u672A\u8FD0\u884C ${idle}`);
+  const pending = tasks.filter(isPending);
+  const detail = pending.slice(0, 2).map((task) => {
+    if (task.status === "error")
+      return `${task.label} \u67E5\u8BE2\u5F02\u5E38`;
+    return `${task.label}${progressSuffix(task)}`;
+  }).join("\uFF1B");
+  const more = pending.length > 2 ? ` \u7B49 ${pending.length} \u4E2A` : "";
+  const head = `\u8F6E\u8BE2 #${polls} \xB7 \u5DF2\u7B49\u5F85 ${formatElapsed(elapsedMs)} \xB7 ${parts.join(" / ") || "\u65E0\u4EFB\u52A1"}`;
+  return `${head}${detail ? `\uFF1A${detail}${more}` : ""}`;
+}
+function appendLog(logText, line) {
+  const next = logText ? `${logText}
+${line}` : line;
+  return Buffer.byteLength(next, "utf8") <= WAIT_LOG_MAX_BYTES ? next : logText;
+}
+function summarizeResult(status, tasks, waitedMs, timeoutSec, lastQueryError) {
+  const failed = tasks.filter((task) => task.status === "failed");
+  const pending = tasks.filter(isPending);
+  if (status === "failed") {
+    const detail = failed.map((task) => `${task.label}\uFF1A${task.error || "\u4EFB\u52A1\u5931\u8D25"}`).join("\uFF1B");
+    const tail = pending.length ? `\uFF1B\u5176\u4F59 ${pending.length} \u4E2A\u4ECD\u5728\u8FDB\u884C\uFF0C\u672A\u53D6\u6D88` : "";
+    return `\u4EFB\u52A1\u5931\u8D25\uFF08${detail}\uFF09${tail}`;
+  }
+  if (status === "succeeded")
+    return `\u5168\u90E8\u5B8C\u6210\uFF08${tasks.length}/${tasks.length}\uFF09`;
+  if (status === "idle") {
+    const idle = tasks.filter((task) => task.status === "idle").map((task) => task.label).join("\u3001");
+    return `\u6CA1\u6709\u8FDB\u884C\u4E2D\u7684\u4EFB\u52A1\uFF1A${idle || "\u76EE\u6807\u8282\u70B9\u5747\u672A\u5728\u8FD0\u884C"}\uFF1B\u8BF7\u786E\u8BA4\u751F\u6210/\u5206\u6790\u51FD\u6570\u5DF2\u542F\u52A8\u4EFB\u52A1`;
+  }
+  const pendingIds = pending.map((task) => task.nodeId).join(", ");
+  const query = lastQueryError ? `\uFF1B\u6700\u8FD1\u67E5\u8BE2\u9519\u8BEF\uFF1A${lastQueryError}` : "";
+  return `\u7B49\u5F85\u8D85\u65F6\uFF08\u5DF2\u7B49\u5F85 ${formatElapsed(waitedMs)}\uFF0C\u4E0A\u9650 ${timeoutSec}s\uFF09\uFF1A\u4ECD\u6709 ${pending.length} \u4E2A\u4EFB\u52A1\u672A\u5B8C\u6210\uFF08${pendingIds || "\u65E0\u5FEB\u7167"}\uFF09${query}\u3002\u4EFB\u52A1\u53EF\u80FD\u4ECD\u5728\u540E\u53F0\u8FD0\u884C\uFF0C\u53EF\u518D\u6B21\u8C03\u7528 waitCanvasTasks \u7B49\u5F85\u8FD9\u4E9B\u8282\u70B9\uFF0C\u4E0D\u8981\u91CD\u590D\u8C03\u7528\u751F\u6210\u51FD\u6570`;
+}
+function buildResult(status, tasks, base) {
+  const pending = tasks.filter(isPending);
+  const pendingNodeIds = pending.length ? pending.map((task) => task.nodeId) : tasks.length === 0 ? [...base.requestedNodeIds ?? []] : [];
+  return {
+    status,
+    waitedMs: Math.max(0, Math.round(base.waitedMs)),
+    polls: base.polls,
+    intervalSec: base.intervalSec,
+    timeoutSec: base.timeoutSec,
+    tasks: tasks.map((task) => ({ ...task })),
+    pendingNodeIds,
+    failedNodeIds: tasks.filter((task) => task.status === "failed").map((task) => task.nodeId),
+    succeededNodeIds: tasks.filter((task) => task.status === "succeeded").map((task) => task.nodeId),
+    summary: summarizeResult(status, tasks, base.waitedMs, base.timeoutSec, base.lastQueryError),
+    ...base.lastQueryError ? { lastQueryError: base.lastQueryError } : {}
+  };
+}
+async function runCanvasTaskWait(rawArgs, deps) {
+  const args = waitCanvasTasksSchema.parse(rawArgs);
+  const now = deps.now ?? Date.now;
+  const sleep7 = deps.sleep ?? defaultSleep;
+  const intervalMs = Math.round(args.intervalSec * 1e3);
+  const timeoutMs = Math.round(args.timeoutSec * 1e3);
+  const startedAt = now();
+  const deadline = startedAt + timeoutMs;
+  let polls = 0;
+  let logText = "";
+  let tasks = [];
+  let lastQueryError;
+  const emit = (text2) => {
+    if (deps.onUpdate)
+      deps.onUpdate(text2);
+  };
+  async function sleepUntil(targetMs, targetMsForHeartbeat) {
+    for (; ; ) {
+      deps.signal?.throwIfAborted();
+      const remaining = targetMs - now();
+      if (remaining <= 0)
+        return;
+      const chunk = Math.min(remaining, WAIT_HEARTBEAT_MS);
+      await sleep7(chunk, deps.signal);
+      deps.signal?.throwIfAborted();
+      if (now() >= targetMs)
+        return;
+      if (targetMsForHeartbeat > WAIT_HEARTBEAT_MS)
+        emit(logText);
+    }
+  }
+  for (; ; ) {
+    deps.signal?.throwIfAborted();
+    const pollAt = now();
+    polls += 1;
+    let raw2;
+    try {
+      raw2 = await deps.fetchTasks(args.nodeIds, deps.signal);
+    } catch (error62) {
+      if (deps.signal?.aborted)
+        throw error62;
+      lastQueryError = error62 instanceof Error ? error62.message : String(error62);
+      const line2 = `\u8F6E\u8BE2 #${polls} \xB7 \u67E5\u8BE2\u5931\u8D25\uFF1A${lastQueryError}\uFF08\u7A0D\u540E\u91CD\u8BD5\uFF09`;
+      logText = appendLog(logText, line2);
+      emit(logText);
+      if (now() >= deadline) {
+        return buildResult("timeout", tasks, {
+          waitedMs: now() - startedAt,
+          polls,
+          intervalSec: args.intervalSec,
+          timeoutSec: args.timeoutSec,
+          requestedNodeIds: args.nodeIds,
+          lastQueryError
+        });
+      }
+      const nextPollAt2 = pollAt + intervalMs;
+      const waitTarget2 = Math.min(nextPollAt2, deadline);
+      await sleepUntil(waitTarget2, nextPollAt2 - pollAt);
+      if (now() >= deadline) {
+        return buildResult("timeout", tasks, {
+          waitedMs: now() - startedAt,
+          polls,
+          intervalSec: args.intervalSec,
+          timeoutSec: args.timeoutSec,
+          requestedNodeIds: args.nodeIds,
+          lastQueryError
+        });
+      }
+      continue;
+    }
+    deps.signal?.throwIfAborted();
+    tasks = normalizeWaitTasks(raw2, args.nodeIds);
+    assertWaitable(tasks);
+    lastQueryError = void 0;
+    const elapsed = now() - startedAt;
+    const line = formatWaitProgressLine(polls, elapsed, tasks);
+    logText = appendLog(logText, line);
+    emit(logText);
+    const failed = tasks.filter((task) => task.status === "failed");
+    if (failed.length) {
+      return buildResult("failed", tasks, {
+        waitedMs: elapsed,
+        polls,
+        intervalSec: args.intervalSec,
+        timeoutSec: args.timeoutSec,
+        requestedNodeIds: args.nodeIds,
+        ...lastQueryError ? { lastQueryError } : {}
+      });
+    }
+    const pending = tasks.filter(isPending);
+    if (!pending.length) {
+      const status = tasks.every((task) => task.status === "succeeded") ? "succeeded" : "idle";
+      return buildResult(status, tasks, {
+        waitedMs: elapsed,
+        polls,
+        intervalSec: args.intervalSec,
+        timeoutSec: args.timeoutSec,
+        requestedNodeIds: args.nodeIds
+      });
+    }
+    if (now() >= deadline) {
+      return buildResult("timeout", tasks, {
+        waitedMs: elapsed,
+        polls,
+        intervalSec: args.intervalSec,
+        timeoutSec: args.timeoutSec,
+        requestedNodeIds: args.nodeIds
+      });
+    }
+    const nextPollAt = pollAt + intervalMs;
+    const waitTarget = Math.min(nextPollAt, deadline);
+    await sleepUntil(waitTarget, nextPollAt - pollAt);
+    if (now() >= deadline) {
+      return buildResult("timeout", tasks, {
+        waitedMs: now() - startedAt,
+        polls,
+        intervalSec: args.intervalSec,
+        timeoutSec: args.timeoutSec,
+        requestedNodeIds: args.nodeIds
+      });
+    }
+  }
 }
 
 // packages/canvas-agent/dist/runtime/documents.js
@@ -37417,8 +37767,8 @@ function definition(name, label, description, parameters2, execute, options = {}
     ...options.guidelines ? { promptGuidelines: options.guidelines } : {},
     parameters: external_exports.toJSONSchema(parameters2, { io: "input", target: "draft-07" }),
     ...options.sequential ? { executionMode: "sequential" } : {},
-    async execute(id, params, signal) {
-      const result = await execute(params, signal, id);
+    async execute(id, params, signal, onUpdate) {
+      const result = await execute(params, signal, id, onUpdate);
       return { content: [{ type: "text", text: text(result) }], details: result };
     }
   };
@@ -37466,6 +37816,12 @@ async function buildCanvasModelsResult(deps, args) {
   };
   return result;
 }
+var NODE_TOOL_CATEGORY_LABELS = {
+  image: "\u56FE\u7247\u751F\u6210",
+  video: "\u89C6\u9891\u751F\u6210",
+  audio: "\u97F3\u9891\u751F\u6210",
+  text: "\u6587\u672C\u751F\u6210"
+};
 var questionOptionsSchema = external_exports.array(external_exports.string().trim().min(1).max(300)).max(20).refine((options) => new Set(options).size === options.length, "\u9009\u9879\u4E0D\u80FD\u91CD\u590D");
 var questionFieldSchema = external_exports.object({
   field: external_exports.string().regex(/^[a-zA-Z][a-zA-Z0-9]{0,63}$/, "\u5B57\u6BB5\u540D\u9700\u4EE5\u5B57\u6BCD\u5F00\u5934\uFF0C\u53EA\u80FD\u5305\u542B\u5B57\u6BCD\u548C\u6570\u5B57").refine((field) => !["constructor", "prototype", "__proto__"].includes(field), "\u5B57\u6BB5\u540D\u4E0D\u53EF\u7528"),
@@ -37521,18 +37877,42 @@ function createAgentTools(deps) {
   ];
   if (deps.canvas) {
     for (const operation of canvasOperations) {
-      tools.push(definition(operation.name, operation.label, operation.description, operation.parameters, async (args, signal) => {
+      tools.push(definition(operation.name, operation.label, operation.description, operation.parameters, async (args, signal, toolCallId) => {
         if (operation.name === "nodeTools") {
           const settings = await deps.getSettings?.();
-          const permissions = nodeToolPermissionsSchema.parse(settings?.canvas?.agentNodeTools ?? {});
+          const permissions = normalizeNodeToolPermissions(settings?.canvas?.agentNodeTools);
           const parsed = args;
-          if (!parsed.name || !isNodeToolAllowed(parsed.name, permissions)) {
-            throw new Error(`\u753B\u5E03\u52A9\u624B\u5DF2\u7981\u7528\u8282\u70B9\u51FD\u6570 ${parsed.name ?? ""}`);
+          const name = typeof parsed.name === "string" ? parsed.name : "";
+          if (!name || !isNodeToolAllowed(name, permissions)) {
+            throw new Error(`\u753B\u5E03\u52A9\u624B\u5DF2\u7981\u7528\u8282\u70B9\u51FD\u6570 ${name}`);
+          }
+          const categories = nodeToolCategoriesOf(name, permissions);
+          if (categories.length && resolveCanvasProjectPermissionMode(await deps.getProjectSettings?.()) === "ask") {
+            if (!deps.question) {
+              throw new Error("\u5F53\u524D\u9879\u76EE\u4E3A\u8BE2\u95EE\u6743\u9650\u6A21\u5F0F\uFF0C\u5B50\u4EFB\u52A1\u4E0D\u80FD\u76F4\u63A5\u6267\u884C\u751F\u6210\uFF1B\u8BF7\u7ED3\u675F\u5B50\u4EFB\u52A1\uFF0C\u7531\u4E3B\u52A9\u624B\u8C03\u7528\u8BE5\u751F\u6210\u51FD\u6570\u4EE5\u89E6\u53D1\u7528\u6237\u786E\u8BA4\u3002");
+            }
+            const labels = categories.map((category) => NODE_TOOL_CATEGORY_LABELS[category]).join("\u3001");
+            const answer = await deps.question.ask(toolCallId ?? "nodeTools", {
+              title: GENERATION_CONFIRM_TITLE,
+              question: `\u9879\u76EE\u4E3A\u8BE2\u95EE\u6743\u9650\uFF0C\u52A9\u624B\u8BF7\u6C42\u6267\u884C${labels}\u5E76\u6D88\u8017\u79EF\u5206\uFF0C\u662F\u5426\u5141\u8BB8\uFF1F`,
+              options: [GENERATION_CONFIRM_ALLOW, GENERATION_CONFIRM_DENY]
+            }, signal);
+            const decision = typeof answer.answer === "string" ? answer.answer.split(/\r?\n/, 1)[0]?.trim() ?? "" : "";
+            if (answer.skipped || decision !== GENERATION_CONFIRM_ALLOW) {
+              throw new Error(`\u7528\u6237\u62D2\u7EDD\u6267\u884C\u672C\u6B21\u751F\u6210\uFF08${labels}\uFF09\uFF0C\u5DF2\u53D6\u6D88\uFF1B\u4E0D\u8981\u91CD\u590D\u76F8\u540C\u751F\u6210\uFF0C\u53EF\u6309\u7528\u6237\u610F\u89C1\u8C03\u6574\u65B9\u6848\u6216\u8BF7\u7528\u6237\u624B\u52A8\u751F\u6210\u3002`);
+            }
           }
         }
         return await deps.canvas.call({ name: operation.name, args }, signal);
       }, { snippet: operation.description }));
     }
+    tools.push(definition("waitCanvasTasks", "\u7B49\u5F85\u753B\u5E03\u4EFB\u52A1", "\u7B49\u5F85\u4E00\u4E2A\u6216\u591A\u4E2A\u753B\u5E03\u8282\u70B9\u4EFB\u52A1\uFF08\u56FE\u7247/\u89C6\u9891/\u97F3\u9891/\u6587\u672C\u751F\u6210\u3001\u9010\u5E27\u62C9\u7247\u3001\u97F3\u9891\u62C6\u89E3\uFF09\u5B8C\u6210\uFF0C\u671F\u95F4\u4E0D\u8C03\u7528\u6A21\u578B\u3001\u4E0D\u89E6\u53D1\u753B\u5E03\u4FDD\u5B58\u3002\u5FC5\u987B\u5728\u751F\u6210/\u5206\u6790/\u62C6\u89E3\u51FD\u6570\u8FD4\u56DE\u5DF2\u5F00\u59CB\u4E4B\u540E\u8C03\u7528\uFF0CnodeIds \u4F20\u521A\u542F\u52A8\u4EFB\u52A1\u7684\u8282\u70B9 ID\u3002intervalSec \u4E0E timeoutSec \u5747\u4E3A\u5FC5\u586B\uFF0C\u7531\u4F60\u6839\u636E\u4EFB\u52A1\u9884\u8BA1\u8017\u65F6\u8BBE\u7F6E\uFF0C\u65E0\u9ED8\u8BA4\u503C\uFF1AintervalSec \u4E3A\u8F6E\u8BE2\u95F4\u9694\u79D2\u6570\uFF08\u56FE\u7247/\u6587\u672C\u7EA6 2\u20133 \u79D2\uFF0C\u89C6\u9891/\u97F3\u9891\u7EA6 5\u201310 \u79D2\uFF0C\u957F\u89C6\u9891\u6216\u961F\u5217\u62E5\u5835\u7EA6 10\u201320 \u79D2\uFF0C\u4E0D\u5F97\u4F4E\u4E8E 1 \u79D2\uFF09\uFF1BtimeoutSec \u4E3A\u672C\u6B21\u7B49\u5F85\u4E0A\u9650\u79D2\u6570\uFF08\u7565\u5927\u4E8E\u9884\u8BA1\u8017\u65F6\uFF0C\u5982\u9884\u8BA1 2 \u5206\u949F\u8BBE 180\u3001\u9884\u8BA1 8 \u5206\u949F\u8BBE 600\uFF0C\u957F\u4EFB\u52A1\u53EF\u66F4\u957F\uFF1B\u65E0\u56FA\u5B9A\u4E0A\u9650\uFF09\u3002\u8FD4\u56DE timeout \u53EA\u8868\u793A\u672C\u6B21\u7B49\u5F85\u5230\u70B9\uFF0C\u4EFB\u52A1\u4ECD\u5728\u540E\u53F0\uFF0C\u5E94\u6CBF\u7528 pendingNodeIds \u518D\u6B21\u8C03\u7528\u672C\u5DE5\u5177\u7EE7\u7EED\u7B49\u5F85\uFF0C\u4E0D\u8981\u91CD\u590D\u8C03\u7528\u751F\u6210\u51FD\u6570\uFF1B\u4EFB\u4E00\u4EFB\u52A1\u5931\u8D25\u4F1A\u7ACB\u5373\u8FD4\u56DE failed \u4E14\u4E0D\u4F1A\u53D6\u6D88\u5176\u4F59\u8FD0\u884C\u4E2D\u4EFB\u52A1\uFF1B\u5168\u90E8\u6210\u529F\u540E\u8FD4\u56DE\u6458\u8981\u4E0E\u5404\u8282\u70B9\u72B6\u6001\u3002\u7B49\u5F85\u671F\u95F4\u4E0D\u8981\u81EA\u884C\u5FAA\u73AF\u8C03\u7528 getGenerationStatus/\u8BFB\u53D6\u753B\u5E03\uFF1B\u9047\u5931\u8D25\u9700\u5224\u65AD\u3001\u7F3A\u7D20\u6750\u3001\u53C2\u6570\u51B2\u7A81\u6216\u9700\u7528\u6237\u51B3\u7B56\u65F6\u518D\u8BE2\u95EE\u7528\u6237\u3002", waitCanvasTasksSchema, async (rawArgs, signal, _toolCallId, onUpdate) => {
+      return await runCanvasTaskWait(rawArgs, {
+        signal,
+        ...onUpdate ? { onUpdate: (value) => onUpdate({ content: [{ type: "text", text: value }] }) } : {},
+        fetchTasks: (nodeIds2, callSignal) => deps.canvas.call({ name: "getCanvasTasks", args: { nodeIds: [...nodeIds2] } }, callSignal)
+      });
+    }, { sequential: true }));
     if (!deps.supportsNativeAudio) {
       tools.push(definition("transcribeAudio", "\u8BED\u97F3\u8F6C\u5199", "\u628A\u5DE5\u4F5C\u533A\u5185\u7684\u97F3\u9891\u6587\u4EF6\u8F6C\u5199\u4E3A\u6587\u5B57\uFF08\u4F18\u5148\u6D4F\u89C8\u5668\u8BC6\u522B\uFF0C\u684C\u9762\u7AEF\u56DE\u9000\u672C\u5730\u8BED\u97F3\u8BC6\u522B SenseVoice\uFF09\u3002", asrRequestSchema, async (args, signal) => deps.canvas.call({ name: "transcribeAudio", args }, signal)));
     }
@@ -37617,7 +37997,7 @@ function createAgentTools(deps) {
       throw new Error("\u8BF7\u63D0\u4F9B\u6280\u80FD\u540D\u79F0");
     const path = args.path?.replace(/\\/g, "/") ?? "SKILL.md";
     return { name: args.name, path, content: await deps.readSkill(args.name, path) };
-  }), definition("canvasModels", "\u6A21\u578B\u68C0\u89C6", "\u67E5\u8BE2\u6A21\u578B\u76EE\u5F55\u3001\u53EF\u7528\u6027\u3001\u80FD\u529B\u3001\u5F53\u524D\u53C2\u6570\u3001\u53C2\u6570\u89C4\u5219\u4E0E\u9ED8\u8BA4\u94FE\uFF08\u9879\u76EE\u9ED8\u8BA4/\u5168\u5C40\u8DEF\u7531/\u670D\u52A1\u7AEF\u9ED8\u8BA4/\u5F53\u524D\u751F\u6548\uFF09\uFF1B\u89E3\u91CA\u6A21\u578B\u80FD\u505A\u4EC0\u4E48\u6216\u751F\u6210\u524D\u6838\u5BF9\u53C2\u6570\u65F6\u5FC5\u987B\u5148\u8C03\u7528\u3002detail \u7701\u7565\u65F6\uFF1A\u6307\u5B9A\u80FD\u529B\u8FD4\u56DE\u5B8C\u6574\u53C2\u6570\uFF0Call \u8FD4\u56DE\u6458\u8981\uFF08\u4E0D\u542B params/detail\uFF0C\u6BCF\u80FD\u529B\u9ED8\u8BA4 20 \u884C\uFF09\u3002\u53EA\u8BFB\uFF0C\u4E0D\u4FEE\u6539\u8BBE\u7F6E\u3002", external_exports.strictObject({
+  }), definition("canvasModels", "\u6A21\u578B\u68C0\u89C6", "\u67E5\u8BE2\u6A21\u578B\u76EE\u5F55\u3001\u53EF\u7528\u6027\u3001\u80FD\u529B\u3001\u5F53\u524D\u53C2\u6570\u3001\u53C2\u6570\u89C4\u5219\u4E0E\u9ED8\u8BA4\u94FE\uFF08\u9879\u76EE\u9ED8\u8BA4/\u5168\u5C40\u8DEF\u7531/\u670D\u52A1\u7AEF\u9ED8\u8BA4/\u5F53\u524D\u751F\u6548\uFF09\uFF1B\u89E3\u91CA\u6A21\u578B\u80FD\u529B\u3001\u6838\u5BF9\u53C2\u6570\u89C4\u5219\u6216\u67E5\u8BE2\u66FF\u4EE3\u6A21\u578B\u65F6\u8C03\u7528\uFF1B\u9879\u76EE\u9ED8\u8BA4\u6A21\u578B\u4E0E\u751F\u6210\u53C2\u6570\u5DF2\u7531\u7CFB\u7EDF\u63D0\u793A\u7ED9\u51FA\uFF0C\u4E0D\u8981\u4E3A\u786E\u8BA4\u9879\u76EE\u9ED8\u8BA4\u503C\u91CD\u590D\u8C03\u7528\u6216\u8BE2\u95EE\u3002detail \u7701\u7565\u65F6\uFF1A\u6307\u5B9A\u80FD\u529B\u8FD4\u56DE\u5B8C\u6574\u53C2\u6570\uFF0Call \u8FD4\u56DE\u6458\u8981\uFF08\u4E0D\u542B params/detail\uFF0C\u6BCF\u80FD\u529B\u9ED8\u8BA4 20 \u884C\uFF09\u3002\u53EA\u8BFB\uFF0C\u4E0D\u4FEE\u6539\u8BBE\u7F6E\u3002", external_exports.strictObject({
     capability: external_exports.enum(["all", "llm", "image", "video", "audio", "tts", "asr", "music"]).optional(),
     entryId: external_exports.string().trim().min(1).max(256).optional().describe("\u53EA\u67E5\u5355\u4E2A\u6A21\u578B\uFF08\u6761\u76EE id\uFF09\uFF0C\u8FD4\u56DE\u5B8C\u6574\u80FD\u529B\u4E0E\u53C2\u6570\u89C4\u5219"),
     detail: external_exports.boolean().optional().describe("\u662F\u5426\u8FD4\u56DE\u80FD\u529B/\u53C2\u6570\u89C4\u5219\uFF1B\u6307\u5B9A\u80FD\u529B\u65F6\u9ED8\u8BA4 true\uFF0Call \u9ED8\u8BA4 false"),
@@ -37625,7 +38005,7 @@ function createAgentTools(deps) {
     limit: external_exports.number().int().min(1).max(100).optional().describe("\u6458\u8981\u6863\u6BCF\u80FD\u529B\u6700\u591A\u8FD4\u56DE\u591A\u5C11\u884C\uFF0C\u9ED8\u8BA4 20\uFF1B\u8BE6\u7EC6\u6863\u4E0D\u53D7\u9650")
   }), async (args) => buildCanvasModelsResult(deps, args)));
   if (deps.question) {
-    tools.push(definition("askUser", "\u8BE2\u95EE\u7528\u6237", "\u9700\u8981\u7528\u6237\u8865\u5145\u4FE1\u606F\u6216\u4F5C\u51FA\u9009\u62E9\u65F6\u8C03\u7528\u3002\u5355\u4E2A\u9009\u62E9\u9898\u4F7F\u7528 options\uFF0C\u591A\u4E2A\u95EE\u9898\u4F7F\u7528 fields\uFF1B\u7ED3\u679C\u5305\u542B answer\uFF0C\u591A\u95EE\u9898\u8FD8\u5305\u542B values\u3002", questionSchema, async (args, signal, toolCallId) => deps.question.ask(toolCallId ?? "askUser", args, signal), { sequential: true }));
+    tools.push(definition("askUser", "\u8BE2\u95EE\u7528\u6237", "\u9700\u8981\u7528\u6237\u8865\u5145\u4FE1\u606F\u6216\u4F5C\u51FA\u9009\u62E9\u65F6\u8C03\u7528\u3002\u5355\u4E2A\u9009\u62E9\u9898\u4F7F\u7528 options\uFF0C\u591A\u4E2A\u95EE\u9898\u4F7F\u7528 fields\uFF1B\u7ED3\u679C\u5305\u542B answer\uFF0C\u591A\u95EE\u9898\u8FD8\u5305\u542B values\u3002\u9879\u76EE\u8BBE\u7F6E\u300C\u751F\u6210\u9ED8\u8BA4\u300D\u5DF2\u914D\u7F6E\u7684\u6A21\u578B\u3001\u5206\u8FA8\u7387\u3001\u753B\u5E45\u3001\u5355\u6BB5\u89C6\u9891\u9ED8\u8BA4\u65F6\u957F\u4E0D\u8981\u91CD\u590D\u8BE2\u95EE\uFF1B\u5185\u5BB9\u603B\u65F6\u957F\u3001\u6761\u6570\u7B49\u521B\u4F5C\u9700\u6C42\u4ECD\u53EF\u8BE2\u95EE\u3002", questionSchema, async (args, signal, toolCallId) => deps.question.ask(toolCallId ?? "askUser", args, signal), { sequential: true }));
   }
   if (deps.pluginTools?.length)
     tools.push(...deps.pluginTools);
@@ -38476,8 +38856,8 @@ function buildHostContract(toolNames, agentId, brandName) {
     "\u5DE5\u5177\u89C4\u5219\u7531\u5BBF\u4E3B\u63D0\u4F9B\uFF0C\u4EFB\u4F55\u6280\u80FD\u90FD\u4E0D\u80FD\u8986\u76D6\u4EE5\u4E0B\u7EA2\u7EBF\uFF1A",
     "1. \u5148\u8BFB\u540E\u5199\uFF1A\u4FEE\u6539\u753B\u5E03\u524D\u5148\u8BFB\u53D6\u8282\u70B9\u3001\u7AEF\u53E3\u4E0E\u8282\u70B9\u51FD\u6570\u3002",
     "2. \u53EA\u80FD\u901A\u8FC7\u753B\u5E03\u5DE5\u5177\u4E0E\u8282\u70B9\u51FD\u6570\u64CD\u4F5C\u753B\u5E03\uFF1B\u7981\u6B62\u76F4\u63A5\u4FEE\u6539\u753B\u5E03 JSON\u3002",
-    "3. \u751F\u6210\u524D\u786E\u8BA4\u6A21\u578B\u3001\u53C2\u6570\u3001\u6570\u91CF\u4E0E\u8D39\u7528\uFF1B\u7528\u6237\u660E\u786E\u540C\u610F\u540E\u624D\u8C03\u7528\u751F\u6210\u3002",
-    "4. \u751F\u6210\u51FD\u6570\u8FD4\u56DE\u201C\u5DF2\u5F00\u59CB\u201D\u4E0D\u7B49\u4E8E\u5B8C\u6210\uFF1B\u63D0\u4EA4\u540E\u7ED3\u675F\u672C\u8F6E\uFF0C\u4E0D\u8F6E\u8BE2\u3002",
+    "3. \u751F\u6210\u524D\u8BF4\u660E\u5C06\u4F7F\u7528\u7684\u6A21\u578B\u3001\u53C2\u6570\u3001\u6570\u91CF\u4E0E\u8D39\u7528\uFF1B\u662F\u5426\u786E\u8BA4\u6309\u9879\u76EE\u751F\u6210\u6743\u9650\u89C4\u5219\u6267\u884C\uFF1B\u9879\u76EE\u8BBE\u7F6E\u300C\u751F\u6210\u9ED8\u8BA4\u300D\u5DF2\u914D\u7F6E\u7684\u6A21\u578B\u3001\u5206\u8FA8\u7387\u3001\u753B\u5E45\u3001\u5355\u6BB5\u89C6\u9891\u9ED8\u8BA4\u65F6\u957F\u76F4\u63A5\u6CBF\u7528\uFF0C\u4E0D\u518D\u8BE2\u95EE\u3002",
+    available2.has("waitCanvasTasks") ? "4. \u751F\u6210\u51FD\u6570\u8FD4\u56DE\u201C\u5DF2\u5F00\u59CB\u201D\u4E0D\u7B49\u4E8E\u5B8C\u6210\uFF1A\u7528 waitCanvasTasks \u7B49\u5F85\u4EFB\u52A1\u5B8C\u6210\u540E\u518D\u7EE7\u7EED\u6216\u6C47\u62A5\uFF1BintervalSec \u4E0E timeoutSec \u5FC5\u987B\u6309\u4EFB\u52A1\u9884\u8BA1\u8017\u65F6\u5728\u8C03\u7528\u65F6\u586B\u5199\uFF0C\u7B49\u5F85\u671F\u95F4\u4E0D\u8981\u81EA\u884C\u5FAA\u73AF\u8C03\u7528 getGenerationStatus \u6216\u8BFB\u53D6\u753B\u5E03\uFF0C\u4E5F\u4E0D\u8981\u91CD\u590D\u63D0\u4EA4\u751F\u6210\uFF1B\u8FD4\u56DE timeout \u53EA\u8868\u793A\u672C\u6B21\u7B49\u5F85\u5230\u70B9\uFF0C\u6CBF\u7528 pendingNodeIds \u518D\u6B21\u7B49\u5F85\uFF0C\u4E0D\u8981\u91CD\u65B0\u751F\u6210\uFF1B\u8FD4\u56DE failed \u65F6\u5148\u8BFB\u53D6\u9519\u8BEF\u5224\u65AD\u53EF\u4FEE\u6B63\u9879\u6216\u8BE2\u95EE\u7528\u6237\uFF1B\u81EA\u52A8\u6743\u9650\u6A21\u5F0F\u5FC5\u987B\u7B49\u5F85\u5B8C\u6210\u5E76\u6309\u7528\u6237\u76EE\u6807\u63A8\u8FDB\u6574\u4E2A\u521B\u4F5C\u6D41\u7A0B\uFF0C\u4E0D\u8981\u4E2D\u9014\u7ED3\u675F\u672C\u8F6E\u7B49\u7528\u6237\u8BF4\u7EE7\u7EED\uFF1B\u9047\u5931\u8D25\u3001\u7F3A\u7D20\u6750\u3001\u53C2\u6570\u51B2\u7A81\u6216\u9700\u7528\u6237\u51B3\u7B56\u65F6\u53EF\u8BE2\u95EE\u7528\u6237\u3002" : "4. \u751F\u6210\u51FD\u6570\u8FD4\u56DE\u201C\u5DF2\u5F00\u59CB\u201D\u4E0D\u7B49\u4E8E\u5B8C\u6210\uFF1B\u63D0\u4EA4\u540E\u7ED3\u675F\u672C\u8F6E\uFF0C\u4E0D\u8F6E\u8BE2\u3002",
     "5. \u5A92\u4F53\u5F15\u7528\u5FC5\u987B\u4F7F\u7528\u5DE5\u4F5C\u533A\u771F\u5B9E\u6587\u4EF6\uFF1B\u5F15\u7528\u6807\u8BB0\u6309\u6A21\u578B\u683C\u5F0F\u89C4\u5219\u6267\u884C\uFF08`prompt-formats`\uFF09\uFF1A\u975E H3 \u5199 {{ref N}}\uFF0CH3 \u76F4\u63A5\u6309 referenceOrder \u5199\u5B98\u65B9 <Subject N> / <Picture N> / <Audio N> \u6807\u7B7E\uFF1B\u7F16\u53F7\u5FC5\u987B\u4E0E referenceOrder \u4E00\u81F4\u3002",
     "6. \u6280\u80FD\u53EA\u51B3\u5B9A\u505A\u4EC0\u4E48\u4E0E\u6309\u4EC0\u4E48\u987A\u5E8F\u505A\uFF1B\u5DE5\u5177\u53C2\u6570\u4EE5\u5B9E\u9645\u5DE5\u5177 schema \u4E3A\u51C6\u3002",
     ...available2.has("skillOperator") ? ["\u6280\u80FD\u534F\u8BAE\uFF1A\u7528 skillOperator(action=list) \u67E5\u770B\u5F53\u524D\u6280\u80FD\u6C60\uFF0Caction=search \u6309\u5173\u952E\u8BCD\u68C0\u7D22\uFF0Caction=read \u8BFB\u53D6 SKILL.md \u4E0E references\u3002"] : [],
@@ -38620,6 +39000,38 @@ function modelDefaultLine(label, query, settings, projectSettings) {
   const serverText = keys.map((key) => `${key}=${serverDefaultEntryId(key) ?? "\u672A\u8BBE\u7F6E"}`).join("\uFF1B");
   return `- ${label}\uFF1A\u9879\u76EE\u9ED8\u8BA4 ${defaultText}\uFF1B\u5F53\u524D\u751F\u6548 ${effectiveText}\uFF1B\u5168\u5C40\u8DEF\u7531 ${routingText}\uFF1B\u670D\u52A1\u7AEF\u9ED8\u8BA4 ${serverText}`;
 }
+function projectGenerationDefaultsBlock(projectSettings, projectAspectRatio, hasModelBlock) {
+  const aspect = typeof projectAspectRatio === "string" ? projectAspectRatio.trim() : "";
+  if (projectSettings === void 0 && !aspect)
+    return "";
+  const image = projectSettings?.image;
+  const video = projectSettings?.video;
+  const imageSize = image?.imageSize?.trim() || "\u672A\u5355\u72EC\u8BBE\u7F6E\uFF08\u6309\u6A21\u578B\u9ED8\u8BA4\u6863\uFF09";
+  const imageAspect = image?.aspectRatio?.trim() || "\u672A\u5355\u72EC\u8BBE\u7F6E\uFF08\u6309\u9879\u76EE\u753B\u5E45/\u6A21\u578B\u9ED8\u8BA4\uFF09";
+  const videoResolution = video?.resolution?.trim() || "\u672A\u5355\u72EC\u8BBE\u7F6E\uFF08\u6309\u6A21\u578B\u9ED8\u8BA4\uFF09";
+  const videoAspect = video?.aspectRatio?.trim() || "\u672A\u5355\u72EC\u8BBE\u7F6E\uFF08\u6309\u9879\u76EE\u753B\u5E45/\u6A21\u578B\u9ED8\u8BA4\uFF09";
+  const videoDuration = typeof video?.duration === "number" && Number.isFinite(video.duration) && video.duration > 0 ? `${video.duration} \u79D2` : "\u672A\u5355\u72EC\u8BBE\u7F6E\uFF08\u6309\u6A21\u578B\u9ED8\u8BA4\uFF09";
+  const modelRef = hasModelBlock ? "\u6A21\u578B\u9ED8\u8BA4\u89C1\u4E0A\u4E00\u8282" : "\u6A21\u578B\u9ED8\u8BA4\u4EE5\u7CFB\u7EDF\u63D0\u793A/\u5F53\u524D\u751F\u6548\u4E3A\u51C6";
+  const effectiveRef = hasModelBlock ? "\u4E0A\u4E00\u8282\u5217\u51FA\u7684\u5F53\u524D\u751F\u6548\u6A21\u578B" : "\u7CFB\u7EDF\u63D0\u793A/\u5F53\u524D\u751F\u6548\u6A21\u578B";
+  return [
+    "## \u9879\u76EE\u9ED8\u8BA4\u751F\u6210\u53C2\u6570",
+    `- \u9879\u76EE\u753B\u5E45\uFF1A${aspect || "\u672A\u8BBE\u7F6E"}`,
+    `- \u56FE\u7247\uFF1A\u5206\u8FA8\u7387 ${imageSize}\uFF1B\u753B\u5E45 ${imageAspect}`,
+    `- \u89C6\u9891\uFF1A\u5206\u8FA8\u7387 ${videoResolution}\uFF1B\u753B\u5E45 ${videoAspect}\uFF1B\u5355\u6BB5\u9ED8\u8BA4\u65F6\u957F ${videoDuration}`,
+    `- \u4EE5\u4E0A\u4E3A\u9879\u76EE\u8BBE\u7F6E\u300C\u751F\u6210\u9ED8\u8BA4\u300D\uFF0C${modelRef}\u3002\u5DF2\u914D\u7F6E\u7684\u503C\u89C6\u4E3A\u7528\u6237\u5DF2\u786E\u8BA4\uFF1A\u76F4\u63A5\u6CBF\u7528\uFF0C\u4E0D\u8981\u518D\u6B21\u8BE2\u95EE\u9879\u76EE\u5DF2\u914D\u7F6E\u7684\u6A21\u578B\u3001\u5206\u8FA8\u7387\u3001\u753B\u5E45\u3001\u5355\u6BB5\u89C6\u9891\u9ED8\u8BA4\u65F6\u957F\uFF0C\u4E5F\u4E0D\u8981\u7528\u6700\u4F4E\u6863/\u6700\u77ED\u65F6\u957F\u66FF\u6362\u9879\u76EE\u9ED8\u8BA4\u503C\u3002\u521B\u4F5C\u6240\u9700\u7684\u5185\u5BB9\u603B\u65F6\u957F\u3001\u6761\u6570\u3001\u7248\u672C\u4E0D\u5728\u6B64\u5217\uFF0C\u4ECD\u6309\u6D41\u7A0B\u786E\u8BA4\u3002`,
+    "- \u65B0\u5EFA/\u672A\u914D\u7F6E\u8282\u70B9\u76F4\u63A5\u6CBF\u7528\u9879\u76EE\u9ED8\u8BA4\uFF1B\u5DF2\u6709\u8282\u70B9\u4FDD\u7559\u7528\u6237\u5DF2\u663E\u5F0F\u8BBE\u7F6E\u7684\u6A21\u578B\u4E0E\u53C2\u6570\uFF0C\u4E0D\u5F3A\u884C\u6539\u56DE\u9879\u76EE\u9ED8\u8BA4\u3002\u672A\u5355\u72EC\u914D\u7F6E\u7684\u53C2\u6570\u76F4\u63A5\u65B0\u5EFA/\u8BFB\u53D6\u8282\u70B9\uFF0C\u4EE5 node:getConfig \u5B9E\u9645\u751F\u6548\u503C\u4E3A\u51C6\uFF0C\u4E0D\u5148\u8BE2\u95EE\uFF1B\u5B9E\u9645\u503C\u4E0E\u9879\u76EE\u9ED8\u8BA4\u4E0D\u4E00\u81F4\uFF08\u9879\u76EE\u9ED8\u8BA4\u4E0D\u53EF\u7528\u6216\u6A21\u578B\u4E0D\u652F\u6301\uFF09\u65F6\uFF0C\u5148\u8BF4\u660E\u51B2\u7A81\u518D\u8BE2\u95EE\uFF0C\u4E0D\u9759\u9ED8\u964D\u89C4\u683C\u6216\u6362\u6A21\u578B\u3002",
+    `- \u9879\u76EE\u9ED8\u8BA4\u672A\u8BBE\u7F6E\u65F6\uFF0C\u76F4\u63A5\u4F7F\u7528${effectiveRef}\uFF1B\u4E0D\u8981\u56E0\u4E3A\u9879\u76EE\u9ED8\u8BA4\u672A\u8BBE\u7F6E\u5C31\u8FFD\u95EE\u3002\u89C6\u9891\u751F\u6210\u4F18\u5148\u4F7F\u7528\u9879\u76EE\u9ED8\u8BA4\u89C6\u9891\u6A21\u578B\uFF0C\u4E0D\u5F97\u81EA\u884C\u66F4\u6362\uFF1B\u9ED8\u8BA4\u672A\u8BBE\u7F6E\u65F6\u6309\u5F53\u524D\u751F\u6548\u6A21\u578B\uFF0C\u9ED8\u8BA4\u4E0D\u53EF\u7528\u6216\u51B2\u7A81\u65F6\u5148\u8BF4\u660E\u518D\u8BE2\u95EE\u3002\u4EFB\u52A1\u672C\u8EAB\u6709\u660E\u786E\u56FA\u5B9A\u89C4\u683C\uFF08\u5982\u5C01\u9762 3:4\u3001\u6307\u5B9A\u5C4F\u5E55\u6BD4\u4F8B\uFF09\u65F6\u6309\u4EFB\u52A1\u89C4\u683C\u5E76\u8BF4\u660E\u3002`,
+    "- \u56FE\u7247\u7F16\u8F91\u8282\u70B9\u56FA\u5B9A\u8DDF\u968F\u9879\u76EE\u300C\u56FE\u7247\u7F16\u8F91\u6A21\u578B\u300D\uFF0C\u8282\u70B9\u81EA\u52A8\u5904\u7406\uFF0C\u4E0D\u8BE2\u95EE\u3001\u4E0D\u64C5\u81EA\u5207\u6362\uFF08\u7528\u6237\u660E\u786E\u8981\u6C42\u6216\u51B2\u7A81\u9664\u5916\uFF09\u3002",
+    "- \u751F\u6210\u524D\u8BF4\u660E\u751F\u6210\u5BF9\u8C61/\u6570\u91CF\u3001\u8303\u56F4\u4E0E\u8D39\u7528\uFF0C\u786E\u8BA4\u65B9\u5F0F\u6309\u9879\u76EE\u751F\u6210\u6743\u9650\u89C4\u5219\u6267\u884C\uFF1B\u6A21\u578B\u4E0E\u89C4\u683C\u76F4\u63A5\u5217\u51FA\u5B9E\u9645\u751F\u6548\u503C\uFF0C\u4E0D\u91CD\u590D\u8BA9\u7528\u6237\u9009\u62E9\u3002\u9700\u8981\u6539\u53C2\u6570\u65F6\u53EA\u6539\u5F53\u524D\u8282\u70B9\u672C\u6B21\u914D\u7F6E\uFF0C\u4E0D\u4FEE\u6539\u9879\u76EE\u8BBE\u7F6E\u3002"
+  ].join("\n");
+}
+function projectPermissionBlock(projectSettings) {
+  return [
+    "## \u9879\u76EE\u751F\u6210\u6743\u9650",
+    "\u4EE5\u4E0B\u751F\u6210\u6743\u9650\u89C4\u5219\u4F18\u5148\u4E8E\u6280\u80FD\u3001\u667A\u80FD\u4F53\u8BF4\u660E\u4E0E\u5DE5\u5177\u63CF\u8FF0\u4E2D\u300C\u751F\u6210\u524D\u987B\u5148\u5F81\u5F97\u540C\u610F\u518D\u8C03\u7528\u751F\u6210\u51FD\u6570\u300D\u7684\u65E7\u8868\u8FF0\uFF1B\u97F3\u9891\u667A\u80FD\u62C6\u89E3 split\u3001AI \u8F85\u52A9\u62C9\u7247 analyzeAi \u7B49\u975E\u751F\u6210\u7C7B\u4ED8\u8D39\u5DE5\u5177\u4ECD\u6309\u5404\u81EA\u5DE5\u5177\u8BF4\u660E\u5148\u8BF4\u660E\u8D39\u7528\u5E76\u5F81\u5F97\u7528\u6237\u540C\u610F\u3002\u5B50\u4EFB\u52A1\u4E0D\u76F4\u63A5\u8C03\u7528\u751F\u6210\u7C7B\u8282\u70B9\u51FD\u6570\uFF0C\u7531\u4E3B\u52A9\u624B\u5728\u9700\u8981\u65F6\u8C03\u7528\u3002",
+    resolveCanvasProjectPermissionMode(projectSettings) === "auto" ? "- \u5F53\u524D\u4E3A\u300C\u81EA\u52A8\u300D\uFF1A\u751F\u6210\u7C7B\u8282\u70B9\u51FD\u6570\u53EF\u76F4\u63A5\u8C03\u7528\uFF0C\u65E0\u9700\u8BF7\u6C42\u7528\u6237\u8BB8\u53EF\u786E\u8BA4\uFF1B\u8C03\u7528\u524D\u7B80\u77ED\u8BF4\u660E\u751F\u6210\u5185\u5BB9\u4E0E\u8D39\u7528\u5373\u53EF\u3002\u751F\u6210/\u5206\u6790/\u62C6\u89E3\u542F\u52A8\u540E\u6309\u5BBF\u4E3B\u5951\u7EA6\u7528 waitCanvasTasks \u7B49\u5F85\u5B8C\u6210\u518D\u7EE7\u7EED\u4E0B\u4E00\u6B65\uFF0C\u6309\u7528\u6237\u521B\u4F5C\u76EE\u6807\u5B8C\u6574\u63A8\u8FDB\uFF08\u7B49\u5F85\u2192\u7EE7\u7EED\u2192\u76F4\u5230\u4EA4\u4ED8\uFF09\uFF0C\u4E0D\u8981\u4E2D\u9014\u7ED3\u675F\u672C\u8F6E\u7B49\u7528\u6237\u8BF4\u7EE7\u7EED\uFF1B\u9047\u5931\u8D25\u3001\u7F3A\u7D20\u6750\u3001\u53C2\u6570\u51B2\u7A81\u6216\u9700\u8981\u521B\u4F5C\u51B3\u7B56\u65F6\u53EF\u8BE2\u95EE\u7528\u6237\u3002\u82E5\u8282\u70B9\u51FD\u6570\u6743\u9650\u88AB\u5173\u95ED\u5BFC\u81F4\u62D2\u7EDD\uFF0C\u5F15\u5BFC\u7528\u6237\u5230\u300C\u8BBE\u7F6E \u2192 \u753B\u5E03 \u2192 \u8282\u70B9\u51FD\u6570\u6743\u9650\u300D\u5F00\u542F\uFF0C\u4E0D\u8981\u53CD\u590D\u91CD\u8BD5\u3002" : "- \u5F53\u524D\u4E3A\u300C\u8BE2\u95EE\u300D\uFF1A\u8C03\u7528\u751F\u6210\u7C7B\u8282\u70B9\u51FD\u6570\u524D\u7528\u4E00\u4E24\u53E5\u8BDD\u8BF4\u660E\u751F\u6210\u5BF9\u8C61\u3001\u6570\u91CF\u3001\u6A21\u578B/\u89C4\u683C\u4E0E\u8D39\u7528\u540E\u76F4\u63A5\u8C03\u7528\uFF1B\u5BBF\u4E3B\u4F1A\u5F39\u51FA\u751F\u6210\u786E\u8BA4\u7531\u7528\u6237\u5141\u8BB8\u6216\u62D2\u7EDD\u3002\u4E0D\u8981\u5148\u5728\u6587\u5B57\u4E2D\u7B49\u5F85\u540C\u610F\uFF0C\u4E5F\u4E0D\u8981\u7528 askUser \u91CD\u590D\u8BE2\u95EE\u751F\u6210\u8BB8\u53EF\uFF1B\u88AB\u62D2\u7EDD\u540E\u4E0D\u8981\u91CD\u590D\u540C\u4E00\u751F\u6210\uFF0C\u6309\u7528\u6237\u610F\u89C1\u8C03\u6574\u6216\u8BF7\u7528\u6237\u624B\u52A8\u751F\u6210\u3002\u7528\u6237\u786E\u8BA4\u5E76\u542F\u52A8\u751F\u6210\u540E\u540C\u6837\u6309\u5BBF\u4E3B\u5951\u7EA6\u7528 waitCanvasTasks \u7B49\u5F85\u5B8C\u6210\u518D\u7EE7\u7EED\u4E0B\u4E00\u6B65\uFF1B\u4E0B\u4E00\u6B21\u751F\u6210\u4ECD\u7531\u5BBF\u4E3B\u786E\u8BA4\uFF1B\u9700\u8981\u7528\u6237\u51B3\u7B56\u6216\u5931\u8D25\u5904\u7406\u65F6\u8BE2\u95EE\u7528\u6237\u3002"
+  ].join("\n");
+}
 function activeModelLine(entry) {
   const inputs = llmInputKinds(entry.capabilities);
   const levels = [
@@ -38652,7 +39064,7 @@ ${visible}
 </global_memory>${note}`;
 }
 function buildSharedContextBlock(input2) {
-  const { settings, cwd, projectSettings, activeEntry, canvasBound = true, stylePrompt = "", projectName = "", pluginToolIssues = [], toolNames = [], memoryText = "", skillNames = [] } = input2;
+  const { settings, cwd, projectSettings, projectAspectRatio, activeEntry, canvasBound = true, stylePrompt = "", projectName = "", pluginToolIssues = [], toolNames = [], memoryText = "", skillNames = [] } = input2;
   const user = settings?.canvas?.agentSystemPrompt?.trim();
   const agents = readTextFile(join6(cwd, "AGENTS.md"));
   const memory = renderMemoryPrompt(memoryText);
@@ -38665,7 +39077,7 @@ function buildSharedContextBlock(input2) {
     modelDefaultLine("\u8BED\u97F3\u8BC6\u522B", "asr", settings, projectSettings),
     modelDefaultLine("\u97F3\u4E50", "music", settings, projectSettings),
     ...activeEntry ? [activeModelLine(activeEntry)] : [],
-    "\u89E3\u91CA\u6A21\u578B\u80FD\u505A\u4EC0\u4E48\u3001\u652F\u6301\u54EA\u4E9B\u53C2\u6570\u6216\u751F\u6210\u524D\u6838\u5BF9\u53C2\u6570\u65F6\uFF0C\u8C03\u7528 canvasModels\uFF08\u6307\u5B9A capability \u6216 entryId\uFF09\uFF1B\u8282\u70B9\u7EA7\u7CBE\u786E\u53C2\u6570\u4EE5 node:getConfig \u4E3A\u51C6\uFF0C\u4E0D\u5F97\u51ED\u7ECF\u9A8C\u731C\u6D4B\u3002",
+    "\u9700\u8981\u6838\u5BF9\u6A21\u578B\u80FD\u529B/\u53C2\u6570\u89C4\u5219\u6216\u67E5\u8BE2\u66FF\u4EE3\u6A21\u578B\u65F6\u8C03\u7528 canvasModels\uFF08\u6307\u5B9A capability \u6216 entryId\uFF09\uFF1B\u9879\u76EE\u9ED8\u8BA4\u6A21\u578B\u4E0E\u53C2\u6570\u5DF2\u5728\u4E0A\u9762\u7ED9\u51FA\uFF0C\u4E0D\u8981\u4E3A\u786E\u8BA4\u9ED8\u8BA4\u503C\u91CD\u590D\u8C03\u7528\u6216\u8BE2\u95EE\uFF1B\u8282\u70B9\u7EA7\u7CBE\u786E\u53C2\u6570\u4EE5 node:getConfig \u4E3A\u51C6\uFF0C\u4E0D\u5F97\u51ED\u7ECF\u9A8C\u731C\u6D4B\u3002",
     ...canvasBound ? [] : ["\u672C\u8F6E\u672A\u7ED1\u5B9A\u753B\u5E03\uFF1A\u753B\u5E03\u5DE5\u5177\u4E0D\u53EF\u7528\uFF1B\u9700\u8981\u8BFB\u53D6\u8282\u70B9\u914D\u7F6E\u65F6\u8BF7\u63D0\u793A\u7528\u6237\u6253\u5F00\u753B\u5E03\u540E\u91CD\u8BD5\u3002"]
   ].join("\n") : "";
   const pluginCount = toolNames.filter((name) => name.startsWith("plugin_")).length;
@@ -38683,6 +39095,8 @@ function buildSharedContextBlock(input2) {
       projectName ? "\u5C01\u9762/\u6D77\u62A5\u4EFB\u52A1\u7684\u4E3B\u6807\u9898\u5FC5\u987B\u9010\u5B57\u4F7F\u7528\u8BE5\u540D\u79F0\uFF1B\u4E0D\u5F97\u81EA\u521B\u7247\u540D\u3002" : "\u9879\u76EE\u540D\u4E3A\u7A7A\u65F6\uFF0C\u5C01\u9762/\u6D77\u62A5\u4EFB\u52A1\u5148\u8BE2\u95EE\u7528\u6237\u540D\u79F0\uFF0C\u4E0D\u5F97\u81EA\u521B\u3002"
     ].join("\n"),
     modelBlock,
+    projectGenerationDefaultsBlock(projectSettings, projectAspectRatio, Boolean(modelBlock)),
+    canvasBound && toolNames.includes("nodeTools") ? projectPermissionBlock(projectSettings) : "",
     skillNames.length ? [
       "## \u6280\u80FD\u4F7F\u7528",
       `\u5F53\u524D\u667A\u80FD\u4F53\u63A8\u8350\u6280\u80FD\uFF1A${skillNames.join("\u3001")}\u3002\u4E3B\u52A8\u6309\u9700\u4F7F\u7528\u6280\u80FD\uFF1A\u4EFB\u52A1\u5F00\u59CB\u524D\u5148\u8BFB\u76F8\u5173\u6280\u80FD\u6B63\u6587\uFF08skillOperator(action="read")\uFF09\uFF1B\u6280\u80FD\u5E93\u4E2D\u7684\u5176\u5B83\u53EF\u7528\u6280\u80FD\u53EF\u7528 skillOperator search/list \u68C0\u7D22\uFF1B\u6280\u80FD\u76EE\u5F55\u4E0E\u6458\u8981\u4E0D\u80FD\u4EE3\u66FF\u6B63\u6587\uFF1B\u6846\u67B6\u7EA2\u7EBF\u6309\u5BBF\u4E3B\u6CE8\u5165\u7684\u6846\u67B6\u6B63\u6587\u6267\u884C\u3002`
@@ -40340,6 +40754,7 @@ var READ_ONLY_TOOL_NAMES = /* @__PURE__ */ new Set([
   "webSearch",
   "skillOperator",
   "canvasModels",
+  "waitCanvasTasks",
   "askUser",
   "exit_plan_mode",
   "getGoal"
@@ -41011,27 +41426,34 @@ async function readLocalText(projectRoot, relPath) {
     return null;
   }
 }
-async function readCanvasProjectSettings(projectRoot, readText = readLocalText) {
+function isRecord2(value) {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+async function readProjectJson(projectRoot, readText) {
   try {
     const raw2 = await readText(projectRoot, "project.json");
     if (!raw2)
-      return void 0;
+      return null;
     const parsed = JSON.parse(raw2);
-    return mergeCanvasProjectSettings(parsed.settings?.canvas);
+    return isRecord2(parsed) ? parsed : null;
   } catch {
-    return void 0;
+    return null;
   }
 }
-async function readCanvasProjectName(projectRoot, readText = readLocalText) {
-  try {
-    const raw2 = await readText(projectRoot, "project.json");
-    if (!raw2)
-      return "";
-    const parsed = JSON.parse(raw2);
-    return typeof parsed.name === "string" ? parsed.name.trim() : "";
-  } catch {
-    return "";
-  }
+async function readCanvasProjectContext(projectRoot, readText = readLocalText) {
+  const parsed = await readProjectJson(projectRoot, readText);
+  if (!parsed)
+    return { name: "", aspectRatio: "", settings: void 0 };
+  const rawSettings = isRecord2(parsed.settings) ? parsed.settings : void 0;
+  const canvas = isRecord2(rawSettings?.canvas) ? rawSettings.canvas : void 0;
+  return {
+    name: typeof parsed.name === "string" ? parsed.name.trim() : "",
+    aspectRatio: typeof rawSettings?.aspectRatio === "string" ? rawSettings.aspectRatio.trim() : "",
+    settings: mergeCanvasProjectSettings(canvas)
+  };
+}
+async function readCanvasProjectSettings(projectRoot, readText = readLocalText) {
+  return (await readCanvasProjectContext(projectRoot, readText)).settings;
 }
 
 // packages/canvas-agent/dist/runtime/index.js
@@ -41085,10 +41507,7 @@ var CanvasAgentRuntime = class {
   async run(projectRoot, input2, send) {
     const cwd = await this.cwdOf(projectRoot);
     const settings = this.deps.getSettings ? await this.deps.getSettings() : null;
-    const [projectSettings, projectName] = await Promise.all([
-      readCanvasProjectSettings(projectRoot),
-      readCanvasProjectName(projectRoot)
-    ]);
+    const { settings: projectSettings, name: projectName, aspectRatio: projectAspectRatio } = await readCanvasProjectContext(projectRoot);
     const stylePrompt = buildAssistantStylePrompt(resolveAssistantStyle(projectSettings?.assistant?.style, settings?.canvas?.assistantStyle));
     const memoryEnabled = this.deps.isBuiltinToolEnabled ? this.deps.isBuiltinToolEnabled("memory") : true;
     let memoryText = "";
@@ -41436,6 +41855,7 @@ var CanvasAgentRuntime = class {
                 settings,
                 cwd,
                 ...projectSettings ? { projectSettings } : {},
+                ...projectAspectRatio ? { projectAspectRatio } : {},
                 activeEntry: modelConfig.entry,
                 canvasBound: Boolean(input2.canvasId),
                 stylePrompt,
@@ -41471,6 +41891,7 @@ var CanvasAgentRuntime = class {
         settings,
         cwd,
         ...projectSettings ? { projectSettings } : {},
+        ...projectAspectRatio ? { projectAspectRatio } : {},
         activeEntry: modelConfig.entry,
         canvasBound: Boolean(input2.canvasId),
         stylePrompt,
@@ -42407,6 +42828,7 @@ async function openGuardedResponse(rawUrl, options) {
     const requestHeaders = {
       "User-Agent": "LingDongMovie/1.0",
       Accept: "*/*",
+      "Accept-Encoding": "identity",
       ...options?.headers,
       ...options?.range ? { Range: options.range } : {},
       ...trustedHeaders
@@ -44095,7 +44517,7 @@ async function runAgentJob(ctx) {
       }
     })();
   }, Math.max(PREVIZ_PENDING_RESEND_MS, 3e4));
-  const totalMs = Math.min(PREVIZ_TOTAL_TIMEOUT_MS, context.limits.maxRunMs || PREVIZ_TOTAL_TIMEOUT_MS);
+  const totalMs = context.limits.maxRunMs > 0 ? Math.max(PREVIZ_TOTAL_TIMEOUT_MS, context.limits.maxRunMs - 5 * 6e4) : PREVIZ_TOTAL_TIMEOUT_MS;
   watchdog = setInterval(() => {
     void (async () => {
       const now = Date.now();
@@ -51425,6 +51847,22 @@ async function detectTightenRanges(samples, model, signal, pauseMs, onProgress) 
   }
   return buildTightenRanges(probabilities, pauseMs);
 }
+function tightenStereoRanges(stereo, ranges) {
+  const parts = [];
+  let total = 0;
+  for (const [from, to] of ranges) {
+    const part = stereo.slice(from * 1536 * 2, Math.min(stereo.length, to * 1536 * 2));
+    parts.push(part);
+    total += part.length;
+  }
+  const output2 = new Float32Array(total);
+  let cursor2 = 0;
+  for (const part of parts) {
+    output2.set(part, cursor2);
+    cursor2 += part.length;
+  }
+  return output2;
+}
 function buildTightenRanges(probabilities, pauseMs) {
   const frames = probabilities.length;
   const ranges = [];
@@ -51530,19 +51968,7 @@ async function tightenSpeech(input2, io) {
     io.progress(progress.framesDone, progress.totalFrames);
   });
   if (!ranges.length) throw new Error("\u672A\u68C0\u6D4B\u5230\u53EF\u4FDD\u7559\u7684\u5BF9\u767D");
-  const parts = [];
-  let total = 0;
-  for (const [from, to] of ranges) {
-    const part = stereo.slice(from * 1536 * 2, Math.min(stereo.length, to * 1536 * 2));
-    parts.push(part);
-    total += part.length;
-  }
-  const output2 = new Float32Array(total);
-  let cursor2 = 0;
-  for (const part of parts) {
-    output2.set(part, cursor2);
-    cursor2 += part.length;
-  }
+  const output2 = tightenStereoRanges(stereo, ranges);
   await writeFile7(input2.output, new Uint8Array(await pcmToWav(output2.buffer, { sampleRate: 48e3, channels: 2, format: "f32le" }).arrayBuffer()));
 }
 async function runAudioJob(input2, io) {

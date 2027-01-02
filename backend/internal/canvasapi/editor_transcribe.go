@@ -14,6 +14,7 @@ import (
 	"net/textproto"
 	"path"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -34,6 +35,167 @@ import (
 type canvasEditorTranscribeInput struct {
 	Path      string `json:"path"`
 	RequestID string `json:"requestId"`
+}
+
+// editorAsrTarget 是解析后的默认 ASR 模型执行参数（Web 项目路由与桌面用户级路由共用）。
+type editorAsrTarget struct {
+	upstreamModel          string
+	responseFormat         string
+	speakerDiarization     bool
+	timestampGranularities []string
+	maxFileBytes           int64
+}
+
+// editorTranscriptionScope 标识调用归属：项目级（projectID 非空）或桌面用户级（projectID 为空）。
+type editorTranscriptionScope struct {
+	actorID   uint64
+	payerID   uint64
+	projectID string
+	lockKey   string
+}
+
+// resolveEditorAsrTarget 解析服务端默认 ASR 槽与模型规则；Web 项目路由与桌面用户级路由唯一模型解析入口。
+func resolveEditorAsrTarget(c *gin.Context, actorID uint64) (*editorAsrTarget, bool) {
+	entryID := pricingDefaultForSlot("asr")
+	if entryID == "" {
+		response.FailDef(c, errs.CanvasAsrModelMissing)
+		return nil, false
+	}
+	resolved, ok := resolveCloudEntryID(c.Request.Context(), actorID, entryID)
+	if !ok || resolved == nil || !resolved.Entry.Enabled || resolved.Entry.Capability != "asr" {
+		response.FailDef(c, errs.CanvasAsrModelMissing)
+		return nil, false
+	}
+	rules := relay.LoadModelRules(resolved.Entry.ModelID)
+	if rules.ASR == nil {
+		response.FailDef(c, errs.CanvasAsrModelUnsupported)
+		return nil, false
+	}
+	responseFormat := pickASRResponseFormat(rules.ASR.ResponseFormats)
+	if responseFormat == "" {
+		response.FailDef(c, errs.CanvasAsrModelUnsupported)
+		return nil, false
+	}
+	maxFile := rules.ASR.MaxFileBytes
+	capBytes := middleware.UploadBodyCap() - (64 << 10)
+	if capBytes <= 0 {
+		capBytes = middleware.UploadBodyCap()
+	}
+	if maxFile <= 0 || maxFile > capBytes {
+		maxFile = capBytes
+	}
+	return &editorAsrTarget{
+		upstreamModel:          upstreamModelOf(resolved.Entry),
+		responseFormat:         responseFormat,
+		speakerDiarization:     rules.ASR.SpeakerDiarization,
+		timestampGranularities: enabledASROptionValues(rules.ASR.TimestampGranularities, "segment"),
+		maxFileBytes:           maxFile,
+	}, true
+}
+
+// runEditorTranscription 执行默认 ASR 转写：配额锁/幂等/会话密钥/relay 冻结结算/SRT 转换（双端唯一执行核心）。
+func runEditorTranscription(
+	c *gin.Context,
+	scope editorTranscriptionScope,
+	target *editorAsrTarget,
+	requestID string,
+	rel string,
+	data []byte,
+	preRelay func() bool,
+) {
+	requestID = strings.TrimSpace(requestID)
+	if !chatRequestIDRE.MatchString(requestID) {
+		requestID = ulid.New()
+	}
+	operationID := "asr:" + requestID
+	body, contentType, err := buildASRMultipart(rel, data, asrMultipartOptions{
+		Model:                  target.upstreamModel,
+		ResponseFormat:         target.responseFormat,
+		SpeakerDiarization:     target.speakerDiarization,
+		TimestampGranularities: target.timestampGranularities,
+	})
+	if err != nil {
+		response.FailDef(c, errs.Internal)
+		return
+	}
+
+	// 配额准入锁：覆盖幂等检查 → 配额校验 → relay 冻结建 pending usage；
+	// 冻结完成后由 relay.WithAfterFreeze 立即释放，不覆盖上游识别耗时。
+	quotaRelease, lockErr := acquireChatQuotaLock(c.Request.Context(), scope.lockKey)
+	if lockErr != nil {
+		response.FailDef(c, errs.Internal)
+		return
+	}
+	defer quotaRelease()
+	exists, existsErr := chatOperationActive(c.Request.Context(), scope.projectID, scope.actorID, operationID)
+	if existsErr != nil {
+		response.FailDef(c, errs.Internal)
+		return
+	}
+	if exists {
+		response.FailDef(c, errs.IdempotentReplay.WithMessage("相同 requestId 的请求已受理，本次未重复调用模型"))
+		return
+	}
+	if preRelay != nil && !preRelay() {
+		return
+	}
+
+	baseCtx, cancel := context.WithCancel(c.Request.Context())
+	defer cancel()
+	ctx := relay.WithAfterFreeze(baseCtx, quotaRelease)
+	key, err := sessionkey.Ensure(ctx, scope.payerID)
+	if err != nil {
+		response.FailDefMsg(c, errs.ServiceUnavailable, "会话密钥暂不可用，请稍后重试")
+		return
+	}
+	var user model.User
+	if err := db.DB.WithContext(ctx).First(&user, scope.payerID).Error; err != nil {
+		response.FailDefMsg(c, errs.ServiceUnavailable, "账号信息读取失败，请稍后重试")
+		return
+	}
+
+	req := c.Request.Clone(ctx)
+	req.Body = io.NopCloser(bytes.NewReader(body))
+	req.ContentLength = int64(len(body))
+	req.GetBody = func() (io.ReadCloser, error) {
+		return io.NopCloser(bytes.NewReader(body)), nil
+	}
+	req.Header.Set("Content-Type", contentType)
+	req.Header.Set("X-Request-Id", requestID)
+	req.Header.Set("Idempotency-Key", fmt.Sprintf("canvas_asr:%s:%d:%s", scope.projectID, scope.actorID, requestID))
+
+	capture := &bodyCapture{header: http.Header{}}
+	inner, _ := gin.CreateTestContext(capture)
+	inner.Request = req
+	inner.Set("api_key_record", key)
+	inner.Set("user_record", &user)
+	inner.Set("user_id", scope.payerID)
+	inner.Set("key_id", key.ID)
+	inner.Set("project_id", scope.projectID)
+	inner.Set("actor_user_id", scope.actorID)
+	inner.Set("canvas_operation_id", operationID)
+	// jsonBody 已耗尽原请求体；显式交给 relay 预置 body，避免再次读取空 Body。
+	relay.SetPreloadedBody(inner, body)
+	relay.AudioTranscriptions(inner)
+
+	if ctx.Err() != nil {
+		response.FailDefMsg(c, errs.InvalidParam, "请求已取消")
+		return
+	}
+	if capture.status == http.StatusConflict {
+		response.FailDef(c, errs.IdempotentReplay.WithMessage("相同 requestId 的请求已受理，本次未重复调用模型"))
+		return
+	}
+	if capture.status == 0 || capture.status >= http.StatusBadRequest {
+		failASRRelay(c, capture.status, capture.body())
+		return
+	}
+	srt, err := asrResponseToSRT(target.responseFormat, capture.body())
+	if err != nil {
+		response.FailDefMsg(c, errs.UserAIProviderError, err.Error())
+		return
+	}
+	response.OK(c, gin.H{"srt": srt})
 }
 
 // editorTranscriptions POST /api/canvas/projects/:pid/editor/transcriptions
@@ -59,41 +221,11 @@ func editorTranscriptions(c *gin.Context) {
 		response.FailDefMsg(c, errs.InvalidParam, "音频文件路径无效")
 		return
 	}
-	requestID := strings.TrimSpace(input.RequestID)
-	if !chatRequestIDRE.MatchString(requestID) {
-		requestID = ulid.New()
-	}
-	operationID := "asr:" + requestID
-
-	entryID := pricingDefaultForSlot("asr")
-	if entryID == "" {
-		response.FailDef(c, errs.CanvasAsrModelMissing)
+	target, ok := resolveEditorAsrTarget(c, actorID)
+	if !ok {
 		return
 	}
-	resolved, ok := resolveCloudEntryID(c.Request.Context(), actorID, entryID)
-	if !ok || resolved == nil || !resolved.Entry.Enabled || resolved.Entry.Capability != "asr" {
-		response.FailDef(c, errs.CanvasAsrModelMissing)
-		return
-	}
-	rules := relay.LoadModelRules(resolved.Entry.ModelID)
-	if rules.ASR == nil {
-		response.FailDef(c, errs.CanvasAsrModelUnsupported)
-		return
-	}
-	responseFormat := pickASRResponseFormat(rules.ASR.ResponseFormats)
-	if responseFormat == "" {
-		response.FailDef(c, errs.CanvasAsrModelUnsupported)
-		return
-	}
-	maxFile := rules.ASR.MaxFileBytes
-	capBytes := middleware.UploadBodyCap() - (64 << 10)
-	if capBytes <= 0 {
-		capBytes = middleware.UploadBodyCap()
-	}
-	if maxFile <= 0 || maxFile > capBytes {
-		maxFile = capBytes
-	}
-	data, err := readWorkspaceBytesStrict(projectID, rel, maxFile)
+	data, err := readWorkspaceBytesStrict(projectID, rel, target.maxFileBytes)
 	if err != nil {
 		switch {
 		case errors.Is(err, gorm.ErrRecordNotFound):
@@ -111,94 +243,91 @@ func editorTranscriptions(c *gin.Context) {
 		response.FailDefMsg(c, errs.InvalidParam, "音频文件为空或不存在")
 		return
 	}
-	body, contentType, err := buildASRMultipart(rel, data, asrMultipartOptions{
-		Model:                  upstreamModelOf(resolved.Entry),
-		ResponseFormat:         responseFormat,
-		SpeakerDiarization:     rules.ASR.SpeakerDiarization,
-		TimestampGranularities: enabledASROptionValues(rules.ASR.TimestampGranularities, "segment"),
-	})
+	runEditorTranscription(
+		c,
+		editorTranscriptionScope{actorID: actorID, payerID: payerID, projectID: projectID, lockKey: projectID},
+		target,
+		input.RequestID,
+		rel,
+		data,
+		func() bool { return checkGenerationQuota(c, acc, decision, 1, 0) },
+	)
+}
+
+// editorTranscriptionsUser POST /api/canvas-desktop/editor/transcriptions
+// 桌面本地项目语音转字幕：用户级 multipart 上传，与 Web 项目路由共用默认 ASR 解析/转写/计费核心。
+func editorTranscriptionsUser(c *gin.Context) {
+	actorID := c.GetUint64("user_id")
+	payerID := actorID
+	if !strings.HasPrefix(strings.ToLower(c.GetHeader("Content-Type")), "multipart/form-data") {
+		response.FailDefMsg(c, errs.InvalidParam, "请上传音频文件")
+		return
+	}
+	target, ok := resolveEditorAsrTarget(c, actorID)
+	if !ok {
+		return
+	}
+	if c.Request.ContentLength > middleware.UploadBodyCap() {
+		response.FailDef(c, errs.AudioTooLarge)
+		return
+	}
+	if err := c.Request.ParseMultipartForm(32 << 20); err != nil {
+		var mbe *http.MaxBytesError
+		if errors.As(err, &mbe) {
+			response.FailDef(c, errs.AudioTooLarge)
+			return
+		}
+		response.FailDefMsg(c, errs.InvalidParam, "上传表单解析失败")
+		return
+	}
+	if c.Request.MultipartForm != nil {
+		defer c.Request.MultipartForm.RemoveAll()
+	}
+	file, header, err := c.Request.FormFile("file")
 	if err != nil {
-		response.FailDef(c, errs.Internal)
+		file, header, err = c.Request.FormFile("audio")
+	}
+	if err != nil || header == nil {
+		response.FailDefMsg(c, errs.InvalidParam, "缺少音频文件")
 		return
 	}
-
-	// 配额准入锁：覆盖幂等检查 → 配额校验 → relay 冻结建 pending usage；
-	// 冻结完成后由 relay.WithAfterFreeze 立即释放，不覆盖上游识别耗时。
-	quotaRelease, lockErr := acquireChatQuotaLock(c.Request.Context(), projectID)
-	if lockErr != nil {
-		response.FailDef(c, errs.Internal)
+	defer file.Close()
+	if header.Size > target.maxFileBytes {
+		response.FailDef(c, errs.AudioTooLarge)
 		return
 	}
-	defer quotaRelease()
-	exists, existsErr := chatOperationActive(c.Request.Context(), projectID, actorID, operationID)
-	if existsErr != nil {
-		response.FailDef(c, errs.Internal)
-		return
-	}
-	if exists {
-		response.FailDef(c, errs.IdempotentReplay.WithMessage("相同 requestId 的请求已受理，本次未重复调用模型"))
-		return
-	}
-	if !checkGenerationQuota(c, acc, decision, 1, 0) {
-		return
-	}
-
-	baseCtx, cancel := context.WithCancel(c.Request.Context())
-	defer cancel()
-	ctx := relay.WithAfterFreeze(baseCtx, quotaRelease)
-	key, err := sessionkey.Ensure(ctx, payerID)
+	data, err := io.ReadAll(io.LimitReader(file, target.maxFileBytes+1))
 	if err != nil {
-		response.FailDefMsg(c, errs.ServiceUnavailable, "会话密钥暂不可用，请稍后重试")
+		var mbe *http.MaxBytesError
+		if errors.As(err, &mbe) {
+			response.FailDef(c, errs.AudioTooLarge)
+			return
+		}
+		response.FailDefMsg(c, errs.InvalidParam, "读取音频文件失败")
 		return
 	}
-	var user model.User
-	if err := db.DB.WithContext(ctx).First(&user, payerID).Error; err != nil {
-		response.FailDefMsg(c, errs.ServiceUnavailable, "账号信息读取失败，请稍后重试")
+	if len(data) == 0 {
+		response.FailDefMsg(c, errs.InvalidParam, "音频文件为空")
 		return
 	}
-
-	req := c.Request.Clone(ctx)
-	req.Body = io.NopCloser(bytes.NewReader(body))
-	req.ContentLength = int64(len(body))
-	req.GetBody = func() (io.ReadCloser, error) {
-		return io.NopCloser(bytes.NewReader(body)), nil
-	}
-	req.Header.Set("Content-Type", contentType)
-	req.Header.Set("X-Request-Id", requestID)
-	req.Header.Set("Idempotency-Key", fmt.Sprintf("canvas_asr:%s:%d:%s", projectID, actorID, requestID))
-
-	capture := &bodyCapture{header: http.Header{}}
-	inner, _ := gin.CreateTestContext(capture)
-	inner.Request = req
-	inner.Set("api_key_record", key)
-	inner.Set("user_record", &user)
-	inner.Set("user_id", payerID)
-	inner.Set("key_id", key.ID)
-	inner.Set("project_id", projectID)
-	inner.Set("actor_user_id", actorID)
-	inner.Set("canvas_operation_id", operationID)
-	// jsonBody 已耗尽原请求体；显式交给 relay 预置 body，避免再次读取空 Body。
-	relay.SetPreloadedBody(inner, body)
-	relay.AudioTranscriptions(inner)
-
-	if ctx.Err() != nil {
-		response.FailDefMsg(c, errs.InvalidParam, "请求已取消")
+	if int64(len(data)) > target.maxFileBytes {
+		response.FailDef(c, errs.AudioTooLarge)
 		return
 	}
-	if capture.status == http.StatusConflict {
-		response.FailDef(c, errs.IdempotentReplay.WithMessage("相同 requestId 的请求已受理，本次未重复调用模型"))
-		return
+	filename := path.Base(strings.TrimSpace(header.Filename))
+	if filename == "" || filename == "." || filename == "/" {
+		filename = "audio.wav"
 	}
-	if capture.status == 0 || capture.status >= http.StatusBadRequest {
-		failASRRelay(c, capture.status, capture.body())
-		return
-	}
-	srt, err := asrResponseToSRT(responseFormat, capture.body())
-	if err != nil {
-		response.FailDefMsg(c, errs.UserAIProviderError, err.Error())
-		return
-	}
-	response.OK(c, gin.H{"srt": srt})
+	requestID := firstFormValue(c, "requestId", "requestID")
+	runEditorTranscription(
+		c,
+		editorTranscriptionScope{actorID: actorID, payerID: payerID, projectID: "", lockKey: "user:" + strconv.FormatUint(actorID, 10)},
+		target,
+		requestID,
+		filename,
+		data,
+		nil,
+	)
 }
 
 func pickASRResponseFormat(options []modelcap.Option) string {

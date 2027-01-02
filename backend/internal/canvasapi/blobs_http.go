@@ -22,6 +22,7 @@ import (
 	"lingdong-api/internal/pkg/safecontent"
 	"lingdong-api/internal/service/storage"
 	"lingdong-api/internal/service/storageusage"
+	"lingdong-api/internal/service/upload"
 )
 
 func blobService() *blobs.Service { return blobs.NewService(db.DB) }
@@ -166,6 +167,17 @@ func getProjectBlobByPath(c *gin.Context) {
 		return
 	}
 	item := items[0]
+	rawVariant := c.Query("variant")
+	variant, variantPresent, variantValid := upload.ParsePreviewVariant(rawVariant)
+	if !variantValid {
+		response.FailDef(c, errs.InvalidParam)
+		return
+	}
+	if variantPresent && c.Query("download") != "1" && item.BlobID != "" && item.Size <= 32<<20 &&
+		strings.HasPrefix(strings.ToLower(item.Mime), "image/") && !strings.Contains(strings.ToLower(item.Mime), "svg") {
+		servePathContentVariant(c, item.BlobID, item.Mime, item.Size, item.Version, variant)
+		return
+	}
 	// ETag = 内容摘要 + 路径版本：内容不可变（可按 sha 命中缓存），同路径覆盖后版本递增立即失效。
 	etag := `"` + item.BlobID + `:` + strconv.FormatInt(item.Version, 10) + `"`
 	setContentHeaders := func(safeType string, inline bool) {
@@ -260,6 +272,54 @@ func getProjectBlobByPath(c *gin.Context) {
 		return
 	}
 	_, _ = io.Copy(c.Writer, rc)
+}
+
+// servePathContentVariant 按路径内容的预览变体：缓存保持 private/must-revalidate + 版本 ETag；
+// 304 在打开对象前判定；源过大/解码失败/不放大时 passthrough 原字节但仍带协商头。
+func servePathContentVariant(c *gin.Context, blobID, sourceMIME string, size, version int64, variant string) {
+	etag := upload.PreviewETag(blobID+":"+strconv.FormatInt(version, 10), variant)
+	if match := c.GetHeader("If-None-Match"); httpx.ETagMatch(match, etag) {
+		upload.WritePreviewHeaders(c.Writer.Header(), variant)
+		c.Header("X-Content-Type-Options", "nosniff")
+		c.Header("ETag", etag)
+		c.Header("Cache-Control", "private, max-age=0, must-revalidate")
+		c.Status(http.StatusNotModified)
+		return
+	}
+	_, rc, _, openErr := blobService().Open(c.Request.Context(), blobID)
+	if openErr != nil {
+		failErr(c, openErr)
+		return
+	}
+	defer rc.Close()
+	raw, readErr := io.ReadAll(io.LimitReader(rc, 32<<20))
+	if readErr != nil {
+		response.FailDef(c, errs.Internal)
+		return
+	}
+	out, outMIME, passthrough, _ := upload.RenderPreviewVariant(raw, sourceMIME, variant)
+	upload.WritePreviewHeaders(c.Writer.Header(), variant)
+	c.Header("X-Content-Type-Options", "nosniff")
+	c.Header("ETag", etag)
+	c.Header("Cache-Control", "private, max-age=0, must-revalidate")
+	c.Header("Content-Disposition", "inline")
+	if passthrough || len(out) == 0 {
+		c.Header("Content-Type", sourceMIME)
+		c.Header("Accept-Ranges", "bytes")
+		c.Header("Content-Length", strconv.Itoa(len(raw)))
+		c.Status(http.StatusOK)
+		if c.Request.Method != http.MethodHead {
+			_, _ = c.Writer.Write(raw)
+		}
+		return
+	}
+	c.Header("Content-Type", outMIME)
+	c.Header("Content-Length", strconv.Itoa(len(out)))
+	c.Status(http.StatusOK)
+	if c.Request.Method != http.MethodHead {
+		_, _ = c.Writer.Write(out)
+	}
+	_ = size
 }
 
 type putPathReq struct {

@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"strings"
 	"time"
 
@@ -18,7 +17,6 @@ import (
 	"gorm.io/gorm/clause"
 
 	dm "lingdong-api/apps/default/model"
-	"lingdong-api/internal/pkg/errs"
 	"lingdong-api/internal/pkg/logger"
 	"lingdong-api/internal/pkg/ulid"
 	"lingdong-api/internal/pkg/uploadcfg"
@@ -233,78 +231,6 @@ func PutUploadChunk(ctx context.Context, gdb *gorm.DB, appID, uid uint64, workID
 		return nil, err
 	}
 	return &WorkUploadChunkView{Index: index, SizeBytes: int64(len(raw)), SHA256: sha}, nil
-}
-
-// CompleteUploadSession 合并分片、校验整包 sha256 后复用 PutAsset 落最终资产并清理会话。
-func CompleteUploadSession(ctx context.Context, gdb *gorm.DB, appID, uid uint64, workID, kind, sessionID string) (*AssetResult, error) {
-	session, err := loadUploadSession(ctx, gdb, appID, uid, workID, kind, sessionID)
-	if err != nil {
-		return nil, err
-	}
-	totalChunks := uploadChunkCount(session.SizeBytes, session.ChunkSize)
-	var chunks []dm.WorkUploadChunk
-	if err := gdb.WithContext(ctx).Where("session_id = ?", session.ID).Order("chunk_index ASC").Find(&chunks).Error; err != nil {
-		return nil, err
-	}
-	if len(chunks) != totalChunks {
-		return nil, workInvalid("分片尚未上传完成")
-	}
-	for i, chunk := range chunks {
-		if chunk.Index != i || chunk.SizeBytes != uploadChunkBytes(session.SizeBytes, session.ChunkSize, i) {
-			return nil, workInvalid("分片不完整，请重新上传")
-		}
-	}
-	tmp, err := os.CreateTemp("", "ld-work-upload-*.bin")
-	if err != nil {
-		return nil, errs.Internal
-	}
-	tmpName := tmp.Name()
-	defer func() {
-		_ = tmp.Close()
-		_ = os.Remove(tmpName)
-	}()
-	hasher := sha256.New()
-	for _, chunk := range chunks {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		ref := storage.Ref{Backend: chunk.StorageBackend, Bucket: chunk.StorageBucket, Key: chunkObjectKey(session.ID, chunk.Index)}
-		rc, size, err := storage.OpenRef(ctx, ref)
-		if err != nil {
-			return nil, err
-		}
-		written, copyErr := io.Copy(io.MultiWriter(tmp, hasher), io.LimitReader(rc, chunk.SizeBytes+1))
-		_ = rc.Close()
-		if copyErr != nil {
-			return nil, copyErr
-		}
-		if written != chunk.SizeBytes || (size > 0 && size != chunk.SizeBytes) {
-			return nil, workInvalid("分片内容与记录不一致，请重新上传")
-		}
-	}
-	if err := tmp.Close(); err != nil {
-		return nil, err
-	}
-	actual := hex.EncodeToString(hasher.Sum(nil))
-	if actual != strings.ToLower(session.SHA256) {
-		cleanupWorkUploadSession(ctx, gdb, session.ID)
-		return nil, workInvalid("完整文件摘要校验失败，请重新上传")
-	}
-	f, err := os.Open(tmpName)
-	if err != nil {
-		return nil, errs.Internal
-	}
-	result, putErr := PutAsset(ctx, gdb, appID, uid, workID, session.Kind, session.Ext, f, session.SizeBytes, session.Filename, "")
-	_ = f.Close()
-	if putErr != nil {
-		return nil, putErr
-	}
-	if !strings.EqualFold(result.SHA256, session.SHA256) {
-		cleanupWorkUploadSession(ctx, gdb, session.ID)
-		return nil, workInvalid("完整性校验失败，请重新上传")
-	}
-	cleanupWorkUploadSession(ctx, gdb, session.ID)
-	return result, nil
 }
 
 // cleanupWorkUploadSession 删除会话、分片行与分片对象（对象删除失败仅留日志）。

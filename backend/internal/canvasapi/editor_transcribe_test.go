@@ -188,3 +188,18 @@ func TestBodyCapture(t *testing.T) {
 		t.Fatalf("bodyCapture 记录不符: status=%d body=%s", capture.status, capture.body())
 	}
 }
+func TestEditorTranscriptionsUserRequiresMultipart(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	rec := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(rec)
+	ctx.Request = httptest.NewRequest(http.MethodPost, "/api/canvas-desktop/editor/transcriptions", strings.NewReader("{}"))
+	ctx.Request.Header.Set("Content-Type", "application/json")
+	ctx.Set("user_id", uint64(7))
+	editorTranscriptionsUser(ctx)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("非 multipart 请求应返回 400，实际 %d %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "请上传音频文件") {
+		t.Fatalf("错误文案不符: %s", rec.Body.String())
+	}
+}

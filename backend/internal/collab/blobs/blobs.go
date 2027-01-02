@@ -225,6 +225,12 @@ func joinQuotaErr(err error) error {
 // （`blobs/<sha>/<ulid>`）并用 CAS 替换记录定位；命中墓碑或不存在时 UPSERT 复活/建行。
 // 旧墓碑的清理只作用于旧 storage_key，不会阻塞同内容再次上传，也不会误删新代对象。
 func (s *Service) Put(ctx context.Context, ownerID uint64, r io.Reader, size int64, mime, source string) (*model.Blob, error) {
+	return s.PutWithProgress(ctx, ownerID, r, size, mime, source, nil)
+}
+
+// PutWithProgress 与 Put 同一条写入实现，额外在对象存储上传阶段回调已上传字节
+// onProgress(done, total)（累计 0..size；快路径直接回报 size）。
+func (s *Service) PutWithProgress(ctx context.Context, ownerID uint64, r io.Reader, size int64, mime, source string, onProgress func(done, total int64)) (*model.Blob, error) {
 	if size <= 0 {
 		return nil, errs.InvalidParam.WithMessage("文件内容为空")
 	}
@@ -241,7 +247,7 @@ func (s *Service) Put(ctx context.Context, ownerID uint64, r io.Reader, size int
 		_ = os.Remove(tmpName)
 	}()
 	hasher := sha256.New()
-	written, err := io.Copy(io.MultiWriter(tmp, hasher), io.LimitReader(r, MaxBlobBytes+1))
+	written, err := io.Copy(io.MultiWriter(tmp, hasher), io.LimitReader(ctxCheckReader{ctx: ctx, r: r}, MaxBlobBytes+1))
 	if err != nil {
 		return nil, err
 	}
@@ -252,8 +258,46 @@ func (s *Service) Put(ctx context.Context, ownerID uint64, r io.Reader, size int
 		return nil, errs.InvalidParam.WithMessage("文件长度与声明不一致")
 	}
 	sum := hex.EncodeToString(hasher.Sum(nil))
-	return s.putSpooled(ctx, ownerID, tmp, size, sum, mime, source)
+	return s.putSpooled(ctx, ownerID, tmp, size, sum, mime, source, onProgress)
 }
+
+// ctxCheckReader 在每次 Read 前检查取消，避免取消后仍把整个大文件复制进临时目录。
+type ctxCheckReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (c ctxCheckReader) Read(p []byte) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return c.r.Read(p)
+}
+
+// progressReadCloser 统计从存储层实际读出的字节并回调（上传阶段进度）。
+type progressReadCloser struct {
+	r          io.Reader
+	total      int64
+	done       int64
+	onProgress func(done, total int64)
+}
+
+func (p *progressReadCloser) Read(b []byte) (int, error) {
+	n, err := p.r.Read(b)
+	if n > 0 {
+		p.done += int64(n)
+		done := p.done
+		if done > p.total {
+			done = p.total
+		}
+		if p.onProgress != nil {
+			p.onProgress(done, p.total)
+		}
+	}
+	return n, err
+}
+
+func (p *progressReadCloser) Close() error { return nil }
 
 // PutFile 复用调用方已落盘并已计算 sha256 的临时文件写入不可变 blob。
 //
@@ -281,11 +325,16 @@ func (s *Service) PutFile(ctx context.Context, ownerID uint64, tempPath string, 
 	if info.Size() != size {
 		return nil, errs.InvalidParam.WithMessage("文件长度与声明不一致")
 	}
-	return s.putSpooled(ctx, ownerID, f, size, sum, mime, source)
+	return s.putSpooled(ctx, ownerID, f, size, sum, mime, source, nil)
 }
 
-// putSpooled 是 Put/PutFile 的共同写入路径：读取已落盘文件、写对象存储并维护 blob 行。
-func (s *Service) putSpooled(ctx context.Context, ownerID uint64, r io.ReadSeeker, size int64, sum, mime, source string) (*model.Blob, error) {
+// putSpooled 是 Put/PutFile/PutWithProgress 的共同写入路径：读取已落盘文件、写对象存储并维护 blob 行。
+func (s *Service) putSpooled(ctx context.Context, ownerID uint64, r io.ReadSeeker, size int64, sum, mime, source string, onProgress func(done, total int64)) (*model.Blob, error) {
+	notifyFull := func() {
+		if onProgress != nil {
+			onProgress(size, size)
+		}
+	}
 	// 快路径：已有活跃行且物理对象确实存在才复用；对象丢失/后端不可用时
 	// 不能因为内容寻址命中就返回失效行，否则同内容重复上传永远 404。
 	existing, err := s.findLiveBlob(ctx, sum)
@@ -303,6 +352,7 @@ func (s *Service) putSpooled(ctx context.Context, ownerID uint64, r io.ReadSeeke
 				return nil, err
 			}
 			existing.LastUsedAt = now
+			notifyFull()
 			return existing, nil
 		}
 	}
@@ -311,7 +361,11 @@ func (s *Service) putSpooled(ctx context.Context, ownerID uint64, r io.ReadSeeke
 		return nil, errs.Internal
 	}
 	key := blobGenerationKey(sum)
-	ref, err := storage.PutActive(ctx, key, r, size, mime)
+	var reader io.Reader = r
+	if onProgress != nil {
+		reader = &progressReadCloser{r: r, total: size, onProgress: onProgress}
+	}
+	ref, err := storage.PutActive(ctx, key, reader, size, mime)
 	if err != nil {
 		return nil, err
 	}
@@ -343,6 +397,7 @@ func (s *Service) putSpooled(ctx context.Context, ownerID uint64, r io.ReadSeeke
 			existing.Size, existing.Mime = size, blobMime
 			existing.Backend, existing.Bucket, existing.StorageKey = ref.Backend, ref.Bucket, ref.Key
 			existing.OwnerID, existing.Source, existing.LastUsedAt = ownerID, source, now
+			notifyFull()
 			return existing, nil
 		}
 		// 并发修复或行被回收：以当前活跃行为准；行已不存在则继续走下方 INSERT。
@@ -351,6 +406,7 @@ func (s *Service) putSpooled(ctx context.Context, ownerID uint64, r io.ReadSeeke
 			return nil, err
 		}
 		if current != nil {
+			notifyFull()
 			return current, nil
 		}
 	}
@@ -383,8 +439,10 @@ func (s *Service) putSpooled(ctx context.Context, ownerID uint64, r io.ReadSeeke
 		}
 		if res.RowsAffected == 0 && got.StorageKey != ref.Key {
 			// 并发 Put 先写入并占据了活跃行；本次新代对象未被采用，留待桶扫描按宽限期回收。
+			notifyFull()
 			return &got, nil
 		}
+		notifyFull()
 		return &got, nil
 	}
 	return nil, errs.StorageUnavailable.WithMessage("文件正在写入，请稍后重试")

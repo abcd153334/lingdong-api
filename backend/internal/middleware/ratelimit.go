@@ -61,11 +61,26 @@ func RateLimit() gin.HandlerFunc {
 			db.RDB.Expire(c.Request.Context(), key, time.Minute)
 		}
 		if int(n) > limit {
+			setRetryAfter(c)
 			failRateLimit(c, errs.RateLimited)
 			return
 		}
 		c.Next()
 	}
+}
+
+// retryAfterSeconds 返回距离下一个自然分钟窗口的秒数（至少 1 秒）。
+func retryAfterSeconds(now time.Time) int {
+	sec := 60 - int(now.Unix()%60)
+	if sec < 1 {
+		return 1
+	}
+	return sec
+}
+
+// setRetryAfter 给 429 响应写入 Retry-After，客户端据此退避而不是盲目重试。
+func setRetryAfter(c *gin.Context) {
+	c.Header("Retry-After", strconv.Itoa(retryAfterSeconds(time.Now())))
 }
 
 // RateLimitN 是同款固定窗口限流，但用显式阈值，并按 admin 身份（而不是 IP）计数。
@@ -130,6 +145,7 @@ func rateLimitWith(limit int, bucket string, strict bool) gin.HandlerFunc {
 
 		if !db.RedisReady() {
 			if strict && !localRateAllow(localKey, limit) {
+				setRetryAfter(c)
 				failRateLimit(c, errs.RateLimited)
 				return
 			}
@@ -152,6 +168,7 @@ func rateLimitWith(limit int, bucket string, strict bool) gin.HandlerFunc {
 		if err != nil {
 			// 与「Redis 没起来」同口径：中途出错时写面同样必须拒绝。
 			if strict && !localRateAllow(localKey, limit) {
+				setRetryAfter(c)
 				failRateLimit(c, errs.RateLimited)
 				return
 			}
@@ -166,6 +183,7 @@ func rateLimitWith(limit int, bucket string, strict bool) gin.HandlerFunc {
 			db.RDB.Expire(c.Request.Context(), key, time.Minute)
 		}
 		if int(n) > limit {
+			setRetryAfter(c)
 			failRateLimit(c, errs.RateLimited)
 			return
 		}

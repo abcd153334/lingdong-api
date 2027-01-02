@@ -31,7 +31,7 @@
 
 ## 执行与读取结果
 
-1. `node:getConfig` / `node:setConfig` / `node:split` / `node:getStatus` / `node:cancel`；智能模式没有补充要求，不存在 `node:setPrompt`。`node:split` 启动拆解（立即返回 running），用 `node:getStatus` 查询进度/错误/片段数量/角色数量/源精确时长/警告/使用模型/生成的 `textNodeId` 与 `audioNodeIds`；不要循环轮询，按画布红线等待用户或再次读取。
+1. `node:getConfig` / `node:setConfig` / `node:split` / `node:getStatus` / `node:cancel`；智能模式没有补充要求，不存在 `node:setPrompt`。`node:split` 启动拆解（立即返回 running），用 `waitCanvasTasks` 等待完成，再由 `node:getStatus` 查询错误/片段数量/角色数量/源精确时长/警告/使用模型/生成的 `textNodeId` 与 `audioNodeIds`；不要循环轮询。
 2. 智能流程：任务内 `probeAudio` 取权威源时长 → 经统一 `captionAudio` 提交平台音频标注任务（桌面主进程读取工作区音频并发布临时平台地址，Web 走项目工作区音频接口；平台发布临时公网 URL 调用云端标注模型，共用专用音频标注任务服务）→ 平台归一化为同一 `AudioCaptionResult` → 客户端 `planCaptionSplit` 生成区域/切点安全窗口 → FFmpeg 提取安全窗口波形并细化最低能量切点 → `finalizeSplitPlan` 生成 manifest v6、四章节文案与完整事件时间轴 → 写本次拆解目录的 `audioCaption.json`（原始归一化结果）与 `splitManifest.json`（v6）→ 按最终真实毫秒边界切分。
 3. 源时长以任务内 ffprobe 为准，Captioner 返回时长仅作校验/告警；输出 pcm_s16le WAV，边界带淡入淡出，段首可含 `leadInMs` 前置静音（先淡入淡出再 adelay），不补齐整数秒；波形分析临时 PCM 在成功/失败/取消后必须删除，临时拆解目录在失败/取消后清理。
 4. 结果：每段生成一个独立音频节点（`A01 · 类型 · 角色/声源`，固定模式为 `A01 · 固定时长`），每 12 段自动分组；另生成一个文本节点，内容为完整 Markdown 文案（四章节、角色表、分段表、声音事件与背景时间轴）；`audioCaption.json` / manifest v6 / 文本节点均由同一份归一化结果派生。manifest 已升级为 v6，旧 v3/v4/v5 结果不再展示。
@@ -45,7 +45,7 @@
 - 片段保留真实时长（可能非整数秒）；manifest 的 `duration` 为源区间时长，音频文件实际时长=`duration + leadInMs/1000`（缺省 `leadInMs=0`）；视频生成时长按模型可选时长设置，不再假定片段一定为整数秒。
 - 提示词引用规则：H3 用 `<Audio N>`，其他模型用 `{{ref N}}`，编号与 `referenceOrder` 一致。
 - 对口型建议一句一镜：每段音频对应一个镜头，把该段文本（台词/歌词/内容）与对应图片素材一起接入视频生成节点；文本节点只作为文案来源，不要把整段长文本直接塞进提示词。
-- 不自动发起视频生成；先说明镜头数量、模型与费用并征得同意。
+- 不自动发起视频生成；如用户要求发起，说明镜头数量、模型与费用后按系统提示的「项目生成权限」规则调用生成。
 
 ## 失败与边界
 

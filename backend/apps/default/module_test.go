@@ -48,6 +48,11 @@ func TestRegisterWorkRoutes(t *testing.T) {
 	mod.RegisterPublic(engine.Group("/api/apps"))
 	mod.RegisterUserRead(engine.Group("/api/apps"))
 	mod.RegisterUserWrite(engine.Group("/api/apps"))
+	upload, ok := mod.(interface{ RegisterUserUpload(*gin.RouterGroup) })
+	if !ok {
+		t.Fatal("默认应用未实现 RegisterUserUpload")
+	}
+	upload.RegisterUserUpload(engine.Group("/api/apps"))
 	mod.RegisterAdmin(engine.Group("/api/admin"))
 
 	live := map[string]bool{}
@@ -66,6 +71,10 @@ func TestRegisterWorkRoutes(t *testing.T) {
 		"PUT /api/apps/:slug/works/:wid/assets/cover",
 		"PUT /api/apps/:slug/works/:wid/assets/video",
 		"PUT /api/apps/:slug/works/:wid/assets/project",
+		"POST /api/apps/:slug/works/:wid/assets/:kind/upload-sessions",
+		"GET /api/apps/:slug/works/:wid/assets/:kind/upload-sessions/:sid",
+		"PUT /api/apps/:slug/works/:wid/assets/:kind/upload-sessions/:sid/chunks/:index",
+		"POST /api/apps/:slug/works/:wid/assets/:kind/upload-sessions/:sid/complete",
 		"POST /api/apps/:slug/works/:wid/submit",
 		"DELETE /api/apps/:slug/works/:wid",
 		"GET /api/admin/apps/:id/works",

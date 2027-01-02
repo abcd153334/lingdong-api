@@ -14,6 +14,7 @@ import (
 	dm "lingdong-api/apps/default/model"
 	coremodel "lingdong-api/internal/model"
 	"lingdong-api/internal/pkg/errs"
+	"lingdong-api/internal/pkg/storageerr"
 	"lingdong-api/internal/pkg/uploadcfg"
 	"lingdong-api/internal/pkg/workslimits"
 	"lingdong-api/internal/service/storage"
@@ -40,6 +41,9 @@ func workInvalid(msg string) error { return invalid("work", msg) }
 // 否则两处映射必然漂移（同一错误在两个入口给出不同错误码）。
 // 返回 errs.Internal 表示「未映射」，调用方必须留日志再回 500。
 func WorkErrDef(err error) errs.Def {
+	if def, ok := storageerr.Def(err); ok {
+		return def
+	}
 	var ve *ValidationError
 	var maxBytes *http.MaxBytesError
 	switch {

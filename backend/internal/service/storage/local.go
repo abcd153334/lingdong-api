@@ -181,6 +181,92 @@ func (s *localStore) Put(ctx context.Context, key string, r io.Reader, size int6
 	return os.Rename(tmp, p)
 }
 
+// Compose 本地拼接：顺序复制各 part 到临时文件，校验字节数后原子改名落盘。
+func (s *localStore) Compose(ctx context.Context, destKey, contentType string, parts []ComposePart) error {
+	if len(parts) < 2 || destKey == "" {
+		return ErrComposeUnsupported
+	}
+	dest, err := s.path(destKey)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+		return err
+	}
+	tmpFile, err := os.CreateTemp(filepath.Dir(dest), "."+filepath.Base(dest)+".compose-*")
+	if err != nil {
+		return err
+	}
+	tmp := tmpFile.Name()
+	cleanup := func() {
+		_ = tmpFile.Close()
+		_ = os.Remove(tmp)
+	}
+	buf := make([]byte, 256*1024)
+	var written int64
+	for _, part := range parts {
+		if err := ctx.Err(); err != nil {
+			cleanup()
+			return err
+		}
+		srcPath, err := s.path(part.Ref.Key)
+		if err != nil {
+			cleanup()
+			return err
+		}
+		src, err := os.Open(srcPath)
+		if err != nil {
+			cleanup()
+			if os.IsNotExist(err) {
+				return ErrObjectNotFound
+			}
+			return err
+		}
+		var partRead int64
+		for {
+			if err := ctx.Err(); err != nil {
+				_ = src.Close()
+				cleanup()
+				return err
+			}
+			n, readErr := src.Read(buf)
+			if n > 0 {
+				if _, werr := tmpFile.Write(buf[:n]); werr != nil {
+					_ = src.Close()
+					cleanup()
+					return werr
+				}
+				partRead += int64(n)
+				written += int64(n)
+			}
+			if readErr == io.EOF {
+				break
+			}
+			if readErr != nil {
+				_ = src.Close()
+				cleanup()
+				return readErr
+			}
+		}
+		_ = src.Close()
+		if partRead != part.Size {
+			cleanup()
+			return fmt.Errorf("%w: 分片 %s 声明 %d 字节，实际读取 %d 字节", ErrNeedLength, part.Ref.Key, part.Size, partRead)
+		}
+	}
+	if err := tmpFile.Close(); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, dest); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	_ = contentType
+	_ = written
+	return nil
+}
+
 func (s *localStore) Open(_ context.Context, key string) (io.ReadCloser, int64, error) {
 	p, err := s.path(key)
 	if err != nil {

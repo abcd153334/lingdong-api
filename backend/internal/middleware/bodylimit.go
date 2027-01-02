@@ -142,6 +142,9 @@ func canvasBodyLimit(path string) (int64, bool) {
 	case path == "/api/canvas/audio-captions" || path == "/api/canvas-desktop/audio-captions":
 		// 桌面/本地项目音频标注：支持 multipart 音频上传。
 		return UploadBodyCap(), true
+	case path == "/api/canvas/editor/transcriptions" || path == "/api/canvas-desktop/editor/transcriptions":
+		// 桌面本地项目语音转字幕：用户级 multipart 音频上传。
+		return UploadBodyCap(), true
 	case strings.HasSuffix(path, "/audio-captions"):
 		// 项目音频标注：仅 JSON（path/options），放宽到画布生成类档位。
 		return canvasJSONBodyLimit, true

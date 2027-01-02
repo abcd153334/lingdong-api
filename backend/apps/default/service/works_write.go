@@ -87,21 +87,34 @@ func sizeLimit(kind string) int64 {
 	return MaxProjectBytes
 }
 
-// CreateDraft 建草稿：完成去重、待审计数与文本校验。
-func CreateDraft(ctx context.Context, gdb *gorm.DB, appID, userID uint64, in CreateDraftInput) (*MyWorkView, error) {
+// ValidateDraftMeta 校验建草稿的文本字段（标题/描述/分类/协议/同意勾选）。
+// CreateDraft 与云端打包预校验共用同一实现，禁止在调用方复制规则。
+func ValidateDraftMeta(in CreateDraftInput) error {
 	title := strings.TrimSpace(in.Title)
 	desc := strings.TrimSpace(in.Description)
 	switch {
 	case title == "" || len([]rune(title)) > worksTitleMax:
-		return nil, workInvalid("标题不能为空且不超过 80 字")
+		return workInvalid("标题不能为空且不超过 80 字")
 	case len([]rune(desc)) > worksDescMax:
-		return nil, workInvalid("描述不能超过 500 字")
+		return workInvalid("描述不能超过 500 字")
 	case !validCategory(strings.TrimSpace(in.CategoryID)):
-		return nil, workInvalid("分类不合法")
+		return workInvalid("分类不合法")
 	case strings.TrimSpace(in.LicenseVersion) == "" || len(in.LicenseVersion) > 32:
-		return nil, workInvalid("分享协议版本不合法")
+		return workInvalid("分享协议版本不合法")
 	case !in.Agreed:
-		return nil, workInvalid("请先同意分享协议")
+		return workInvalid("请先同意分享协议")
+	}
+	return nil
+}
+
+// CreateDraft 建草稿：完成去重、待审计数与文本校验。
+func CreateDraft(ctx context.Context, gdb *gorm.DB, appID, userID uint64, in CreateDraftInput) (*MyWorkView, error) {
+	title := strings.TrimSpace(in.Title)
+	desc := strings.TrimSpace(in.Description)
+	if err := ValidateDraftMeta(in); err != nil {
+		return nil, err
+	}
+	switch {
 	case strings.TrimSpace(in.ProjectName) == "" || len([]rune(in.ProjectName)) > 200:
 		return nil, workInvalid("项目名称不合法")
 	case in.SchemaVersion <= 0:
@@ -181,62 +194,90 @@ func PutAsset(ctx context.Context, gdb *gorm.DB, appID, userID uint64, workID, k
 		return nil, ErrWorkState
 	}
 
-	ext = uploadcfg.NormalizeExt(ext)
-	if !allottedExt(kind, ext) {
-		return nil, ErrWorkTypeUnsupported
-	}
-	limit := sizeLimit(kind)
-	if size <= 0 || size > limit {
-		return nil, ErrWorkTooLarge
-	}
-
 	br := bufio.NewReaderSize(body, 4096)
 	head, _ := br.Peek(512)
-	if len(head) == 0 {
-		return nil, workInvalid("文件为空")
-	}
-	if kind == dm.WorkAssetProject {
-		if len(head) < 4 || head[0] != 'P' || head[1] != 'K' || head[2] != 0x03 || head[3] != 0x04 {
-			return nil, ErrWorkTypeUnsupported
-		}
-		contentType = "application/zip"
-	} else if !upload.ValidateType(ext, head) {
-		return nil, ErrWorkTypeUnsupported
+	ext, contentType, err := ValidateWorkAssetMeta(kind, ext, size, head, contentType)
+	if err != nil {
+		return nil, err
 	}
 
 	hasher := sha256.New()
 	tee := io.TeeReader(br, hasher)
 	assetID := ulid.New()
-	key := fmt.Sprintf("works/%s/%s/%s.%s", workID, kind, assetID, ext)
-	if contentType == "" {
-		contentType = uploadcfg.Current().MimeFor(ext)
-	}
-	ref, err := storage.PutActive(ctx, key, tee, size, contentType)
+	ref, err := storage.PutActive(ctx, workAssetKey(workID, kind, assetID, ext), tee, size, contentType)
 	if err != nil {
-		if errors.Is(err, storage.ErrNotConfigured) {
-			return nil, err
-		}
 		return nil, err
 	}
 	sum := hex.EncodeToString(hasher.Sum(nil))
+	result, idempotent, persistErr := persistWorkAsset(ctx, gdb, workID, kind, assetID, ref, filename, size, contentType, sum)
+	if persistErr != nil {
+		deleteRef(ctx, gdb, ref, "works_put_compensate")
+		return nil, persistErr
+	}
+	if idempotent {
+		// 并发写入同内容：库里的既有资产才是真相，本次对象需补偿删除。
+		deleteRef(ctx, gdb, ref, "works_put_idempotent")
+	}
+	return result, nil
+}
+
+// ValidateWorkAssetMeta 是作品资产元信息校验的唯一实现（后缀、大小、魔数）：
+// PutAsset、分片合并完成、云端打包预校验都必须调用这里，禁止各自复制规则。
+func ValidateWorkAssetMeta(kind, ext string, size int64, head []byte, contentType string) (string, string, error) {
+	kind, ok := workKindOf(kind)
+	if !ok {
+		return "", "", workInvalid("资产类型不合法")
+	}
+	ext = uploadcfg.NormalizeExt(ext)
+	if !allottedExt(kind, ext) {
+		return "", "", ErrWorkTypeUnsupported
+	}
+	if limit := sizeLimit(kind); size <= 0 || size > limit {
+		return "", "", ErrWorkTooLarge
+	}
+	if len(head) == 0 {
+		return "", "", workInvalid("文件为空")
+	}
+	if kind == dm.WorkAssetProject {
+		if len(head) < 4 || head[0] != 'P' || head[1] != 'K' || head[2] != 0x03 || head[3] != 0x04 {
+			return "", "", ErrWorkTypeUnsupported
+		}
+		contentType = "application/zip"
+	} else {
+		if !upload.ValidateType(ext, head) {
+			return "", "", ErrWorkTypeUnsupported
+		}
+		if contentType == "" {
+			contentType = uploadcfg.Current().MimeFor(ext)
+		}
+	}
+	return ext, contentType, nil
+}
+
+// workAssetKey 是作品资产对象 key 的唯一生成规则（需匹配 storage GC 的 works/<26>/<kind>/<26>.<ext>）。
+func workAssetKey(workID, kind, assetID, ext string) string {
+	return fmt.Sprintf("works/%s/%s/%s.%s", workID, kind, assetID, ext)
+}
+
+// persistWorkAsset 落作品资产行（含替换旧资产与旧对象回收）。
+// 返回 idempotent=true 表示唯一索引冲突后命中了同 kind 同 sha/size 的既有资产，
+// 调用方应删除本次新写入的对象并复用既有结果。
+func persistWorkAsset(ctx context.Context, gdb *gorm.DB, workID, kind, assetID string, ref storage.Ref, filename string, size int64, contentType, sha string) (*AssetResult, bool, error) {
 	now := time.Now().UTC()
 	asset := &dm.WorkAsset{
 		ID: assetID, WorkID: workID, Kind: kind,
 		StorageBackend: ref.Backend, StorageBucket: ref.Bucket, StorageKey: ref.Key,
 		Filename: truncateRunes(filename, 255), SafeName: sanitizeFileName(filename),
-		SizeBytes: size, ContentType: contentType, SHA256: sum, CreatedAt: now,
+		SizeBytes: size, ContentType: contentType, SHA256: sha, CreatedAt: now,
 	}
-
 	var old dm.WorkAsset
 	hadOld := false
 	if err := gdb.WithContext(ctx).Where("work_id = ? AND kind = ?", workID, kind).First(&old).Error; err == nil {
 		hadOld = true
 	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
-		deleteRef(ctx, gdb, ref, "works_put_compensate")
-		return nil, err
+		return nil, false, err
 	}
-
-	err = gdb.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := gdb.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if hadOld {
 			if err := tx.Where("work_id = ? AND kind = ?", workID, kind).Delete(&dm.WorkAsset{}).Error; err != nil {
 				return err
@@ -245,13 +286,22 @@ func PutAsset(ctx context.Context, gdb *gorm.DB, appID, userID uint64, workID, k
 		return tx.Create(asset).Error
 	})
 	if err != nil {
-		deleteRef(ctx, gdb, ref, "works_put_compensate")
-		return nil, err
+		// 并发 complete/替换可能撞唯一索引 (work_id, kind)：回查同 kind 行判断幂等/冲突。
+		var existing dm.WorkAsset
+		if qerr := gdb.WithContext(ctx).Where("work_id = ? AND kind = ?", workID, kind).First(&existing).Error; qerr == nil {
+			if existing.SHA256 == sha && existing.SizeBytes == size {
+				return &AssetResult{ID: existing.ID, Kind: existing.Kind, SizeBytes: existing.SizeBytes, SHA256: existing.SHA256}, true, nil
+			}
+			return nil, false, ErrWorkState
+		}
+		return nil, false, err
 	}
 	if hadOld {
-		deleteRef(ctx, gdb, storage.Ref{Backend: old.StorageBackend, Bucket: old.StorageBucket, Key: old.StorageKey}, "works_asset_replace")
+		withWorkCleanup(ctx, func(bg context.Context) {
+			deleteRef(bg, gdb, storage.Ref{Backend: old.StorageBackend, Bucket: old.StorageBucket, Key: old.StorageKey}, "works_asset_replace")
+		})
 	}
-	return &AssetResult{ID: assetID, Kind: kind, SizeBytes: size, SHA256: sum}, nil
+	return &AssetResult{ID: assetID, Kind: kind, SizeBytes: size, SHA256: sha}, false, nil
 }
 
 // Submit 提交审核：三件资产齐全、项目摘要一致、日限额内。

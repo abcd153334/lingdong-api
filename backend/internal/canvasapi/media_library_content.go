@@ -6,6 +6,7 @@ import (
 	"mime"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -13,6 +14,7 @@ import (
 	"lingdong-api/internal/db"
 	"lingdong-api/internal/model"
 	"lingdong-api/internal/pkg/errs"
+	"lingdong-api/internal/pkg/httpx"
 	"lingdong-api/internal/pkg/response"
 	"lingdong-api/internal/service/upload"
 )
@@ -35,6 +37,28 @@ func mediaLibraryContent(c *gin.Context) {
 		}
 		response.FailDef(c, errs.Internal)
 		return
+	}
+
+	rawVariant := c.Query("variant")
+	variant, variantPresent, variantValid := upload.ParsePreviewVariant(rawVariant)
+	if !variantValid {
+		response.FailDef(c, errs.InvalidParam)
+		return
+	}
+	if variantPresent && c.Query("download") != "1" {
+		/* 先开长期文件元数据再决定：仅图片才派生；视频/文档等忽略 variant 保持原流。 */
+		d0, openErr := upload.OpenLongTermDirect(ctx, row.LongTermFileID, 0, 0, false)
+		if openErr != nil {
+			handleMediaOpenError(c, openErr)
+			return
+		}
+		sourceMIME := d0.File.ContentType
+		sourceIdentity := d0.File.ID + ":" + strconv.FormatInt(d0.File.CreatedAt.UnixNano(), 10)
+		if strings.HasPrefix(strings.ToLower(sourceMIME), "image/") && !strings.Contains(strings.ToLower(sourceMIME), "svg") && d0.Size <= 32<<20 {
+			serveMediaLibraryVariant(c, d0, sourceIdentity, sourceMIME, variant)
+			return
+		}
+		_ = d0.Body.Close()
 	}
 
 	start, length, ranged := parseRange(c.GetHeader("Range"))
@@ -90,4 +114,49 @@ func mediaLibraryContent(c *gin.Context) {
 		c.Header("Content-Length", strconv.FormatInt(d.Size, 10))
 	}
 	_, _ = io.Copy(c.Writer, d.Body)
+}
+
+func handleMediaOpenError(c *gin.Context, openErr error) {
+	if errors.Is(openErr, upload.ErrExpired) || errors.Is(openErr, upload.ErrNotFound) {
+		response.FailDef(c, errs.CanvasAssetExpired)
+		return
+	}
+	response.FailDef(c, uploadErrDef(openErr))
+}
+
+// serveMediaLibraryVariant 素材库图片预览变体：私有资源保持 private/must-revalidate；
+// 304 在读取/编码前判定；源过大/解码失败/不放大 passthrough 原字节但保留协商头。
+func serveMediaLibraryVariant(c *gin.Context, d *upload.LongTermDirect, sourceIdentity, sourceMIME, variant string) {
+	defer d.Body.Close()
+	etag := upload.PreviewETag(sourceIdentity, variant)
+	upload.WritePreviewHeaders(c.Writer.Header(), variant)
+	c.Header("X-Content-Type-Options", "nosniff")
+	c.Header("Cache-Control", "private, max-age=0, must-revalidate")
+	c.Header("ETag", etag)
+	if match := c.GetHeader("If-None-Match"); httpx.ETagMatch(match, etag) {
+		c.Status(http.StatusNotModified)
+		return
+	}
+	raw, readErr := io.ReadAll(io.LimitReader(d.Body, 32<<20))
+	if readErr != nil {
+		response.FailDef(c, errs.Internal)
+		return
+	}
+	out, outMIME, passthrough, _ := upload.RenderPreviewVariant(raw, sourceMIME, variant)
+	c.Header("Content-Disposition", "inline")
+	if passthrough || len(out) == 0 {
+		c.Header("Content-Type", sourceMIME)
+		c.Header("Content-Length", strconv.Itoa(len(raw)))
+		c.Status(http.StatusOK)
+		if c.Request.Method != http.MethodHead {
+			_, _ = c.Writer.Write(raw)
+		}
+		return
+	}
+	c.Header("Content-Type", outMIME)
+	c.Header("Content-Length", strconv.Itoa(len(out)))
+	c.Status(http.StatusOK)
+	if c.Request.Method != http.MethodHead {
+		_, _ = c.Writer.Write(out)
+	}
 }

@@ -73,7 +73,7 @@ func Snippet(body []byte, n int) string {
 var SensitiveQueryKeys = []string{
 	"key", "api_key", "apikey", "token", "access_token", "secret",
 	"password", "signature", "sig", "sign",
-	// 媒体票据（mt）与实时票据（ticket）是短时效凭证，同样不得进日志。
+	// 媒体能力（mt）与实时票据（ticket）等同属访问凭据，同样不得进日志。
 	"mt", "ticket",
 }
 

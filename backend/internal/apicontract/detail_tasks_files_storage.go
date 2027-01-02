@@ -334,8 +334,8 @@ var detailTasksFilesStorage = map[string]Detail{
 	},
 	"media.ticket": {
 		Returns: []Return{
-			ret("media_ticket", TypeString, "短时效媒体票据 mt"),
-			ret("expires_in", TypeInteger, "有效期秒数"),
+			ret("media_ticket", TypeString, "会话级媒体能力 mt（会话内恒定，随会话撤销/过期失效）"),
+			ret("expires_in", TypeInteger, "旧客户端刷新提示秒数（能力本身随会话失效，非 10 分钟过期）"),
 		},
 		Errors: []ErrCode{
 			errCode("unauthorized", "缺少或无效的凭证"),

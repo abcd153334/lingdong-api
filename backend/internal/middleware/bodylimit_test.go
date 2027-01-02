@@ -224,6 +224,8 @@ func TestBodyLimitCanvasTiers(t *testing.T) {
 	for _, path := range []string{
 		"/api/canvas/projects/p1/storage/files",
 		"/api/canvas/media-library",
+		"/api/canvas/editor/transcriptions",
+		"/api/canvas-desktop/editor/transcriptions",
 		"/internal/canvas/worker/projects/p1/files",
 		"/internal/canvas/worker/projects/p1/artifacts",
 	} {

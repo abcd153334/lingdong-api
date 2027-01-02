@@ -100,11 +100,22 @@ func mountPublic(r *gin.Engine, api *gin.RouterGroup) {
 		middleware.Audit(), middleware.PublicNoStore(),
 		middleware.RateLimitN(120, "user_auth"), middleware.SessionTokenOrCookieAuth(),
 		// Cookie 会话的写请求必须过 CSRF；Bearer 面（桌面/脚本）不受影响。
-		middleware.CSRFForCookie(),
-		middleware.RateLimitN(30, "works_write"), middleware.ScopeGuard())
+		middleware.CSRFForCookie(), middleware.ScopeGuard())
+	// 大文件分片上传单独成组：分片 PUT 是高频请求，不能与 30 次/分钟的写接口共桶；
+	// 但鉴权前的 IP 限流必须保留，否则匿名伪造会话票会无限触发会话查库。
+	userAppUpload := r.Group("/api/apps",
+		middleware.Audit(), middleware.PublicNoStore(),
+		middleware.RateLimitN(600, "works_upload_ip"), middleware.SessionTokenOrCookieAuth(),
+		middleware.CSRFForCookie(), middleware.ScopeGuard())
+	type userUploadRegistrar interface {
+		RegisterUserUpload(*gin.RouterGroup)
+	}
 	for _, m := range appregistry.Modules() {
 		m.RegisterUserRead(userAppRead)
 		m.RegisterUserWrite(userAppWrite)
+		if upload, ok := m.(userUploadRegistrar); ok {
+			upload.RegisterUserUpload(userAppUpload)
+		}
 	}
 
 	// 认证入口（公开，不需要会话）。

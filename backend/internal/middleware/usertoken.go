@@ -158,7 +158,7 @@ func userTokenAuth(allowKey bool) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		token := bearerToken(c)
 		if token == "" {
-			// 浏览器 DOM 媒体无法带 Authorization：允许 GET/HEAD 媒体路径用短时效 mt 票据（仍做 ACL）。
+			// 浏览器 DOM 媒体无法带 Authorization：允许 GET/HEAD 媒体路径用会话级媒体能力 mt（仍做 ACL）。
 			if attachMediaTicket(c) {
 				c.Next()
 				return
@@ -215,11 +215,11 @@ func hasMediaTicket(c *gin.Context) bool {
 	return strings.TrimSpace(c.Query("mt")) != ""
 }
 
-// webMediaRouteAllowlist 限定媒体票据（mt）只能访问这些精确的 Gin 路由模板。
+// webMediaRouteAllowlist 限定媒体能力（mt）只能访问这些精确的 Gin 路由模板。
 //
 // 必须按 c.FullPath()（注册模板）白名单，不能用 URL 子串匹配：
 // 旧实现只要路径含 `/files/`、`/media/` 等片段就放行，配置/元数据 GET 接口
-// 也可能被短时票据当成通用凭证。新增媒体出口必须显式登记到这里并补测试。
+// 也可能被媒体能力当成通用凭证。新增媒体出口必须显式登记到这里并补测试。
 var webMediaRouteAllowlist = map[string]struct{}{
 	"/api/canvas-desktop/media-library/:id/content":   {},
 	"/api/canvas-desktop/media-library/archive":       {},
@@ -234,7 +234,8 @@ func mediaTicketPathAllowed(fullPath string) bool {
 	return ok
 }
 
-// attachMediaTicket 校验短时效媒体票据（mt）与底层会话并写入上下文；失败返回 false，由调用方统一写 401。
+// attachMediaTicket 校验会话级媒体能力（mt）与底层会话并写入上下文；能力本身无过期时间，
+// 有效性完全由 session.LookupActive（撤销/过期/改密）裁决；失败返回 false，由调用方统一写 401。
 func attachMediaTicket(c *gin.Context) bool {
 	if !hasMediaTicket(c) || !mediaTicketPathAllowed(c.FullPath()) {
 		return false
@@ -279,7 +280,7 @@ func attachWebTokenUser(c *gin.Context, token string) bool {
 	return attachSessionRow(c, sess, "web-token")
 }
 
-// attachSessionRow 统一会话/Web 访问令牌/媒体票据的上下文写入、用户状态与续期。
+// attachSessionRow 统一会话/Web 访问令牌/媒体能力的上下文写入、用户状态与续期。
 func attachSessionRow(c *gin.Context, sess *model.UserSession, channel string) bool {
 	ctx := c.Request.Context()
 	var u model.User

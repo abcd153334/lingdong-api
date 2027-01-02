@@ -384,10 +384,10 @@ var catalog = []Endpoint{
 		Notes: "上传限额、类型表与 LLM 附件策略（llm）；仅会话票，供 Web/桌面控制台预检",
 	},
 	{
-		Key: "media.ticket", Group: GroupFiles, Title: "签发媒体访问票据",
+		Key: "media.ticket", Group: GroupFiles, Title: "获取媒体访问能力",
 		Method: "POST", Path: "/api/user/media-ticket", Auth: AuthSession,
 		Media: MediaJSON,
-		Notes: "签发短时效媒体票据 mt（约 10 分钟），供 Web DOM 媒体访问受保护路径；仅会话票",
+		Notes: "返回当前会话的媒体能力 mt（会话内恒定、不轮换，随会话撤销/过期失效），供 Web DOM 媒体访问受保护路径；expires_in 仅作旧客户端刷新提示；仅会话票",
 	},
 
 	// ---------------- 对话 ----------------

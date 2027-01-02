@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/aliyun/aliyun-oss-go-sdk/oss"
 
@@ -154,6 +155,57 @@ func (s *ossStore) PublicURL(key string) (string, bool) {
 // req.ContentLength 保持 0，然后**无条件** Set("Content-Length","0") —— 用
 // oss.ContentLength 选项也会被这行覆盖，结果是 200 + 0 字节对象。
 // GetReaderLen 的第一个 case 正是 *io.LimitedReader，所以 LimitReader 是唯一正确形态。
+
+// Compose 用 OSS 服务端分片复制（UploadPartCopy）把多个既有对象合并成目标对象，
+// 数据不经过本机；单 part 失败做一次有限重试，失败统一 Abort 未完成 MPU。
+func (s *ossStore) Compose(ctx context.Context, destKey, contentType string, parts []ComposePart) error {
+	ctx, cancel := dataContext(ctx)
+	defer cancel()
+	initOpts := []oss.Option{oss.WithContext(ctx)}
+	if contentType != "" {
+		initOpts = append(initOpts, oss.ContentType(contentType))
+	}
+	imur, err := s.bucket.InitiateMultipartUpload(destKey, initOpts...)
+	if err != nil {
+		return s.mapErr(err)
+	}
+	abort := func() {
+		abortCtx, abortCancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer abortCancel()
+		_ = s.bucket.AbortMultipartUpload(imur, oss.WithContext(abortCtx))
+	}
+	uploadParts := make([]oss.UploadPart, 0, len(parts))
+	for i, part := range parts {
+		partNumber := i + 1
+		var uploaded oss.UploadPart
+		var partErr error
+		for attempt := 0; attempt < 2; attempt++ {
+			uploaded, partErr = s.bucket.UploadPartCopy(
+				imur, s.bucketName, part.Ref.Key, 0, part.Size, partNumber, oss.WithContext(ctx),
+			)
+			if partErr == nil {
+				break
+			}
+			mapped := s.mapErr(partErr)
+			partErr = mapped
+			if ctx.Err() != nil || (!errors.Is(mapped, ErrUnavailable) && !IsTimeout(mapped)) {
+				break
+			}
+		}
+		if partErr != nil {
+			abort()
+			return partErr
+		}
+		uploaded.PartNumber = partNumber
+		uploadParts = append(uploadParts, uploaded)
+	}
+	if _, err := s.bucket.CompleteMultipartUpload(imur, uploadParts, oss.WithContext(ctx)); err != nil {
+		abort()
+		return s.mapErr(err)
+	}
+	return nil
+}
+
 func (s *ossStore) Put(ctx context.Context, key string, r io.Reader, size int64, contentType string) error {
 	if size <= 0 {
 		return ErrNeedLength

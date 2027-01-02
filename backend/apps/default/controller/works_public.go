@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -23,6 +24,7 @@ import (
 	"lingdong-api/internal/pkg/siteurl"
 	"lingdong-api/internal/pkg/storageerr"
 	"lingdong-api/internal/service/storage"
+	"lingdong-api/internal/service/upload"
 )
 
 // WorksMeta 处理 GET /api/apps/:slug/works/meta。
@@ -102,6 +104,20 @@ func servePublicWorkAsset(c *gin.Context, policyKey, kind string) {
 		return
 	}
 	cacheControl := fmt.Sprintf("public, max-age=%d", apicontract.MustPublicPolicy(policyKey).MaxAge)
+	if kind == model.WorkAssetCover {
+		rawVariant := c.Query("variant")
+		variant, present, valid := upload.ParsePreviewVariant(rawVariant)
+		if !valid {
+			response.FailDef(c, errs.InvalidParam)
+			return
+		}
+		if present && c.Query("download") != "1" && asset.SizeBytes <= 32<<20 &&
+			strings.HasPrefix(strings.ToLower(asset.ContentType), "image/") &&
+			!strings.Contains(strings.ToLower(asset.ContentType), "svg") {
+			serveWorkCoverVariant(c, asset, cacheControl, variant)
+			return
+		}
+	}
 	serveWorkAssetFile(c, asset, cacheControl)
 }
 
@@ -321,6 +337,11 @@ func attachmentDisposition(title, fallback string) string {
 // 映射本体在 `service.WorkErrDef`（画布「从工作区发布」端点共用同一份）；
 // 这里只负责「未映射错误必须留日志」这条兜底。
 func failWork(c *gin.Context, err error) {
+	if errors.Is(err, context.Canceled) {
+		// 客户端主动断开/取消不是服务端错误：不再写响应，也不落 ERROR 日志。
+		c.Abort()
+		return
+	}
 	if def := service.WorkErrDef(err); def != errs.Internal {
 		response.FailDef(c, def)
 		return
@@ -328,4 +349,47 @@ func failWork(c *gin.Context, err error) {
 	// 未映射错误（存储写入失败、DB 错误等）必须留日志：只回 500 会让现场无从排查。
 	logger.WithRequestID(c.GetString("request_id")).Error("作品域未映射错误", zap.Error(err))
 	response.FailDef(c, errs.Internal)
+}
+
+// serveWorkCoverVariant 作品封面预览变体：沿用公开策略缓存时长（URL 无版本，不设 immutable）；
+// 304 在读对象/编码前判定；源过大/解码失败/不放大 passthrough 原字节并带协商头。
+func serveWorkCoverVariant(c *gin.Context, asset *model.WorkAsset, cacheControl, variant string) {
+	ref := storage.Ref{Backend: asset.StorageBackend, Bucket: asset.StorageBucket, Key: asset.StorageKey}
+	etag := upload.PreviewETag(asset.SHA256, variant)
+	upload.WritePreviewHeaders(c.Writer.Header(), variant)
+	c.Header("X-Content-Type-Options", "nosniff")
+	c.Header("ETag", etag)
+	c.Header("Cache-Control", cacheControl)
+	if match := c.GetHeader("If-None-Match"); httpx.ETagMatch(match, etag) {
+		c.Status(http.StatusNotModified)
+		return
+	}
+	rc, _, err := storage.OpenRef(c.Request.Context(), ref)
+	if err != nil {
+		failWorkAsset(c, ref, err)
+		return
+	}
+	defer rc.Close()
+	raw, readErr := io.ReadAll(io.LimitReader(rc, 32<<20))
+	if readErr != nil {
+		response.FailDef(c, errs.Internal)
+		return
+	}
+	out, outMIME, passthrough, _ := upload.RenderPreviewVariant(raw, asset.ContentType, variant)
+	c.Header("Content-Disposition", "inline")
+	if passthrough || len(out) == 0 {
+		c.Header("Content-Type", asset.ContentType)
+		c.Header("Content-Length", strconv.Itoa(len(raw)))
+		c.Status(http.StatusOK)
+		if c.Request.Method != http.MethodHead {
+			_, _ = c.Writer.Write(raw)
+		}
+		return
+	}
+	c.Header("Content-Type", outMIME)
+	c.Header("Content-Length", strconv.Itoa(len(out)))
+	c.Status(http.StatusOK)
+	if c.Request.Method != http.MethodHead {
+		_, _ = c.Writer.Write(out)
+	}
 }

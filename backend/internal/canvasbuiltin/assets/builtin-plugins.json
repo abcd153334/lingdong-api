@@ -117,6 +117,10 @@
       "toolName": "getNodeTools"
     },
     {
+      "id": "builtin-get-canvas-tasks",
+      "toolName": "getCanvasTasks"
+    },
+    {
       "id": "builtin-add-canvas",
       "toolName": "addCanvas"
     },
@@ -203,6 +207,10 @@
     {
       "id": "builtin-canvas-models",
       "toolName": "canvasModels"
+    },
+    {
+      "id": "builtin-wait-canvas-tasks",
+      "toolName": "waitCanvasTasks"
     }
   ]
 }

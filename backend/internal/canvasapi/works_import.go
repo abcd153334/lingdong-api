@@ -105,6 +105,7 @@ type workImportPlan struct {
 }
 
 type workImportProgress struct {
+	mu      sync.Mutex
 	sse     *worksSSE
 	lastAt  time.Time
 	lastPct int
@@ -115,6 +116,8 @@ func (p *workImportProgress) emit(phase string, percent int, bytesDone, total in
 	if p == nil || p.sse == nil {
 		return
 	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	if percent < 0 {
 		percent = 0
 	}
@@ -131,6 +134,7 @@ func (p *workImportProgress) emit(phase string, percent int, bytesDone, total in
 	p.lastAt = now
 	p.lastPct = percent
 	p.lastPh = phase
+	// 锁内发送，保证并发 worker 的 SSE 帧顺序与 percent 单调一致。
 	p.sse.progress(phase, percent, bytesDone, total, filesDone, totalFiles)
 }
 
@@ -275,13 +279,29 @@ func importWorkPackageWithProgress(ctx context.Context, uid uint64, workID strin
 				}
 				entry := entries[index]
 				blobID := ""
+				var lastReported int64
 				if entry.size > 0 {
 					rc, openErr := entry.file.Open()
 					if openErr != nil {
 						setErr(workImportInvalid("项目包条目读取失败"))
 						return
 					}
-					blob, putErr := svc.Put(runCtx, uid, rc, entry.size, workImportMime(entry.path), "works_import")
+					blob, putErr := svc.PutWithProgress(runCtx, uid, rc, entry.size, workImportMime(entry.path), "works_import", func(done, _ int64) {
+						if done <= lastReported {
+							return
+						}
+						delta := done - lastReported
+						lastReported = done
+						uploaded := bytesDone.Add(delta)
+						percent := 10
+						if totalBytes > 0 {
+							percent = 10 + int(uploaded*80/maxInt64(totalBytes, 1))
+							if percent > 90 {
+								percent = 90
+							}
+						}
+						progress.emit("importing", percent, uploaded, totalBytes, int(processed.Load()), totalFiles)
+					})
 					_ = rc.Close()
 					if putErr != nil {
 						setErr(putErr)
@@ -294,14 +314,23 @@ func importWorkPackageWithProgress(ctx context.Context, uid uint64, workID strin
 						return
 					}
 				}
+				if entry.size > lastReported {
+					bytesDone.Add(entry.size - lastReported)
+				}
 				mu.Lock()
 				writes = append(writes, blobs.BatchPathWrite{Path: entry.path, Kind: "file", BlobID: blobID})
 				mu.Unlock()
 				filesDone := int(processed.Add(1))
-				done := bytesDone.Add(entry.size)
+				done := bytesDone.Load()
+				if done > totalBytes {
+					done = totalBytes
+				}
 				percent := 10
 				if totalBytes > 0 {
 					percent = 10 + int(done*80/maxInt64(totalBytes, 1))
+					if percent > 90 {
+						percent = 90
+					}
 				}
 				progress.emit("importing", percent, done, totalBytes, filesDone, totalFiles)
 			}
@@ -769,6 +798,10 @@ func workImportErrorDef(err error) errs.Def {
 
 // failWorkImport 是导入端点的唯一错误映射：作品/存储域错误映射到统一信封，未映射错误留日志再 500。
 func failWorkImport(c *gin.Context, err error) {
+	if errors.Is(err, context.Canceled) {
+		c.Abort()
+		return
+	}
 	if errors.Is(err, storageusage.ErrStorageDisabled) || errors.Is(err, storageusage.ErrQuotaExceeded) {
 		failErr(c, err)
 		return

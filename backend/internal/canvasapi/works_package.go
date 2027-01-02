@@ -105,6 +105,10 @@ func packageWorkFromWorkspace(c *gin.Context) {
 		defer sse.close()
 	}
 	fail := func(err error) {
+		if errors.Is(err, context.Canceled) {
+			// 客户端断开/取消不是失败：不发送错误帧、不落 ERROR 日志。
+			return
+		}
 		if sse != nil {
 			def := workPackageErrorDef(err)
 			if def == errs.Internal {
@@ -118,6 +122,24 @@ func packageWorkFromWorkspace(c *gin.Context) {
 	emit := func(phase string, percent int, bytesDone, bytesTotal int64, filesDone, filesTotal int) {
 		if sse != nil {
 			sse.progress(phase, percent, bytesDone, bytesTotal, filesDone, filesTotal)
+		}
+	}
+
+	// 预校验：文本元信息与封面/视频在打包前检查，避免传完整个项目包才报错。
+	if err := worksvc.ValidateDraftMeta(worksvc.CreateDraftInput{
+		Title: in.Title, Description: in.Description, CategoryID: in.CategoryID,
+		LicenseVersion: in.LicenseVersion, Agreed: in.Agreed,
+	}); err != nil {
+		fail(err)
+		return
+	}
+	for _, item := range []struct{ kind, rel string }{
+		{dm.WorkAssetCover, in.CoverPath},
+		{dm.WorkAssetVideo, in.VideoPath},
+	} {
+		if err := preflightWorkspaceAsset(ctx, p.ID, item.kind, item.rel); err != nil {
+			fail(err)
+			return
 		}
 	}
 
@@ -253,6 +275,35 @@ func (r *workPackageProgressReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
+// preflightWorkspaceAsset 在打包前校验工作区封面/演示视频：路径、归属、大小、扩展名与魔数。
+// 校验规则复用 worksvc.ValidateWorkAssetMeta，避免与 PutAsset 两套口径。
+func preflightWorkspaceAsset(ctx context.Context, pid, kind, rel string) error {
+	clean, err := normalizeRel(rel)
+	if err != nil || clean == "" {
+		return errs.InvalidParam.WithMessage("封面与演示视频必须指定工作区内的相对路径")
+	}
+	var row model.WorkspacePath
+	if err := db.DB.WithContext(ctx).Where("project_id = ? AND path = ?", pid, clean).First(&row).Error; err != nil {
+		return errs.NotFound.WithMessage("工作区里找不到所选文件")
+	}
+	if row.BlobID == "" {
+		return errs.NotFound.WithMessage("工作区里找不到所选文件")
+	}
+	blob, body, size, openErr := blobService().Open(ctx, row.BlobID)
+	if openErr != nil {
+		return openErr
+	}
+	defer body.Close()
+	head := make([]byte, 512)
+	n, readErr := io.ReadFull(body, head)
+	if readErr != nil && readErr != io.EOF && readErr != io.ErrUnexpectedEOF {
+		return readErr
+	}
+	ext := strings.TrimPrefix(strings.ToLower(filepath.Ext(clean)), ".")
+	_, _, err = worksvc.ValidateWorkAssetMeta(kind, ext, size, head[:n], blob.Mime)
+	return err
+}
+
 // putWorkspaceAsset 把工作区里的一个文件写成作品资产（封面 / 演示视频）。
 func putWorkspaceAsset(ctx context.Context, appID, uid uint64, pid, workID, kind, rel string) error {
 	clean, err := normalizeRel(rel)
@@ -278,6 +329,10 @@ func putWorkspaceAsset(ctx context.Context, appID, uid uint64, pid, workID, kind
 
 // failPackage 映射打包链路错误：画布/文件域错误（含 errs.Def）→ works 域错误 → 500 兜底留日志。
 func failPackage(c *gin.Context, err error) {
+	if errors.Is(err, context.Canceled) {
+		c.Abort()
+		return
+	}
 	var def errs.Def
 	if errors.As(err, &def) {
 		response.FailDef(c, def)

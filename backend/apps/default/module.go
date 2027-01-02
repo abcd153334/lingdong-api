@@ -60,13 +60,18 @@ func (appModule) RegisterUserWrite(rg *gin.RouterGroup) {
 	rg.PUT("/:slug/works/:wid/assets/cover", middleware.RateLimitN(10, "works_upload"), controller.WorksPutCover)
 	rg.PUT("/:slug/works/:wid/assets/video", middleware.RateLimitN(10, "works_upload"), controller.WorksPutVideo)
 	rg.PUT("/:slug/works/:wid/assets/project", middleware.RateLimitN(10, "works_upload"), controller.WorksPutProject)
-	// 分片上传会话（桌面大文件上传：单片失败/断线可在会话内续传）。
-	rg.POST("/:slug/works/:wid/assets/:kind/upload-sessions", middleware.RateLimitN(60, "works_upload_session"), controller.WorksCreateUploadSession)
-	rg.GET("/:slug/works/:wid/assets/:kind/upload-sessions/:sid", middleware.RateLimitN(240, "works_upload_session"), controller.WorksGetUploadSession)
-	rg.PUT("/:slug/works/:wid/assets/:kind/upload-sessions/:sid/chunks/:index", middleware.RateLimitN(600, "works_upload_chunk"), controller.WorksPutUploadChunk)
-	rg.POST("/:slug/works/:wid/assets/:kind/upload-sessions/:sid/complete", middleware.RateLimitN(60, "works_upload_complete"), controller.WorksCompleteUploadSession)
 	rg.POST("/:slug/works/:wid/submit", middleware.RateLimitN(30, "works_write"), controller.WorksSubmit)
 	rg.DELETE("/:slug/works/:wid", middleware.RateLimitN(30, "works_write"), controller.WorksDelete)
+}
+
+// RegisterUserUpload 注册分片上传会话路由：独立分组，不与 30 次/分钟的写接口共桶。
+// 鉴权由分组中间件完成（SessionTokenOrCookieAuth + CSRFForCookie + ScopeGuard）。
+func (appModule) RegisterUserUpload(rg *gin.RouterGroup) {
+	// 分片上传会话（桌面大文件上传：单片失败/断线可在会话内续传）。
+	rg.POST("/:slug/works/:wid/assets/:kind/upload-sessions", middleware.RateLimitN(60, "works_upload_session"), controller.WorksCreateUploadSession)
+	rg.GET("/:slug/works/:wid/assets/:kind/upload-sessions/:sid", middleware.RateLimitN(240, "works_upload_session_get"), controller.WorksGetUploadSession)
+	rg.PUT("/:slug/works/:wid/assets/:kind/upload-sessions/:sid/chunks/:index", middleware.RateLimitN(600, "works_upload_chunk"), controller.WorksPutUploadChunk)
+	rg.POST("/:slug/works/:wid/assets/:kind/upload-sessions/:sid/complete", middleware.RateLimitN(60, "works_upload_complete"), controller.WorksCompleteUploadSession)
 }
 
 // RegisterCanvas 注册画布用户面的插件分发接口。

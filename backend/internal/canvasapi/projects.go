@@ -1,18 +1,23 @@
 package canvasapi
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"go.uber.org/zap"
 	"gorm.io/gorm"
 
 	"lingdong-api/internal/collab/acl"
+	"lingdong-api/internal/collab/docengine"
 	"lingdong-api/internal/collab/policy"
+	"lingdong-api/internal/collab/realtime"
 	"lingdong-api/internal/db"
 	"lingdong-api/internal/model"
 	"lingdong-api/internal/pkg/errs"
+	"lingdong-api/internal/pkg/logger"
 	"lingdong-api/internal/pkg/response"
 	"lingdong-api/internal/pkg/ulid"
 	"lingdong-api/internal/service/storageusage"
@@ -223,9 +228,44 @@ func createProject(c *gin.Context) {
 		response.FailDef(c, errs.Internal)
 		return
 	}
+	// 新建项目在创建事务内落地默认画布，进入画布前即存在；失败级联清理，避免留半项目。
+	if err := seedDefaultCanvasDoc(p.ID); err != nil {
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		if _, cleanupErr := removeProjectCascade(cleanupCtx, p.ID); cleanupErr != nil {
+			logger.L().Warn("新建项目默认画布失败后清理项目失败",
+				zap.String("project_id", p.ID),
+				zap.Error(cleanupErr))
+		}
+		cancel()
+		response.FailDef(c, errs.Internal)
+		return
+	}
 	v := toView(p, coverPathOf(p.ID))
 	applyTeamMeta(&v, loadTeamMetaForProjects(db.DB, uid, []string{p.ID})[p.ID])
 	response.OK(c, v)
+}
+
+// defaultCanvasRecord 返回新建画布的默认画布记录，与客户端本地创建的初始画布结构一致。
+func defaultCanvasRecord() docengine.CanvasRecord {
+	return docengine.CanvasRecord{
+		ID:       "画布1.json",
+		Name:     "画布1",
+		Viewport: docengine.CanvasViewport{X: 0, Y: 0, Zoom: 1},
+		Nodes:    make([]docengine.CanvasNodeRecord, 0),
+		Edges:    make([]docengine.CanvasEdgeRecord, 0),
+	}
+}
+
+// seedDefaultCanvasDoc 把默认画布写入新项目初始 userDoc 快照（幂等由 SeedInitialDoc 保证）。
+func seedDefaultCanvasDoc(projectID string) error {
+	state, err := encodeCanvasDocState([]docengine.CanvasRecord{defaultCanvasRecord()})
+	if err != nil {
+		return err
+	}
+	if len(state) == 0 {
+		return nil
+	}
+	return realtime.NewPGRoomStore(db.DB).SeedInitialDoc(projectID, state)
 }
 
 // insertProjectWithOwner 是云端项目新建的唯一实现（用户建项目与作品导入共用）：
