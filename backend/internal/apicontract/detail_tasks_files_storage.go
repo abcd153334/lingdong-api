@@ -139,8 +139,8 @@ var detailTasksFilesStorage = map[string]Detail{
 			ret("items[].key_name", TypeString, "密钥备注名"),
 			ret("items[].created_at", TypeString, "上传时间"),
 			ret("items[].expires_at", TypeString, "过期时间").
-				WithNote("过期后列表里不再出现，删除也按「不存在」处理"),
-			ret("items[].remaining_seconds", TypeInteger, "剩余可用秒数"),
+				WithNote("过期后列表里不再出现，删除也按「不存在」处理。永久保存的文件（素材库、对话附件）不返回本字段"),
+			ret("items[].remaining_seconds", TypeInteger, "剩余可用秒数").WithNote("永久保存的文件不返回本字段"),
 		},
 		Errors: []ErrCode{
 			errCode("invalid_param", "key_id 非数字，或分页越界"),
@@ -238,8 +238,9 @@ var detailTasksFilesStorage = map[string]Detail{
 			ret("items[].key_id", TypeInteger, "上传时所用的密钥 ID"),
 			ret("items[].key_name", TypeString, "密钥备注名"),
 			ret("items[].created_at", TypeString, "上传时间"),
-			ret("items[].expires_at", TypeString, "过期时间"),
-			ret("items[].remaining_seconds", TypeInteger, "剩余可用秒数"),
+			ret("items[].expires_at", TypeString, "过期时间").
+				WithNote("仅开放接口上传的文件按分组有效期返回；永久保存的文件（素材库、对话附件）不返回本字段"),
+			ret("items[].remaining_seconds", TypeInteger, "剩余可用秒数").WithNote("永久保存的文件不返回本字段"),
 		},
 		Errors: []ErrCode{
 			errCode("invalid_param", "key_id 非数字，或分页越界"),
@@ -262,8 +263,9 @@ var detailTasksFilesStorage = map[string]Detail{
 			ret("key_id", TypeInteger, "上传时所用的密钥 ID"),
 			ret("key_name", TypeString, "密钥备注名"),
 			ret("created_at", TypeString, "上传时间"),
-			ret("expires_at", TypeString, "过期时间"),
-			ret("remaining_seconds", TypeInteger, "剩余可用秒数"),
+			ret("expires_at", TypeString, "过期时间").
+				WithNote("永久保存的文件（素材库、对话附件）不返回本字段；仅开放接口上传的文件按分组有效期返回"),
+			ret("remaining_seconds", TypeInteger, "剩余可用秒数").WithNote("永久保存的文件不返回本字段"),
 		},
 		Errors: []ErrCode{
 			errCode("file_not_found", "文件不存在、已过期，或不属于当前账号"),

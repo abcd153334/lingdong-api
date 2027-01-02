@@ -894,7 +894,7 @@ test.describe("S10 系统配置与通知 · 管理台", () => {
     await expect(table.locator(".gtbl-head")).toContainText("分组名");
     await expect(table.locator(".gtbl-head")).toContainText("折扣");
     await expect(table.locator(".gtbl-head")).toContainText("存储容量");
-    await expect(table.locator(".gtbl-head")).toContainText("有效期");
+    await expect(table.locator(".gtbl-head")).toContainText("开放接口保留");
     await expect(table.locator(".gtbl-head")).toContainText("累充额度");
     await expect(table.locator(".gtbl-head")).toContainText("自动升级");
     // 每个分组一行；default 是兜底档：开关固定开、不可删除
@@ -926,9 +926,9 @@ test.describe("S10 系统配置与通知 · 管理台", () => {
 
     // 单独关闭 vip 的自动升级：阈值保留，仅退出里程碑
     await table.getByLabel("vip 自动升级", { exact: true }).uncheck();
-    // 长期存储两列：容量与有效期必须随同一次保存提交
+    // 长期存储两列：容量与开放接口保留时长必须随同一次保存提交
     await table.getByLabel("vip 存储容量", { exact: true }).fill("10240");
-    await table.getByLabel("vip 有效期", { exact: true }).fill("365");
+    await table.getByLabel("vip 开放接口保留", { exact: true }).fill("365");
     await page.getByRole("button", { name: "保存本页" }).click();
     await expect.poll(() => payloads.length).toBe(1);
     expect(payloads[0].group_discount).toMatchObject({

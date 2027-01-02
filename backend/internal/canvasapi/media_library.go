@@ -14,6 +14,7 @@ import (
 	"gorm.io/gorm"
 
 	"lingdong-api/internal/db"
+	"lingdong-api/internal/model"
 	"lingdong-api/internal/pkg/errs"
 	"lingdong-api/internal/pkg/response"
 	"lingdong-api/internal/pkg/uploadcfg"
@@ -85,15 +86,24 @@ func registerMediaLibrary(g *gin.RouterGroup) {
 }
 
 // mediaItemWire 是素材条目的服务端线形状（snake_case，无 source）。
+// 永久保存的素材不返回 expires_at（不把永久哨兵暴露给客户端）。
 type mediaItemWire struct {
-	ID        string    `json:"id"`
-	Type      string    `json:"type"`
-	Mime      string    `json:"mime"`
-	Name      string    `json:"name"`
-	SizeBytes int64     `json:"size_bytes"`
-	GroupID   *string   `json:"group_id"`
-	CreatedAt time.Time `json:"created_at"`
-	ExpiresAt time.Time `json:"expires_at"`
+	ID        string     `json:"id"`
+	Type      string     `json:"type"`
+	Mime      string     `json:"mime"`
+	Name      string     `json:"name"`
+	SizeBytes int64      `json:"size_bytes"`
+	GroupID   *string    `json:"group_id"`
+	CreatedAt time.Time  `json:"created_at"`
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+}
+
+// mediaItemExpiry 把 longterm_files.expires_at 折成对外字段：永久保存返回 nil（JSON 省略）。
+func mediaItemExpiry(t time.Time) *time.Time {
+	if model.IsPermanentExpiresAt(t) {
+		return nil
+	}
+	return &t
 }
 
 // mediaListWire 是列表响应。
@@ -138,7 +148,7 @@ type mediaItemRow struct {
 func (r *mediaItemRow) toWire() mediaItemWire {
 	return mediaItemWire{
 		ID: r.ID, Type: r.Type, Mime: r.Mime, Name: r.Name, SizeBytes: r.SizeBytes,
-		GroupID: r.GroupID, CreatedAt: r.CreatedAt, ExpiresAt: r.ExpiresAt,
+		GroupID: r.GroupID, CreatedAt: r.CreatedAt, ExpiresAt: mediaItemExpiry(r.ExpiresAt),
 	}
 }
 
@@ -237,7 +247,7 @@ func mediaOrderBy(sort string) string {
 
 // mediaListBase 返回一条**全新**的列表查询（每次调用独立，避免 Count 与 Find 共用同一条语句）。
 //
-// 到期过滤下推到 SQL：列表与详情都必须只看 `expires_at > now()` 的素材。
+// 到期过滤下推到 SQL：永久素材写的是永久哨兵（恒 > now），过滤只对迁移前已到期的历史存量生效。
 func mediaListBase(gdb *gorm.DB, uid uint64, f mediaListFilter) *gorm.DB {
 	q := gdb.Table("canvas_media_items AS i").
 		Joins("JOIN longterm_files f ON f.id = i.longterm_file_id").
@@ -259,7 +269,7 @@ func mediaListBase(gdb *gorm.DB, uid uint64, f mediaListFilter) *gorm.DB {
 	return q
 }
 
-// loadMediaItem 按 (id, user_id) 取未到期的素材行；不存在或已到期都是 gorm.ErrRecordNotFound。
+// loadMediaItem 按 (id, user_id) 取未到期的素材行；不存在或历史已到期都是 gorm.ErrRecordNotFound。
 func loadMediaItem(ctx context.Context, uid uint64, id string) (*mediaItemRow, error) {
 	var row mediaItemRow
 	err := db.DB.WithContext(ctx).Table("canvas_media_items AS i").

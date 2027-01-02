@@ -505,6 +505,12 @@ func RunMigrations(gdb *gorm.DB) error {
 		return originErr
 	}
 	LogLongTermOrigin(originRep)
+	// M79：素材库/对话附件长期文件永久化，并删除 llm_chat_attachments.expires_at 镜像列。
+	permRep, permErr := MigrateMediaLongtermPermanent(gdb, false)
+	if permErr != nil {
+		return fmt.Errorf("M79 长期存储永久化迁移: %w", permErr)
+	}
+	LogMediaLongtermPermanent(permRep)
 	return nil
 }
 

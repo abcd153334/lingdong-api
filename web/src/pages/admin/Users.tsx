@@ -381,7 +381,7 @@ function UserStorageBlock({ userId }: { userId: number }) {
         <div className="v">{s.file_count.toLocaleString("en-US")}</div>
       </div>
       <div className="kv">
-        <div className="k">有效期</div>
+        <div className="k">开放接口保留</div>
         <div className="v">{s.retention_days > 0 ? `${s.retention_days} 天` : "—"}</div>
       </div>
       {over && (

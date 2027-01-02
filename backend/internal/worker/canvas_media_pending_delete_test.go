@@ -44,7 +44,7 @@ func TestCanvasMediaPendingDeleteJob(t *testing.T) {
 	// 泛化队列：指向同一已删长期文件的对话附件行也必须一并回收。
 	goneAtt := &model.LlmChatAttachment{
 		ID: "lca_gone", UserID: 1, Name: "a", Kind: "image", Mime: "image/png", Size: 1,
-		LongtermFileID: goneID, CreatedAt: now, ExpiresAt: now.Add(time.Hour),
+		LongtermFileID: goneID, CreatedAt: now,
 	}
 	if err := gdb.Create(goneAtt).Error; err != nil {
 		t.Fatalf("造聊天附件失败: %v", err)

@@ -24,7 +24,8 @@ import (
 // 素材字节的唯一出口：鉴权 + 归属校验后读长期存储，Range/206 透传（复用 `parseRange`
 // 与 `contentRange`）。**绝不下发 `/sf/` 直链或云存储地址**：直链无鉴权、永不过期。
 //
-// 长期文件不存在/已到期一律 410（与 `serveAsset` 一致）：前端据此显示「素材已过期」占位。
+// 长期文件不存在/历史已过期一律 410（与 `serveAsset` 一致）：前端据此显示「素材已过期」占位。
+// 素材库新上传的长期文件为永久保存（哨兵 expires_at），只有历史已过期存量会命中该分支。
 func mediaLibraryContent(c *gin.Context) {
 	uid := c.GetUint64("user_id")
 	ctx := c.Request.Context()
@@ -85,7 +86,7 @@ func mediaLibraryContent(c *gin.Context) {
 		contentType = "application/octet-stream"
 	}
 	c.Header("X-Content-Type-Options", "nosniff")
-	// 私有素材：浏览器可缓存但必须回源校验（到期即失效）。
+	// 私有素材：浏览器可缓存但必须回源校验（缺失/历史过期仍会失效；素材库新文件永久保存）。
 	c.Header("Cache-Control", "private, max-age=0, must-revalidate")
 	c.Header("Accept-Ranges", "bytes")
 	c.Header("Content-Type", contentType)

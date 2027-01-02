@@ -91,6 +91,7 @@ func TestLongTermIntegrityJobCleansOrphansAndRegistersPending(t *testing.T) {
 		lt("lt_ml_recent", model.LongTermOriginMediaLibrary, now.Add(-10*time.Minute), now.Add(time.Hour)),
 		lt("lt_chat_orphan", model.LongTermOriginChatAttachment, old, now.Add(time.Hour)),
 		lt("lt_chat_alive", model.LongTermOriginChatAttachment, old, now.Add(time.Hour)),
+		lt("lt_chat_expired", model.LongTermOriginChatAttachment, now.Add(-10*time.Minute), now.Add(-time.Hour)),
 		lt("lt_openapi_old", model.LongTermOriginOpenAPI, old, now.Add(time.Hour)),
 	} {
 		if err := gdb.Create(row).Error; err != nil {
@@ -112,11 +113,11 @@ func TestLongTermIntegrityJobCleansOrphansAndRegistersPending(t *testing.T) {
 
 	atts := []*model.LlmChatAttachment{
 		{ID: "lca_keep", UserID: 1, Name: "keep", Kind: "image", Mime: "image/png", Size: 1,
-			LongtermFileID: "lt_chat_alive", CreatedAt: old, ExpiresAt: now.Add(time.Hour)},
+			LongtermFileID: "lt_chat_alive", CreatedAt: old},
 		{ID: "lca_expired", UserID: 1, Name: "exp", Kind: "image", Mime: "image/png", Size: 1,
-			LongtermFileID: "lt_missing_exp", CreatedAt: old, ExpiresAt: now.Add(-time.Hour)},
+			LongtermFileID: "lt_chat_expired", CreatedAt: old},
 		{ID: "lca_missing", UserID: 1, Name: "miss", Kind: "image", Mime: "image/png", Size: 1,
-			LongtermFileID: "lt_gone", CreatedAt: old, ExpiresAt: now.Add(time.Hour)},
+			LongtermFileID: "lt_gone", CreatedAt: old},
 	}
 	for _, row := range atts {
 		if err := gdb.Create(row).Error; err != nil {

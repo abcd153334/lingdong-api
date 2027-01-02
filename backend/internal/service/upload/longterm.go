@@ -79,18 +79,19 @@ func normalizeLongTermOrigin(origin string) string {
 const longTermConcurrencyPrefix = "ld:lt:cc:"
 
 // LongTermItem 是 longterm_files 的对外视图。
+// 永久保存的文件（素材库/对话附件）不返回过期字段（ExpiresAt/RemainingSeconds 省略）。
 type LongTermItem struct {
-	ID               string    `json:"id"`
-	Filename         string    `json:"filename"`
-	SafeName         string    `json:"safe_name"`
-	SizeBytes        int64     `json:"size_bytes"`
-	ContentType      string    `json:"content_type"`
-	URL              string    `json:"url"`
-	KeyID            uint64    `json:"key_id"`
-	KeyName          string    `json:"key_name,omitempty"`
-	CreatedAt        time.Time `json:"created_at"`
-	ExpiresAt        time.Time `json:"expires_at"`
-	RemainingSeconds int64     `json:"remaining_seconds"`
+	ID               string     `json:"id"`
+	Filename         string     `json:"filename"`
+	SafeName         string     `json:"safe_name"`
+	SizeBytes        int64      `json:"size_bytes"`
+	ContentType      string     `json:"content_type"`
+	URL              string     `json:"url"`
+	KeyID            uint64     `json:"key_id"`
+	KeyName          string     `json:"key_name,omitempty"`
+	CreatedAt        time.Time  `json:"created_at"`
+	ExpiresAt        *time.Time `json:"expires_at,omitempty"`
+	RemainingSeconds int64      `json:"remaining_seconds,omitempty"`
 }
 
 // LongTermDirect 是 `/sf/` 直链取回所需的记录与内容流。
@@ -201,7 +202,8 @@ func CreateLongTerm(ctx context.Context, in CreateInput) (*model.LongTermFile, e
 		if err != nil {
 			return mapStorageUsageErr(err)
 		}
-		rec.ExpiresAt = now.Add(time.Duration(p.RetentionDays) * 24 * time.Hour)
+		// 永久来源（素材库/对话附件）写哨兵时间；开放接口文件按分组有效期到期。
+		rec.ExpiresAt = model.LongTermExpiresAt(rec.Origin, now, p.RetentionDays)
 		if err := tx.Create(rec).Error; err != nil {
 			return err
 		}
@@ -471,19 +473,26 @@ func OpenLongTermDirect(ctx context.Context, id string, offset, length int64, ra
 // 云桶是公开读、地址永久有效，直接下发会让“到期不可访问”只依赖清理任务，
 // 清理延迟或失败时文件仍可被直接读取。统一走 `/sf/` 后，每次访问都先校验
 // expires_at；云后端由平台代理读取，不再泄露永久对象地址。
+//
+// 永久保存的文件（哨兵 expires_at）不返回 expires_at / remaining_seconds，
+// 不把哨兵值与 time.Until 的饱和结果暴露给调用方。
 func LongTermView(rec *model.LongTermFile, keyName, base string) LongTermItem {
-	remaining := int64(0)
-	if rec.ExpiresAt.After(time.Now()) {
-		remaining = int64(time.Until(rec.ExpiresAt).Seconds())
-	}
-	return LongTermItem{
+	item := LongTermItem{
 		ID: rec.ID, Filename: rec.Filename, SafeName: rec.SafeName,
 		SizeBytes: rec.SizeBytes, ContentType: rec.ContentType,
 		URL:   BuildLongTermURL(base, rec.ID, rec.SafeName),
 		KeyID: rec.KeyID, KeyName: keyName,
-		CreatedAt: rec.CreatedAt, ExpiresAt: rec.ExpiresAt,
-		RemainingSeconds: remaining,
+		CreatedAt: rec.CreatedAt,
 	}
+	if model.IsPermanentExpiresAt(rec.ExpiresAt) {
+		return item
+	}
+	exp := rec.ExpiresAt
+	item.ExpiresAt = &exp
+	if rec.ExpiresAt.After(time.Now()) {
+		item.RemainingSeconds = int64(time.Until(rec.ExpiresAt).Seconds())
+	}
+	return item
 }
 
 // BuildLongTermURL 拼接长期存储直链：{base}/sf/{id}/{safe_name}。

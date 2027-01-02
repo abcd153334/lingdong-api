@@ -131,7 +131,7 @@ func mediaLibraryUpload(c *gin.Context) {
 	response.OK(c, mediaItemWire{
 		ID: row.ID, Type: row.Type, Mime: rec.ContentType, Name: row.Name,
 		SizeBytes: rec.SizeBytes, GroupID: row.GroupID,
-		CreatedAt: row.CreatedAt, ExpiresAt: rec.ExpiresAt,
+		CreatedAt: row.CreatedAt, ExpiresAt: mediaItemExpiry(rec.ExpiresAt),
 	})
 }
 

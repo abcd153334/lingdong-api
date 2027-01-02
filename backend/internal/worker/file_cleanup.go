@@ -50,7 +50,8 @@ func (j *FilePurgeJob) LastCount() int { return int(j.last.Load()) }
 // LongTermPurgeJob 清理到期长期存储文件（对象 + 记录）。
 //
 // 保留期以天为单位，小时级节拍足够；过期文件在读取侧已经按“不存在”处理，
-// 本任务只负责释放物理空间。
+// 本任务只负责释放物理空间。素材库/对话附件已改为永久哨兵（model.PermanentExpiresAt），
+// 永远不会被本任务选中；仅开放接口文件与历史已过期存量会被清理。
 type LongTermPurgeJob struct{ last atomic.Int64 }
 
 // NewLongTermPurgeJob 构造长期存储清理任务。

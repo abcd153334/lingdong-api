@@ -41,7 +41,7 @@ type mediaArchiveRow struct {
 //
 // 批量下载的唯一出口：把所选素材在服务端打成 zip 后一次响应，
 // 避免浏览器跨域批量触发多次自动下载被拦截（只成功最后一个）。
-// 支持 Bearer 与媒体票据 mt（供浏览器原生 anchor 下载），只读当前用户未到期素材。
+// 支持 Bearer 与媒体票据 mt（供浏览器原生 anchor 下载），只读当前用户可读素材（永久素材恒可读，仅历史已过期存量排除）。
 func mediaLibraryArchive(c *gin.Context) {
 	ids, ok := parseMediaArchiveIDs(c)
 	if !ok {

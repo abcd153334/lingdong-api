@@ -336,7 +336,8 @@ var detailAuthAccount = map[string]Detail{
 			ret("levels", TypeArray, "里程碑列表，按门槛升序").
 				WithNote("每项 `{group, threshold, discount, storage_mb, retention_days, reached, current}`；" +
 					"`discount` 为微比例（1000000 = 不打折），与 `GET /api/user/self` 的 group_discount 同口径；" +
-					"`storage_mb/retention_days` 为该档长期存储分配，0 表示未分配"),
+					"`storage_mb/retention_days` 为该档长期存储分配，0 表示未分配；" +
+					"`storage_mb` 约束全部长期存储（素材库/对话附件/开放接口文件），`retention_days` 只约束开放接口上传的文件"),
 		},
 		Errors: []ErrCode{
 			errCode("unauthorized", "缺少或无效的 Authorization: Bearer"),

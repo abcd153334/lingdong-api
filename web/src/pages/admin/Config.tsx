@@ -495,11 +495,11 @@ export function AdminConfigPage() {
           return;
         }
         if (r.storage_mb > 0 && (r.retention_days < 1 || r.retention_days > 3650)) {
-          toast.error(`分组「${name}」已分配存储容量，请填写 1–3650 天的有效期`);
+          toast.error(`分组「${name}」已分配存储容量，请填写 1–3650 天的开放接口保留时长`);
           return;
         }
         if (r.storage_mb === 0 && r.retention_days !== 0) {
-          toast.error(`分组「${name}」未分配存储容量，有效期应为 0`);
+          toast.error(`分组「${name}」未分配存储容量，开放接口保留时长应为 0`);
           return;
         }
       }
@@ -1026,7 +1026,7 @@ export function AdminConfigPage() {
                       <span>分组名</span>
                       <span>折扣</span>
                       <span>存储容量(MB)</span>
-                      <span>有效期(天)</span>
+                      <span>开放接口保留(天)</span>
                       <span>累充额度</span>
                       <span>自动升级</span>
                       <span>操作</span>
@@ -1118,7 +1118,7 @@ export function AdminConfigPage() {
                             min={0}
                             max={3650}
                             value={String(disc.retention_days ?? 0)}
-                            aria-label={`${name} 有效期`}
+                            aria-label={`${name} 开放接口保留`}
                             onChange={(e) => {
                               const raw = e.target.value.trim();
                               if (!/^\d*$/.test(raw)) return;
@@ -1192,7 +1192,7 @@ export function AdminConfigPage() {
                   </div>
                   <div className="small muted count-line">
                     分组名单与折扣是全站计费口径；「自动升级」开启后，该组会出现在门户里程碑中。
-                    存储容量/有效期只作用于长期存储接口；压缩、类型与单文件上限仍复用「存储」页签的全局上传配置。
+                    存储容量用于全部长期存储（素材库、对话附件、开放接口文件）；开放接口保留时长只约束开放接口上传的文件，素材库与对话附件永久保存。压缩、类型与单文件上限仍复用「存储」页签的全局上传配置。
                     重命名/删除分组不会迁移存量用户的分组归属。
                   </div>
                   <button

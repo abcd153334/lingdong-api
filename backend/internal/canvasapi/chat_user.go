@@ -227,7 +227,7 @@ func userChatAttachmentIDs(messages []userChatMessage) []string {
 }
 
 // releaseUserChatAttachments 释放不再被会话引用的附件：先真删长期文件，成功后再删附件行。
-// 删除失败的保留行，到期后由长期清理与附件元数据清理兜底。
+// 删除失败保留行并登记 `canvas_media_pending_deletes`，由 CanvasMediaPendingDeleteJob 真删。
 func releaseUserChatAttachments(ctx context.Context, uid uint64, ids []string) {
 	if len(ids) == 0 {
 		return
@@ -327,7 +327,7 @@ func userChatAttachmentUpload(c *gin.Context) {
 	row := model.LlmChatAttachment{
 		ID: "lca_" + strings.ToLower(ulid.New()), UserID: uid,
 		Name: name, Kind: kind, Mime: actualMime, Size: int64(rec.SizeBytes),
-		LongtermFileID: rec.ID, CreatedAt: time.Now(), ExpiresAt: rec.ExpiresAt,
+		LongtermFileID: rec.ID, CreatedAt: time.Now(),
 	}
 	if err := db.DB.WithContext(c.Request.Context()).Create(&row).Error; err != nil {
 		// 行创建失败必须补偿刚写入的长期文件，否则多出一个无人引用的长期对象。

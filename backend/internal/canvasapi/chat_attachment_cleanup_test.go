@@ -113,9 +113,9 @@ func TestReleaseUserChatAttachments(t *testing.T) {
 	}
 	rows := []model.LlmChatAttachment{
 		{ID: "lca_ok", UserID: 7, Name: "a", Kind: "document", Mime: "text/plain", Size: 5,
-			LongtermFileID: okFile.ID, CreatedAt: now, ExpiresAt: now.Add(24 * time.Hour)},
+			LongtermFileID: okFile.ID, CreatedAt: now},
 		{ID: "lca_bad", UserID: 7, Name: "b", Kind: "document", Mime: "text/plain", Size: 5,
-			LongtermFileID: badFile.ID, CreatedAt: now, ExpiresAt: now.Add(24 * time.Hour)},
+			LongtermFileID: badFile.ID, CreatedAt: now},
 	}
 	for i := range rows {
 		if err := gdb.Create(&rows[i]).Error; err != nil {
@@ -228,5 +228,43 @@ func TestUserChatAttachmentIDsDedupe(t *testing.T) {
 	got := userChatAttachmentIDs(msgs)
 	if len(got) != 3 || got[0] != "a" || got[1] != "b" || got[2] != "c" {
 		t.Fatalf("附件 ID 去重顺序不符: %v", got)
+	}
+}
+
+// 附件活跃性唯一真相是 longterm_files.expires_at：join 扫描与过期判定都必须读该列。
+func TestLoadChatAttachmentsWithExpiryUsesLongtermTruth(t *testing.T) {
+	gdb := chatAttachmentCleanupDB(t)
+	now := time.Now().UTC()
+	files := []model.LongTermFile{
+		{ID: "lt_perm", UserID: 7, Filename: "a.txt", SafeName: "a.txt", SizeBytes: 1,
+			ContentType: "text/plain", StorageBackend: "none", StorageKey: "k1",
+			Origin: model.LongTermOriginChatAttachment, CreatedAt: now, ExpiresAt: model.PermanentExpiresAt()},
+		{ID: "lt_exp", UserID: 7, Filename: "b.txt", SafeName: "b.txt", SizeBytes: 1,
+			ContentType: "text/plain", StorageBackend: "none", StorageKey: "k2",
+			Origin: model.LongTermOriginChatAttachment, CreatedAt: now, ExpiresAt: now.Add(-time.Hour)},
+	}
+	if err := gdb.Create(&files).Error; err != nil {
+		t.Fatal(err)
+	}
+	atts := []model.LlmChatAttachment{
+		{ID: "lca_perm", UserID: 7, Name: "a.txt", Kind: "document", Mime: "text/plain", Size: 1, LongtermFileID: "lt_perm", CreatedAt: now},
+		{ID: "lca_exp", UserID: 7, Name: "b.txt", Kind: "document", Mime: "text/plain", Size: 1, LongtermFileID: "lt_exp", CreatedAt: now},
+		{ID: "lca_gone", UserID: 7, Name: "c.txt", Kind: "document", Mime: "text/plain", Size: 1, LongtermFileID: "lt_gone", CreatedAt: now},
+	}
+	if err := gdb.Create(&atts).Error; err != nil {
+		t.Fatal(err)
+	}
+	got, err := loadChatAttachmentsWithExpiry(context.Background(), 7, []string{"lca_perm", "lca_exp", "lca_gone"})
+	if err != nil {
+		t.Fatalf("查询失败: %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("缺长期文件的附件不应返回，实际 %+v", got)
+	}
+	if row, ok := got["lca_perm"]; !ok || !model.IsPermanentExpiresAt(row.LongTermExpiresAt) || row.Name != "a.txt" {
+		t.Fatalf("永久附件字段不符: %+v", row)
+	}
+	if row, ok := got["lca_exp"]; !ok || !row.LongTermExpiresAt.Before(time.Now()) {
+		t.Fatalf("过期附件应保留过期事实供调用方拒绝: %+v", row)
 	}
 }

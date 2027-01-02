@@ -471,8 +471,8 @@ func TestMediaLibraryUploadPatchRemove(t *testing.T) {
 	if item.SizeBytes != int64(len(mediaPNG(64))) || item.GroupID != nil {
 		t.Fatalf("上传线形状不符：%+v", item)
 	}
-	if item.ExpiresAt.IsZero() || item.CreatedAt.IsZero() {
-		t.Fatalf("created_at / expires_at 必须下发：%+v", item)
+	if item.ExpiresAt != nil || item.CreatedAt.IsZero() {
+		t.Fatalf("永久素材不得下发 expires_at，且 created_at 必须下发：%+v", item)
 	}
 
 	var row model.CanvasMediaItem
@@ -485,6 +485,9 @@ func TestMediaLibraryUploadPatchRemove(t *testing.T) {
 	var file model.LongTermFile
 	if err := gdb.Where("id = ?", row.LongTermFileID).Take(&file).Error; err != nil {
 		t.Fatalf("长期文件行未落库: %v", err)
+	}
+	if !model.IsPermanentExpiresAt(file.ExpiresAt) {
+		t.Fatalf("素材库长期文件应永久保存，实际 expires_at=%v", file.ExpiresAt)
 	}
 	ref := storage.Ref{Backend: file.StorageBackend, Bucket: file.StorageBucket, Key: file.StorageKey}
 	body, _, err := storage.OpenRef(ctx, ref)

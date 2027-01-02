@@ -25,8 +25,9 @@ const (
 // LongTermIntegrityJob 对账长期文件与业务 owner 表的双向一致性。
 //
 // 覆盖三类残留（合并原 CanvasMediaOrphanJob 与 LlmChatAttachmentCleanupJob 的清理）：
-//  1. 到期对话附件元数据行；
-//  2. owner 行还在、长期文件已不存在（空壳行）；
+//  1. 对话附件行对应的长期文件已不存在或已过期（活跃性唯一真相是 longterm_files.expires_at；
+//     素材库/对话附件永久哨兵不会命中）；
+//  2. 素材行还在、长期文件已不存在（空壳行）；
 //  3. 长期文件无 owner（上传/落库失败留下的孤儿）→ 登记待清理队列，
 //     由 CanvasMediaPendingDeleteJob 真删对象与行；宽限期 1h 防止误删在途上传。
 type LongTermIntegrityJob struct{ last atomic.Int64 }
@@ -48,24 +49,22 @@ func (j *LongTermIntegrityJob) Run(ctx context.Context) error {
 	now := time.Now().UTC()
 	var total int64
 
-	// 1. 到期的对话附件元数据行（字节由 LongTermPurgeJob 清理）。
-	res := gdb.WithContext(ctx).Where("expires_at <= ?", now).Delete(&model.LlmChatAttachment{})
+	// 1. 对话附件行对应的长期文件已缺失或已过期（字节由 LongTermPurgeJob 清理）。
+	res := gdb.WithContext(ctx).Exec(`
+		DELETE FROM llm_chat_attachments a
+		WHERE NOT EXISTS (
+			SELECT 1 FROM longterm_files f
+			WHERE f.id = a.longterm_file_id AND f.expires_at > ?
+		)`, now)
 	if res.Error != nil {
 		return res.Error
 	}
 	total += res.RowsAffected
 
-	// 2. owner 无文件：素材行 / 对话附件行。
+	// 2. owner 无文件：素材行。
 	res = gdb.WithContext(ctx).
 		Where("NOT EXISTS (SELECT 1 FROM longterm_files f WHERE f.id = canvas_media_items.longterm_file_id)").
 		Delete(&model.CanvasMediaItem{})
-	if res.Error != nil {
-		return res.Error
-	}
-	total += res.RowsAffected
-	res = gdb.WithContext(ctx).
-		Where("NOT EXISTS (SELECT 1 FROM longterm_files f WHERE f.id = llm_chat_attachments.longterm_file_id)").
-		Delete(&model.LlmChatAttachment{})
 	if res.Error != nil {
 		return res.Error
 	}

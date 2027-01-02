@@ -28,7 +28,7 @@ const mediaGroupNameMaxRunes = 120
 
 // mediaGroupWire 是分组的线形状（snake_case）。
 //
-// `count` 是该分组下**未到期**素材数：一次查询带出，渲染层不再为每个分组各发一次列表请求。
+// `count` 是该分组下**可读**素材数（永久素材恒计入，仅历史已过期存量排除）：一次查询带出，渲染层不再为每个分组各发一次列表请求。
 type mediaGroupWire struct {
 	ID        string `json:"id"`
 	Name      string `json:"name"`
@@ -45,7 +45,7 @@ func mediaGroupWireOf(row model.CanvasMediaGroup) mediaGroupWire {
 	return mediaGroupWire{ID: row.ID, Name: row.Name, SortOrder: row.SortOrder}
 }
 
-// mediaGroupCounts 一次查出各分组下的未到期素材数（分组 id → 数量）。
+// mediaGroupCounts 一次查出各分组下的可读素材数（分组 id → 数量；永久素材恒计入，仅历史已过期存量排除）。
 func mediaGroupCounts(ctx context.Context, uid uint64) (map[string]int64, error) {
 	type countRow struct {
 		GroupID *string `gorm:"column:group_id"`

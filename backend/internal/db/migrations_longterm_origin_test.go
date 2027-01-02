@@ -75,7 +75,7 @@ func TestMigrateLongTermOrigin(t *testing.T) {
 	}
 	if err := gdb.Create(&model.LlmChatAttachment{
 		ID: "lca_m72", UserID: 1, Name: "b", Kind: "image", Mime: "image/png", Size: 20,
-		LongtermFileID: "M72LT2", CreatedAt: now, ExpiresAt: exp,
+		LongtermFileID: "M72LT2", CreatedAt: now,
 	}).Error; err != nil {
 		t.Fatalf("造聊天附件失败: %v", err)
 	}

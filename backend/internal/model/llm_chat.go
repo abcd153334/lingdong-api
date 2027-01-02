@@ -17,6 +17,7 @@ type LlmChatSessionRow struct {
 func (LlmChatSessionRow) TableName() string { return "llm_chat_sessions" }
 
 // LlmChatAttachment 是顶部对话的附件元数据；字节在 longterm_files。
+// 有效期/活跃性与 longterm_files.expires_at 同源（对话附件永久保存），不在此存第二份。
 type LlmChatAttachment struct {
 	ID             string    `gorm:"size:32;primaryKey"`
 	UserID         uint64    `gorm:"not null;index:idx_llm_chat_attachments_user"`
@@ -26,7 +27,6 @@ type LlmChatAttachment struct {
 	Size           int64     `gorm:"not null"`
 	LongtermFileID string    `gorm:"size:32;not null"`
 	CreatedAt      time.Time `gorm:"type:timestamptz;not null"`
-	ExpiresAt      time.Time `gorm:"type:timestamptz;not null"`
 }
 
 func (LlmChatAttachment) TableName() string { return "llm_chat_attachments" }

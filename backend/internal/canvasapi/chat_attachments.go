@@ -88,6 +88,37 @@ func chatCapsAllowKind(caps ChatInputCaps, kind string) bool {
 	}
 }
 
+// chatAttachmentWithExpiry 是附件行 + longterm_files 的到期时间（唯一真相）。
+type chatAttachmentWithExpiry struct {
+	model.LlmChatAttachment
+	LongTermExpiresAt time.Time `gorm:"column:longterm_expires_at"`
+}
+
+// loadChatAttachmentsWithExpiry 按 (user_id, id) 取附件并连带 longterm_files.expires_at。
+// 长期文件缺失的附件不返回（与「附件不存在或已过期」同义）；过期判定只看 longterm_files。
+func loadChatAttachmentsWithExpiry(
+	ctx context.Context, uid uint64, ids []string,
+) (map[string]chatAttachmentWithExpiry, error) {
+	out := make(map[string]chatAttachmentWithExpiry, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	var rows []chatAttachmentWithExpiry
+	err := db.DB.WithContext(ctx).
+		Table("llm_chat_attachments AS a").
+		Select("a.*, f.expires_at AS longterm_expires_at").
+		Joins("JOIN longterm_files f ON f.id = a.longterm_file_id").
+		Where("a.user_id = ? AND a.id IN ?", uid, ids).
+		Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		out[row.ID] = row
+	}
+	return out, nil
+}
+
 // resolveChatAttachmentParts 解析当前轮附件；数量上限来自服务端 LLM 策略，不再自造总字节预算。
 func resolveChatAttachmentParts(
 	ctx context.Context, uid uint64, ids []string, siteBase string,
@@ -99,14 +130,9 @@ func resolveChatAttachmentParts(
 	if len(ids) > policy.MaxAttachments {
 		return nil, fmt.Errorf("一次最多添加 %d 个附件", policy.MaxAttachments)
 	}
-	var rows []model.LlmChatAttachment
-	if err := db.DB.WithContext(ctx).
-		Where("user_id = ? AND id IN ?", uid, ids).Find(&rows).Error; err != nil {
+	byID, err := loadChatAttachmentsWithExpiry(ctx, uid, ids)
+	if err != nil {
 		return nil, err
-	}
-	byID := make(map[string]model.LlmChatAttachment, len(rows))
-	for _, row := range rows {
-		byID[row.ID] = row
 	}
 	now := time.Now()
 	parts := make([]ChatInputPart, 0, len(ids))
@@ -115,10 +141,10 @@ func resolveChatAttachmentParts(
 		if !ok {
 			return nil, errors.New("附件不存在或已过期")
 		}
-		if !row.ExpiresAt.IsZero() && row.ExpiresAt.Before(now) {
+		if row.LongTermExpiresAt.Before(now) {
 			return nil, errors.New("附件已过期，请重新上传")
 		}
-		parts = append(parts, chatPartOfAttachment(row, uid, siteBase))
+		parts = append(parts, chatPartOfAttachment(row.LlmChatAttachment, uid, siteBase))
 	}
 	return parts, nil
 }
@@ -173,15 +199,13 @@ func buildUserChatBodyWithHistory(
 			}
 		}
 	}
-	rowsByID := map[string]model.LlmChatAttachment{}
+	rowsByID := map[string]chatAttachmentWithExpiry{}
 	if len(ids) > 0 {
-		var rows []model.LlmChatAttachment
-		if err := db.DB.WithContext(ctx).Where("user_id = ? AND id IN ?", uid, ids).Find(&rows).Error; err != nil {
+		loaded, err := loadChatAttachmentsWithExpiry(ctx, uid, ids)
+		if err != nil {
 			return nil, err
 		}
-		for _, row := range rows {
-			rowsByID[row.ID] = row
-		}
+		rowsByID = loaded
 	}
 
 	historyBlocks := map[int][]any{}
@@ -194,10 +218,10 @@ func buildUserChatBodyWithHistory(
 		var parts []ChatInputPart
 		for _, meta := range item.Attachments {
 			row, ok := rowsByID[meta.ID]
-			if !ok || (!row.ExpiresAt.IsZero() && row.ExpiresAt.Before(now)) || !chatCapsAllowKind(caps, row.Kind) {
+			if !ok || row.LongTermExpiresAt.Before(now) || !chatCapsAllowKind(caps, row.Kind) {
 				continue
 			}
-			parts = append(parts, chatPartOfAttachment(row, uid, siteBase))
+			parts = append(parts, chatPartOfAttachment(row.LlmChatAttachment, uid, siteBase))
 		}
 		if len(parts) == 0 {
 			continue

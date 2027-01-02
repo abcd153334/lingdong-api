@@ -250,7 +250,7 @@ func TestLongTermDeleteGuardByOrigin(t *testing.T) {
 	chatRec := create(model.LongTermOriginChatAttachment)
 	if err := gdb.Create(&model.LlmChatAttachment{
 		ID: "lca_guard", UserID: uid, Name: "g", Kind: "file", Mime: "text/plain", Size: 4,
-		LongtermFileID: chatRec.ID, CreatedAt: now, ExpiresAt: now.Add(time.Hour),
+		LongtermFileID: chatRec.ID, CreatedAt: now,
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -315,5 +315,78 @@ func TestLongTermPurgeAndDirect(t *testing.T) {
 	db.DB.Model(&model.LongTermFile{}).Where("id = ?", rec.ID).Count(&n)
 	if n != 0 {
 		t.Fatal("到期记录未删除")
+	}
+}
+
+// 素材库/对话附件永久保存：写哨兵 expires_at，视图不返回过期字段，清理任务不删除；
+// 开放接口文件仍按分组 retention_days 到期。
+func TestLongTermPermanentOrigins(t *testing.T) {
+	withTestDB(t)
+	withTestStorage(t)
+	snapshotSystem(t)
+	withLongTermConfig(t, 50, 30)
+	uid, _ := seedUserAndKey(t, db.DB)
+	ctx := context.Background()
+	body := []byte("permanent-origin-content")
+
+	cases := []struct {
+		origin    string
+		permanent bool
+	}{
+		{model.LongTermOriginMediaLibrary, true},
+		{model.LongTermOriginChatAttachment, true},
+		{model.LongTermOriginOpenAPI, false},
+	}
+	permanentIDs := make([]string, 0, 2)
+	for _, tc := range cases {
+		rec, err := CreateLongTerm(ctx, CreateInput{
+			UserID: uid, Filename: tc.origin + ".txt", Size: int64(len(body)),
+			Reader: bytes.NewReader(body), Origin: tc.origin,
+		})
+		if err != nil {
+			t.Fatalf("CreateLongTerm(%s) 失败: %v", tc.origin, err)
+		}
+		item := LongTermView(rec, "", "https://x")
+		if tc.permanent {
+			permanentIDs = append(permanentIDs, rec.ID)
+			if !model.IsPermanentExpiresAt(rec.ExpiresAt) {
+				t.Fatalf("%s 应写永久哨兵，实际 %v", tc.origin, rec.ExpiresAt)
+			}
+			if item.ExpiresAt != nil || item.RemainingSeconds != 0 {
+				t.Fatalf("%s 视图不应返回过期字段：%+v", tc.origin, item)
+			}
+			raw, _ := json.Marshal(item)
+			if strings.Contains(string(raw), "expires_at") || strings.Contains(string(raw), "remaining_seconds") {
+				t.Fatalf("%s 序列化不应包含过期字段：%s", tc.origin, raw)
+			}
+			d, openErr := OpenLongTermDirect(ctx, rec.ID, 0, 0, false)
+			if openErr != nil {
+				t.Fatalf("%s 永久文件应可打开：%v", tc.origin, openErr)
+			}
+			_ = d.Body.Close()
+		} else {
+			if model.IsPermanentExpiresAt(rec.ExpiresAt) || !rec.ExpiresAt.After(time.Now().Add(29*24*time.Hour)) {
+				t.Fatalf("openapi 应按分组保留期到期，实际 %v", rec.ExpiresAt)
+			}
+			if item.ExpiresAt == nil || item.RemainingSeconds <= 0 {
+				t.Fatalf("openapi 视图应返回过期字段：%+v", item)
+			}
+		}
+	}
+
+	// 清理任务不删除永久文件（即使执行多轮）。
+	for i := 0; i < 2; i++ {
+		if _, err := PurgeExpiredLongTerm(ctx, 50); err != nil {
+			t.Fatalf("PurgeExpiredLongTerm 失败: %v", err)
+		}
+	}
+	for _, id := range permanentIDs {
+		var n int64
+		if err := db.DB.Model(&model.LongTermFile{}).Where("id = ?", id).Count(&n).Error; err != nil {
+			t.Fatalf("查询永久文件失败: %v", err)
+		}
+		if n != 1 {
+			t.Fatalf("永久文件 %s 不应被到期清理", id)
+		}
 	}
 }

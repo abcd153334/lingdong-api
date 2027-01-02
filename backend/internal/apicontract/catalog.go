@@ -356,13 +356,15 @@ var catalog = []Endpoint{
 		Key: "storage.list", Group: GroupFiles, Title: "查询长期存储文件",
 		Method: "GET", Path: "/api/user/storage/files", Auth: AuthReader,
 		Media: MediaJSON,
-		Notes: "跨全部密钥；可按 key_id 过滤；只返回未过期文件；直链域名以响应为准。",
+		Notes: "跨全部密钥；可按 key_id 过滤；只返回未过期文件；直链域名以响应为准。" +
+			"素材库、对话附件等永久保存的文件在会话凭证下可见时**不返回** `expires_at` 与 `remaining_seconds`。",
 	},
 	{
 		Key: "storage.get", Group: GroupFiles, Title: "查询长期存储文件详情",
 		Method: "GET", Path: "/api/user/storage/files/:id", Auth: AuthReader,
 		Media: MediaJSON,
-		Notes: "只返回元信息，不返回字节；不存在/已过期/非本归属统一 file_not_found。",
+		Notes: "只返回元信息，不返回字节；不存在/已过期/非本归属统一 file_not_found。" +
+			"永久保存的文件（素材库、对话附件）不返回 `expires_at` 与 `remaining_seconds`。",
 	},
 	{
 		Key: "storage.delete", Group: GroupFiles, Title: "删除长期存储文件",
@@ -375,7 +377,8 @@ var catalog = []Endpoint{
 		Key: "storage.usage", Group: GroupFiles, Title: "查询长期存储用量",
 		Method: "GET", Path: "/api/user/storage/usage", Auth: AuthReader,
 		Media: MediaJSON,
-		Notes: "配额与有效期来自当前用户分组的 group_discount 配置；未分配时 enabled=false，但已用/文件数仍会返回。",
+		Notes: "配额与有效期来自当前用户分组的 group_discount 配置；未分配时 enabled=false，但已用/文件数仍会返回。" +
+			"`retention_days` 仅约束开放接口上传的长期文件；素材库与对话附件永久保存，只占用容量配额。",
 	},
 	{
 		Key: "files.config", Group: GroupFiles, Title: "查询上传与附件策略",

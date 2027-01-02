@@ -100,19 +100,27 @@ func TestLlmChatAttachmentCleanupJob(t *testing.T) {
 		ContentType: "image/png", StorageBackend: "none", CreatedAt: now.Add(-time.Hour),
 		ExpiresAt: now.Add(24 * time.Hour),
 	}
+	expiredFile := &model.LongTermFile{
+		ID: "lt_expired", UserID: 1, Filename: "b.png", SafeName: "b.png", SizeBytes: 1,
+		ContentType: "image/png", StorageBackend: "none", CreatedAt: now.Add(-48 * time.Hour),
+		ExpiresAt: now.Add(-time.Hour),
+	}
 	if err := gdb.Create(aliveFile).Error; err != nil {
 		t.Fatal(err)
 	}
+	if err := gdb.Create(expiredFile).Error; err != nil {
+		t.Fatal(err)
+	}
 	rows := []model.LlmChatAttachment{
-		// 未到期且长期文件行存在：保留。
+		// 长期文件行存在且未到期：保留。
 		{ID: "lca_keep", UserID: 1, Name: "a", Kind: "image", Mime: "image/png", Size: 1,
-			LongtermFileID: aliveFile.ID, CreatedAt: now.Add(-time.Hour), ExpiresAt: now.Add(24 * time.Hour)},
-		// 已到期：清理元数据行。
+			LongtermFileID: aliveFile.ID, CreatedAt: now.Add(-time.Hour)},
+		// 长期文件已到期：清理元数据行。
 		{ID: "lca_expired", UserID: 1, Name: "b", Kind: "audio", Mime: "audio/mpeg", Size: 1,
-			LongtermFileID: aliveFile.ID, CreatedAt: now.Add(-48 * time.Hour), ExpiresAt: now.Add(-time.Hour)},
+			LongtermFileID: expiredFile.ID, CreatedAt: now.Add(-48 * time.Hour)},
 		// 长期文件行已不存在：清理悬空元数据行。
 		{ID: "lca_missing", UserID: 1, Name: "c", Kind: "image", Mime: "image/png", Size: 1,
-			LongtermFileID: "lt_gone", CreatedAt: now.Add(-time.Hour), ExpiresAt: now.Add(24 * time.Hour)},
+			LongtermFileID: "lt_gone", CreatedAt: now.Add(-time.Hour)},
 	}
 	for i := range rows {
 		if err := gdb.Create(&rows[i]).Error; err != nil {
