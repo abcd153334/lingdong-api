@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "latest": {
+    "version": "v3.6.8",
+    "tag": "v3.6.8",
+    "published_at": "2027-01-02",
+    "notes": "chore(release): 发布 v3.6.8（画布剪辑技能更新与边缘反代说明）",
+    "commit": "aab8f54edb54ec08e03f823f032029d604122ff4",
+    "url": "https://github.com/abcd153334/lingdong-api/releases/tag/v3.6.8",
+    "archive_url": "https://github.com/abcd153334/lingdong-api/archive/refs/tags/v3.6.8.tar.gz"
+  }
+}
