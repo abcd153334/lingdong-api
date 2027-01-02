@@ -54,11 +54,11 @@
 
 - 文本片段：`clip.add` 到文本轨，或 `subtitle.import` 批量导入：
   `subtitle.import { cues: [{ startMs, endMs, text }], trackId?, style? }`。
-- **注意**：不传 `trackId` 时每次都会新建一条文本轨；追加到已有字幕轨要传该文本轨的 `trackId`。cues 会按开始时间排序，时间不可重叠且需满足最小帧长；条数与文本长度上限以 schema 为准。
+- **注意**：不传 `trackId` 时优先复用未锁定的空字幕轨（`字幕`/`字幕 N`），没有可用空轨才新建唯一命名文本轨；追加到非空字幕轨要传该文本轨的 `trackId`。cues 会按开始时间排序，时间不可重叠且需满足最小帧长；条数与文本长度上限以 schema 为准。
 - 字幕样式字段读 `subtitle.import` schema 与 `textStyle` 定义；样式整体替换用 `clip.update { clipId, patch: { style } }`（可含 `letterSpacing` 字间距）。
 - 批量对齐（顺排/等间隔/对齐音频起点）在工作台属性面板文本区执行，底层等价于批量 `clip.move`；Agent 可直接用 `clip.move` 一次提交。
 - 导出字幕可按 `subtitleFormat` 生成 SRT/VTT/ASS 或不导出；隐藏的文本片段不进入字幕与画面。
-- 语音转字幕（ASR）是工作台 UI 能力（桌面端本地 SenseVoice），不是节点函数；不要尝试用 `node:editor*` 触发。
+- 语音转字幕（ASR）是工作台 UI 能力（桌面端可选本地 SenseVoice 或云端默认 ASR，云端与 Web 统一），不是节点函数；不要尝试用 `node:editor*` 触发。
 
 ## 6. 音频
 

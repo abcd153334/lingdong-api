@@ -4,6 +4,14 @@
 >
 > Web 创作端是独立纯静态站点，不在这里配置：主仓库执行 `pnpm build:web` 后上传 `out/web`
 > （内附 `宝塔部署说明.txt`），跨域部署无需修改 Nginx，按主仓库 `docs/guides/web-bt-deploy.md` 操作。
+>
+> **不适用于宝塔 Docker 项目管理站点**（`Docker → 网站 → 创建网站 → 反代容器`，2027-01-02 实测）：
+> 这类站点的代理块内联在 `/www/server/panel/vhost/nginx/<域名>.conf` 的
+> `#PROXY-CONF-START..#PROXY-CONF-END`，默认已带 `Host $http_host`、`X-Forwarded-Proto`、
+> `X-Forwarded-Host` 与 WebSocket 升级，**不是** `proxy/<域名>/proxy.conf`，请勿用本模板整份覆盖。
+> 只在出图 >600s 报 504 或单次上传 >50MB 报 413 时，到站点「设置 → 配置文件」把
+> `proxy_read_timeout`/`proxy_send_timeout` 改为 `960s`，并在 `location ^~ /` 内加
+> `client_max_body_size 256m;`。本模板仅作经典站点（纯静态站 + 面板反向代理）手工参考。
 
 ## 4 步操作
 

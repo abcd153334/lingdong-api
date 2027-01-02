@@ -2312,7 +2312,8 @@ var SESSION_ENTRY = {
   memoryCheckpoint: `${PREFIX}MemoryCheckpoint`,
   agent: `${PREFIX}Agent`,
   agentIssue: `${PREFIX}AgentIssue`,
-  agentUsage: `${PREFIX}AgentUsage`
+  agentUsage: `${PREFIX}AgentUsage`,
+  agentTimeline: `${PREFIX}AgentTimeline`
 };
 var SUFFIX = {
   planMode: "PlanMode",
@@ -2325,7 +2326,8 @@ var SUFFIX = {
   memoryCheckpoint: "MemoryCheckpoint",
   agent: "Agent",
   agentIssue: "AgentIssue",
-  agentUsage: "AgentUsage"
+  agentUsage: "AgentUsage",
+  agentTimeline: "AgentTimeline"
 };
 function matchesCustomType(value, kind) {
   if (typeof value !== "string")
@@ -38418,6 +38420,9 @@ var TEXT_STYLE_PART_DEFAULTS = {
 var MIN_SIZE = PARAM_LIMITS.settings.width[0];
 var MAX_SIZE = PARAM_LIMITS.settings.width[1];
 
+// packages/canvas-editor/dist/timeline/retime.js
+var SOURCE_OUT_TOLERANCE_MS = EDITOR_SPEED_MAX / 2;
+
 // packages/canvas-editor/dist/document/export-options.js
 var exportQualitySchema = external_exports.enum(["high", "medium", "low"]);
 var exportModeSchema = external_exports.enum(["video", "audio", "image-sequence"]);
@@ -39163,6 +39168,86 @@ function modelIssueFromMessage(message, options = {}) {
   });
 }
 
+// packages/shared/dist/canvas/agent-timeline.js
+function normalizeToolResultContent(value) {
+  if (typeof value === "string")
+    return value;
+  if (Array.isArray(value)) {
+    return value.map((item) => {
+      if (typeof item === "string")
+        return item;
+      if (item && typeof item === "object" && typeof item.text === "string") {
+        return item.text;
+      }
+      return "";
+    }).join("\n");
+  }
+  if (value && typeof value === "object" && "content" in value) {
+    return normalizeToolResultContent(value.content);
+  }
+  return "";
+}
+function blocksToMessageParts(blocks, previousParts) {
+  const byId = /* @__PURE__ */ new Map();
+  const toolByToolId = /* @__PURE__ */ new Map();
+  for (const part of previousParts ?? []) {
+    byId.set(part.id, part);
+    if (part.type === "tool")
+      toolByToolId.set(part.tool.id, part);
+  }
+  const nextParts = [];
+  for (const block of blocks) {
+    if (block.type === "tool") {
+      const matched2 = byId.get(block.id) ?? toolByToolId.get(block.tool.id);
+      const old2 = matched2?.type === "tool" ? matched2 : void 0;
+      if (old2) {
+        if (old2.tool !== block.tool)
+          old2.tool = { ...block.tool };
+        nextParts.push(old2);
+      } else {
+        nextParts.push({ id: block.id, type: "tool", tool: { ...block.tool } });
+      }
+      continue;
+    }
+    const matched = byId.get(block.id);
+    if (block.type === "thinking") {
+      const old2 = matched?.type === "thinking" ? matched : void 0;
+      if (old2) {
+        if (old2.content !== block.content)
+          old2.content = block.content;
+        if (block.duration !== void 0 && old2.duration === void 0) {
+          old2.duration = block.duration;
+          old2.collapsed = true;
+        } else if (block.duration !== void 0 && old2.duration !== block.duration) {
+          old2.duration = block.duration;
+        }
+        nextParts.push(old2);
+      } else {
+        nextParts.push({
+          id: block.id,
+          type: "thinking",
+          content: block.content,
+          collapsed: block.duration !== void 0 ? true : !block.done,
+          ...block.duration !== void 0 ? { duration: block.duration } : {}
+        });
+      }
+      continue;
+    }
+    const old = matched?.type === "text" ? matched : void 0;
+    if (old) {
+      if (old.content !== block.content)
+        old.content = block.content;
+      nextParts.push(old);
+    } else {
+      nextParts.push({ id: block.id, type: "text", content: block.content });
+    }
+  }
+  return nextParts;
+}
+function messageTextOfParts(parts) {
+  return parts.filter((part) => part.type === "text").map((part) => part.content).join("\n\n");
+}
+
 // packages/canvas-agent/dist/runtime/goal.js
 import { randomUUID as randomUUID3 } from "node:crypto";
 var goalObjective = external_exports.string().trim().min(1).max(8e3);
@@ -39639,44 +39724,157 @@ async function isSubAgentReferenced(cwd, childFile, skip) {
   }
   return false;
 }
+function latestUserMetaEntries(branch) {
+  const map2 = /* @__PURE__ */ new Map();
+  for (const entry of branch) {
+    if (entry.type !== "custom" || !matchesCustomType(entry.customType, "userMessage"))
+      continue;
+    const data2 = entry.data;
+    if (data2 && typeof data2.entryId === "string" && data2.entryId)
+      map2.set(data2.entryId, entry.data);
+  }
+  return map2;
+}
+function latestTimelineEntries(branch) {
+  const map2 = /* @__PURE__ */ new Map();
+  for (const entry of branch) {
+    if (entry.type !== "custom" || !matchesCustomType(entry.customType, "agentTimeline"))
+      continue;
+    const record2 = parseTimelineRecord(entry.data);
+    if (record2)
+      map2.set(record2.entryId, record2);
+  }
+  return map2;
+}
 async function branchSession(cwd, file2, entryId) {
   const manager = await openSession(cwd, file2);
+  const sourceBranch = manager.getBranch();
+  const userMetaByEntry = latestUserMetaEntries(sourceBranch);
+  const timelineByEntry = latestTimelineEntries(sourceBranch);
   const path = manager.createBranchedSession(entryId);
   if (!path)
     throw new Error("\u5206\u652F\u521B\u5EFA\u5931\u8D25");
   await materializeSessionFile(manager);
-  return basename2(path);
+  const newFile = basename2(path);
+  const next = await openSession(cwd, newFile);
+  const keptBranch = next.getBranch();
+  const keptIds = new Set(keptBranch.map((entry) => entry.id));
+  const existingUserMeta = latestUserMetaEntries(keptBranch);
+  const existingTimeline = latestTimelineEntries(keptBranch);
+  for (const entry of keptBranch) {
+    if (entry.type !== "message")
+      continue;
+    if (entry.message.role === "user") {
+      const meta3 = userMetaByEntry.get(entry.id);
+      if (meta3 !== void 0 && !existingUserMeta.has(entry.id)) {
+        next.appendCustomEntry(SESSION_ENTRY.userMessage, meta3);
+      }
+      continue;
+    }
+    if (entry.message.role === "assistant") {
+      const record2 = timelineByEntry.get(entry.id);
+      if (!record2)
+        continue;
+      const clamped = clampTimelineRecord(record2, keptIds);
+      const existing = existingTimeline.get(entry.id);
+      if (!existing || JSON.stringify(existing) !== JSON.stringify(clamped)) {
+        next.appendCustomEntry(SESSION_ENTRY.agentTimeline, clamped);
+      }
+    }
+  }
+  return newFile;
+}
+function parseSessionLines(content) {
+  const lines = content.split(/\r?\n/).filter(Boolean);
+  const header = lines[0];
+  if (!header)
+    return { header: "", entries: [] };
+  const entries = [];
+  for (const line of lines.slice(1)) {
+    try {
+      const raw2 = JSON.parse(line);
+      if (!raw2 || typeof raw2 !== "object" || typeof raw2.id !== "string" || !raw2.id)
+        continue;
+      entries.push({
+        id: raw2.id,
+        parentId: typeof raw2.parentId === "string" ? raw2.parentId : null,
+        type: typeof raw2.type === "string" ? raw2.type : void 0,
+        customType: typeof raw2.customType === "string" ? raw2.customType : void 0,
+        data: raw2.data,
+        message: raw2.message && typeof raw2.message === "object" ? raw2.message : void 0,
+        raw: raw2,
+        line
+      });
+    } catch {
+    }
+  }
+  return { header, entries };
 }
 async function deleteMessage(cwd, file2, input2) {
   const manager = await openSession(cwd, file2);
   const branch = manager.getBranch();
-  const target = input2.entryIds?.[0] ? branch.find((entry) => entry.id === input2.entryIds[0]) : input2.replyTo ? branch.find((entry) => entry.id === input2.replyTo) : void 0;
+  const target = input2.entryIds?.length ? branch.find((entry) => entry.id === input2.entryIds[0]) : input2.replyTo ? branch.find((entry) => entry.id === input2.replyTo) : void 0;
   if (!target)
     return;
-  let keepId = input2.replyTo ? input2.replyTo : target.parentId ?? null;
-  if (!input2.replyTo && target.type === "message" && target.message.role === "assistant" && target.message.stopReason === "error") {
-    let parent = branch.find((entry) => entry.id === keepId);
-    while (parent?.type === "message" && parent.message.role === "assistant" && parent.message.stopReason === "error") {
-      keepId = parent.parentId ?? null;
-      parent = branch.find((entry) => entry.id === keepId);
+  let keepId;
+  if (input2.replyTo && target.type === "message" && target.message.role === "assistant") {
+    keepId = input2.replyTo;
+  } else if (input2.replyTo) {
+    keepId = input2.replyTo;
+  } else {
+    keepId = target.parentId ?? null;
+    if (target.type === "message" && target.message.role === "assistant" && target.message.stopReason === "error") {
+      let parent = branch.find((entry) => entry.id === keepId);
+      while (parent?.type === "message" && parent.message.role === "assistant" && parent.message.stopReason === "error") {
+        keepId = parent.parentId ?? null;
+        parent = branch.find((entry) => entry.id === keepId);
+      }
     }
   }
   await sessionsDirectory(cwd);
   const path = sessionPathOf(cwd, file2);
-  const lines = (await readFile5(path, "utf8")).split(/\r?\n/).filter(Boolean);
-  const header = lines[0];
+  const { header, entries } = parseSessionLines(await readFile5(path, "utf8"));
   if (!header)
     return;
-  const entries = lines.slice(1);
-  const keepIndex = keepId ? entries.findIndex((line) => {
-    try {
-      return JSON.parse(line).id === keepId;
-    } catch {
-      return false;
+  const byId = new Map(entries.map((entry) => [entry.id, entry]));
+  const keepIds = /* @__PURE__ */ new Set();
+  let cursor2 = keepId;
+  while (cursor2) {
+    if (keepIds.has(cursor2))
+      break;
+    keepIds.add(cursor2);
+    cursor2 = byId.get(cursor2)?.parentId ?? null;
+  }
+  const keptMessageIds = new Set([...keepIds].filter((id) => byId.get(id)?.type === "message"));
+  for (const entry of entries) {
+    if (entry.type !== "custom")
+      continue;
+    const data2 = entry.data;
+    const targetEntryId = typeof data2?.entryId === "string" ? data2.entryId : void 0;
+    if (!targetEntryId || !keptMessageIds.has(targetEntryId))
+      continue;
+    if (matchesCustomType(entry.customType, "userMessage") || matchesCustomType(entry.customType, "agentTimeline")) {
+      keepIds.add(entry.id);
+      if (entry.type === "custom" && matchesCustomType(entry.customType, "agentTimeline")) {
+      }
     }
-  }) : -1;
-  const kept = keepIndex >= 0 ? entries.slice(0, keepIndex + 1) : [];
-  await writeFile3(path, [header, ...kept].join("\n") + "\n", "utf8");
+  }
+  const keptLines = [];
+  for (const entry of entries) {
+    if (!keepIds.has(entry.id))
+      continue;
+    let value = entry.raw;
+    if (entry.type === "custom" && matchesCustomType(entry.customType, "agentTimeline")) {
+      const record2 = parseTimelineRecord(entry.data);
+      if (record2) {
+        const clamped = clampTimelineRecord(record2, keptMessageIds);
+        if (JSON.stringify(clamped) !== JSON.stringify(record2))
+          value = { ...entry.raw, data: clamped };
+      }
+    }
+    keptLines.push(JSON.stringify(value));
+  }
+  await writeFile3(path, [header, ...keptLines].join("\n") + "\n", "utf8");
 }
 function finiteNonNegative(value) {
   return typeof value === "number" && Number.isFinite(value) && value >= 0;
@@ -39776,53 +39974,176 @@ function sanitizeStoredIssue(raw2) {
     ...typeof value.local === "boolean" ? { local: value.local } : {}
   });
 }
+function parseTimelineRecord(raw2) {
+  if (!raw2 || typeof raw2 !== "object")
+    return null;
+  const record2 = raw2;
+  if (record2.version !== 1 || typeof record2.entryId !== "string" || !record2.entryId || !Array.isArray(record2.blocks))
+    return null;
+  const blocks = [];
+  for (const block of record2.blocks) {
+    if (!block || typeof block !== "object")
+      continue;
+    const item = block;
+    if (typeof item.id !== "string" || !item.id)
+      continue;
+    if (item.type === "text" || item.type === "thinking") {
+      const content = block.content;
+      if (typeof content !== "string")
+        continue;
+      blocks.push(block);
+    } else if (item.type === "tool") {
+      const tool3 = block.tool;
+      if (!tool3 || typeof tool3 !== "object")
+        continue;
+      const candidate = tool3;
+      if (typeof candidate.id !== "string" || typeof candidate.name !== "string")
+        continue;
+      if (candidate.status !== "running" && candidate.status !== "success" && candidate.status !== "error" && candidate.status !== "interrupted")
+        continue;
+      blocks.push(block);
+    }
+  }
+  const sources = record2.toolResultSources;
+  const toolResultSources = sources && typeof sources === "object" ? Object.fromEntries(Object.entries(sources).filter((entry) => typeof entry[1] === "string" && Boolean(entry[1]))) : void 0;
+  return {
+    version: 1,
+    entryId: record2.entryId,
+    ...typeof record2.replyTo === "string" && record2.replyTo ? { replyTo: record2.replyTo } : {},
+    blocks,
+    ...toolResultSources && Object.keys(toolResultSources).length ? { toolResultSources } : {}
+  };
+}
+function clampTimelineRecord(record2, branchEntryIds) {
+  const sources = record2.toolResultSources;
+  let changed = false;
+  const blocks = record2.blocks.map((block) => {
+    if (block.type !== "tool")
+      return block;
+    const sourceId = sources?.[block.tool.id];
+    if (!sourceId || branchEntryIds.has(sourceId))
+      return block;
+    changed = true;
+    const { result: _result, ...tool3 } = block.tool;
+    return { ...block, tool: { ...tool3, status: "interrupted" } };
+  });
+  const nextSources = sources ? Object.fromEntries(Object.entries(sources).filter(([, id]) => branchEntryIds.has(id))) : void 0;
+  if (!changed && JSON.stringify(nextSources) === JSON.stringify(sources))
+    return record2;
+  return {
+    version: 1,
+    entryId: record2.entryId,
+    ...record2.replyTo ? { replyTo: record2.replyTo } : {},
+    blocks,
+    ...nextSources && Object.keys(nextSources).length ? { toolResultSources: nextSources } : {}
+  };
+}
+function legacyAssistantBlocks(entry, toolResults) {
+  const rawContent = entry.message.content;
+  const content = Array.isArray(rawContent) ? rawContent : [];
+  const blocks = [];
+  content.forEach((rawPart, index) => {
+    const part = rawPart;
+    if (part.type === "text") {
+      if (typeof part.text === "string" && part.text.trim()) {
+        blocks.push({ id: `legacy:${entry.id}:${index}`, type: "text", content: part.text });
+      }
+      return;
+    }
+    if (part.type === "thinking") {
+      if (typeof part.thinking === "string" && part.thinking.trim()) {
+        blocks.push({ id: `legacy:${entry.id}:${index}`, type: "thinking", content: part.thinking });
+      }
+      return;
+    }
+    if (part.type === "toolCall") {
+      const callId = typeof part.id === "string" ? part.id : "";
+      const result = toolResults.get(callId);
+      blocks.push({
+        id: `legacy:${entry.id}:${index}`,
+        type: "tool",
+        tool: {
+          id: callId,
+          name: typeof part.name === "string" ? part.name : "",
+          args: part.arguments && typeof part.arguments === "object" ? part.arguments : {},
+          status: result ? result.isError ? "error" : "success" : "interrupted",
+          ...result ? { result: result.content } : {}
+        }
+      });
+    }
+  });
+  return blocks;
+}
 function conversationOf(cwd, file2, manager, run2) {
   const branch = manager.getBranch();
   const messages = [];
   const toolResults = /* @__PURE__ */ new Map();
+  const timelineRecords = /* @__PURE__ */ new Map();
   for (const entry of branch) {
-    if (entry.type !== "message")
-      continue;
-    const message = entry.message;
-    if (message.role === "toolResult") {
-      const callId = message.toolCallId;
+    if (entry.type === "message" && entry.message.role === "toolResult") {
+      const callId = entry.message.toolCallId;
       if (callId)
         toolResults.set(callId, {
-          content: typeof message.content === "string" ? message.content : JSON.stringify(message.content),
-          isError: Boolean(message.isError)
+          content: normalizeToolResultContent(entry.message.content),
+          isError: Boolean(entry.message.isError)
         });
     }
+    if (entry.type === "custom" && matchesCustomType(entry.customType, "agentTimeline")) {
+      const record2 = parseTimelineRecord(entry.data);
+      if (record2)
+        timelineRecords.set(record2.entryId, record2);
+    }
   }
+  const branchEntryIds = new Set(branch.map((entry) => entry.id));
   const origin = readSubAgentOrigin(branch);
   let replyTo;
   let firstUser = true;
   const entryMessage = /* @__PURE__ */ new Map();
   const lastAssistantOfUser = /* @__PURE__ */ new Map();
-  const stopReasonOf = /* @__PURE__ */ new WeakMap();
-  const pendingFailure = /* @__PURE__ */ new Map();
-  const modelIssueOf = (turnId, pending, fatal) => modelIssueFromMessage({ stopReason: "error", errorMessage: pending.raw }, { id: `model:${turnId}`, attempt: pending.count, recoverable: true, fatal }) ?? createAgentIssue({ id: `model:${turnId}`, source: "model", raw: pending.raw, attempt: pending.count, recoverable: true, fatal });
-  const flushPendingFailure = (turnId) => {
-    const pending = pendingFailure.get(turnId);
-    if (!pending)
+  let currentGroup;
+  const modelIssueOf = (turnId, pending, fatal) => modelIssueFromMessage({ stopReason: "error", errorMessage: pending.raw }, { id: `model:${turnId}`, attempt: pending.count, recoverable: !fatal, fatal }) ?? createAgentIssue({ id: `model:${turnId}`, source: "model", raw: pending.raw, attempt: pending.count, recoverable: !fatal, fatal });
+  const flushGroup = () => {
+    const group = currentGroup;
+    currentGroup = void 0;
+    if (!group)
       return;
-    pendingFailure.delete(turnId);
-    const item = {
-      id: pending.entryId,
-      entryId: pending.entryId,
-      role: "assistant",
-      content: "",
-      parts: [],
-      issues: [modelIssueOf(turnId, pending, true)]
-    };
-    messages.push(item);
-    entryMessage.set(item.id, item);
-    lastAssistantOfUser.set(turnId, item);
-    stopReasonOf.set(item, "error");
+    if (group.message) {
+      const parts = blocksToMessageParts(group.blocks, group.message.parts);
+      group.message.parts = parts;
+      group.message.content = messageTextOfParts(parts);
+      if (group.lastAssistantEntryId) {
+        group.message.id = group.lastAssistantEntryId;
+        group.message.entryId = group.lastAssistantEntryId;
+      }
+    }
+    if (group.failure && group.replyTo) {
+      const issue2 = modelIssueOf(group.replyTo, group.failure, true);
+      if (group.message) {
+        group.message.issues = mergeAgentIssues(group.message.issues ?? [], [issue2]);
+      } else {
+        const id = group.failure.entryId || `model:${group.replyTo}`;
+        const synthetic = {
+          id,
+          entryId: id,
+          role: "assistant",
+          content: "",
+          parts: [],
+          replyTo: group.replyTo,
+          issues: [issue2]
+        };
+        messages.push(synthetic);
+        entryMessage.set(synthetic.id, synthetic);
+        lastAssistantOfUser.set(group.replyTo, synthetic);
+      }
+    }
+    if (group.message && group.replyTo)
+      lastAssistantOfUser.set(group.replyTo, group.message);
   };
   for (const entry of branch) {
     if (entry.type === "custom" && matchesCustomType(entry.customType, "planMode"))
       continue;
     if (entry.type === "custom_message" && matchesCustomType(entry.customType, "goalRound")) {
+      flushGroup();
       replyTo = entry.id;
       continue;
     }
@@ -39830,8 +40151,7 @@ function conversationOf(cwd, file2, manager, run2) {
       continue;
     const message = entry.message;
     if (message.role === "user") {
-      if (replyTo)
-        flushPendingFailure(replyTo);
+      flushGroup();
       const meta3 = readUserMeta(branch, entry.id);
       const raw2 = typeof message.content === "string" ? message.content : message.content.filter((part) => part.type === "text").map((part) => part.text).join("\n");
       const content = meta3.content ?? (origin && firstUser ? origin.task || raw2 : raw2);
@@ -39843,84 +40163,55 @@ function conversationOf(cwd, file2, manager, run2) {
         content,
         ...meta3.attachments ? { attachments: meta3.attachments } : {},
         ...meta3.mentions ? { mentions: meta3.mentions } : {},
-        ...meta3.skill ? { skill: meta3.skill } : {}
+        ...meta3.skill ? { skill: meta3.skill } : {},
+        ...meta3.queueId ? { queueId: meta3.queueId } : {},
+        ...meta3.delivery ? { delivery: meta3.delivery } : {}
       };
       messages.push(item);
       entryMessage.set(entry.id, item);
       replyTo = entry.id;
       continue;
     }
-    if (message.role === "assistant") {
-      const parts = [];
-      for (const part of message.content) {
-        if (part.type === "text") {
-          if (part.text.trim())
-            parts.push({ id: `${entry.id}:${parts.length}`, type: "text", content: part.text });
-          continue;
-        }
-        if (part.type === "thinking") {
-          if (part.thinking.trim())
-            parts.push({ id: `${entry.id}:${parts.length}`, type: "thinking", content: part.thinking, collapsed: true });
-          continue;
-        }
-        if (part.type === "toolCall") {
-          const result = toolResults.get(part.id);
-          parts.push({
-            id: part.id,
-            type: "tool",
-            tool: {
-              id: part.id,
-              name: part.name,
-              args: part.arguments ?? {},
-              status: result ? result.isError ? "error" : "success" : "interrupted",
-              ...result ? { result: result.content } : {}
-            }
-          });
-        }
-      }
-      const textContent = parts.filter((part) => part.type === "text").map((part) => part.content).join("\n\n");
-      const stopReason = typeof message.stopReason === "string" ? message.stopReason : void 0;
-      const rawFailure = stopReason === "error" ? typeof message.errorMessage === "string" && message.errorMessage.trim() || textContent || "\u6A21\u578B\u8C03\u7528\u5931\u8D25" : void 0;
-      if (rawFailure && replyTo && parts.length === 0) {
-        const previous = pendingFailure.get(replyTo);
-        pendingFailure.set(replyTo, {
-          count: (previous?.count ?? 0) + 1,
-          raw: rawFailure,
-          entryId: entry.id
-        });
-        continue;
-      }
-      let modelIssue;
-      let pending;
-      if (rawFailure && replyTo) {
-        pending = pendingFailure.get(replyTo);
-        pendingFailure.delete(replyTo);
-        const merged = pending ? { count: pending.count + 1, raw: rawFailure, entryId: entry.id } : { count: 1, raw: rawFailure, entryId: entry.id };
-        modelIssue = modelIssueOf(replyTo, merged, false) ?? void 0;
-      } else if (rawFailure) {
-        modelIssue = createAgentIssue({ id: `model:${entry.id}`, source: "model", raw: rawFailure, attempt: 1, recoverable: true }) ?? void 0;
-      } else if (replyTo && pendingFailure.has(replyTo)) {
-        pendingFailure.delete(replyTo);
-      }
-      const item = {
-        id: entry.id,
-        entryId: entry.id,
-        role: "assistant",
-        content: textContent,
-        parts,
-        ...replyTo ? { replyTo } : {},
-        ...modelIssue ? { issues: [modelIssue] } : {}
+    if (message.role !== "assistant")
+      continue;
+    const record2 = timelineRecords.get(entry.id);
+    const blocks = record2 ? clampTimelineRecord(record2, branchEntryIds).blocks : legacyAssistantBlocks(entry, toolResults);
+    const textContent = blocks.filter((block) => block.type === "text").map((block) => block.content).join("\n\n");
+    const stopReason = typeof message.stopReason === "string" ? message.stopReason : void 0;
+    const rawFailure = stopReason === "error" ? typeof message.errorMessage === "string" && message.errorMessage.trim() || textContent || "\u6A21\u578B\u8C03\u7528\u5931\u8D25" : void 0;
+    if (!currentGroup || currentGroup.replyTo !== replyTo) {
+      flushGroup();
+      currentGroup = { ...replyTo ? { replyTo } : {}, blocks: [] };
+    }
+    const group = currentGroup;
+    group.lastAssistantEntryId = entry.id;
+    if (rawFailure) {
+      group.failure = {
+        count: (group.failure?.count ?? 0) + 1,
+        raw: rawFailure,
+        entryId: entry.id
       };
-      if (stopReason)
-        stopReasonOf.set(item, stopReason);
-      messages.push(item);
-      entryMessage.set(entry.id, item);
-      if (replyTo)
-        lastAssistantOfUser.set(replyTo, item);
+    } else {
+      group.failure = void 0;
+    }
+    if (blocks.length > 0) {
+      if (!group.message) {
+        const item = {
+          id: entry.id,
+          entryId: entry.id,
+          role: "assistant",
+          content: "",
+          parts: [],
+          ...replyTo ? { replyTo } : {}
+        };
+        messages.push(item);
+        entryMessage.set(item.id, item);
+        group.message = item;
+      }
+      group.blocks.push(...blocks);
     }
   }
-  if (replyTo)
-    flushPendingFailure(replyTo);
+  flushGroup();
   const issueSyntheticByRun = /* @__PURE__ */ new Map();
   for (const entry of branch) {
     if (entry.type !== "custom" || !matchesCustomType(entry.customType, "agentIssue"))
@@ -39971,11 +40262,6 @@ function conversationOf(cwd, file2, manager, run2) {
       messages.push(synthetic);
       issueSyntheticByRun.set(groupKey, synthetic);
     }
-  }
-  for (const assistant of lastAssistantOfUser.values()) {
-    if (stopReasonOf.get(assistant) !== "error" || !assistant.issues?.length)
-      continue;
-    assistant.issues = assistant.issues.map((issue2) => issue2.source === "model" ? { ...issue2, fatal: true, recoverable: false } : issue2);
   }
   const plan = { active: readPlanModeFromBranch(branch) };
   const goal = readGoal(branch, run2);
@@ -40042,7 +40328,9 @@ function readUserMeta(branch, entryId) {
         content: data2.content,
         attachments: data2.attachments,
         mentions: data2.mentions,
-        skill: data2.skill
+        skill: data2.skill,
+        ...data2.delivery ? { delivery: data2.delivery } : {},
+        ...data2.queueId ? { queueId: data2.queueId } : {}
       };
     }
   }
@@ -40171,17 +40459,24 @@ function mapSessionEvent(event, send, activeRun, state, onCompactionError, emitS
     const blockId = `${state.messageIndex}:${update.contentIndex}`;
     if (update.type === "text_start")
       send({ type: "text", blockId, content: "" });
-    else if (update.type === "thinking_start")
+    else if (update.type === "thinking_start") {
+      state.thinkingStartedAt ??= {};
+      state.thinkingStartedAt[blockId] = nowMs();
       send({ type: "thinking", blockId, content: "" });
-    else if (update.type === "text_delta")
+    } else if (update.type === "text_delta")
       send({ type: "text", blockId, delta: update.delta ?? "" });
-    else if (update.type === "thinking_delta")
+    else if (update.type === "thinking_delta") {
+      state.thinkingStartedAt ??= {};
+      state.thinkingStartedAt[blockId] ??= nowMs();
       send({ type: "thinking", blockId, delta: update.delta ?? "" });
-    else if (update.type === "text_end")
+    } else if (update.type === "text_end")
       send({ type: "text", blockId, content: update.content ?? "", done: true });
-    else if (update.type === "thinking_end")
-      send({ type: "thinking", blockId, content: update.content ?? "", done: true });
-    else if (update.type === "toolcall_start") {
+    else if (update.type === "thinking_end") {
+      state.thinkingDurations ??= {};
+      const duration3 = state.thinkingDurations[blockId] ?? freezeThinkingDuration(state, blockId);
+      state.thinkingDurations[blockId] = duration3;
+      send({ type: "thinking", blockId, content: update.content ?? "", done: true, duration: duration3 });
+    } else if (update.type === "toolcall_start") {
       const part = update.partial?.content?.[update.contentIndex];
       const call = part;
       if (call?.type === "toolCall" && call.id)
@@ -40212,8 +40507,7 @@ function mapSessionEvent(event, send, activeRun, state, onCompactionError, emitS
   }
   if (event.type === "tool_execution_end") {
     const id = String(event.toolCallId);
-    const result = event.result;
-    const value = result?.content?.map((item) => item.text ?? "").join("\n") ?? "";
+    const value = normalizeToolResultContent(event.result);
     send({
       type: "tool",
       blockId: state.toolBlocks.get(id) ?? id,
@@ -40229,8 +40523,7 @@ function mapSessionEvent(event, send, activeRun, state, onCompactionError, emitS
   }
   if (event.type === "tool_execution_update") {
     const id = String(event.toolCallId);
-    const partial2 = event.partialResult;
-    const value = partial2?.content?.map((item) => item.text ?? "").join("\n") ?? "";
+    const value = normalizeToolResultContent(event.partialResult);
     const sent = state.toolResultSent?.get(id) ?? "";
     const delta = value.startsWith(sent) ? value.slice(sent.length) : value;
     state.toolResultSent?.set(id, value.startsWith(sent) ? value : value);
@@ -40260,7 +40553,14 @@ function mapSessionEvent(event, send, activeRun, state, onCompactionError, emitS
     event.message.content.forEach((part, index) => {
       const blockId = `${state.messageIndex}:${index}`;
       if (part.type === "text" || part.type === "thinking") {
-        send({ type: part.type, blockId, content: part.type === "text" ? part.text : part.thinking, done: true });
+        if (part.type === "thinking") {
+          state.thinkingDurations ??= {};
+          const duration3 = state.thinkingDurations[blockId] ?? freezeThinkingDuration(state, blockId);
+          state.thinkingDurations[blockId] = duration3;
+          send({ type: "thinking", blockId, content: part.thinking, done: true, duration: duration3 });
+        } else {
+          send({ type: "text", blockId, content: part.text, done: true });
+        }
       } else if (part.type === "toolCall") {
         state.toolBlocks.set(part.id, blockId);
         send({ type: "tool", blockId, tool: { id: part.id, name: part.name, args: part.arguments ?? {}, status: stopStatus } });
@@ -40268,6 +40568,14 @@ function mapSessionEvent(event, send, activeRun, state, onCompactionError, emitS
     });
     queueMicrotask(emitStats);
   }
+}
+function nowMs() {
+  return typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now();
+}
+function freezeThinkingDuration(state, blockId) {
+  state.thinkingStartedAt ??= {};
+  state.thinkingStartedAt[blockId] ??= nowMs();
+  return Math.max(0, (nowMs() - state.thinkingStartedAt[blockId]) / 1e3);
 }
 function isMessage(value) {
   return !!value && typeof value === "object" && Array.isArray(value.content);
@@ -40789,6 +41097,457 @@ function guardToolDefinitions(tools, isPlanActive) {
       return tool3.execute(toolCallId, params, signal, onUpdate, ctx);
     }
   }));
+}
+
+// packages/shared/dist/canvas/agent-stream.js
+function mergeToolCall(current3, incoming) {
+  const base = current3 ? { ...current3 } : { id: incoming.id ?? "", name: incoming.name ?? "", args: incoming.args ?? {}, status: incoming.status ?? "running" };
+  const nextArgs = incoming.args && Object.keys(incoming.args).length > 0 ? incoming.args : base.args;
+  return {
+    ...base,
+    id: incoming.id || base.id,
+    name: incoming.name || base.name,
+    status: incoming.status || base.status,
+    ...nextArgs ? { args: nextArgs } : {},
+    ...incoming.result !== void 0 ? { result: incoming.result } : base.result !== void 0 ? { result: base.result } : {},
+    ...incoming.question !== void 0 ? { question: incoming.question } : base.question !== void 0 ? { question: base.question } : {}
+  };
+}
+function emptySegment(at2, replyTo) {
+  return {
+    ...replyTo ? { replyTo } : {},
+    blocks: [],
+    issues: [],
+    questionCallIds: [],
+    thinkingStartedAt: {},
+    meta: { startedAt: at2, lastEventAt: at2, lastTextAt: 0, status: "running" }
+  };
+}
+function createCanvasAgentRunState(at2 = 0) {
+  return {
+    segments: [],
+    current: -1,
+    users: [],
+    subAgents: [],
+    children: {},
+    meta: { startedAt: at2, lastEventAt: at2, lastTextAt: 0, status: "running" }
+  };
+}
+function activeSegment(state, at2, replyTo) {
+  const existing = state.segments[state.current];
+  if (existing) {
+    if (replyTo && existing.replyTo && existing.replyTo !== replyTo && existing.blocks.length > 0) {
+      const next2 = emptySegment(at2, replyTo);
+      state.segments.push(next2);
+      state.current = state.segments.length - 1;
+      return next2;
+    }
+    if (replyTo && !existing.replyTo)
+      existing.replyTo = replyTo;
+    return existing;
+  }
+  const next = emptySegment(at2, replyTo);
+  state.segments.push(next);
+  state.current = 0;
+  return next;
+}
+function startNewSegment(state, at2, replyTo) {
+  const current3 = state.segments[state.current];
+  if (current3 && current3.blocks.length === 0 && !current3.replyTo) {
+    if (replyTo)
+      current3.replyTo = replyTo;
+    current3.meta.startedAt = at2;
+    current3.meta.lastEventAt = at2;
+    return current3;
+  }
+  if (current3 && current3.meta.status === "running" && current3.blocks.length > 0) {
+    finishSegment(current3, "succeeded");
+  }
+  const next = emptySegment(at2, replyTo);
+  state.segments.push(next);
+  state.current = state.segments.length - 1;
+  return next;
+}
+function touchSegment(segment, at2) {
+  segment.meta.lastEventAt = Math.max(segment.meta.lastEventAt, at2);
+}
+function finishSegment(segment, status, reason) {
+  segment.meta.status = status;
+  if (reason)
+    segment.meta.reason = reason;
+  for (const block of segment.blocks) {
+    if (block.type === "tool" && block.tool.status === "running") {
+      block.tool = { ...block.tool, status: "interrupted" };
+    }
+  }
+}
+function applyCanvasAgentRunEvent(state, raw2, at2 = Date.now()) {
+  const event = raw2;
+  state.meta.lastEventAt = Math.max(state.meta.lastEventAt, at2);
+  if (!state.meta.startedAt)
+    state.meta.startedAt = at2;
+  const type = event.type ?? "";
+  if (type === "session") {
+    const record2 = event;
+    if (typeof record2.file === "string")
+      state.sessionFile = record2.file;
+    return state;
+  }
+  if (type === "subAgent") {
+    const agent = event.agent;
+    const index = state.subAgents.findIndex((item) => item.file === agent.file);
+    if (index >= 0)
+      state.subAgents[index] = { ...state.subAgents[index], ...agent };
+    else
+      state.subAgents.push({ ...agent });
+    return state;
+  }
+  if (type === "subAgentEvent") {
+    const record2 = event;
+    let child = state.children[record2.file];
+    if (!child) {
+      child = { runId: record2.runId, state: createCanvasAgentRunState(at2) };
+      state.children[record2.file] = child;
+    }
+    if (record2.runId)
+      child.runId = record2.runId;
+    applyCanvasAgentRunEvent(child.state, record2.event, at2);
+    return state;
+  }
+  if (type === "userMessage") {
+    const record2 = event;
+    state.users.push({
+      id: record2.id,
+      ...record2.queueId ? { queueId: record2.queueId } : {},
+      ...record2.content !== void 0 ? { content: record2.content } : {},
+      ...record2.skill ? { skill: record2.skill } : {},
+      ...record2.attachments ? { attachments: record2.attachments } : {},
+      ...record2.mentions ? { mentions: record2.mentions } : {},
+      ...record2.delivery ? { delivery: record2.delivery } : {}
+    });
+    startNewSegment(state, at2, record2.id);
+    return state;
+  }
+  if (type === "goalRound") {
+    const record2 = event;
+    const segment = state.segments[state.current];
+    if (segment && segment.replyTo === record2.replyTo)
+      return state;
+    if (segment && segment.blocks.length === 0 && !segment.replyTo) {
+      segment.replyTo = record2.replyTo;
+      return state;
+    }
+    startNewSegment(state, at2, record2.replyTo);
+    return state;
+  }
+  if (type === "plan") {
+    state.plan = event.plan;
+    return state;
+  }
+  if (type === "goal") {
+    state.goal = event.goal;
+    return state;
+  }
+  if (type === "queue") {
+    const { type: _type, ...queue } = event;
+    state.queue = queue;
+    return state;
+  }
+  if (type === "stats") {
+    const record2 = event;
+    state.stats = record2.stats;
+    if (record2.contextUsage)
+      state.contextUsage = record2.contextUsage;
+    return state;
+  }
+  if (type === "compaction") {
+    const record2 = event;
+    state.compaction = {
+      active: record2.active,
+      ...record2.reason ? { reason: record2.reason } : {},
+      ...record2.skipped ? { skipped: record2.skipped } : {},
+      ...typeof record2.tokensBefore === "number" ? { tokensBefore: record2.tokensBefore } : {},
+      ...typeof record2.tokensAfter === "number" ? { tokensAfter: record2.tokensAfter } : {}
+    };
+    return state;
+  }
+  if (type === "live") {
+    return state;
+  }
+  if (type === "done") {
+    const record2 = event;
+    const status = record2.status === "canceled" ? "canceled" : "succeeded";
+    const segment = state.segments[state.current];
+    if (segment)
+      finishSegment(segment, status, record2.reason);
+    state.meta.status = status;
+    if (record2.reason)
+      state.meta.reason = record2.reason;
+    state.meta.terminatedAt = at2;
+    return state;
+  }
+  if (type === "error") {
+    const record2 = event;
+    const segment = activeSegment(state, at2);
+    segment.issues = mergeAgentIssues(segment.issues, [record2.issue]);
+    segment.meta.issue = record2.issue;
+    finishSegment(segment, "failed");
+    state.meta.status = "failed";
+    state.meta.terminatedAt = at2;
+    return state;
+  }
+  if (type === "issue") {
+    const record2 = event;
+    const segment = activeSegment(state, at2);
+    segment.issues = mergeAgentIssues(segment.issues, [record2.issue]);
+    touchSegment(segment, at2);
+    return state;
+  }
+  if (type === "retry") {
+    const record2 = event;
+    const segment = activeSegment(state, at2, record2.replyTo);
+    const prefix = record2.blockPrefix ?? "";
+    segment.blocks = segment.blocks.filter((block) => !block.id.startsWith(prefix));
+    for (const key of Object.keys(segment.thinkingStartedAt)) {
+      if (key.startsWith(prefix))
+        delete segment.thinkingStartedAt[key];
+    }
+    touchSegment(segment, at2);
+    return state;
+  }
+  if (type === "question") {
+    const record2 = event;
+    const segment = activeSegment(state, at2);
+    if (segment.questionCallIds.includes(record2.callId))
+      return state;
+    let block = segment.blocks.find((item) => item.type === "tool" && item.tool.id === record2.toolCallId);
+    const question = {
+      callId: record2.callId,
+      title: record2.title,
+      question: record2.question,
+      ...record2.options ? { options: record2.options } : {},
+      ...record2.fields ? { fields: record2.fields } : {}
+    };
+    if (!block) {
+      block = {
+        id: record2.toolCallId,
+        type: "tool",
+        tool: {
+          id: record2.toolCallId,
+          name: record2.title === PLAN_REVIEW_TITLE ? "exit_plan_mode" : "askUser",
+          args: {},
+          status: "running",
+          question
+        }
+      };
+      segment.blocks.push(block);
+    } else {
+      block.tool = { ...block.tool, question };
+    }
+    segment.questionCallIds.push(record2.callId);
+    touchSegment(segment, at2);
+    return state;
+  }
+  if (type === "tool") {
+    const record2 = event;
+    const segment = activeSegment(state, at2);
+    const incoming = record2.tool;
+    const blockId = record2.blockId || incoming.id;
+    let block = segment.blocks.find((item) => item.type === "tool" && (item.id === blockId || item.tool.id === incoming.id));
+    if (!block) {
+      const base = mergeToolCall(void 0, incoming);
+      const tool3 = typeof record2.resultDelta === "string" ? { ...base, result: (base.result ?? "") + record2.resultDelta } : base;
+      block = { id: blockId, type: "tool", tool: tool3 };
+      segment.blocks.push(block);
+    } else {
+      let current3 = block.tool;
+      if (typeof record2.resultDelta === "string") {
+        current3 = { ...current3, result: (current3.result ?? "") + record2.resultDelta };
+      }
+      block.tool = mergeToolCall(current3, incoming);
+    }
+    touchSegment(segment, at2);
+    return state;
+  }
+  if (type === "text" || type === "thinking") {
+    const record2 = event;
+    if (!record2.blockId)
+      return state;
+    const segment = activeSegment(state, at2);
+    let block = segment.blocks.find((item) => item.type === record2.type && item.id === record2.blockId);
+    if (!block) {
+      block = { id: record2.blockId, type: record2.type, content: "", startedAt: at2 };
+      segment.blocks.push(block);
+      if (record2.type === "thinking")
+        segment.thinkingStartedAt[record2.blockId] = at2;
+    }
+    if (typeof record2.delta === "string")
+      block.content += record2.delta;
+    else if (typeof record2.content === "string")
+      block.content = record2.content;
+    if (typeof record2.content === "string" && record2.done)
+      block.content = record2.content;
+    if (record2.done) {
+      block.done = true;
+      if (record2.type === "thinking") {
+        const explicit = record2.duration;
+        if (typeof explicit === "number" && Number.isFinite(explicit)) {
+          block.duration = Math.max(0, explicit);
+        } else if (block.duration === void 0 && segment.thinkingStartedAt[record2.blockId]) {
+          block.duration = Math.max(0, (at2 - segment.thinkingStartedAt[record2.blockId]) / 1e3);
+        }
+      }
+    }
+    if (record2.type === "text") {
+      segment.meta.lastTextAt = at2;
+      state.meta.lastTextAt = at2;
+    }
+    touchSegment(segment, at2);
+    return state;
+  }
+  return state;
+}
+
+// packages/canvas-agent/dist/runtime/timeline-persist.js
+function ordinalOfBlockId(blockId) {
+  const match = /^(\d+):/.exec(blockId);
+  if (!match)
+    return void 0;
+  const ordinal = Number(match[1]);
+  return Number.isFinite(ordinal) && ordinal > 0 ? ordinal : void 0;
+}
+var AgentTimelineRecorder = class {
+  manager;
+  runId;
+  state = createCanvasAgentRunState();
+  baselineEntryId;
+  assistantBindings = /* @__PURE__ */ new Map();
+  toolResultEntryIds = /* @__PURE__ */ new Map();
+  toolOrdinal = /* @__PURE__ */ new Map();
+  lastOrdinal = 0;
+  flushed = false;
+  constructor(manager, runId) {
+    this.manager = manager;
+    this.runId = runId;
+    this.baselineEntryId = manager.getBranch().at(-1)?.id;
+  }
+  /** 每次发往前端的 AgentEvent 都同步喂给 shared reducer，保证与实时投影同语义。 */
+  observe(event, at2 = Date.now()) {
+    if (event.type === "tool" && event.blockId) {
+      const ordinal = ordinalOfBlockId(event.blockId);
+      if (ordinal !== void 0) {
+        this.toolOrdinal.set(event.tool.id, ordinal);
+        this.lastOrdinal = Math.max(this.lastOrdinal, ordinal);
+      }
+    } else if ((event.type === "text" || event.type === "thinking") && event.blockId) {
+      const ordinal = ordinalOfBlockId(event.blockId);
+      if (ordinal !== void 0)
+        this.lastOrdinal = Math.max(this.lastOrdinal, ordinal);
+    }
+    applyCanvasAgentRunEvent(this.state, event, at2);
+  }
+  /** agent.subscribe 落盘后广播的 assistant message_end 绑定（messageIndex 为 event-map 的 1 基序号）。 */
+  bindAssistant(messageIndex, entryId) {
+    if (messageIndex > 0 && entryId)
+      this.assistantBindings.set(messageIndex, entryId);
+  }
+  bindToolResult(toolCallId, entryId) {
+    if (toolCallId && entryId)
+      this.toolResultEntryIds.set(toolCallId, entryId);
+  }
+  flush() {
+    if (this.flushed)
+      return;
+    const branch = this.manager.getBranch();
+    let start = 0;
+    if (this.baselineEntryId) {
+      const index = branch.findIndex((entry) => entry.id === this.baselineEntryId);
+      start = index >= 0 ? index + 1 : 0;
+    }
+    const newEntries = branch.slice(start);
+    let replyTo;
+    for (const entry of branch.slice(0, start)) {
+      if (entry.type === "message" && entry.message.role === "user")
+        replyTo = entry.id;
+      else if (entry.type === "custom_message" && matchesCustomType(entry.customType, "goalRound"))
+        replyTo = entry.id;
+    }
+    const infoById = /* @__PURE__ */ new Map();
+    const orderedAssistants = [];
+    for (const entry of newEntries) {
+      if (entry.type === "message" && entry.message.role === "user") {
+        replyTo = entry.id;
+        continue;
+      }
+      if (entry.type === "custom_message" && matchesCustomType(entry.customType, "goalRound")) {
+        replyTo = entry.id;
+        continue;
+      }
+      if (entry.type === "message" && entry.message.role === "assistant") {
+        const info = { id: entry.id, ...replyTo ? { replyTo } : {} };
+        infoById.set(entry.id, info);
+        orderedAssistants.push(info);
+      }
+    }
+    if (!orderedAssistants.length) {
+      this.flushed = true;
+      return;
+    }
+    const ordered2 = [];
+    for (let index = 0; index < orderedAssistants.length; index += 1) {
+      const ordinal = index + 1;
+      const boundId = this.assistantBindings.get(ordinal);
+      ordered2[ordinal] = boundId && infoById.get(boundId) || orderedAssistants[index];
+    }
+    const blocksByOrdinal = /* @__PURE__ */ new Map();
+    for (const segment of this.state.segments) {
+      for (const block of segment.blocks) {
+        let ordinal = ordinalOfBlockId(block.id);
+        if (ordinal === void 0 && block.type === "tool")
+          ordinal = this.toolOrdinal.get(block.tool.id);
+        const maxOrdinal = orderedAssistants.length;
+        const resolved = ordinal === void 0 ? Math.max(1, Math.min(maxOrdinal, this.lastOrdinal || 1)) : Math.max(1, Math.min(maxOrdinal, ordinal));
+        const list2 = blocksByOrdinal.get(resolved) ?? [];
+        list2.push(block);
+        blocksByOrdinal.set(resolved, list2);
+      }
+    }
+    for (let ordinal = 1; ordinal <= orderedAssistants.length; ordinal += 1) {
+      const info = ordered2[ordinal];
+      if (!info)
+        continue;
+      const blocks = blocksByOrdinal.get(ordinal) ?? [];
+      const toolResultSources = {};
+      for (const block of blocks) {
+        if (block.type !== "tool")
+          continue;
+        const source = this.toolResultEntryIds.get(block.tool.id);
+        if (source)
+          toolResultSources[block.tool.id] = source;
+      }
+      const record2 = {
+        version: 1,
+        entryId: info.id,
+        ...info.replyTo ? { replyTo: info.replyTo } : {},
+        blocks,
+        ...Object.keys(toolResultSources).length ? { toolResultSources } : {}
+      };
+      try {
+        this.manager.appendCustomEntry(SESSION_ENTRY.agentTimeline, record2);
+      } catch (error62) {
+        console.warn("[canvas-agent] \u5199\u5165\u65F6\u95F4\u7EBF\u5FEB\u7167\u5931\u8D25", error62);
+      }
+    }
+    this.flushed = true;
+  }
+};
+function wrapTimelineSend(send, recorder) {
+  return (event) => {
+    recorder.observe(event);
+    if (event.type === "done" || event.type === "error")
+      recorder.flush();
+    send(event);
+  };
 }
 
 // packages/canvas-agent/dist/bridge/question.js
@@ -41475,9 +42234,36 @@ var CanvasAgentRuntime = class {
   deps;
   skillRuntime;
   manifestCache;
+  /** pi 队列消息对象 → 原始输入/queueId/mode 影子记录；pi 在 message_start 即移除队列，需提前绑定。 */
+  queuedShadows = /* @__PURE__ */ new WeakMap();
   constructor(deps) {
     this.deps = deps;
     this.skillRuntime = new SkillRuntime(deps);
+  }
+  queueObjects(run2) {
+    if (!run2.session)
+      return [];
+    const queue = run2.session.agent.getQueuedMessages();
+    return [...queue?.steering ?? [], ...queue?.followUp ?? []].filter((item) => Boolean(item) && typeof item === "object");
+  }
+  syncQueuedShadows(run2) {
+    if (!run2.session)
+      return;
+    const queue = run2.session.agent.getQueuedMessages();
+    for (const [list2, mode] of [[queue?.steering ?? [], "steer"], [queue?.followUp ?? [], "followUp"]]) {
+      for (const item of list2) {
+        if (!item || typeof item !== "object")
+          continue;
+        const object2 = item;
+        const existing = this.queuedShadows.get(object2);
+        const content = existing?.content ?? contentText(item.content);
+        this.queuedShadows.set(object2, {
+          queueId: existing?.queueId ?? queuedMessageId(object2),
+          mode,
+          content
+        });
+      }
+    }
   }
   async create(projectRoot, input2) {
     const cwd = await this.cwdOf(projectRoot);
@@ -41558,10 +42344,21 @@ var CanvasAgentRuntime = class {
         throw Object.assign(new Error("\u56DE\u590D\u751F\u6210\u4E2D\u4E0D\u80FD\u5207\u6362\u6280\u80FD\uFF0C\u8BF7\u7B49\u5F85\u672C\u8F6E\u7ED3\u675F\u6216\u5148\u505C\u6B62"), { status: 409 });
       }
       const before = queueOf(active);
+      const beforeObjects = new Set(this.queueObjects(active));
       await active.session.prompt(input2.prompt, { streamingBehavior: input2.streamingBehavior, expandPromptTemplates: false });
       const queue = queueOf(active);
       const added = queue.followUp.concat(queue.steering).find((item) => !before.followUp.concat(before.steering).some((old) => old.content === item.content));
-      send({ type: "accepted", runId: active.runId, message: { id: added?.id ?? randomUUID9(), content: input2.prompt, mode: input2.streamingBehavior } });
+      this.syncQueuedShadows(active);
+      const addedObject = this.queueObjects(active).find((object2) => !beforeObjects.has(object2));
+      if (addedObject) {
+        this.queuedShadows.set(addedObject, {
+          queueId: queuedMessageId(addedObject),
+          mode: input2.streamingBehavior,
+          content: input2.prompt.trim()
+        });
+      }
+      const addedId = added?.id ?? (addedObject ? queuedMessageId(addedObject) : void 0) ?? randomUUID9();
+      send({ type: "accepted", runId: active.runId, message: { id: addedId, content: input2.prompt, mode: input2.streamingBehavior } });
       send({ ...queue, type: "queue" });
       return { runId: active.runId, sessionFile };
     }
@@ -41572,6 +42369,10 @@ var CanvasAgentRuntime = class {
     const finished = new Promise((resolve9) => {
       resolveFinished = resolve9;
     });
+    let canvasBridge;
+    let questionBridge;
+    const timelineRecorder = new AgentTimelineRecorder(manager, runId);
+    send = wrapTimelineSend(send, timelineRecorder);
     const activeRun = {
       runId,
       projectRoot,
@@ -41588,6 +42389,9 @@ var CanvasAgentRuntime = class {
           reason: activeRun.stopReason
         }));
         controller.abort(new Error("\u5DF2\u505C\u6B62"));
+        canvasBridge?.dispose();
+        questionBridge?.dispose();
+        void activeRun.session?.abort?.();
         return finished;
       }
     };
@@ -41595,8 +42399,6 @@ var CanvasAgentRuntime = class {
     const goalHost = activeRun;
     const hiddenResume = Boolean(input2.goalStart) && !input2.prompt.trim();
     let goalStopReasonPending;
-    let canvasBridge;
-    let questionBridge;
     let unsubscribe;
     let unsubscribeAgent;
     const initialLastUserId = lastEntry4(manager.getBranch(), (item) => item.type === "message" && item.message.role === "user")?.id;
@@ -41682,13 +42484,30 @@ var CanvasAgentRuntime = class {
       return terminal;
     };
     try {
-      const target = this.deps.resolveAgentModel ? await this.deps.resolveAgentModel(input2, projectSettings) : void 0;
+      const abortRace = (task) => new Promise((resolve9, reject) => {
+        if (controller.signal.aborted) {
+          reject(new Error("\u5DF2\u505C\u6B62"));
+          return;
+        }
+        const onAbort = () => reject(new Error("\u5DF2\u505C\u6B62"));
+        controller.signal.addEventListener("abort", onAbort, { once: true });
+        task.then((value) => {
+          controller.signal.removeEventListener("abort", onAbort);
+          resolve9(value);
+        }, (error62) => {
+          controller.signal.removeEventListener("abort", onAbort);
+          reject(error62);
+        });
+      });
+      const target = this.deps.resolveAgentModel ? await abortRace(this.deps.resolveAgentModel(input2, projectSettings)) : void 0;
+      controller.signal.throwIfAborted();
       const entry = target?.entry ?? resolveEntry(settings, input2, projectSettings);
-      const modelConfig = await createAgentModel({
+      const modelConfig = await abortRace(createAgentModel({
         ...this.deps.getSettings ? { getSettings: this.deps.getSettings } : {},
         getSecret: this.deps.getSecret,
         cloudProxy: this.deps.cloudProxy
-      }, entry, input2.thinkingLevel, target);
+      }, entry, input2.thinkingLevel, target));
+      controller.signal.throwIfAborted();
       canvasBridge = input2.canvasId ? createCanvasContext(cwd, { id: input2.canvasId, tools: [] }, (event) => send(event), (error62) => {
         const issue2 = createAgentIssue({
           source: "runtime",
@@ -42059,7 +42878,10 @@ var CanvasAgentRuntime = class {
       });
       let sentUserId = lastEntry4(manager.getBranch(), (item) => item.type === "message" && item.message.role === "user")?.id;
       let initialPromptPending = !hiddenResume;
-      const sendUserMessage = () => {
+      let taskMessageEntryId = sentUserId;
+      const pendingUserShadows = /* @__PURE__ */ new WeakMap();
+      const pendingUserShadowOrder = [];
+      const sendUserMessage = (message) => {
         const entry2 = lastEntry4(manager.getBranch(), (item) => item.type === "message" && item.message.role === "user");
         if (!entry2 || entry2.type !== "message" || entry2.id === sentUserId)
           return;
@@ -42069,16 +42891,36 @@ var CanvasAgentRuntime = class {
           initialPromptPending = false;
         else if (activeRun.goalRound && !activeRun.goalRound.handlingFollowUp)
           activeRun.goalRound.handlingFollowUp = true;
+        let shadow = message && typeof message === "object" ? pendingUserShadows.get(message) : void 0;
+        if (shadow && message && typeof message === "object") {
+          pendingUserShadows.delete(message);
+          const index = pendingUserShadowOrder.indexOf(shadow);
+          if (index >= 0)
+            pendingUserShadowOrder.splice(index, 1);
+        } else if (!first && pendingUserShadowOrder.length) {
+          shadow = pendingUserShadowOrder.shift();
+        }
         const attachments = first ? input2.attachments ?? [] : [];
         const mentions = first ? input2.mentions ?? [] : [];
-        const content = first ? input2.prompt.trim() : contentText(entry2.message.content);
+        const content = first ? input2.prompt.trim() : shadow?.content ?? contentText(entry2.message.content);
+        const delivery = !first && shadow?.mode ? {
+          mode: shadow.mode,
+          taskMessageId: shadow.mode === "steer" ? taskMessageEntryId ?? entry2.id : entry2.id
+        } : void 0;
+        const queueId = !first ? shadow?.queueId : void 0;
+        if (first)
+          taskMessageEntryId = entry2.id;
+        else if (shadow?.mode === "followUp")
+          taskMessageEntryId = entry2.id;
         const skill = first ? this.skillRuntime.skillLabel(input2, access2.available.manifests) : void 0;
         manager.appendCustomEntry(SESSION_ENTRY.userMessage, {
           entryId: entry2.id,
           content,
           attachments,
           mentions,
-          ...skill ? { skill } : {}
+          ...skill ? { skill } : {},
+          ...queueId ? { queueId } : {},
+          ...delivery ? { delivery } : {}
         });
         send({
           type: "userMessage",
@@ -42086,12 +42928,35 @@ var CanvasAgentRuntime = class {
           content,
           ...attachments.length ? { attachments } : {},
           ...mentions.length ? { mentions } : {},
-          ...skill ? { skill } : {}
+          ...skill ? { skill } : {},
+          ...queueId ? { queueId } : {},
+          ...delivery ? { delivery } : {}
         });
       };
       unsubscribeAgent = session.agent.subscribe((event) => {
+        if (event.type === "message_start" && event.message.role === "user" && event.message && typeof event.message === "object") {
+          const shadow = this.queuedShadows.get(event.message);
+          if (shadow) {
+            pendingUserShadows.set(event.message, shadow);
+            pendingUserShadowOrder.push(shadow);
+          }
+        }
         if (event.type === "message_end" && event.message.role === "user")
-          sendUserMessage();
+          sendUserMessage(event.message);
+        if (event.type === "message_end" && event.message.role === "assistant") {
+          const target2 = event.message;
+          const entry2 = lastEntry4(manager.getBranch(), (item) => item.type === "message" && item.message.role === "assistant" && item.message === target2) ?? lastEntry4(manager.getBranch(), (item) => item.type === "message" && item.message.role === "assistant");
+          if (entry2?.type === "message")
+            timelineRecorder.bindAssistant(messageState.messageIndex, entry2.id);
+        }
+        if (event.type === "message_end" && event.message.role === "toolResult") {
+          const callId = event.message.toolCallId;
+          if (typeof callId === "string" && callId) {
+            const entry2 = lastEntry4(manager.getBranch(), (item) => item.type === "message" && item.message.role === "toolResult" && item.message.toolCallId === callId);
+            if (entry2?.type === "message")
+              timelineRecorder.bindToolResult(callId, entry2.id);
+          }
+        }
         if (event.type === "message_end" && event.message.role === "custom" && matchesCustomType(event.message.customType, "goalRound")) {
           const entry2 = lastEntry4(manager.getBranch(), (item) => item.type === "custom_message" && matchesCustomType(item.customType, "goalRound"));
           if (entry2?.type === "custom_message")
@@ -42253,7 +43118,7 @@ var CanvasAgentRuntime = class {
       finishGoalRun(goalHost, goalStopReasonPending);
       persistUsage();
       send({ type: "done" });
-      if (!manualCompactionSkipped) {
+      if (!manualCompactionSkipped && !controller.signal.aborted) {
         await this.captureMemoryAfterRun({
           manager,
           autoCapture: settings?.canvas?.agentMemoryAutoCapture !== false,
@@ -42307,6 +43172,7 @@ var CanvasAgentRuntime = class {
       unregister();
       canvasBridge?.dispose();
       questionBridge?.dispose();
+      timelineRecorder.flush();
       resolveFinished();
     }
     return { runId, sessionFile };
@@ -42379,6 +43245,7 @@ var CanvasAgentRuntime = class {
     if (!message)
       throw new Error("\u6D88\u606F\u5DF2\u5F00\u59CB\u5904\u7406");
     run2.session.steerQueuedMessage(message);
+    this.syncQueuedShadows(run2);
     return {
       message: { id: messageId, content: typeof message.content === "string" ? message.content : "\u6D88\u606F" },
       queue: queueOf(run2)
@@ -42392,6 +43259,7 @@ var CanvasAgentRuntime = class {
     if (!message)
       throw new Error("\u6D88\u606F\u5DF2\u5F00\u59CB\u5904\u7406");
     run2.session.removeQueuedMessage(message);
+    this.syncQueuedShadows(run2);
     return {
       message: { id: messageId, content: typeof message.content === "string" ? message.content : "\u6D88\u606F" },
       queue: queueOf(run2)
@@ -42404,6 +43272,7 @@ var CanvasAgentRuntime = class {
     const message = findQueuedMessage(run2, messageId);
     if (message)
       run2.session.removeQueuedMessage(message);
+    this.syncQueuedShadows(run2);
     return queueOf(run2);
   }
   async answer(projectRoot, callId, response) {
@@ -44375,7 +45244,8 @@ async function runAgentJob(ctx) {
       const sessionFile = sessionPathOf(cwd, job.SessionFile);
       if (!existsSync7(sessionFile)) return;
       const manager = await openSession(cwd, job.SessionFile);
-      appendAgentIssueEntry(manager, issue2, { runId: job.RunID });
+      const replyTo = [...manager.getBranch()].reverse().find((entry2) => entry2.type === "message" && entry2.message.role === "user")?.id;
+      appendAgentIssueEntry(manager, issue2, { runId: job.RunID, ...replyTo ? { replyTo } : {} });
     } catch (error62) {
       log2(`\u8865\u5145\u9519\u8BEF\u6301\u4E45\u5316\u5931\u8D25\uFF1A${error62.message}`);
     }
@@ -44535,7 +45405,6 @@ async function runAgentJob(ctx) {
       watchdogIssue = issue2;
       runError = issue2.message;
       terminalIssue = issue2;
-      await persistRunIssue(issue2);
       send({ type: "error", message: issue2.message, issue: issue2 });
       await runtime.stop(projectRoot, [job.RunID], "watchdog_timeout");
     })().catch((error62) => log2(`\u770B\u95E8\u72D7\u5F02\u5E38\uFF1A${error62.message}`));
@@ -44564,6 +45433,7 @@ async function runAgentJob(ctx) {
   try {
     await runWithAgentHost(host, () => runtime.run(projectRoot, input2, send));
     await outbox.flush().catch(() => void 0);
+    if (watchdogIssue) await persistRunIssue(watchdogIssue);
     const stoppedNow = stopped || signal.aborted;
     let sessionSyncError = "";
     try {
